@@ -510,8 +510,19 @@ static void handle_key(int id) {
     }
 }
 
-tkbd_result_t tkbd_release(bool inside, EpdRect* area, EpdRect* area2, bool* gray) {
-    *area = *area2 = (EpdRect){0};
+// 两块合成一块：真机上 DU 刷 104 行和 148 行都是约 230 ms，时间几乎只看刷几次、不看行数。
+// Merge two parts into one: on the device DU takes about 230 ms for 104 rows and for 148 alike, so the time depends
+// on how many refreshes there are, hardly on the rows.
+static EpdRect span(EpdRect a, EpdRect b) {
+    if (a.width <= 0) return b;
+    if (b.width <= 0) return a;
+    const int y0 = a.y < b.y ? a.y : b.y;
+    const int y1 = a.y + a.height > b.y + b.height ? a.y + a.height : b.y + b.height;
+    return (EpdRect){0, y0, W, y1 - y0};
+}
+
+tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray) {
+    *area = (EpdRect){0};
     *gray = false;
     const int pressed = K.pressed;
     K.pressed = P_NONE;
@@ -540,9 +551,9 @@ tkbd_result_t tkbd_release(bool inside, EpdRect* area, EpdRect* area2, bool* gra
     } else {
         handle_key(pressed);
     }
-    // 只重画、只刷变了的部分：输入框一块、候选条一条，两块分开刷（刷新时间跟行数成正比）；换了布局才重画按键，用 GL16。
-    // Redraw and present only what changed: the field and the candidate strip go separately (refresh time grows with
-    // the rows); the keys are redrawn, with GL16, only for a new layout.
+    // 只重画变了的部分（输入框、候选条），合成一次刷；换了布局才重画按键，用 GL16。
+    // Redraw only what changed (the field, the candidate strip) and present it in one refresh; the keys are redrawn,
+    // with GL16, only for a new layout.
     const bool field = strcmp(text0, K.text) != 0;
     const bool strip = strcmp(comp0, K.comp) || first0 != K.cand_first || count0 != K.cand_count;
     EpdRect field_area = {0};
@@ -555,18 +566,12 @@ tkbd_result_t tkbd_release(bool inside, EpdRect* area, EpdRect* area2, bool* gra
     if (K.mode != before) {
         draw_strip();
         draw_keys();
-        *area = (EpdRect){0, kbd_top(), W, H - kbd_top()};
-        *area2 = field_area;
+        *area = span((EpdRect){0, kbd_top(), W, H - kbd_top()}, field_area);
         *gray = true;
         return TKBD_RELAYOUT;
     }
-    if (strip) {
-        draw_strip();
-        *area = strip_rect();
-        *area2 = field_area;
-    } else {
-        *area = field_area;
-    }
+    if (strip) draw_strip();
+    *area = span(strip ? strip_rect() : (EpdRect){0}, field_area);
     return TKBD_CHANGED;
 }
 

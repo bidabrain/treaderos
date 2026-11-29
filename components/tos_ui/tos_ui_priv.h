@@ -56,9 +56,9 @@ void tkbd_draw(void);
 EpdRect tkbd_press(int x, int y);
 
 typedef enum { TKBD_NONE, TKBD_CHANGED, TKBD_RELAYOUT, TKBD_SUBMIT, TKBD_CANCEL } tkbd_result_t;
-/// 抬起：处理按键并重画变了的部分；*area、*area2 是要刷的两块（宽为 0 表示没有），*gray 为真时要用 GL16。
-/// / Release: handle the key and redraw what changed; *area and *area2 are the two parts to present (width 0 for
-/// none) and *gray asks for GL16.
-tkbd_result_t tkbd_release(bool inside, EpdRect* area, EpdRect* area2, bool* gray);
+/// 抬起：处理按键并重画变了的部分；*area 是要刷的区域（宽为 0 表示不用刷），*gray 为真时要用 GL16。
+/// / Release: handle the key and redraw what changed; *area is what to present (width 0 for nothing) and *gray asks
+/// for GL16.
+tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray);
 const char* tkbd_text(void);
 bool tkbd_find(int c, int* x, int* y);

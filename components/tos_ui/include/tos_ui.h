@@ -95,7 +95,6 @@ typedef enum {
 typedef struct {
     tos_refresh_t mode;
     EpdRect area;
-    EpdRect area2;   ///< 可选的第二块，同样的方式分开刷（宽为 0 表示没有）/ Optional second part presented separately the same way (width 0 for none)
 } tos_present_t;
 
 typedef enum {

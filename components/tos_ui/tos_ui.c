@@ -1155,10 +1155,11 @@ static tos_present_t kbd_close_redraw(void) {
 
 static tos_event_t kbd_release(bool inside, tos_present_t* out) {
     tos_event_t ev = {TOS_H_NONE, 0};
-    EpdRect area, area2;
+    EpdRect area;
     bool gray;
-    const tkbd_result_t r = tkbd_release(inside, &area, &area2, &gray);
-    tos_present_t p = {area.width > 0 ? (gray ? TOS_REFRESH_GL16 : TOS_REFRESH_DU) : TOS_REFRESH_NONE, area, area2};
+    const tkbd_result_t r = tkbd_release(inside, &area, &gray);
+    tos_present_t p = {.mode = area.width > 0 ? (gray ? TOS_REFRESH_GL16 : TOS_REFRESH_DU) : TOS_REFRESH_NONE,
+                       .area = area};
     if (r == TKBD_SUBMIT || r == TKBD_CANCEL) {
         p = kbd_close_redraw();
         if (r == TKBD_SUBMIT) ev.handler = TOS_H_KBD;

@@ -74,19 +74,7 @@ static EpdiyHighlevelState s_hl;
 static uint8_t* s_fb;
 static int s_w, s_h;
 
-static void present_one(tos_present_t p);
-
-// 有第二块就分开刷：刷新时间跟行数成正比，上下隔得远的两块分开刷比连成一片快。/ A second part is presented on its
-// own: refresh time grows with the rows, so two far-apart parts are quicker apart than as one span.
 static void present(tos_present_t p) {
-    present_one(p);
-    if (p.mode != TOS_REFRESH_NONE && p.area2.width > 0) {
-        p.area = p.area2;
-        present_one(p);
-    }
-}
-
-static void present_one(tos_present_t p) {
     if (p.mode == TOS_REFRESH_NONE) return;
     const int64_t t0 = esp_timer_get_time();
     enum EpdDrawError err;
