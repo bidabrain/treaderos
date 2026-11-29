@@ -1,0 +1,305 @@
+/*
+ * SPDX-FileCopyrightText: 2026 mindreset
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：P2 原型的开机与主循环：拉起板级硬件、读 VCOM、开内置字体，然后跑 JS 应用（先打开桌面）。
+ * 触摸交给 tos_ui 做命中和按下态，事件交给当前 JS 应用；应用交出的树由 tos_ui 排版并决定刷新方式，这里只推屏。
+ * 左右滑和屏下左右键翻页（第一页时左键返回），中键整屏 GC16，电源键锁屏浅睡。
+ *
+ * English: P2 prototype boot and loop: board bring-up, VCOM and the built-in font, then JS apps (the launcher first).
+ * Touches go to tos_ui for hits and the pressed state, and events to the current JS app; the trees it hands over are
+ * laid out by tos_ui, which also picks the refresh, and this file only presents. Horizontal swipes and the left/right
+ * keys turn pages (the left key goes back on the first page), the middle key does a full GC16 and the power key locks
+ * into light sleep.
+ *
+ * 冻结：不初始化、不读写 NVS，也不写 PMU 里的 VCOM（见 docs/DESIGN.md §3.2）。
+ * Frozen: neither initialises nor touches NVS and never writes the PMU VCOM (see docs/DESIGN.md §3.2).
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "display.h"
+#include "e0470_epaper_waveform.h"
+#include "epd_highlevel.h"
+#include "epdiy.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "read_pico_board.h"
+#include "read_pico_init.h"
+#include "read_pico_pmu.h"
+#include "read_pico_sd.h"
+#include "app_touch.h"
+#include "tos_js.h"
+#include "tos_pkg.h"
+#include "tos_power.h"
+#include "tos_ui.h"
+#include "ttf_font.h"
+
+static const char* TAG = "tos";
+
+// 屏下三键：触摸坐标 y ≥ 1300，每键 160 宽（同 Treader ui_menu）。/ Keys below the panel: touch y >= 1300, 160 wide each
+// (as in Treader ui_menu).
+#define KEY_AREA_TOP 1300
+#define KEY_PITCH 160
+#define KEY_COUNT 3
+#define LOOP_MS 20
+#define PMU_POLL_MS 200
+// 唤醒或开机后这段时间里的电源键短按不算。/ Ignore power-key shorts this long after boot or wake.
+#define KEY_IGNORE_MS 2000
+// 横向移动超过这么多算滑动翻页，超过 TAP_SLOP 算滑出、取消点按。/ Horizontal travel past this is a page swipe; past
+// TAP_SLOP the tap is cancelled.
+#define SWIPE_PX 100
+#define TAP_SLOP 40
+
+// 内置应用只有桌面；其他应用装在 TF 卡 Apps/ 下。/ The launcher is the only built-in app; others are installed under
+// Apps/ on the TF card.
+extern const char launcher_js[] asm("_binary_launcher_js_start");
+
+static const tos_js_app_t APPS[] = {
+    {"os.launcher", "桌面", launcher_js, 512 * 1024, NULL},
+};
+
+static EpdiyHighlevelState s_hl;
+static uint8_t* s_fb;
+static int s_w, s_h;
+
+static void present(tos_present_t p) {
+    if (p.mode == TOS_REFRESH_NONE) return;
+    const int64_t t0 = esp_timer_get_time();
+    enum EpdDrawError err;
+    const bool whole = p.area.x == 0 && p.area.y == 0 && p.area.width >= s_w && p.area.height >= s_h;
+    switch (p.mode) {
+    case TOS_REFRESH_DU: err = update_display_area_with(&s_hl, &E0470_WAVEFORM, MODE_DU, p.area); break;
+    case TOS_REFRESH_GC16: err = update_display_full(&s_hl); break;
+    default:
+        err = whole ? update_display_mode(&s_hl, MODE_GL16)
+                    : update_display_area_with(&s_hl, &E0470_WAVEFORM, MODE_GL16, p.area);
+        break;
+    }
+    guard_draw_result(&s_hl, err);
+    ESP_LOGI(TAG, "present %s %dx%d+%d+%d in %lld ms",
+             p.mode == TOS_REFRESH_DU ? "DU" : p.mode == TOS_REFRESH_GC16 ? "GC16" : "GL16", p.area.width,
+             p.area.height, p.area.x, p.area.y, (esp_timer_get_time() - t0) / 1000);
+}
+
+static void launch(const tos_js_app_t* app, bool boot);
+
+// 取走应用交出的树并推屏；有切换请求就换应用。force >= 0 时用它当提交方式。/ Take the app's tree and present it;
+// switch apps on request. force >= 0 overrides the commit kind.
+static void pump(int force) {
+    tos_commit_t how;
+    tos_tree_t* t = tos_js_take(&how);
+    if (t) present(tos_ui_commit(t, force >= 0 ? (tos_commit_t)force : how));
+    const tos_js_app_t* next = tos_js_take_switch();
+    if (next) launch(next, false);
+}
+
+static void launch(const tos_js_app_t* app, bool boot) {
+    ESP_LOGI(TAG, "open %s (PSRAM free %u KB, largest %u KB)", app->id,
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    app_touch_flush();
+    if (!tos_js_start(app)) {
+        // 打开失败：回桌面；桌面自己也失败就停在原画面。/ Launch failed: back to the launcher; if the launcher itself
+        // fails, keep the current picture.
+        if (app != &APPS[0]) launch(&APPS[0], boot);
+        return;
+    }
+    pump(boot ? TOS_COMMIT_ENTER : TOS_COMMIT_NAV);
+}
+
+// TF 卡能不能用：开机探测还没完就等一会儿；插着却没挂载（拔了又插回）就重新挂载。
+// Whether the TF card is usable: wait a little while the boot probe finishes; remount a card that is present but not
+// mounted (pulled and reinserted).
+static bool card_ready(void) {
+    read_pico_sd_check();
+    read_pico_sd_info_t info;
+    esp_err_t err = read_pico_sd_get_info(&info);
+    for (int i = 0; i < 150 && err == ESP_ERR_NOT_FINISHED; i++) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        err = read_pico_sd_get_info(&info);
+    }
+    if (err == ESP_OK && info.mounted) return true;
+    if (!info.present) return false;
+    ESP_LOGI(TAG, "card present but not mounted, remounting");
+    if (read_pico_sd_remount() != ESP_OK) return false;
+    return read_pico_sd_get_info(&info) == ESP_OK && info.mounted;
+}
+
+static int key_hit(int x, int y) {
+    if (y < KEY_AREA_TOP) return -1;
+    const int k = x / KEY_PITCH;
+    return k < KEY_COUNT ? k : -1;
+}
+
+static void on_key(int k) {
+    if (k == 1) {
+        present(tos_ui_redraw(TOS_REFRESH_GC16));
+    } else if (k == 0) {
+        if (tos_ui_page() > 0) present(tos_ui_turn(-1));
+        else {
+            tos_js_event((tos_event_t){TOS_H_BACK, 0});
+            pump(-1);
+        }
+    } else if (k == 2) {
+        present(tos_ui_turn(1));
+    }
+}
+
+// 关机或重启前画一张提示，墨水屏断电后画面还留着。/ Draw a notice before powering off or restarting; the e-ink keeps
+// it after power is gone.
+static void system_face(const char* line1, const char* line2) {
+    app_touch_pause();
+    epd_hl_set_all_white(&s_hl);
+    ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(56), 56, line1, EPD_DRAW_ALIGN_CENTER, 0x00, 0xFF);
+    ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 + 30 + ttf_ascender_px(30), 30, line2, EPD_DRAW_ALIGN_CENTER, 0x77, 0xFF);
+    epd_poweron();
+    epd_clear();
+    guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+}
+
+static void do_system(tos_sys_t what) {
+    if (what == TOS_SYS_NONE) return;
+    tos_js_stop();
+    if (what == TOS_SYS_RESTART) {
+        system_face("TreaderOS", "正在重启…");
+        epd_poweroff();
+        esp_restart();
+    }
+    system_face("已关机", "按电源键开机");
+    tos_power_off();
+    // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
+    esp_restart();
+}
+
+static void lock_and_sleep(void) {
+    ESP_LOGI(TAG, "lock");
+    app_touch_pause();
+    epd_hl_set_all_white(&s_hl);
+    const int px = 56;
+    ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(px), px, "TreaderOS", EPD_DRAW_ALIGN_CENTER, 0x00,
+                     0xFF);
+    epd_poweron();
+    epd_clear();
+    guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+    tos_power_light_sleep();
+    epd_poweron();
+    epd_clear();
+    epd_hl_set_all_white(&s_hl);
+    present(tos_ui_redraw(TOS_REFRESH_GC16));
+    app_touch_flush();
+    app_touch_resume();
+}
+
+void app_main(void) {
+    read_pico_handle_t hw;
+    if (read_pico_init(&hw) != ESP_OK) return;
+    int vcom = 0;
+    bool vcom_ok = false;
+    for (int i = 0; i < 3 && hw.pmu_ready; i++) {
+        if (read_pico_pmu_vcom_get(&vcom) == ESP_OK) {
+            epd_set_vcom((uint16_t)vcom);
+            vcom_ok = true;
+            break;
+        }
+    }
+    if (!vcom_ok) ESP_LOGW(TAG, "panel VCOM unset, keeping board default");
+    tos_power_bind(hw.touch, hw.sensor);
+
+    s_hl = hw.hl;
+    s_fb = hw.framebuffer;
+    s_w = epd_rotated_display_width();
+    s_h = epd_rotated_display_height();
+
+    epd_poweron();
+    read_pico_i2c_census_take();
+    epd_clear();
+    epd_hl_set_all_white(&s_hl);
+    ttf_font_init();
+    tos_ui_init(s_fb, s_w, s_h);
+    // 刷屏期间由采样任务替主循环读触摸，点的下一下不丢。/ While presenting, the sampling task reads touch for the loop
+    // so the next tap is not lost.
+    if (hw.touch_ready) app_touch_start(hw.touch);
+    tos_js_set_catalog(APPS, sizeof(APPS) / sizeof(APPS[0]));
+    tos_js_set_data_root("/sdcard/Apps");
+    tos_pkg_set_root("/sdcard/Apps");
+    tos_pkg_set_card_check(card_ready);
+    tos_js_refresh_apps();
+    launch(&APPS[0], true);
+
+    // 屏幕和字体都起来了才算这版可用，否则下次复位回滚。/ Only valid once display and font are up; else roll back.
+    esp_ota_mark_app_valid_cancel_rollback();
+    if (!hw.touch_ready) ESP_LOGE(TAG, "no touch controller");
+
+    bool down = false, on_key_strip = false;
+    int x0 = 0, y0 = 0, lx = 0, ly = 0;
+    int64_t last_pmu_ms = 0, ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
+    for (;;) {
+        const int64_t now = esp_timer_get_time() / 1000;
+        rails_idle_check(now);
+
+        cst836u_touch_t t = {0};
+        int64_t t_ms = 0;
+        if (hw.touch_ready && app_touch_read(hw.touch, &t, &t_ms) == ESP_OK) {
+            if (t.touched && !down) {
+                down = true;
+                x0 = lx = t.x;
+                y0 = ly = t.y;
+                const int k = key_hit(t.x, t.y);
+                on_key_strip = k >= 0;
+                if (on_key_strip) on_key(k);
+                else present(tos_ui_press(t.x, t.y));
+            } else if (t.touched) {
+                lx = t.x;
+                ly = t.y;
+            } else if (down) {
+                down = false;
+                if (!on_key_strip) {
+                    const int dx = lx - x0, dy = ly - y0;
+                    tos_present_t out;
+                    if (abs(dx) > SWIPE_PX && abs(dx) > abs(dy) * 2) {
+                        tos_ui_release(false, &out);
+                        present(out);
+                        present(tos_ui_turn(dx < 0 ? 1 : -1));
+                    } else {
+                        const bool inside = abs(dx) <= TAP_SLOP && abs(dy) <= TAP_SLOP;
+                        const tos_event_t ev = tos_ui_release(inside, &out);
+                        if (ev.handler != TOS_H_NONE && ev.handler != TOS_H_PAGE) tos_js_event(ev);
+                        // 应用重画了就由那次提交擦掉按下态，否则单独擦。/ If the app redrew, that commit clears the
+                        // pressed state; otherwise clear it on its own.
+                        tos_commit_t how;
+                        tos_tree_t* tree = tos_js_take(&how);
+                        if (tree) present(tos_ui_commit(tree, how));
+                        else present(out);
+                        const tos_js_app_t* next = tos_js_take_switch();
+                        if (next) launch(next, false);
+                    }
+                }
+            }
+        }
+
+        tos_js_tick();
+        pump(-1);
+        do_system(tos_js_take_system());
+
+        if (hw.pmu_ready && now - last_pmu_ms >= PMU_POLL_MS) {
+            last_pmu_ms = now;
+            if (read_pico_pmu_take_key_short()) {
+                if (now < ignore_key_until) {
+                    ESP_LOGI(TAG, "ignore power key right after wake");
+                } else {
+                    lock_and_sleep();
+                    down = false;
+                    ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(LOOP_MS));
+    }
+}

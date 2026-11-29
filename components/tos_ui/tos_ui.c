@@ -1,0 +1,1108 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：渲染层实现。提交一棵树时：先把积木排成一串“格子”（每个格子属于某一页、有矩形和内容哈希），
+ * 再把当前页整页画进帧缓冲，最后和上一帧的格子比较，只把变化的矩形交给调用方去刷。
+ *
+ * English: Renderer. On commit the tree is laid out into a list of boxes (each on one page, with a rectangle and a
+ * content hash); the current page is drawn into the framebuffer in full; boxes are then compared with the previous
+ * frame and only the changed rectangles go back to the caller to present.
+ *
+ * 冻结：帧缓冲每次整页重画，差异只决定刷哪里；按下态只画在白底上，所以 DU 能画也能擦。
+ * Frozen: the framebuffer is redrawn in full every time and the diff only decides what to present; the pressed state
+ * is drawn on white only, so DU can both draw and clear it.
+ */
+
+#include "tos_ui.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "ttf_font.h"
+
+static const char* TAG = "tos_ui";
+
+#define INK_BLACK 0x00
+#define INK_DARK 0x44
+#define INK_GRAY 0x77
+#define INK_LINE 0xAA
+#define INK_LIGHT 0xDD
+#define INK_WHITE 0xFF
+
+// 左右页边距和细线不随显示大小放大（同 Treader 规则）。/ Side margins and hairlines do not scale (Treader rule).
+#define MARGIN 32
+#define HAIRLINE 1
+
+/* ---- 树 / Tree ---- */
+
+#define ARENA_CHUNK (16 * 1024)
+
+typedef struct chunk {
+    struct chunk* next;
+    size_t used, cap;
+    uint8_t data[];
+} chunk_t;
+
+struct tos_tree {
+    chunk_t* chunks;
+    tos_node_t* root;
+};
+
+static void* arena_alloc(tos_tree_t* t, size_t n) {
+    n = (n + 7) & ~(size_t)7;
+    chunk_t* c = t->chunks;
+    if (!c || c->used + n > c->cap) {
+        const size_t cap = n > ARENA_CHUNK ? n : ARENA_CHUNK;
+        c = heap_caps_malloc(sizeof(chunk_t) + cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!c) return NULL;
+        c->next = t->chunks;
+        c->used = 0;
+        c->cap = cap;
+        t->chunks = c;
+    }
+    void* p = c->data + c->used;
+    c->used += n;
+    memset(p, 0, n);
+    return p;
+}
+
+tos_tree_t* tos_tree_new(void) {
+    tos_tree_t* t = heap_caps_calloc(1, sizeof(*t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return t;
+}
+
+void tos_tree_free(tos_tree_t* t) {
+    if (!t) return;
+    for (chunk_t* c = t->chunks; c;) {
+        chunk_t* n = c->next;
+        heap_caps_free(c);
+        c = n;
+    }
+    heap_caps_free(t);
+}
+
+void* tos_alloc(tos_tree_t* t, size_t n) { return arena_alloc(t, n); }
+
+const char* tos_str(tos_tree_t* t, const char* s) {
+    if (!s) return NULL;
+    const size_t n = strlen(s) + 1;
+    char* p = arena_alloc(t, n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
+tos_node_t* tos_add(tos_tree_t* t, tos_node_t* parent, tos_kind_t kind, const char* text) {
+    tos_node_t* n = arena_alloc(t, sizeof(*n));
+    if (!n) return NULL;
+    n->kind = kind;
+    n->text = tos_str(t, text);
+    if (!parent) {
+        if (!t->root) t->root = n;
+        return n;
+    }
+    if (parent->last) parent->last->next = n;
+    else parent->child = n;
+    parent->last = n;
+    return n;
+}
+
+/* ---- 尺寸 / Metrics ---- */
+
+static uint8_t* s_fb;
+static int s_w, s_h, s_scale = 100;
+
+void tos_ui_set_scale(int pct) { s_scale = pct < 100 ? 100 : pct > 150 ? 150 : pct; }
+int tos_ui_scale(void) { return s_scale; }
+static int S(int v) { return (v * s_scale + 50) / 100; }
+
+static int header_h(void) { return S(132); }
+static int pager_h(void) { return S(88); }
+static int body_top(void) { return header_h() + S(8); }
+static int body_bottom(void) { return s_h - pager_h() - S(8); }
+static int content_w(void) { return s_w - 2 * MARGIN; }
+
+/* ---- 格子 / Boxes ---- */
+
+typedef enum { BX_HEADER, BX_BLOCK, BX_SWITCH, BX_TAB, BX_CELL, BX_PAGER, BX_DIALOG } box_role_t;
+
+typedef struct {
+    const tos_node_t* node;
+    box_role_t role;
+    int page;
+    EpdRect r;
+    int line0, line1;   // TEXT 的行范围 / TEXT line range
+    int index;          // TAB 的分段 / TAB segment
+    bool bw;            // 只有黑白，可以 DU / Black and white only, DU-safe
+    uint32_t hash;
+} box_t;
+
+typedef struct {
+    box_t* v;
+    int n, cap;
+} boxes_t;
+
+static box_t* box_push(boxes_t* b) {
+    if (b->n == b->cap) {
+        const int cap = b->cap ? b->cap * 2 : 64;
+        box_t* v = heap_caps_realloc(b->v, (size_t)cap * sizeof(*v), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!v) return NULL;
+        b->v = v;
+        b->cap = cap;
+    }
+    box_t* x = &b->v[b->n++];
+    memset(x, 0, sizeof(*x));
+    return x;
+}
+
+// TEXT 的折行结果：每行起止字节。/ TEXT line breaks: start and end byte of each line.
+typedef struct {
+    const tos_node_t* node;
+    int* starts;
+    int* ends;
+    int n;
+} lines_t;
+
+#define MAX_TEXTS 16
+
+typedef struct {
+    tos_tree_t* tree;
+    boxes_t boxes;
+    lines_t texts[MAX_TEXTS];
+    int text_n;
+    int pages;
+} frame_t;
+
+static frame_t s_cur, s_prev;
+static int s_page;
+
+static void frame_free(frame_t* f) {
+    for (int i = 0; i < f->text_n; i++) {
+        heap_caps_free(f->texts[i].starts);
+        heap_caps_free(f->texts[i].ends);
+    }
+    heap_caps_free(f->boxes.v);
+    tos_tree_free(f->tree);
+    memset(f, 0, sizeof(*f));
+}
+
+/* ---- 文字 / Text ---- */
+
+static void text_at(int x, int y_top, int px, const char* s, enum EpdFontFlags align, uint8_t fg, uint8_t bg, bool bw) {
+    if (!s || !s[0]) return;
+    const int base = y_top + ttf_ascender_px(px);
+    if (bw) ttf_draw_text_px_bw(s_fb, x, base, px, s, align, fg, bg);
+    else ttf_draw_text_px(s_fb, x, base, px, s, align, fg, bg);
+}
+
+static void bold(bool on) { ttf_set_weight(on ? ttf_base_weight() + 250 : ttf_base_weight()); }
+
+static int utf8_len(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
+
+// 宽度超出就截断加“…”，写进 out。/ Cut with an ellipsis to fit max_w, into out.
+static const char* fit(const char* s, int px, int max_w, char* out, size_t cap) {
+    if (!s) return "";
+    if (ttf_text_width_px(px, s) <= max_w) return s;
+    size_t n = 0;
+    out[0] = 0;
+    for (size_t i = 0; s[i];) {
+        const int l = utf8_len((unsigned char)s[i]);
+        if (i + l + 4 >= cap) break;
+        char tmp[512];
+        memcpy(tmp, s, i + l);
+        memcpy(tmp + i + l, "…", 4);
+        if (ttf_text_width_px(px, tmp) > max_w) break;
+        i += l;
+        n = i;
+    }
+    memcpy(out, s, n);
+    memcpy(out + n, "…", 4);
+    return out;
+}
+
+static bool closing_punct(const char* p) {
+    static const char* const P[] = {"，", "。", "、", "；", "：", "！", "？", "）", "」", "』", "”", "’", "…", "》",
+                                    ",", ".", ";", ":", "!", "?", ")"};
+    for (size_t i = 0; i < sizeof(P) / sizeof(P[0]); i++)
+        if (!strncmp(p, P[i], strlen(P[i]))) return true;
+    return false;
+}
+
+static int text_px(void) { return S(30); }
+static int text_lh(void) { return S(30) * 3 / 2; }
+
+// 按宽度折行：中日文任意处可断，英文尽量在空格处断。/ Wrap to the width: CJK breaks anywhere, Latin at spaces
+// when possible.
+static lines_t wrap(const tos_node_t* node, const char* str, int px, int max_w) {
+    lines_t L = {.node = node};
+    const char* s = str ? str : "";
+    const int len = (int)strlen(s);
+    int cap = 16;
+    L.starts = heap_caps_malloc(cap * sizeof(int), MALLOC_CAP_SPIRAM);
+    L.ends = heap_caps_malloc(cap * sizeof(int), MALLOC_CAP_SPIRAM);
+    char buf[1024];
+    int i = 0;
+    while (i <= len && L.starts && L.ends) {
+        int line_start = i, last_space = -1, end = i, w_end = i;
+        while (end < len && s[end] != '\n') {
+            const int l = utf8_len((unsigned char)s[end]);
+            const int n = end + l - line_start;
+            if (n >= (int)sizeof(buf)) break;
+            memcpy(buf, s + line_start, n);
+            buf[n] = 0;
+            if (ttf_text_width_px(px, buf) > max_w) break;
+            if (s[end] == ' ') last_space = end;
+            end += l;
+            w_end = end;
+        }
+        int next;
+        if (end < len && s[end] != '\n' && last_space > line_start && (unsigned char)s[w_end] < 0x80
+            && s[w_end] != ' ') {
+            w_end = last_space;
+            next = last_space + 1;
+        } else {
+            next = end < len && s[end] == '\n' ? end + 1 : end;
+            if (next == line_start) next = line_start + utf8_len((unsigned char)s[line_start]);
+            // 断在空格上：空格不带到下一行。/ Broken at a space: do not carry it to the next line.
+            if (end < len && s[end] == ' ') next = end + 1;
+            // 避头：收尾标点不放行首，挂在这一行末尾。/ Closing punctuation never starts a line; it hangs at the end.
+            if (end < len && s[end] != '\n' && closing_punct(s + end)) {
+                w_end = end + utf8_len((unsigned char)s[end]);
+                next = w_end;
+            }
+        }
+        if (L.n == cap) {
+            cap *= 2;
+            L.starts = heap_caps_realloc(L.starts, cap * sizeof(int), MALLOC_CAP_SPIRAM);
+            L.ends = heap_caps_realloc(L.ends, cap * sizeof(int), MALLOC_CAP_SPIRAM);
+            if (!L.starts || !L.ends) break;
+        }
+        L.starts[L.n] = line_start;
+        L.ends[L.n] = w_end;
+        L.n++;
+        if (next >= len) break;
+        i = next;
+    }
+    return L;
+}
+
+/* ---- 形状 / Shapes ---- */
+
+static void fill(EpdRect r, uint8_t c) {
+    if (r.width > 0 && r.height > 0) epd_fill_rect(r, c, s_fb);
+}
+
+// 圆角矩形：逐行算缩进。/ Rounded rectangle: inset per row.
+static int corner_inset(int dy, int h, int rad) {
+    int d = -1;
+    if (dy < rad) d = rad - dy;
+    else if (dy >= h - rad) d = dy - (h - rad) + 1;
+    if (d < 0) return 0;
+    int in = 0;
+    while (in < rad && (rad - in) * (rad - in) + d * d > rad * rad) in++;
+    return in;
+}
+
+static void fill_round(EpdRect r, int rad, uint8_t c) {
+    if (rad * 2 > r.height) rad = r.height / 2;
+    for (int dy = 0; dy < r.height; dy++) {
+        const int in = corner_inset(dy, r.height, rad);
+        fill((EpdRect){r.x + in, r.y + dy, r.width - 2 * in, 1}, c);
+    }
+}
+
+static void stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside) {
+    fill_round(r, rad, c);
+    fill_round((EpdRect){r.x + t, r.y + t, r.width - 2 * t, r.height - 2 * t}, rad > t ? rad - t : 0, inside);
+}
+
+static void hline(int x, int y, int w, uint8_t c) { fill((EpdRect){x, y, w, HAIRLINE}, c); }
+
+// “‹ ›”直接画成两段粗线，比字体里的符号清楚。dir -1 朝左、+1 朝右。/ Draw a chevron as two thick strokes, crisper
+// than the font glyph; dir -1 points left, +1 right.
+static void chevron(int cx, int cy, int size, int dir, int t, uint8_t c) {
+    const int half = size / 2, depth = size / 4;
+    for (int i = 0; i <= half; i++) {
+        const int x = cx + dir * (depth * 2 * i / half - depth);
+        fill((EpdRect){x - t / 2, cy - half + i - t / 2, t, t}, c);
+        fill((EpdRect){x - t / 2, cy + half - i - t / 2, t, t}, c);
+    }
+}
+
+/* ---- 排版 / Layout ---- */
+
+typedef struct {
+    frame_t* f;
+    int page;
+    int y;
+} cursor_t;
+
+static void need(cursor_t* c, int h) {
+    if (c->y + h > body_bottom() && c->y > body_top()) {
+        c->page++;
+        c->y = body_top();
+    }
+}
+
+static box_t* place(cursor_t* c, const tos_node_t* n, box_role_t role, EpdRect r) {
+    box_t* b = box_push(&c->f->boxes);
+    if (!b) return NULL;
+    b->node = n;
+    b->role = role;
+    b->page = c->page;
+    b->r = r;
+    return b;
+}
+
+static int block_h(const tos_node_t* n) {
+    switch (n->kind) {
+    case TOS_SECTION: return S(60);
+    case TOS_TABS: return S(72);
+    case TOS_ROW: return n->sub ? S(104) : S(80);
+    case TOS_BUTTON: return S(80);
+    case TOS_TOGGLE: return S(88);
+    case TOS_PROGRESS: return S(84);
+    case TOS_INPUT: return S(84);
+    case TOS_DIVIDER: return S(28);
+    case TOS_SPACER: return S(n->num);
+    default: return S(80);
+    }
+}
+
+static void layout_block(cursor_t* c, const tos_node_t* n);
+
+static void layout_stack(cursor_t* c, const tos_node_t* n) {
+    int count = 0, h = 0;
+    for (const tos_node_t* k = n->child; k; k = k->next) {
+        count++;
+        if (block_h(k) > h) h = block_h(k);
+    }
+    if (!count) return;
+    need(c, h + S(12));
+    const int gap = S(16), w = (content_w() - gap * (count - 1)) / count;
+    int x = MARGIN;
+    for (const tos_node_t* k = n->child; k; k = k->next) {
+        box_t* b = place(c, k, BX_BLOCK, (EpdRect){x, c->y, w, h});
+        if (b) b->bw = k->kind == TOS_BUTTON;
+        x += w + gap;
+    }
+    c->y += h + S(12);
+}
+
+static void layout_grid(cursor_t* c, const tos_node_t* n) {
+    const int cols = 3, gap = S(20);
+    const int w = (content_w() - gap * (cols - 1)) / cols;
+    const int img_h = w * 4 / 3, cell_h = img_h + S(76);
+    int col = 0;
+    for (const tos_node_t* k = n->child; k; k = k->next) {
+        if (col == 0) need(c, cell_h);
+        place(c, k, BX_CELL, (EpdRect){MARGIN + col * (w + gap), c->y, w, cell_h});
+        if (++col == cols) {
+            col = 0;
+            c->y += cell_h + gap;
+        }
+    }
+    if (col) c->y += cell_h + gap;
+}
+
+static void layout_text(cursor_t* c, const tos_node_t* n) {
+    frame_t* f = c->f;
+    if (f->text_n >= MAX_TEXTS) return;
+    lines_t* L = &f->texts[f->text_n++];
+    *L = wrap(n, n->text, text_px(), content_w());
+    const int lh = text_lh();
+    int i = 0;
+    while (i < L->n) {
+        need(c, lh);
+        const int room = (body_bottom() - c->y) / lh;
+        const int take = room < L->n - i ? room : L->n - i;
+        if (take <= 0) {
+            c->page++;
+            c->y = body_top();
+            continue;
+        }
+        box_t* b = place(c, n, BX_BLOCK, (EpdRect){MARGIN, c->y, content_w(), take * lh});
+        if (b) {
+            b->line0 = i;
+            b->line1 = i + take;
+        }
+        c->y += take * lh;
+        i += take;
+        if (i < L->n) {
+            c->page++;
+            c->y = body_top();
+        }
+    }
+    c->y += S(16);
+}
+
+static void layout_block(cursor_t* c, const tos_node_t* n) {
+    switch (n->kind) {
+    case TOS_ACTION:
+    case TOS_DIALOG: return;
+    case TOS_STACK: layout_stack(c, n); return;
+    case TOS_GRID: layout_grid(c, n); return;
+    case TOS_TEXT: layout_text(c, n); return;
+    default: break;
+    }
+    const int h = block_h(n);
+    need(c, h);
+    const EpdRect r = {MARGIN, c->y, content_w(), h};
+    if (n->kind == TOS_TABS) {
+        const int count = n->item_n > 0 ? n->item_n : 1;
+        const int seg = content_w() / count;
+        for (int i = 0; i < n->item_n; i++) {
+            box_t* b = place(c, n, BX_TAB, (EpdRect){MARGIN + i * seg, c->y + S(4), seg, h - S(8)});
+            if (b) {
+                b->index = i;
+                b->bw = true;
+            }
+        }
+    } else if (n->kind == TOS_TOGGLE) {
+        place(c, n, BX_BLOCK, (EpdRect){r.x, r.y, r.width - S(120), h});
+        box_t* b = place(c, n, BX_SWITCH, (EpdRect){r.x + r.width - S(96), r.y + (h - S(52)) / 2, S(96), S(52)});
+        if (b) b->bw = true;
+    } else {
+        box_t* b = place(c, n, BX_BLOCK, r);
+        if (b) b->bw = n->kind == TOS_BUTTON || n->kind == TOS_SPACER;
+    }
+    c->y += h;
+}
+
+/* ---- 确认框 / Dialog ---- */
+
+// 确认框的格子在所有页上都有（page = DIALOG_PAGE），从底部弹出，盖住下面的内容。
+// Dialog boxes exist on every page (page = DIALOG_PAGE) and rise from the bottom over the content.
+#define DIALOG_PAGE (-1)
+#define DIALOG_LINES 6
+
+static int dialog_pad(void) { return S(32); }
+
+static void layout_dialog(frame_t* f, const tos_node_t* d) {
+    const int w = content_w(), pad = dialog_pad(), inner = w - 2 * pad;
+    int lines = 0;
+    if (d->value && f->text_n < MAX_TEXTS) {
+        lines_t* L = &f->texts[f->text_n++];
+        *L = wrap(d, d->value, S(28), inner);
+        lines = L->n < DIALOG_LINES ? L->n : DIALOG_LINES;
+    }
+    int buttons = 0;
+    for (const tos_node_t* k = d->child; k; k = k->next) buttons += k->kind == TOS_BUTTON;
+    const int title_h = d->text ? S(64) : 0, text_h = lines * S(42), btn_h = buttons ? S(80) : 0;
+    const int h = pad + title_h + text_h + (buttons ? S(24) + btn_h : 0) + pad;
+    const EpdRect panel = {MARGIN, s_h - h - S(24), w, h};
+    box_t* b = box_push(&f->boxes);
+    if (!b) return;
+    *b = (box_t){.node = d, .role = BX_DIALOG, .page = DIALOG_PAGE, .r = panel, .line0 = 0, .line1 = lines};
+    if (!buttons) return;
+    const int gap = S(16), bw = (inner - gap * (buttons - 1)) / buttons;
+    int x = panel.x + pad;
+    for (const tos_node_t* k = d->child; k; k = k->next) {
+        if (k->kind != TOS_BUTTON) continue;
+        box_t* bb = box_push(&f->boxes);
+        if (!bb) return;
+        *bb = (box_t){.node = k, .role = BX_BLOCK, .page = DIALOG_PAGE,
+                      .r = {x, panel.y + panel.height - pad - btn_h, bw, btn_h}, .bw = true};
+        x += bw + gap;
+    }
+}
+
+static bool has_dialog(const frame_t* f) {
+    for (int i = 0; i < f->boxes.n; i++)
+        if (f->boxes.v[i].role == BX_DIALOG) return true;
+    return false;
+}
+
+// 这个格子现在在屏幕上吗：当前页的，或确认框的。/ Is this box on screen now: on the current page, or the dialog's.
+static bool on_screen(const box_t* b) { return b->page == s_page || b->page == DIALOG_PAGE; }
+
+static void layout(frame_t* f) {
+    const tos_node_t* page = f->tree ? f->tree->root : NULL;
+    cursor_t c = {.f = f, .page = 0, .y = body_top()};
+    if (!page) {
+        f->pages = 1;
+        return;
+    }
+    for (const tos_node_t* n = page->child; n; n = n->next) layout_block(&c, n);
+    f->pages = c.page + 1;
+    for (const tos_node_t* n = page->child; n; n = n->next)
+        if (n->kind == TOS_DIALOG) layout_dialog(f, n);
+}
+
+/* ---- 哈希 / Hashing ---- */
+
+static uint32_t mix(uint32_t h, const void* p, size_t n) {
+    const uint8_t* b = p;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+static uint32_t mix_str(uint32_t h, const char* s) { return s ? mix(h, s, strlen(s) + 1) : mix(h, "", 1); }
+static uint32_t mix_int(uint32_t h, int v) { return mix(h, &v, sizeof(v)); }
+
+static uint32_t box_hash(const box_t* b) {
+    const tos_node_t* n = b->node;
+    uint32_t h = 2166136261u;
+    h = mix_int(h, b->role);
+    h = mix(h, &b->r, sizeof(b->r));
+    h = mix_int(h, s_scale);
+    if (n) {
+        h = mix_int(h, n->kind);
+        h = mix_int(h, n->flags);
+        // 开关行的标签格、分段的每一格只看自己会不会变，免得开关一动整行都算变了。/ A switch row's label box and
+        // each segment only hash what changes them, so flipping a switch does not dirty the whole row.
+        if (b->role == BX_TAB) h = mix_int(h, n->num == b->index);
+        else if (!(n->kind == TOS_TOGGLE && b->role == BX_BLOCK)) h = mix_int(h, n->num);
+        h = mix_str(h, n->sub);
+        h = mix_str(h, n->value);
+        if (b->role == BX_TAB) {
+            h = mix_int(h, b->index);
+            h = mix_str(h, b->index < n->item_n ? n->items[b->index] : NULL);
+        } else if (b->role == BX_DIALOG) {
+            h = mix_str(h, n->text);
+            h = mix_int(h, b->line1);
+        } else if (n->kind == TOS_TEXT) {
+            h = mix_int(h, b->line0);
+            h = mix_int(h, b->line1);
+            h = mix_str(h, n->text);
+        } else {
+            h = mix_str(h, n->text);
+        }
+    }
+    return h;
+}
+
+/* ---- 绘制 / Drawing ---- */
+
+static const lines_t* text_lines(const frame_t* f, const tos_node_t* n) {
+    for (int i = 0; i < f->text_n; i++)
+        if (f->texts[i].node == n) return &f->texts[i];
+    return NULL;
+}
+
+static void draw_row(const box_t* b) {
+    const tos_node_t* n = b->node;
+    const EpdRect r = b->r;
+    const bool dis = n->flags & TOS_F_DISABLED;
+    int x = r.x;
+    if (n->flags & TOS_F_CHECK) {
+        const int s = S(36), rad = S(6);
+        const EpdRect box = {x, r.y + (r.height - s) / 2, s, s};
+        if (n->num) {
+            fill_round(box, rad, INK_BLACK);
+            text_at(box.x + s / 2, box.y + S(2), S(28), "✓", EPD_DRAW_ALIGN_CENTER, INK_WHITE, INK_BLACK, true);
+        } else {
+            stroke_round(box, rad, S(3), INK_BLACK, INK_WHITE);
+        }
+        x += s + S(20);
+    }
+    int right = r.x + r.width;
+    if (n->flags & TOS_F_CHEVRON) {
+        chevron(right - S(8), r.y + r.height / 2, S(24), 1, S(3), INK_GRAY);
+        right -= S(36);
+    }
+    char buf[256];
+    if (n->value) {
+        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_GRAY, INK_WHITE, false);
+        right -= ttf_text_width_px(S(26), n->value) + S(20);
+    }
+    const int tw = right - x;
+    const uint8_t ink = dis ? INK_GRAY : INK_BLACK;
+    if (n->sub) {
+        text_at(x, r.y + S(16), S(32), fit(n->text, S(32), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, ink, INK_WHITE,
+                false);
+        text_at(x, r.y + S(60), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY,
+                INK_WHITE, false);
+    } else {
+        text_at(x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+                ink, INK_WHITE, false);
+    }
+    hline(r.x, r.y + r.height - HAIRLINE, r.width, INK_LINE);
+}
+
+static void draw_box(const frame_t* f, const box_t* b) {
+    const tos_node_t* n = b->node;
+    const EpdRect r = b->r;
+    char buf[256];
+    switch (b->role) {
+    case BX_TAB: {
+        const bool on = n->num == b->index;
+        const char* label = b->index < n->item_n ? n->items[b->index] : "";
+        const int rad = r.height / 2;
+        if (on) fill_round(r, rad, INK_BLACK);
+        else stroke_round(r, rad, S(2), INK_BLACK, INK_WHITE);
+        text_at(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28),
+                fit(label, S(28), r.width - S(24), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER,
+                on ? INK_WHITE : INK_BLACK, on ? INK_BLACK : INK_WHITE, true);
+        return;
+    }
+    case BX_DIALOG: {
+        // 白底盖住下面的内容，黑色粗边框，标题加粗，说明最多几行。/ White over the content, a thick black border,
+        // a bold title and a few lines of message.
+        fill_round((EpdRect){r.x - S(4), r.y - S(4), r.width + S(8), r.height + S(8)}, S(26), INK_WHITE);
+        stroke_round(r, S(22), S(3), INK_BLACK, INK_WHITE);
+        int y = r.y + dialog_pad();
+        if (n->text) {
+            bold(true);
+            text_at(r.x + dialog_pad(), y, S(36), fit(n->text, S(36), r.width - 2 * dialog_pad(), buf, sizeof(buf)),
+                    EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+            bold(false);
+            y += S(64);
+        }
+        const lines_t* L = text_lines(f, n);
+        char line[512];
+        for (int i = 0; L && i < b->line1 && i < L->n; i++) {
+            int len = L->ends[i] - L->starts[i];
+            if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
+            memcpy(line, n->value + L->starts[i], len);
+            line[len] = 0;
+            text_at(r.x + dialog_pad(), y + i * S(42), S(28), line, EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+        }
+        return;
+    }
+    case BX_SWITCH: {
+        const int rad = r.height / 2, k = r.height - S(12);
+        if (n->num) {
+            fill_round(r, rad, INK_BLACK);
+            fill_round((EpdRect){r.x + r.width - S(6) - k, r.y + S(6), k, k}, k / 2, INK_WHITE);
+        } else {
+            stroke_round(r, rad, S(3), INK_BLACK, INK_WHITE);
+            fill_round((EpdRect){r.x + S(6), r.y + S(6), k, k}, k / 2, INK_BLACK);
+        }
+        return;
+    }
+    case BX_CELL: {
+        const int img_h = r.width * 4 / 3;
+        const EpdRect img = {r.x, r.y, r.width, img_h};
+        fill_round(img, S(10), INK_LIGHT);
+        if (n->sub) {
+            const int bw = ttf_text_width_px(S(22), n->sub) + S(20);
+            const EpdRect badge = {img.x + img.width - bw - S(8), img.y + S(8), bw, S(36)};
+            fill_round(badge, S(18), INK_BLACK);
+            text_at(badge.x + bw / 2, badge.y + S(6), S(22), n->sub, EPD_DRAW_ALIGN_CENTER, INK_WHITE, INK_BLACK, true);
+        }
+        text_at(r.x, r.y + img_h + S(12), S(26), fit(n->text, S(26), r.width, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+                INK_BLACK, INK_WHITE, false);
+        return;
+    }
+    default: break;
+    }
+    switch (n->kind) {
+    case TOS_SECTION:
+        text_at(r.x, r.y + S(22), S(24), n->text, EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE, false);
+        return;
+    case TOS_ROW: draw_row(b); return;
+    case TOS_TOGGLE:
+        text_at(r.x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)),
+                EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+        return;
+    case TOS_BUTTON: {
+        const EpdRect in = {r.x, r.y + S(6), r.width, r.height - S(12)};
+        const bool primary = n->flags & TOS_F_PRIMARY, dis = n->flags & TOS_F_DISABLED;
+        const int rad = in.height / 2;
+        if (primary && !dis) fill_round(in, rad, INK_BLACK);
+        else stroke_round(in, rad, S(3), dis ? INK_LINE : INK_BLACK, INK_WHITE);
+        text_at(in.x + in.width / 2, in.y + (in.height - S(32)) / 2, S(30),
+                fit(n->text, S(30), in.width - S(32), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER,
+                primary && !dis ? INK_WHITE : dis ? INK_LINE : INK_BLACK, primary && !dis ? INK_BLACK : INK_WHITE, true);
+        return;
+    }
+    case TOS_PROGRESS: {
+        char pct[16];
+        snprintf(pct, sizeof(pct), "%d%%", n->num);
+        text_at(r.x, r.y + S(6), S(28), n->text, EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+        text_at(r.x + r.width, r.y + S(6), S(26), pct, EPD_DRAW_ALIGN_RIGHT, INK_GRAY, INK_WHITE, false);
+        const EpdRect track = {r.x, r.y + S(52), r.width, S(14)};
+        const int rad = track.height / 2;
+        fill_round(track, rad, INK_LIGHT);
+        int fw = track.width * (n->num < 0 ? 0 : n->num > 100 ? 100 : n->num) / 100;
+        if (fw > 0 && fw < track.height) fw = track.height;
+        if (fw > 0) fill_round((EpdRect){track.x, track.y, fw, track.height}, rad, INK_BLACK);
+        return;
+    }
+    case TOS_INPUT: {
+        const EpdRect in = {r.x, r.y + S(6), r.width, r.height - S(12)};
+        stroke_round(in, S(14), S(2), INK_BLACK, INK_WHITE);
+        const bool has = n->value && n->value[0];
+        text_at(in.x + S(24), in.y + (in.height - S(32)) / 2, S(30),
+                fit(has ? n->value : n->sub, S(30), in.width - S(48), buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+                has ? INK_BLACK : INK_GRAY, INK_WHITE, false);
+        return;
+    }
+    case TOS_DIVIDER: fill((EpdRect){r.x, r.y + r.height / 2, r.width, 2}, INK_LINE); return;
+    case TOS_TEXT: {
+        const lines_t* L = text_lines(f, n);
+        if (!L) return;
+        char line[1024];
+        for (int i = b->line0; i < b->line1 && i < L->n; i++) {
+            int len = L->ends[i] - L->starts[i];
+            if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
+            memcpy(line, n->text + L->starts[i], len);
+            line[len] = 0;
+            text_at(r.x, r.y + (i - b->line0) * text_lh() + (text_lh() - text_px()) / 2, text_px(), line,
+                    EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+        }
+        return;
+    }
+    default: return;
+    }
+}
+
+// 标题栏：返回箭头、标题、右侧按钮；按钮位置也给命中测试用。/ Header: back arrow, title and actions; the action
+// rectangles also serve hit-testing.
+#define MAX_ACTIONS 3
+static EpdRect s_back_r, s_act_r[MAX_ACTIONS];
+static const tos_node_t* s_act_n[MAX_ACTIONS];
+static int s_act_count;
+
+static void header_layout(const tos_node_t* page) {
+    s_act_count = 0;
+    s_back_r = (EpdRect){0, 0, 0, 0};
+    if (!page) return;
+    const int y = S(40), h = S(64);
+    if (page->flags & TOS_F_BACK) s_back_r = (EpdRect){MARGIN - S(8), y, S(64), h};
+    int right = s_w - MARGIN;
+    for (const tos_node_t* n = page->child; n && s_act_count < MAX_ACTIONS; n = n->next) {
+        if (n->kind != TOS_ACTION) continue;
+        const int w = ttf_text_width_px(S(26), n->text) + S(40);
+        s_act_r[s_act_count] = (EpdRect){right - w, y + S(6), w, h - S(12)};
+        s_act_n[s_act_count++] = n;
+        right -= w + S(12);
+    }
+}
+
+static void draw_header(const tos_node_t* page) {
+    if (!page) return;
+    char buf[256];
+    int x = MARGIN;
+    if (page->flags & TOS_F_BACK) {
+        chevron(s_back_r.x + S(24), s_back_r.y + s_back_r.height / 2, S(36), -1, S(4), INK_BLACK);
+        x = s_back_r.x + s_back_r.width + S(4);
+    }
+    const int title_right = s_act_count ? s_act_r[s_act_count - 1].x - S(16) : s_w - MARGIN;
+    bold(true);
+    text_at(x, S(44), S(46), fit(page->text, S(46), title_right - x, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_BLACK,
+            INK_WHITE, false);
+    bold(false);
+    for (int i = 0; i < s_act_count; i++) {
+        const EpdRect r = s_act_r[i];
+        stroke_round(r, r.height / 2, S(2), INK_BLACK, INK_WHITE);
+        text_at(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), s_act_n[i]->text, EPD_DRAW_ALIGN_CENTER,
+                INK_BLACK, INK_WHITE, true);
+    }
+}
+
+// 翻页条：“‹  2 / 5  ›”。/ Pager: "‹  2 / 5  ›".
+static EpdRect pager_rect(void) { return (EpdRect){0, s_h - pager_h(), s_w, pager_h()}; }
+static EpdRect pager_prev(void) { return (EpdRect){MARGIN, s_h - pager_h() + S(12), S(120), S(64)}; }
+static EpdRect pager_next(void) { return (EpdRect){s_w - MARGIN - S(120), s_h - pager_h() + S(12), S(120), S(64)}; }
+
+static void draw_pager(const frame_t* f) {
+    if (f->pages <= 1) return;
+    char label[32];
+    snprintf(label, sizeof(label), "%d / %d", s_page + 1, f->pages);
+    const EpdRect pv = pager_prev(), nx = pager_next();
+    const uint8_t pc = s_page > 0 ? INK_BLACK : INK_LINE, nc = s_page + 1 < f->pages ? INK_BLACK : INK_LINE;
+    stroke_round(pv, pv.height / 2, S(2), pc, INK_WHITE);
+    stroke_round(nx, nx.height / 2, S(2), nc, INK_WHITE);
+    chevron(pv.x + pv.width / 2, pv.y + pv.height / 2, S(28), -1, S(4), pc);
+    chevron(nx.x + nx.width / 2, nx.y + nx.height / 2, S(28), 1, S(4), nc);
+    text_at(s_w / 2, pv.y + (pv.height - S(30)) / 2, S(28), label, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE, true);
+}
+
+static void draw_frame(const frame_t* f) {
+    fill((EpdRect){0, 0, s_w, s_h}, INK_WHITE);
+    const tos_node_t* page = f->tree ? f->tree->root : NULL;
+    header_layout(page);
+    draw_header(page);
+    for (int i = 0; i < f->boxes.n; i++)
+        if (f->boxes.v[i].page == s_page) draw_box(f, &f->boxes.v[i]);
+    draw_pager(f);
+    for (int i = 0; i < f->boxes.n; i++)
+        if (f->boxes.v[i].page == DIALOG_PAGE) draw_box(f, &f->boxes.v[i]);
+}
+
+/* ---- 差异 / Diff ---- */
+
+static uint32_t header_hash(const frame_t* f) {
+    const tos_node_t* page = f->tree ? f->tree->root : NULL;
+    uint32_t h = 2166136261u;
+    h = mix_int(h, s_scale);
+    if (!page) return h;
+    h = mix_str(h, page->text);
+    h = mix_int(h, page->flags);
+    for (const tos_node_t* n = page->child; n; n = n->next)
+        if (n->kind == TOS_ACTION) h = mix_str(h, n->text);
+    return h;
+}
+
+static EpdRect union_rect(EpdRect a, EpdRect b) {
+    if (a.width <= 0 || a.height <= 0) return b;
+    if (b.width <= 0 || b.height <= 0) return a;
+    const int x0 = a.x < b.x ? a.x : b.x, y0 = a.y < b.y ? a.y : b.y;
+    const int x1 = a.x + a.width > b.x + b.width ? a.x + a.width : b.x + b.width;
+    const int y1 = a.y + a.height > b.y + b.height ? a.y + a.height : b.y + b.height;
+    return (EpdRect){x0, y0, x1 - x0, y1 - y0};
+}
+
+static bool same_rect(EpdRect a, EpdRect b) {
+    return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
+static bool found(const frame_t* f, int page, const box_t* b) {
+    for (int i = 0; i < f->boxes.n; i++) {
+        const box_t* o = &f->boxes.v[i];
+        if (o->page == page && o->hash == b->hash && same_rect(o->r, b->r)) return true;
+    }
+    return false;
+}
+
+// 只要是变化区域里有灰度的格子，就不能 DU。/ Any changed box with gray content rules out DU.
+typedef struct {
+    EpdRect area;
+    bool gray;
+    int count;
+} dirty_t;
+
+static void dirty_add(dirty_t* d, EpdRect r, bool bw) {
+    d->area = union_rect(d->area, r);
+    d->gray |= !bw;
+    d->count++;
+}
+
+static EpdRect s_pending;   // 按下态擦掉后还没刷的区域 / Cleared pressed state not yet presented
+static int s_updates_since_settle;
+
+static tos_present_t full(tos_refresh_t mode) {
+    return (tos_present_t){mode, (EpdRect){0, 0, s_w, s_h}};
+}
+
+static tos_present_t plan(dirty_t d) {
+    if (d.count == 0 || d.area.width <= 0) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    const long a = (long)d.area.width * d.area.height, screen = (long)s_w * s_h;
+    if (!d.gray && a * 4 <= screen) return (tos_present_t){TOS_REFRESH_DU, d.area};
+    if (a * 10 >= screen * 6) return full(TOS_REFRESH_GL16);
+    return (tos_present_t){TOS_REFRESH_GL16, d.area};
+}
+
+static tos_present_t diff(void) {
+    dirty_t d = {0};
+    if (header_hash(&s_cur) != header_hash(&s_prev)) dirty_add(&d, (EpdRect){0, 0, s_w, header_h()}, false);
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        box_t* b = &s_cur.boxes.v[i];
+        if (on_screen(b) && !found(&s_prev, b->page, b)) dirty_add(&d, b->r, b->bw);
+    }
+    for (int i = 0; i < s_prev.boxes.n; i++) {
+        box_t* b = &s_prev.boxes.v[i];
+        if (on_screen(b) && !found(&s_cur, b->page, b)) dirty_add(&d, b->r, b->bw);
+    }
+    if (s_cur.pages != s_prev.pages) dirty_add(&d, pager_rect(), false);
+    if (s_pending.width > 0) dirty_add(&d, s_pending, true);
+    return plan(d);
+}
+
+/* ---- 对外 / API ---- */
+
+void tos_ui_init(uint8_t* fb, int width, int height) {
+    s_fb = fb;
+    s_w = width;
+    s_h = height;
+}
+
+static const box_t* s_pressed;
+static EpdRect s_pressed_mark;
+static int s_pressed_kind;   // 0 无，1 格子，2 返回，3 上一页，4 下一页，5 标题按钮 / 0 none, 1 box, 2 back, 3 prev,
+                             // 4 next, 5 action
+static int s_pressed_action;
+
+tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
+    frame_free(&s_prev);
+    s_prev = s_cur;
+    memset(&s_cur, 0, sizeof(s_cur));
+    s_cur.tree = tree;
+    s_pressed = NULL;
+    s_pressed_kind = 0;
+    layout(&s_cur);
+    for (int i = 0; i < s_cur.boxes.n; i++) s_cur.boxes.v[i].hash = box_hash(&s_cur.boxes.v[i]);
+    if (how != TOS_COMMIT_UPDATE) s_page = 0;
+    if (s_page >= s_cur.pages) s_page = s_cur.pages - 1;
+    draw_frame(&s_cur);
+    tos_present_t p;
+    if (how == TOS_COMMIT_ENTER) p = full(TOS_REFRESH_GC16);
+    else if (how == TOS_COMMIT_NAV) p = full(TOS_REFRESH_GL16);
+    else p = diff();
+    s_pending = (EpdRect){0};
+    ESP_LOGI(TAG, "commit %s: %d boxes, page %d/%d -> %s %dx%d+%d+%d",
+             how == TOS_COMMIT_ENTER ? "enter" : how == TOS_COMMIT_NAV ? "nav" : "update", s_cur.boxes.n, s_page + 1,
+             s_cur.pages, p.mode == TOS_REFRESH_DU ? "DU" : p.mode == TOS_REFRESH_GL16 ? "GL16" :
+             p.mode == TOS_REFRESH_GC16 ? "GC16" : "none", p.area.width, p.area.height, p.area.x, p.area.y);
+    (void)s_updates_since_settle;
+    return p;
+}
+
+tos_present_t tos_ui_redraw(tos_refresh_t mode) {
+    draw_frame(&s_cur);
+    s_pending = (EpdRect){0};
+    return full(mode);
+}
+
+int tos_ui_page(void) { return s_page; }
+int tos_ui_pages(void) { return s_cur.pages; }
+int tos_ui_box_count(void) { return s_cur.boxes.n; }
+
+bool tos_ui_find(int handler, int index, int* x, int* y) {
+    const bool modal = has_dialog(&s_cur);
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        const box_t* b = &s_cur.boxes.v[i];
+        if ((modal ? b->page != DIALOG_PAGE : b->page != s_page) || b->node->on_tap != handler) continue;
+        if (b->role == BX_TAB && b->index != index) continue;
+        if (b->node->kind == TOS_TOGGLE && b->role == BX_BLOCK) continue;
+        *x = b->r.x + b->r.width / 2;
+        *y = b->r.y + b->r.height / 2;
+        return true;
+    }
+    for (int i = 0; !modal && i < s_act_count; i++) {
+        if (s_act_n[i]->on_tap != handler) continue;
+        *x = s_act_r[i].x + s_act_r[i].width / 2;
+        *y = s_act_r[i].y + s_act_r[i].height / 2;
+        return true;
+    }
+    return false;
+}
+
+tos_present_t tos_ui_turn(int dir) {
+    const int next = s_page + dir;
+    if (next < 0 || next >= s_cur.pages) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    s_page = next;
+    draw_frame(&s_cur);
+    s_pending = (EpdRect){0};
+    const EpdRect body = {0, header_h(), s_w, s_h - header_h()};
+    ESP_LOGI(TAG, "turn to page %d/%d", s_page + 1, s_cur.pages);
+    return (tos_present_t){TOS_REFRESH_GL16, body};
+}
+
+static bool hit(EpdRect r, int x, int y) {
+    return r.width > 0 && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
+// 按下态：行类积木在左边页边距里画一条竖杠，其余在外圈画一道描边；都落在白底上。
+// Pressed state: rows get a bar in the left margin, everything else an outline just outside; both sit on white.
+static EpdRect press_mark(EpdRect r, bool bar) {
+    if (bar) return (EpdRect){MARGIN - S(20), r.y + S(10), S(8), r.height - S(20)};
+    const int g = S(6);
+    return (EpdRect){r.x - g, r.y - g, r.width + 2 * g, r.height + 2 * g};
+}
+
+static void draw_mark(EpdRect m, bool bar, bool on) {
+    if (bar) {
+        fill(m, on ? INK_BLACK : INK_WHITE);
+        return;
+    }
+    const int t = S(3);
+    const uint8_t c = on ? INK_BLACK : INK_WHITE;
+    fill((EpdRect){m.x, m.y, m.width, t}, c);
+    fill((EpdRect){m.x, m.y + m.height - t, m.width, t}, c);
+    fill((EpdRect){m.x, m.y, t, m.height}, c);
+    fill((EpdRect){m.x + m.width - t, m.y, t, m.height}, c);
+}
+
+static bool s_mark_bar;
+
+tos_present_t tos_ui_press(int x, int y) {
+    s_pressed = NULL;
+    s_pressed_kind = 0;
+    EpdRect target = {0};
+    bool bar = false;
+    // 有确认框时只有它的按钮能点。/ With a dialog up, only its buttons take taps.
+    const bool modal = has_dialog(&s_cur);
+    if (modal) goto boxes;
+    if (hit(s_back_r, x, y)) {
+        s_pressed_kind = 2;
+        target = s_back_r;
+    }
+    for (int i = 0; !s_pressed_kind && i < s_act_count; i++) {
+        if (hit(s_act_r[i], x, y) && s_act_n[i]->on_tap) {
+            s_pressed_kind = 5;
+            s_pressed_action = i;
+            target = s_act_r[i];
+        }
+    }
+    if (!s_pressed_kind && s_cur.pages > 1) {
+        if (hit(pager_prev(), x, y) && s_page > 0) {
+            s_pressed_kind = 3;
+            target = pager_prev();
+        } else if (hit(pager_next(), x, y) && s_page + 1 < s_cur.pages) {
+            s_pressed_kind = 4;
+            target = pager_next();
+        }
+    }
+boxes:
+    for (int i = 0; !s_pressed_kind && i < s_cur.boxes.n; i++) {
+        const box_t* b = &s_cur.boxes.v[i];
+        if ((modal ? b->page != DIALOG_PAGE : b->page != s_page) || !b->node->on_tap || (b->node->flags & TOS_F_DISABLED) || !hit(b->r, x, y)) continue;
+        if (b->node->kind == TOS_TOGGLE && b->role == BX_BLOCK) continue;   // 只认开关本身 / Only the switch itself
+        s_pressed = b;
+        s_pressed_kind = 1;
+        target = b->r;
+        bar = b->node->kind == TOS_ROW;
+    }
+    if (!s_pressed_kind) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新。/ Switches, segments and check rows change
+    // look right away, so skip the separate pressed-state refresh.
+    if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB
+                      || (s_pressed->node->kind == TOS_ROW && (s_pressed->node->flags & TOS_F_CHECK)))) {
+        s_pressed_mark = (EpdRect){0};
+        return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    }
+    s_mark_bar = bar;
+    s_pressed_mark = press_mark(target, bar);
+    draw_mark(s_pressed_mark, bar, true);
+    return (tos_present_t){TOS_REFRESH_DU, s_pressed_mark};
+}
+
+tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
+    tos_event_t ev = {TOS_H_NONE, 0};
+    if (out) *out = (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (!s_pressed_kind) return ev;
+    const bool marked = s_pressed_mark.width > 0;
+    if (marked) {
+        draw_mark(s_pressed_mark, s_mark_bar, false);
+        s_pending = union_rect(s_pending, s_pressed_mark);
+    }
+    const tos_present_t clear = {marked ? TOS_REFRESH_DU : TOS_REFRESH_NONE, s_pressed_mark};
+    const int kind = s_pressed_kind;
+    const box_t* b = s_pressed;
+    s_pressed_kind = 0;
+    s_pressed = NULL;
+    if (!inside) {
+        if (out) *out = clear;
+        s_pending = (EpdRect){0};
+        return ev;
+    }
+    switch (kind) {
+    case 1:
+        ev.handler = b->node->on_tap;
+        ev.index = b->role == BX_TAB ? b->index : 0;
+        if (out) *out = clear;
+        break;
+    case 2:
+        ev.handler = TOS_H_BACK;
+        if (out) *out = clear;
+        break;
+    case 5:
+        ev.handler = s_act_n[s_pressed_action]->on_tap;
+        if (out) *out = clear;
+        break;
+    case 3:
+    case 4: {
+        ev.handler = TOS_H_PAGE;
+        const tos_present_t t = tos_ui_turn(kind == 3 ? -1 : 1);
+        if (out) *out = t;
+        break;
+    }
+    default: break;
+    }
+    return ev;
+}

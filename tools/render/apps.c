@@ -1,0 +1,266 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：电脑上测应用的安装和运行：用设备同一份 tos_pkg、tos_js、QuickJS、tos_ui 和字体，把 build/tpk-test 里的包
+ * 放进模拟的 TF 卡 Apps/.inbox，检查安装、坏包、升级、试用期崩溃退回、卸载，以及死循环、吃光内存、出错只结束应用。
+ * 包由 tools/render/make_test_tpks.py 先造好。
+ *
+ * English: Host test for installing and running apps with the device's own tos_pkg, tos_js, QuickJS, tos_ui and
+ * font. Packages from build/tpk-test go into a simulated Apps/.inbox, and the test checks installs, broken packages,
+ * upgrades, rollback after crashes on trial and uninstalling, plus that an endless loop, memory exhaustion and an
+ * error each end only the app. tools/render/make_test_tpks.py builds the packages first.
+ *
+ * 冻结：只在电脑上跑。/ Frozen: host-only.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "tos_js.h"
+#include "tos_pkg.h"
+#include "tos_ui.h"
+#include "ttf_font.h"
+
+#define W 684
+#define H 1216
+#define ROOT "build/render/Apps"
+#define PKGS "build/tpk-test"
+
+uint8_t* host_fb(void);
+void host_png(const char* path);
+
+static const char* s_out;
+static int s_bad;
+
+static char* slurp(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) {
+        printf("CHECK cannot read %s\n", path);
+        exit(1);
+    }
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char* s = malloc(n + 1);
+    fread(s, 1, n, f);
+    s[n] = 0;
+    fclose(f);
+    return s;
+}
+
+static void put_inbox(const char* name) {
+    char from[256], to[256];
+    snprintf(from, sizeof(from), "%s/%s", PKGS, name);
+    snprintf(to, sizeof(to), "%s/.inbox/%s", ROOT, name);
+    mkdir(ROOT, 0755);
+    mkdir(ROOT "/.inbox", 0755);
+    FILE* a = fopen(from, "rb");
+    FILE* b = fopen(to, "wb");
+    if (!a || !b) {
+        printf("CHECK cannot copy %s\n", name);
+        exit(1);
+    }
+    char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), a)) > 0) fwrite(buf, 1, n, b);
+    fclose(a);
+    fclose(b);
+}
+
+static void pump(void) {
+    for (int guard = 0; guard < 6; guard++) {
+        tos_commit_t how;
+        tos_tree_t* t = tos_js_take(&how);
+        if (t) tos_ui_commit(t, how);
+        const tos_js_app_t* next = tos_js_take_switch();
+        if (!next) return;
+        tos_js_start(next);
+    }
+}
+
+static void shot(const char* name) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/app_%s.png", s_out, name);
+    host_png(path);
+}
+
+static void check(const char* what, bool ok) {
+    printf("%-5s %s\n", ok ? "ok" : "CHECK", what);
+    s_bad += !ok;
+}
+
+static void tap(int handler) {
+    int x, y;
+    if (!tos_ui_find(handler, 0, &x, &y)) {
+        printf("CHECK tap %d not found on %s\n", handler, tos_js_current() ? tos_js_current()->id : "?");
+        s_bad++;
+        return;
+    }
+    tos_ui_press(x, y);
+    tos_present_t out;
+    tos_js_event(tos_ui_release(true, &out));
+    pump();
+}
+
+static bool on(const char* id) { return tos_js_current() && !strcmp(tos_js_current()->id, id); }
+
+static void open_app(const char* id) {
+    const tos_js_app_t* a = tos_js_find(id);
+    if (!a) {
+        printf("CHECK app %s not installed\n", id);
+        s_bad++;
+        return;
+    }
+    tos_js_start(a);
+    pump();
+}
+
+static void launcher(void) {
+    tos_js_start(tos_js_find("os.launcher"));
+    pump();
+}
+
+static bool exists(const char* path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+static void current_of(const char* id, char* out, size_t cap) {
+    char p[256];
+    snprintf(p, sizeof(p), "%s/%s/code/current", ROOT, id);
+    out[0] = 0;
+    FILE* f = fopen(p, "rb");
+    if (f) {
+        out[fread(out, 1, cap - 1, f)] = 0;
+        fclose(f);
+    }
+}
+
+int main(int argc, char** argv) {
+    s_out = argc > 1 ? argv[1] : "build/render";
+    mkdir("build", 0755);
+    mkdir(s_out, 0755);
+    system("rm -rf " ROOT);
+    ttf_font_init();
+    tos_ui_init(host_fb(), W, H);
+    tos_ui_set_scale(100);
+    static tos_js_app_t builtin[1];
+    builtin[0] = (tos_js_app_t){"os.launcher", "桌面", slurp("main/apps/launcher.js"), 512 * 1024, NULL};
+    tos_js_set_catalog(builtin, 1);
+    tos_js_set_data_root(ROOT);
+    tos_pkg_set_root(ROOT);
+    tos_js_refresh_apps();
+
+    // 空卡：桌面提示怎么装。/ Empty card: the launcher explains how to install.
+    launcher();
+    shot("launcher_empty");
+
+    // 装示例应用和坏包。/ Install the samples and broken packages.
+    const char* good[] = {"demo.counter-1.0.0.tpk", "demo.todo-1.0.0.tpk", "demo.limits-1.0.0.tpk"};
+    const char* bad[] = {"bad-noapp.tpk", "bad-id.tpk", "bad-path.tpk", "bad-runtime.tpk", "bad-notzip.tpk"};
+    for (int i = 0; i < 3; i++) put_inbox(good[i]);
+    for (int i = 0; i < 5; i++) put_inbox(bad[i]);
+    launcher();
+    shot("launcher_installed");
+    check("three sample apps installed", tos_js_find("demo.counter") && tos_js_find("demo.todo")
+                                             && tos_js_find("demo.limits"));
+    bool all_failed = true;
+    for (int i = 0; i < 5; i++) {
+        char p[256];
+        snprintf(p, sizeof(p), "%s/.inbox/%s.failed", ROOT, bad[i]);
+        all_failed &= exists(p);
+    }
+    check("broken packages refused and set aside as .failed", all_failed && !tos_js_find("demo.noapp")
+                                                                 && !tos_js_find("demo.future"));
+    check("installed packages removed from the inbox", !exists(ROOT "/.inbox/demo.todo-1.0.0.tpk"));
+    check("no file escaped its folder", !exists(ROOT "/demo.path/escape.js") && !exists(ROOT "/escape.js"));
+
+    // 从卡上运行，数据存进 Apps/<id>/data。/ Run from the card; data goes to Apps/<id>/data.
+    open_app("demo.todo");
+    check("to-do runs from the card", on("demo.todo"));
+    tap(3);   // 勾选第一条 / Check the first item
+    shot("todo_from_card");
+    check("to-do data stored in Apps/demo.todo/data", exists(ROOT "/demo.todo/data/store.json"));
+
+    // 升级：保留上一版，进入试用期。/ Upgrade: previous kept, trial begins.
+    char before[24], after[24];
+    current_of("demo.todo", before, sizeof(before));
+    put_inbox("demo.todo-1.1.0.tpk");
+    launcher();
+    current_of("demo.todo", after, sizeof(after));
+    check("upgrade switches current and keeps previous", strcmp(before, after) && exists(ROOT "/demo.todo/code/previous"));
+    check("upgrade starts a trial", exists(ROOT "/demo.todo/code/trial"));
+    check("upgrade keeps the app data", exists(ROOT "/demo.todo/data/store.json"));
+    open_app("demo.todo");
+    tap(1);   // 新增：正常退出算通过试用 / Add; leaving normally passes the trial
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    check("leaving normally ends the trial", !exists(ROOT "/demo.todo/code/trial"));
+
+    // 新版本试用期内两次崩溃：自动退回。/ A new version crashing twice on trial rolls back.
+    put_inbox("crashy-1.tpk");
+    launcher();
+    char v1[24], v2[24], now[24];
+    current_of("demo.crashy", v1, sizeof(v1));
+    put_inbox("crashy-2.tpk");
+    launcher();
+    current_of("demo.crashy", v2, sizeof(v2));
+    open_app("demo.crashy");
+    check("crash 1 returns to the launcher", on("os.launcher"));
+    open_app("demo.crashy");
+    current_of("demo.crashy", now, sizeof(now));
+    check("crash 2 rolls back to the previous version", !strcmp(now, v1) && strcmp(v1, v2));
+    launcher();
+    shot("launcher_rolled_back");
+    open_app("demo.crashy");
+    check("the rolled-back version runs", on("demo.crashy"));
+
+    // 限制。/ Limits.
+    open_app("demo.limits");
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    tap(1);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    const double secs = (b.tv_sec - a.tv_sec) + (b.tv_nsec - a.tv_nsec) / 1e9;
+    check("endless loop ends the app within 3 s", on("os.launcher") && secs < 3.0);
+    open_app("demo.limits");
+    tap(2);
+    check("memory exhaustion ends only the app", on("os.launcher"));
+    open_app("demo.limits");
+    tap(3);
+    check("an uncaught error ends only the app", on("os.launcher"));
+
+    // 管理页：点卸载先弹确认框，取消不卸，确定才卸。/ Manage page: uninstall asks first; cancel keeps the app,
+    // confirm removes it.
+    launcher();
+    tap(1);   // 管理 / Manage
+    tap(1);   // 第一行（按名字排序）/ First row (sorted by name)
+    shot("launcher_confirm");
+    int ids[2], found = 0, x, y;
+    for (int id = 1; id < 60 && found < 2; id++)
+        if (tos_ui_find(id, 0, &x, &y)) ids[found++] = id;
+    check("dialog is modal with two buttons", found == 2);
+    const int before_n = tos_js_find("demo.crashy") ? 1 : 0;
+    if (found == 2) tap(ids[0]);   // 取消 / Cancel
+    check("cancel keeps the app", (tos_js_find("demo.crashy") ? 1 : 0) == before_n && before_n == 1);
+    tap(1);
+    found = 0;
+    for (int id = 1; id < 60 && found < 2; id++)
+        if (tos_ui_find(id, 0, &x, &y)) ids[found++] = id;
+    if (found == 2) tap(ids[1]);   // 卸载 / Uninstall
+    check("confirm uninstalls the app", !tos_js_find("demo.crashy"));
+
+    // 卸载（保留数据）。/ Uninstall, keeping data.
+    tos_pkg_uninstall("demo.todo", true);
+    tos_js_refresh_apps();
+    check("uninstall removes the code and keeps the data",
+          !tos_js_find("demo.todo") && !exists(ROOT "/demo.todo/code") && exists(ROOT "/demo.todo/data/store.json"));
+
+    tos_js_stop();
+    printf("apps: %d need a look\n", s_bad);
+    return s_bad ? 1 : 0;
+}

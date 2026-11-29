@@ -1,0 +1,96 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：TreaderOS 的 JS 运行时。一次只跑一个应用：打开时从 PSRAM 划一整块给它当 JS 堆，退出时连引擎一起整块还回去。
+ * 应用用 ui.render 交出积木树，用 setTimeout / setInterval 定时，用 storage 存自己的数据；
+ * 每次进 JS 都有执行时间上限，超时或出错只结束这个应用。
+ *
+ * English: TreaderOS JS runtime. One app at a time: on launch it gets a whole PSRAM block as its JS heap, and on exit
+ * the block goes back together with the engine. Apps hand over block trees with ui.render, time with setTimeout /
+ * setInterval and keep their own data with storage. Every entry into JS has a time limit; a timeout or an error only
+ * ends that app.
+ *
+ * 冻结：只在调用方的任务里运行，不自己起任务；不碰硬件、不刷屏，渲染交给 tos_ui，推屏交给调用方。
+ * Frozen: runs only on the caller's task and starts none of its own; no hardware access and no presenting — rendering
+ * goes to tos_ui and presenting to the caller.
+ */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "tos_ui.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// 一个应用：id、显示名、源码（以 0 结尾）、申请的 JS 堆大小（0 用默认）。/ One app: id, display name, source
+/// (NUL-terminated) and the requested JS heap size (0 for the default).
+typedef struct {
+    const char* id;
+    const char* name;
+    const char* code;   ///< 内置应用的源码；装在 TF 卡上的为 NULL / Built-in source; NULL for apps on the card
+    size_t heap;
+    const char* dir;    ///< 装在 TF 卡上的应用的代码目录 / Code folder of an app installed on the card
+} tos_js_app_t;
+
+/// 重新读 TF 卡上已装的应用。/ Re-read the apps installed on the card.
+void tos_js_refresh_apps(void);
+
+#define TOS_JS_HEAP_DEFAULT (1536 * 1024)
+#define TOS_JS_HEAP_MAX (2560 * 1024)
+/// 单次进入 JS 的时间上限。/ Time limit for one entry into JS.
+#define TOS_JS_SLICE_MS 2000
+
+/// 内置应用（固件里的）；第一项是桌面，应用退出时回到它。os.apps() 列出内置应用加上 TF 卡上装的。
+/// / Built-in apps (in the firmware); the first is the launcher apps return to. os.apps() lists them plus the apps
+/// installed on the card.
+void tos_js_set_catalog(const tos_js_app_t* apps, int count);
+const tos_js_app_t* tos_js_find(const char* id);
+
+/// 设置应用文件夹的根目录（设备上是 /sdcard/Apps，每个应用在 <根>/<id>/）。/ Root of the app folders
+/// (/sdcard/Apps on the device; each app lives in <root>/<id>/).
+void tos_js_set_data_root(const char* dir);
+
+/// 打开应用：划 JS 堆、执行源码。失败返回 false（日志里有原因）。/ Launch an app: carve the heap and run the source.
+/// Returns false on failure (the log says why).
+bool tos_js_start(const tos_js_app_t* app);
+/// 退出当前应用，整块释放。/ End the current app and free everything.
+void tos_js_stop(void);
+const tos_js_app_t* tos_js_current(void);
+
+/// 把触摸事件交给应用（点按、返回）。/ Hand a touch event to the app (tap, back).
+void tos_js_event(tos_event_t ev);
+/// 每轮主循环调：到点的定时器、Promise 后续。/ Call every loop: due timers and Promise jobs.
+void tos_js_tick(void);
+
+/// 应用上次 ui.render 之后还没取走的树；没有返回 NULL。how 是建议的提交方式。
+/// / The tree from the app's last ui.render not yet taken, or NULL; how is the suggested commit kind.
+tos_tree_t* tos_js_take(tos_commit_t* how);
+/// 应用请求切换（os.open、app.exit、出错）；没有返回 NULL。/ A pending app switch (os.open, app.exit, a crash), or
+/// NULL.
+const tos_js_app_t* tos_js_take_switch(void);
+
+/// 应用请求的系统动作（只有桌面能发起）。/ System actions requested by an app (the launcher only).
+typedef enum {
+    TOS_SYS_NONE = 0,
+    TOS_SYS_RESTART,    ///< 重启 / Restart
+    TOS_SYS_POWER_OFF,  ///< 关机 / Power off
+} tos_sys_t;
+tos_sys_t tos_js_take_system(void);
+
+typedef struct {
+    size_t heap;        ///< 划给应用的 JS 堆 / JS heap carved for the app
+    size_t used;        ///< 现在用了多少 / In use now
+    size_t peak;        ///< 打开以来最多用过 / Most used since launch
+    int64_t launch_ms;  ///< 打开用了多久 / Time to launch
+} tos_js_stats_t;
+void tos_js_stats(tos_js_stats_t* out);
+
+#ifdef __cplusplus
+}
+#endif

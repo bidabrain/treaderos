@@ -1,0 +1,91 @@
+# TreaderOS 应用宿主 / App host
+
+给 TreaderOS 设备装应用、跑应用服务器部分的宿主，设计见 [docs/DESIGN.md](../docs/DESIGN.md) §11。一个端口同时提供设备接口 `/v1` 和管理面板 `/panel`，只用 Node 自带模块，没有 npm 依赖。
+
+The host that installs apps for TreaderOS devices and runs their server parts; design in [docs/DESIGN.md](../docs/DESIGN.md) §11. One port serves the device API `/v1` and the panel `/panel`, using Node built-ins only.
+
+## 在 NAS 上部署 / Deploy on a NAS (x86_64)
+
+镜像由 GitHub 自动构建，发布在 `ghcr.io/bidabrain/treaderos-host`，NAS 上直接拉，不用编译。
+The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`; the NAS pulls it, no build needed.
+
+1. 在 NAS 上建一个文件夹，比如 `/volume1/docker/treaderos-host/`，只需要放两个文件：`docker-compose.yml` 和 `.env.example`（从本仓库 `host/` 下载）。/ Make a folder on the NAS holding just `docker-compose.yml` and `.env.example` from `host/`.
+2. 在这个文件夹里：/ In that folder:
+
+   ```bash
+   mkdir data
+   cp .env.example .env
+   ```
+
+3. 编辑 `.env`：填 `ADMIN_PASSWORD`；`PUID`、`PGID` 改成 `data` 文件夹的属主（`ls -n` 看第三、四列；群晖一般是 1026 和 100）。/ Edit `.env`: set `ADMIN_PASSWORD`, and `PUID`/`PGID` to the owner of `data`.
+4. 拉镜像并启动：/ Pull and start:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
+
+   群晖也可以用 Container Manager → 项目 → 新增 → 选这个文件夹（会读到 `docker-compose.yml`）。/ On Synology, Container Manager → Project → Create → pick this folder.
+
+5. 浏览器打开 `http://<NAS 地址>:8090/panel/`，用 `ADMIN_PASSWORD` 登录。/ Open the panel and sign in.
+
+升级宿主：再执行一次 `docker compose pull` 和 `docker compose up -d`，`data` 和 `.env` 不动。/ To upgrade, run the same two commands again; `data` and `.env` stay.
+
+## 外网访问（可选）/ Outside access (optional)
+
+在 Cloudflare Zero Trust 里建一条隧道，公共主机名指向 `http://host:8090`，把隧道令牌填进 `.env` 的 `TUNNEL_TOKEN`，并打开 `COMPOSE_PROFILES=tunnel`，再 `docker compose up -d`。
+
+Create a tunnel in Cloudflare Zero Trust with a public hostname pointing to `http://host:8090`, put its token in `TUNNEL_TOKEN`, enable `COMPOSE_PROFILES=tunnel` and run `docker compose up -d`.
+
+## 面板能做什么 / What the panel does
+
+- **应用**：上传 `.tpk` 安装或升级（同一个 id 的新版本就是升级，保留最近 3 个版本）；回退、停用、卸载（可选保留数据）；按 manifest 的 `settings` 声明填设置（`secret` 类型只存在宿主、不发给设备）；看每个应用的日志。
+- **设备**：设备发起配对后，面板里出现 6 位配对码，核对一致再批准；已配对的设备可以改名、解除配对（令牌立即失效）。
+- **日志**：宿主自己的日志和每个应用的日志。
+
+- **Apps**: upload `.tpk` to install or upgrade (same id = upgrade, last 3 versions kept); roll back, disable, uninstall (optionally keeping data); fill settings declared in the manifest (`secret` values stay on the host); per-app logs.
+- **Devices**: approve pairing requests after checking the 6-digit code; rename or unpair (the token stops working at once).
+- **Logs**: the host's own log and each app's log.
+
+## 数据目录 / Data directory
+
+```
+data/
+  apps/<id>/state.json            当前版本和保留的版本 / current and kept versions
+  apps/<id>/versions/<短哈希>/     解开的包 / unpacked package
+  apps/<id>/versions/<短哈希>.tpk  原始包 / original package
+  appdata/<id>/                   应用在服务器上的数据（kv.json、files/、blobs/）/ app data on the server
+  settings/<id>.json              应用设置（含密钥）/ app settings (with secrets)
+  devices.json                    已配对设备（只存令牌哈希）/ paired devices (token hashes only)
+  keys/host-ed25519.pem           宿主签名私钥 / host signing key
+  logs/                           日志 / logs
+```
+
+备份就是备份整个 `data`。`keys/` 和 `settings/` 里有密钥，不要放到公开的地方。
+Back up the whole `data` folder. `keys/` and `settings/` hold secrets; keep them private.
+
+## 写应用的服务器部分 / Writing an app's server part
+
+包里放 `server.js`，导出的函数就是设备能调的远程函数（还要在 manifest 的 `remote.functions` 里列出）。每个函数拿到 `(ctx, args)`：
+
+Put `server.js` in the package; exported functions listed in `manifest.remote.functions` are what devices can call. Each receives `(ctx, args)`:
+
+| `ctx` | 说明 / Meaning |
+| --- | --- |
+| `ctx.settings()` / `ctx.secret(key)` | 面板里填的设置 / settings from the panel |
+| `ctx.fetch(url, opts)` | 只能访问 manifest `server.hosts` 里的域名 / only hosts listed in `server.hosts` |
+| `ctx.kv.get/set/delete/keys` | 本应用的键值存储 / the app's key-value store |
+| `ctx.files.read/write/list/remove` | 本应用的文件 / the app's files |
+| `ctx.blob.put(data, type)` | 存二进制，返回设备下载用的引用 / store binary data, returning the device reference |
+| `ctx.device` | 调用的设备：id、名字、语言、显示大小 / calling device |
+| `ctx.log(...)` / `ctx.warn(...)` | 写到面板的日志 / to the panel log |
+
+一次调用最多 60 秒；超时的 worker 会被重启。worker 不是安全沙箱：宿主只该运行你自己信任的应用包。
+A call may take 60 seconds at most; a worker that times out is restarted. Workers are not a security sandbox: install only packages you trust.
+
+## 开发 / Development
+
+```bash
+npm test                                   # 测试 / tests
+DATA_DIR=./data ADMIN_PASSWORD=dev-password node src/main.js
+```

@@ -1,0 +1,154 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 管理面板接口 /panel/api：登录、应用（上传安装、升级、回退、停用、卸载、设置、日志）、设备（批准配对、改名、解除）。
+// 登录用 .env 里的 ADMIN_PASSWORD，会话放在 HttpOnly + SameSite=Strict 的 cookie 里。
+// Panel API /panel/api: login, apps (upload to install, upgrade, roll back, disable, uninstall, settings, logs) and
+// devices (approve pairings, rename, unpair). Login uses ADMIN_PASSWORD from .env; the session lives in an HttpOnly,
+// SameSite=Strict cookie.
+
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { HttpError, json, readBody, readJson, router } from "./http.js";
+import { PackageError } from "./pkg.js";
+import { Settings } from "./settings.js";
+
+const SESSION_MS = 12 * 60 * 60 * 1000;
+const ID = "(?<id>[a-z0-9_.-]{3,64})";
+
+export function panelApi({ store, devices, runner, settings, logs, adminPassword }) {
+  const sessions = new Map();
+  const pwHash = createHash("sha256").update(adminPassword || "").digest();
+
+  function cookie(req) {
+    const m = /(?:^|;\s*)tos_session=([^;]+)/.exec(req.headers.cookie || "");
+    return m ? m[1] : null;
+  }
+
+  function auth(req) {
+    const s = sessions.get(cookie(req));
+    if (!s || Date.now() > s) throw new HttpError(401, "请先登录 / please sign in");
+    // 防跨站：写操作要求自定义头（浏览器跨站请求带不上）。/ CSRF guard: writes need a custom header that cross-site
+    // requests cannot send.
+    if (req.method !== "GET" && req.headers["x-tos-panel"] !== "1") throw new HttpError(403, "missing panel header");
+  }
+
+  function manifestOf(id) {
+    const cur = store.current(id);
+    if (!cur) throw new HttpError(404, "没有这个应用 / no such app");
+    return cur.manifest;
+  }
+
+  return router([
+    ["POST", /^\/panel\/api\/login$/, async (req, res) => {
+      if (!adminPassword) throw new HttpError(503, "没有设置 ADMIN_PASSWORD / ADMIN_PASSWORD is not set");
+      const body = await readJson(req);
+      const given = createHash("sha256").update(String(body.password || "")).digest();
+      if (!timingSafeEqual(given, pwHash)) {
+        await new Promise((r) => setTimeout(r, 800));
+        throw new HttpError(401, "密码不对 / wrong password");
+      }
+      const token = randomBytes(24).toString("base64url");
+      sessions.set(token, Date.now() + SESSION_MS);
+      json(res, 200, { ok: true }, {
+        "Set-Cookie": `tos_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}`,
+      });
+    }],
+    ["POST", /^\/panel\/api\/logout$/, async (req, res) => {
+      sessions.delete(cookie(req));
+      json(res, 200, { ok: true }, { "Set-Cookie": "tos_session=; Path=/; Max-Age=0" });
+    }],
+    ["GET", /^\/panel\/api\/me$/, async (req, res) => {
+      auth(req);
+      json(res, 200, { ok: true });
+    }],
+
+    // 应用 / Apps
+    ["GET", /^\/panel\/api\/apps$/, async (req, res) => {
+      auth(req);
+      json(res, 200, {
+        apps: store.list().map((a) => ({
+          ...a,
+          permissions: store.current(a.id)?.manifest.permissions || [],
+          hosts: store.current(a.id)?.manifest.server?.hosts || [],
+          functions: store.current(a.id)?.manifest.remote?.functions || [],
+        })),
+      });
+    }],
+    // 上传 .tpk：请求体就是包本身。/ Upload a .tpk: the request body is the package itself.
+    ["POST", /^\/panel\/api\/apps$/, async (req, res) => {
+      auth(req);
+      const buf = await readBody(req, 12 * 1024 * 1024);
+      try {
+        const r = store.install(buf);
+        runner.stop(r.id);
+        logs.add(r.id, "info", `installed ${r.version} (${r.short})${r.upgraded ? ", upgrade" : ""}`);
+        json(res, 200, r);
+      } catch (e) {
+        if (e instanceof PackageError) throw new HttpError(400, e.message);
+        throw e;
+      }
+    }],
+    ["POST", new RegExp(`^/panel/api/apps/${ID}/rollback$`), async (req, res, p) => {
+      auth(req);
+      const short = store.rollback(p.id);
+      if (!short) throw new HttpError(409, "没有可以退回的版本 / nothing to roll back to");
+      runner.stop(p.id);
+      logs.add(p.id, "info", "rolled back to " + short);
+      json(res, 200, { short });
+    }],
+    ["POST", new RegExp(`^/panel/api/apps/${ID}/(?<what>enable|disable)$`), async (req, res, p) => {
+      auth(req);
+      if (!store.setDisabled(p.id, p.what === "disable")) throw new HttpError(404, "没有这个应用 / no such app");
+      if (p.what === "disable") runner.stop(p.id);
+      json(res, 200, { ok: true });
+    }],
+    ["DELETE", new RegExp(`^/panel/api/apps/${ID}$`), async (req, res, p) => {
+      auth(req);
+      const keep = new URL(req.url, "http://x").searchParams.get("keepData") !== "0";
+      runner.stop(p.id);
+      if (!store.uninstall(p.id, keep)) throw new HttpError(404, "没有这个应用 / no such app");
+      logs.add(p.id, "info", "uninstalled" + (keep ? " (data kept)" : ""));
+      json(res, 200, { ok: true });
+    }],
+    ["GET", new RegExp(`^/panel/api/apps/${ID}/settings$`), async (req, res, p) => {
+      auth(req);
+      json(res, 200, { fields: settings.forPanel(p.id, manifestOf(p.id)) });
+    }],
+    ["PUT", new RegExp(`^/panel/api/apps/${ID}/settings$`), async (req, res, p) => {
+      auth(req);
+      const m = manifestOf(p.id);
+      settings.update(p.id, m, await readJson(req));
+      runner.pushSettings(p.id);
+      json(res, 200, { fields: settings.forPanel(p.id, m) });
+    }],
+    ["GET", new RegExp(`^/panel/api/apps/(?<id>[a-z0-9_.-]{3,64}|_host)/logs$`), async (req, res, p) => {
+      auth(req);
+      json(res, 200, { lines: logs.get(p.id) });
+    }],
+
+    // 设备 / Devices
+    ["GET", /^\/panel\/api\/devices$/, async (req, res) => {
+      auth(req);
+      json(res, 200, { devices: devices.list(), pending: devices.pending() });
+    }],
+    ["POST", /^\/panel\/api\/pairs\/(?<pairId>[\w-]{10,40})\/(?<what>approve|reject)$/, async (req, res, p) => {
+      auth(req);
+      if (!devices.decide(p.pairId, p.what === "approve")) throw new HttpError(404, "配对请求已过期 / pairing expired");
+      logs.add("_host", "info", `pairing ${p.what}d`);
+      json(res, 200, { ok: true });
+    }],
+    ["PUT", /^\/panel\/api\/devices\/(?<dev>dev_[0-9a-f]{12})$/, async (req, res, p) => {
+      auth(req);
+      const body = await readJson(req);
+      if (!devices.rename(p.dev, body.name || "")) throw new HttpError(404, "没有这台设备 / no such device");
+      json(res, 200, { ok: true });
+    }],
+    ["DELETE", /^\/panel\/api\/devices\/(?<dev>dev_[0-9a-f]{12})$/, async (req, res, p) => {
+      auth(req);
+      if (!devices.revoke(p.dev)) throw new HttpError(404, "没有这台设备 / no such device");
+      logs.add("_host", "info", "device unpaired: " + p.dev);
+      json(res, 200, { ok: true });
+    }],
+  ]);
+}
+
+export { Settings };

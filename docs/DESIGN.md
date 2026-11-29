@@ -1,0 +1,601 @@
+# TreaderOS 设计文档 / Design
+
+状态：草案 v0.1（2026-11-29），等确认后进入原型。
+Status: draft v0.1, prototype starts after sign-off.
+
+TreaderOS 是给小纸 Pico（Read Pico）做的全新固件：系统只提供硬件、渲染和运行时，所有功能都是 JS 应用。
+同一个应用包同时放在服务器和设备上：设备跑界面和本地逻辑，服务器跑重活；包版本一样时只传内容，不一样时自动更新；离线时用设备上已装的版本继续跑。
+
+TreaderOS is a new firmware for Read Pico: the system provides hardware, rendering and a runtime, and every feature is
+a JS app. One app package lives on both the server and the device: the device runs the UI and local logic, the server
+does the heavy work; with matching versions only content travels, otherwise the app updates itself; offline, the
+installed version keeps running.
+
+---
+
+## 1. 目标与不做的事 / Goals and non-goals
+
+**目标**
+
+1. **只有一种应用**：每个功能都是一个应用包（`manifest.json` + `app.js` + 可选 `server.js` + 资源）。没有“纯服务器页面”“纯本地脚本”这类分支。
+2. **服务器和设备是同一个包**：设备运行 `app.js`，服务器运行同一个包里的 `server.js`，两边版本永远一致。
+3. **代码和内容分开传**：包只在版本变化时下载；平时联网只传内容。
+4. **离线可用**：已装的应用离线照常启动；远程结果有缓存；离线时的修改先排队，联网后补发。
+5. **重活上服务器**：抓取、解析、搜索、图片处理、AI 都放在 `server.js`，设备只显示。
+6. **墨水屏优先**：界面按页而不是滚动；刷新策略（DU / GL16 / GC16）由系统统一决定，应用不碰波形。
+7. **设备稳**：应用出错、死循环、内存超限都只结束这个应用，系统不重启。
+
+**不做**
+
+- 不做浏览器，不支持 HTML / CSS / DOM，不能直接跑网页。
+- 不同时运行多个应用（后台同步由系统代办，见 §9.5）。
+- 不在 JS 里做图片解码、灰度转换、加密、大文件解析，这些由系统用 C 提供。
+- 不追求兼容现有 Treader 的页面代码；硬件层和系统服务尽量复用（§13）。
+
+---
+
+## 2. 总体架构 / Architecture
+
+```
+┌──────────────────────────── 设备 / Device ─────────────────────────────┐
+│  应用 / Apps (JS)       桌面 · 设置 · Wi-Fi · 商店 · 书库 · 漫画 · …      │
+│ ─────────────────────────────────────────────────────────────────────── │
+│  运行时 / Runtime       QuickJS · JS API · 权限 · 内存/时间上限           │
+│                         应用管理：安装 · 版本检查 · 原子更新 · 回滚        │
+│ ─────────────────────────────────────────────────────────────────────── │
+│  原生组件 / Native      阅读器(TXT/EPUB) · 看图(CBZ) · 键盘/拼音 · 二维码  │
+│ ─────────────────────────────────────────────────────────────────────── │
+│  渲染 / Rendering       积木树 → 排版 → 差异 → 刷新策略 → 帧缓冲          │
+│ ─────────────────────────────────────────────────────────────────────── │
+│  系统服务 / Services    联网任务 · Wi-Fi 保存 · 远程调用 · 缓存包 · 字体   │
+│                         图片解码 · 设置(NVS) · 固件 OTA · 睡眠/锁屏        │
+│ ─────────────────────────────────────────────────────────────────────── │
+│  硬件 / Hardware        BSP · epdiy + E0470 波形 · CST836U · PMU · SD · USB │
+└─────────────────────────────────────────────────────────────────────────┘
+                 │  HTTPS：清单 / 包 / remote.call / 资源
+                 ▼
+┌──────────────────────────── 服务器 / App host ─────────────────────────┐
+│  包仓库 · 目录 · 签名     每个应用一个 worker 跑 server.js               │
+│  设备配对与令牌           统一 ctx：fetch · kv · 文件 · 图片 · 定时 · 密钥 │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 3. 硬件与资源预算 / Hardware and budgets
+
+| 项目 | 规格 |
+| --- | --- |
+| 主控 | ESP32-S3 双核 240 MHz，512 KB SRAM，16 MB flash，8 MB Octal PSRAM（120 MHz） |
+| 屏幕 | 4.7 寸单色墨水屏，1216 × 684，16 级灰阶（实测约 11 级可分），epdiy LCD 并口 |
+| 输入 | CST836U 两点触摸；屏下三个按键区（KEY1 / 中键 / KEY3）；电源键经 PMU |
+| 其它 | CW32L010 PMU（电池、RTC、开关机）、SY7636A 屏电源、SC7A20H 加速度计、FCA9555 IO 扩展、TF 卡、蜂鸣器、USB |
+
+### 3.1 Flash 分区
+
+沿用 Treader 的分区表（nvs、phy_init、ota_0 / ota_1 各 7 MB、otadata），这样 Treader 和 TreaderOS 之间能用 OTA 互相切换、不用擦片。
+系统应用（桌面、设置、Wi-Fi、商店）的包嵌在固件镜像里（只读），没有 TF 卡也能开机配网、升级固件。
+
+Keep Treader's partition table so the two firmwares can switch over OTA without erasing. System app packages are
+embedded read-only in the firmware image, so the device boots, joins Wi-Fi and updates without a TF card.
+
+### 3.2 与 Treader 共存 / Coexisting with Treader
+
+目标：刷 TreaderOS、换一张新卡用；之后刷回 Treader、换回老卡，Treader 的设置、Wi-Fi、阅读进度、验证器和微信读书登录全部照旧。
+
+Goal: flash TreaderOS with a new card; later flash Treader back with the old card, and Treader's settings, Wi-Fi,
+progress, authenticator and WeRead sign-in are all as they were.
+
+Treader 的状态在三个地方，TreaderOS 对每一处的规矩：
+
+| 位置 | Treader 放了什么 | TreaderOS 的规矩 |
+| --- | --- | --- |
+| NVS（0x9000，20 KB） | 设置、阅读进度、当前 Wi-Fi、设备钥匙（`rp_wifi/card_key`、`totp/dev`、`weread`） | **只读** Treader 的命名空间；只写自己的一个命名空间 `tos`，总量控制在 1 KB 以内、很少写 |
+| 老 TF 卡 | 书、漫画、缓存、加密的 Wi-Fi 列表和验证器账号 | 不碰，TreaderOS 用新卡；即使插了老卡也只在 `/sdcard/Apps/` 下写 |
+| PMU | VCOM、RTC | 和 Treader 一样只读 VCOM；不改 PMU 里会保留的配置 |
+
+具体规则：
+
+1. **绝不改 Treader 的钥匙**：`rp_wifi/card_key`、`totp/dev`、`weread` 一旦变了，老卡上加密的 Wi-Fi 列表、验证器账号、微信读书登录就再也解不开。TreaderOS 只能读，不能写、不能删。
+2. **Wi-Fi 复用只读**：首次开机读 `rp_wifi/credentials` 当作默认网络。TreaderOS 新保存的 Wi-Fi 写进自己的 `tos` 命名空间（或新卡上的加密列表），不写回 `rp_wifi`。
+3. **NVS 格式兼容**：TreaderOS 和 Treader 用同一个 ESP-IDF 大版本（目前 v6.1），保证 NVS 页格式一致。格式不一致时，旧固件可能把整个 NVS 当成坏的擦掉。
+4. **NVS 空间**：`tos` 只放设备钥匙、语言、显示大小这类几百字节的东西；设置和数据都放卡上。这样不会把 NVS 写满，Treader 之后保存设置不受影响。
+5. **分区表一致**：和 Treader 用同一张分区表；`nvs` 的位置和大小不变。
+6. **启动配置一致**：bootloader 的 flash 时序、120 MHz HPM 设置和 Treader 一样，开启同样的 OTA 回滚。
+7. **切换方式**：两个固件互相切换都走 OTA（TreaderOS 的“系统更新”可以选择装回 Treader 的升级包），或网页刷机分段写入。**不要**用 esptool 把合并镜像从 0x0 整个写进去，那样会抹掉 NVS。
+
+切换前建议先整片备份一次 flash（`esptool read-flash 0 0x1000000 backup.bin`），出问题可以整片写回。
+
+### 3.3 PSRAM 预算（目标值，P0/P2 实测后修订）
+
+| 用途 | 预算 | 说明 |
+| --- | --- | --- |
+| 帧缓冲与 epdiy 工作区 | ≈ 1.3 MB | 4 bpp 一屏约 406 KB，前后缓冲加差分 |
+| 字形缓存 | 0.5–1 MB | 可回收 |
+| 系统服务（联网、缓存包索引、设置） | ≈ 0.5 MB | |
+| **JS 堆（每次一个应用）** | **1.5 MB 默认，上限 2.5 MB** | 一整块预留区，见 §6.2 |
+| 原生组件（阅读器分页、看图解码） | 1–2.7 MB | 只在使用时分配；和 JS 堆共存时先回收缓存 |
+| 可回收缓存（封面、缩略图、拼音表） | 剩余部分 | 统一登记，内存紧张时放掉 |
+
+原则：系统在打开应用前先回收缓存，再一次性划出 JS 堆；拿不到就提示“内存不足”，不硬开。
+
+**P2 实测（2026-11-29，QuickJS-ng 0.18）**：
+
+| 项目 | 数值 |
+| --- | --- |
+| 一个空应用的运行时（引擎 + 内置对象 + 我们的接口） | 约 160 KB |
+| 待办、计数器这类示例应用的峰值 | 约 170 KB |
+| 打开一个应用 | 18–34 ms |
+| 应用都关掉后 PSRAM 剩余 / 最大连续块 | 约 4.47 MB / 3.97 MB，开关多次不变（没有泄漏） |
+| 固件大小 | 1.64 MB（QuickJS 约 0.65 MB） |
+
+结论：1.5 MB 的默认 JS 堆对普通应用绰绰有余，以后可以降到 1 MB，给原生组件多留空间；死循环 2 秒内被打断、内存用光、未处理的错误都只结束应用、回到桌面。
+
+---
+
+## 4. 应用包 / App package
+
+### 4.1 目录
+
+```
+com.example.todo/              ← 包 id，反向域名，小写
+  manifest.json
+  app.js                       ← 设备端入口（ES2020，单文件或 import 同包模块）
+  lib/*.js                     ← 可选，同包模块
+  server.js                    ← 可选，服务器端入口
+  assets/                      ← 图标、本地图片、字表等（图片应是灰度 JPEG/PNG）
+  i18n/en.json  i18n/zh.json   ← 可选，界面文字
+```
+
+发布时打成一个 zip（扩展名 `.tpk`），包的身份是 **内容哈希**：对包内所有文件按路径排序后计算的 SHA-256。`server.js` 也计入哈希，所以设备和服务器只要哈希相同，前后端就一定是同一版。
+
+### 4.2 manifest.json
+
+```json
+{
+  "id": "com.example.todo",
+  "name": { "zh": "待办", "en": "To-do" },
+  "version": "1.3.0",
+  "runtime": 1,
+  "icon": "assets/icon.png",
+  "permissions": ["storage", "remote", "buzzer"],
+  "remote": {
+    "functions": ["lookup", "sync"],
+    "cache": { "lookup": "7d" }
+  },
+  "sync": { "function": "sync", "every": "6h" },
+  "server": { "hosts": ["api.example.com"] },
+  "memory": "1.5M",
+  "migrate": "lib/migrate.js"
+}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `id` | 包 id，设备和服务器上唯一 |
+| `name` | 显示名，按系统语言取 |
+| `version` | 给人看的版本号；身份以内容哈希为准 |
+| `runtime` | 需要的设备运行时接口版本；设备低于它就装不了（§5.4） |
+| `permissions` | 设备端能用的接口（§10.1） |
+| `remote.functions` | `server.js` 导出、允许设备调用的函数 |
+| `remote.cache` | 哪些函数的结果可以缓存、缓存多久 |
+| `sync` | 系统后台同步时代调的函数和频率（§9.5） |
+| `server.hosts` | `server.js` 能访问的外部域名白名单 |
+| `memory` | 申请的 JS 堆大小，不超过系统上限 |
+| `migrate` | 数据格式升级脚本，换版本后第一次运行时执行 |
+
+---
+
+## 5. 应用生命周期 / Lifecycle
+
+### 5.1 设备上的目录（TF 卡）
+
+```
+/sdcard/Apps/                  每个应用一个文件夹，名字是应用 id，互不混放
+  <id>/
+    code/<hash>/               解开的包，只读
+    code/current               当前使用的哈希（一行文本）
+    code/previous              上一个哈希，回滚用
+    data/                      应用自己的数据，换版本不动
+    cache/                     remote.call 缓存和资源（缓存包，可整个删掉）
+    queue.jsonl                离线排队的调用
+/sdcard/Apps/.inbox/           手动放进来的 .tpk，开机或打开商店时安装
+  inbox/                       手动放进来的 .tpk，开机或打开商店时安装
+```
+
+### 5.2 启动与更新
+
+```
+打开应用
+ ├─ 运行 Apps/<id>/code/current 指向的版本（总是先用本地版本，不等网络）
+ └─ 在线时后台：GET /v1/apps/<id>/manifest   If-None-Match: "<本地哈希>"
+       ├─ 304：本地就是最新，什么都不传
+       └─ 200：有新版本
+             → 下载 /v1/apps/<id>/pkg/<新哈希>.tpk
+             → 校验签名和哈希 → 解到 Apps/<id>/code/<新哈希>/
+             → 写 previous、再原子改 current
+             → 提示“已更新，下次打开生效”（或应用当前不在前台就直接生效）
+```
+
+- **原子**：新版本完全解开并校验通过才改 `current`。断电、断网、包损坏都只会留下一个没用上的目录。
+- **回滚**：新版本启动后 10 秒内崩溃两次，自动切回 `previous`，并在桌面上标出来。
+- **清理**：每个应用只留 `current` 和 `previous` 两个版本。
+
+### 5.3 数据迁移
+
+`Apps/<id>/data/` 和代码分开放。新版本第一次运行前，如果 manifest 有 `migrate`，先在同一个运行时里执行它，参数是旧版本号；失败就不切换，继续用旧版本并报错。
+
+### 5.4 运行时版本不够
+
+包的 `runtime` 大于设备支持的版本时，不下载、不切换，应用照旧用本地版本跑，桌面上标“需要升级系统”。固件 OTA 之后自动再试。
+
+### 5.5 安装与卸载
+
+- **从服务器**：商店应用列出 `/v1/catalog`，点安装就走 §5.2 的下载流程。
+- **侧载**：把 `.tpk` 拷进 `/sdcard/Apps/.inbox/`（USB 传书或传书网页）。签名不是配对服务器的包，需要在设备上确认一次“信任这个应用”。
+- **卸载**：删 `Apps/<id>/` 下的 `code/`、`cache/`、`queue.jsonl`；`data/` 询问是否保留（不保留就整个文件夹删掉）。
+
+---
+
+## 6. 设备运行时 / Device runtime
+
+### 6.1 运行模型
+
+- 引擎：QuickJS（ES2020，Promise / async、模块）。
+- **一次只运行一个应用**。打开应用 = 创建一个新的 JSRuntime；退出 = 整个 JSRuntime 连同堆一起释放。
+- 单线程事件循环，跑在一个独立任务里（栈 64 KB，放 PSRAM）。系统的触摸、按键、计时、远程结果都作为事件投递进来。
+- 渲染、刷屏、解码、联网都在系统任务里做，JS 只是“提交积木树”和“发起请求”，不会被墨水屏刷新卡住。
+
+### 6.2 资源上限
+
+| 上限 | 做法 | 超过时 |
+| --- | --- | --- |
+| 内存 | 打开时从 PSRAM 一次划出一整块（默认 1.5 MB，manifest 可申请，系统上限 2.5 MB），用 QuickJS 的自定义分配器只在这块里分配 | 抛 `OutOfMemory`；应用没处理就结束应用并提示 |
+| 单次执行时间 | `JS_SetInterruptHandler`：一个事件处理超过 2 秒就打断 | 结束这次处理并提示“应用无响应” |
+| 定时器 | 最多 16 个；最短间隔 1 秒（墨水屏不需要更快） | 拒绝创建 |
+| 存储 | `Apps/<id>/data/` 默认上限 16 MB，manifest 可申请更多，用户确认 | 写入失败 |
+
+### 6.3 生命周期回调
+
+```js
+app.onLaunch(args => {})     // 打开（args：从别的应用或通知打开时带的参数）
+app.onSuspend(() => {})      // 锁屏、切走之前：只存状态，不画界面
+app.onResume(() => {})       // 解锁回来
+app.onExit(() => {})         // 退出前最后一次存数据
+```
+
+锁屏时 JS 定时器暂停；锁屏期间的后台同步由系统做，不唤醒 JS（§9.5）。
+
+---
+
+## 7. 界面模型 / UI model
+
+### 7.1 声明式积木
+
+应用把当前页面描述成一棵积木树交给系统：
+
+```js
+ui.render({
+  type: "page", title: "待办", back: true,
+  actions: [{ icon: "add", onTap: addItem }],
+  body: [
+    { type: "tabs", items: ["进行中", "已完成"], value: tab, onChange: v => { tab = v; draw(); } },
+    { type: "list", rows: items.map(it => ({
+        text: it.title, sub: it.due, check: it.done,
+        onTap: () => toggle(it), onHold: () => remove(it) })) },
+  ],
+});
+```
+
+系统负责排版、按显示大小放大、分页、画按下态、选刷新方式；应用只关心“现在这一页长什么样”。
+
+### 7.2 积木清单（runtime 1）
+
+| 积木 | 主要属性 |
+| --- | --- |
+| `page` | `title`、`back`、`actions`、`body`、`footer` |
+| `tabs` / `choice` | 分段选择，`items`、`value`、`onChange` |
+| `list` | `rows`，按页显示，KEY1 / KEY3 和左右滑翻页 |
+| `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold` |
+| `grid` | 封面网格，`cells`（`image`、`text`、`badge`） |
+| `text` | 正文，支持段落、粗体、灰字；长文按页显示 |
+| `image` | `src`（包内资源 / 远程资源 / 缓存键）、`fit` |
+| `button` / `toggle` / `progress` | 常规控件 |
+| `input` | 点了打开系统键盘（含拼音），`onSubmit` |
+| `stack` | `row` / `column` 排列，`gap`、`align` |
+| `divider` / `spacer` | 分隔 |
+| `dialog` / `toast` | `ui.dialog({...})` 确认框；`ui.toast("…")` 提示 |
+| 原生组件 | `reader`、`comic`、`qr`（§8） |
+
+不支持任意坐标绘图；需要自由绘图的场景（如小游戏）在 runtime 2 再加 `canvas` 积木。
+
+### 7.3 渲染与刷新
+
+1. 新树和旧树比较，算出变化的区域。
+2. 按变化类型选刷新：
+   - 按下态、勾选、计数这类局部小变化 → DU；
+   - 换页、内容更新 → GL16；
+   - 进入应用、累计若干次局刷、长按中键 → GC16 定稿。
+3. 按下态由系统在触摸瞬间直接画（不等 JS），JS 处理完再提交新树。
+4. 应用可以提示 `ui.refresh("full")`，但不能直接选波形。
+
+显示大小（正常 / 大 / 特大）、语言、字体由系统统一应用，应用不用管。
+
+---
+
+## 8. 原生组件 / Native components
+
+性能要求高、已经在 Treader 里用 C 调好的功能做成原生积木，JS 只配置和接收事件：
+
+| 组件 | 来源 | JS 用法 |
+| --- | --- | --- |
+| `reader` | Treader 的 `main/book`（TXT/EPUB 分页、排版、翻页刷新、快速档） | `{type:"reader", src:"data:books/x.epub", position, style, onProgress, onToc}` |
+| `comic` | Treader 的 CBZ 看图、`zip_reader`、`book_image` | `{type:"comic", src, page, onPage}` |
+| `keyboard` | `tr_kbd` + `pinyin_ime` | 由 `input` 积木自动调起 |
+| `qr` | 现有二维码生成 | `{type:"qr", text}` |
+
+原生组件显示时接管整屏和翻页按键，系统照旧处理锁屏和中键。
+
+---
+
+## 9. 远程调用与内容 / Remote calls and content
+
+### 9.1 `remote.call`
+
+```js
+const r = await remote.call("lookup", { words: ["ephemeral"] });
+```
+
+- 只能调用本包 `server.js` 导出且在 `manifest.remote.functions` 里列出的函数。
+- 请求自动带上设备令牌、包 id 和**本地包哈希**。
+- 返回 JSON。二进制（图片、书、CBZ）不放在 JSON 里，而是返回资源引用（§9.3）。
+
+### 9.2 版本一致
+
+服务器为每个应用保留最近 3 个版本的 `server.js`，按请求里的哈希选对应版本运行。哈希不在里面时回 `409`，设备立即触发更新（§5.2）；在更新完成前，这个应用的远程调用返回“需要更新”，本地功能照常。
+
+### 9.3 资源
+
+`server.js` 用 `ctx.blob.put(...)` 存二进制，返回 `{ "$blob": "<sha256>", "size": …, "type": "image/jpeg" }`。设备在需要显示时 `GET /v1/apps/<id>/blob/<sha256>`，按哈希存进 `Apps/<id>/cache/`，同一资源只下载一次。大文件用 `remote.download(ref, "data:books/x.epub")` 直接写进应用数据目录，带进度和断点续传。
+
+服务器处理图片的约定：缩放到屏幕宽度以内、转 8 位灰度、输出基线 JPEG，设备只解码显示。
+
+### 9.4 缓存与离线
+
+| 情况 | 行为 |
+| --- | --- |
+| 函数在 `remote.cache` 里，在线 | 调用服务器，结果按“函数名 + 参数”存缓存 |
+| 同上，离线 | 返回缓存，`r.$cached = { at: 时间 }`；没有缓存则抛 `Offline` |
+| 不可缓存的函数，离线 | 抛 `Offline` |
+| `remote.call(fn, args, { queue: true })`，离线 | 写进 `Apps/<id>/queue.jsonl`，立即返回 `{ $queued: true }`；联网后系统按顺序补发，结果通过 `app.onQueueResult` 交回（应用不在前台就存起来，下次打开时交回） |
+
+### 9.5 后台同步（不运行 JS）
+
+manifest 声明了 `sync` 时，系统在后台联网时段（和固件更新检查同一个时机）直接调用该函数，把结果存成 `Apps/<id>/cache/sync.json`，并预取其中引用的资源。应用下次打开时用 `remote.lastSync()` 读取。全程不启动 JS，不占 JS 堆。
+
+---
+
+## 10. 安全 / Security
+
+### 10.1 设备端权限
+
+| 权限 | 开放的接口 |
+| --- | --- |
+| （默认） | `ui`、`app`、`timer`、`i18n`、读本包 `assets/` |
+| `storage` | `storage.*`：只能读写 `Apps/<id>/data/` |
+| `remote` | `remote.*`：只能访问配对服务器上本包的函数和资源 |
+| `library` | 只读书库清单和阅读进度（书库类应用用） |
+| `buzzer` | 蜂鸣器 |
+| `sensors` | 加速度计事件 |
+| `notify` | 在锁屏 / 桌面显示角标和一行通知 |
+
+没有任何接口能读到 Wi-Fi 密码、服务器令牌、其它应用的数据或系统设置。设备不提供通用的 `fetch`；应用要访问网络，就在 `server.js` 里访问（受 `server.hosts` 限制）。
+
+### 10.2 签名
+
+- 应用宿主有一对 Ed25519 密钥，发布时对包哈希签名，签名放在包里的 `signature`。
+- 设备配对服务器时记下宿主公钥；从服务器来的包必须验签通过。
+- 侧载的包可以没有签名或用别的密钥签名，需要用户在设备上确认一次，之后按该包 id 记住。
+
+### 10.3 服务器端
+
+`server.js` 在宿主里以 worker 运行，只能用宿主给的 `ctx`（§11.2）。worker 不是安全沙箱：**宿主只运行宿主管理员自己装的应用**，这一点写进部署说明。
+
+---
+
+## 11. 应用宿主（服务器） / App host
+
+### 11.1 协议（`/v1`）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/v1/pair` | 设备扫码配对，换取设备令牌和宿主公钥 |
+| `GET` | `/v1/catalog` | 应用目录：`id`、`name`、`version`、`hash`、`runtime`、`size`、`icon` |
+| `GET` | `/v1/apps/<id>/manifest` | 支持 `If-None-Match`，一样新回 `304` |
+| `GET` | `/v1/apps/<id>/pkg/<hash>.tpk` | 下载包，支持 `Range` |
+| `POST` | `/v1/apps/<id>/call/<fn>` | 远程调用；请求头 `X-App-Hash`；body `{"args":…}` |
+| `GET` | `/v1/apps/<id>/blob/<sha256>` | 资源，支持 `Range` |
+| `GET` | `/v1/firmware` | 可选：设备固件版本信息（也可以继续走 GitHub Release） |
+
+鉴权：除 `/v1/pair` 外都要设备令牌。
+
+### 11.2 `server.js` 的样子
+
+```js
+export async function lookup(ctx, { words }) {
+  const out = [];
+  for (const w of words) {
+    const html = await ctx.fetch(`https://api.example.com/dict/${encodeURIComponent(w)}`).then(r => r.text());
+    out.push({ word: w, meaning: parse(html) });
+  }
+  return { items: out };
+}
+
+export async function sync(ctx) {
+  const list = await ctx.kv.get("words") ?? [];
+  return { count: list.length };
+}
+```
+
+`ctx` 提供：
+
+| 接口 | 说明 |
+| --- | --- |
+| `ctx.fetch` | 只能访问 `server.hosts` 里的域名 |
+| `ctx.kv` | 本应用的键值存储（按设备或全局） |
+| `ctx.files` | 本应用的文件目录 |
+| `ctx.blob.put / ctx.image.toGray(...)` | 存资源；图片缩放、灰度、切屏 |
+| `ctx.secret(name)` | 管理员在面板里填的密钥（第三方 cookie、API key），设备永远拿不到 |
+| `ctx.device` | 发起调用的设备 id、语言、屏幕尺寸、显示大小 |
+| `ctx.browser` | 共享浏览器里本应用的上下文（§11.3） |
+| `ctx.settings` | 面板里按 manifest `settings` 声明填写的设置（§11.4） |
+| `ctx.log` | 日志，面板可看 |
+
+### 11.3 共享浏览器 / Shared browser
+
+很多内容源只能通过浏览器读取（小红书、微博、X）。宿主统一提供一个浏览器服务，所有应用通过 `ctx.browser` 使用，不再各自打包浏览器。
+
+```
+宿主
+ └─ 浏览器服务：一个 Chromium 进程（Xvfb 上有界面运行，可 noVNC 查看）
+      ├─ 应用 A 的配置目录（cookie、登录状态、本地存储）
+      ├─ 应用 B 的配置目录
+      └─ …           每个应用一个独立的持久化上下文，互相看不到登录信息
+```
+
+```js
+export async function feed(ctx) {
+  const page = await ctx.browser.open("https://example.com/home");
+  // 优先拦截页面自己发出的数据接口，比解析 DOM 稳定
+  const data = await page.waitForResponse(r => r.url().includes("/api/feed"), { timeout: 20000 });
+  const items = (await data.json()).items;
+  await page.close();
+  return { items };
+}
+```
+
+| 设计点 | 做法 |
+| --- | --- |
+| 隔离 | 每个应用一个持久化浏览器上下文，cookie 和登录状态分开；应用只能打开 `server.hosts` 里的域名 |
+| 登录 | 面板里点“登录”，用 noVNC 打开该应用的浏览器窗口，由用户本人手动登录；宿主不保存密码，只保留浏览器里的登录状态 |
+| 节奏 | 浏览器服务按站点排队：同一站点同时只开 1–2 个页面，请求之间随机间隔，可设睡眠时段；应用不能绕过 |
+| 资源 | 一个 Chromium 进程、多个上下文；空闲页面自动关闭，长时间空闲的上下文释放内存；单个页面超时强制关闭 |
+| 出错 | 一个站点要求验证或登录失效时，只暂停该应用的浏览器任务并在面板提示，不影响其它应用 |
+| 不做 | 不做绕过验证码、Cloudflare 等人机验证的功能；遇到验证就暂停，交给用户在 noVNC 里自己处理 |
+
+### 11.4 应用管理面板（参考 OpenWrt）/ App management panel (OpenWrt-style)
+
+宿主自带一个网页面板，管理方式参考 OpenWrt 的软件包管理和 LuCI：
+
+| 功能 | 说明 |
+| --- | --- |
+| 已安装 | 列出所有应用：名字、版本、包哈希、运行状态、占用的磁盘和内存、最近一次调用；可停用、启用、卸载 |
+| 上传安装 | 网页上传 `.tpk` 包：校验格式和 manifest → 显示要申请的权限和 `server.hosts` → 确认后安装；同 id 的新版本就是升级，旧版本保留最近 3 个，可一键回退 |
+| 应用源 | 可选：添加一个或多个应用源地址（一个静态的 `catalog.json` 加包文件），面板里浏览、安装、检查更新，像 `opkg update` / `opkg install` |
+| 应用设置 | manifest 里声明 `settings`（字段名、类型、说明，比如 cookie、API key、抓取间隔），面板按声明自动生成设置页，像 LuCI 按配置生成表单；`server.js` 用 `ctx.settings` 读，密钥类字段只存宿主、设备拿不到 |
+| 共享服务 | 宿主统一提供，所有应用用同一套 `ctx` 接口：浏览器（§11.3）、图片处理、键值存储、文件、定时任务、日志、密钥；面板里能看每个服务的状态和各应用的用量 |
+| 日志 | 每个应用单独的日志，可按时间和级别筛选 |
+| 设备 | 配对、改名、解除配对；看每台设备装了哪些应用、什么版本 |
+
+所有应用遵守同一套约定：同样的包格式、同样的 `ctx` 接口、同样的 `/v1/apps/<id>/…` 路径。应用之间互相看不到对方的数据、设置和浏览器登录状态。
+
+```json
+// manifest.json 里的设置声明示例 / settings declared in manifest.json
+"settings": [
+  { "key": "interval", "type": "number", "label": "抓取间隔（分钟）", "default": 30 },
+  { "key": "cookie", "type": "secret", "label": "登录 cookie" }
+]
+```
+
+### 11.5 部署
+
+**一个地址、一个端口**：设备只连宿主这一个地址（一个端口，或一条 cloudflared 隧道），所有应用按路径 `/v1/apps/<id>/…` 区分。新增应用只是在面板里装一个包，不开新端口、不改设备设置；设备里也只需要填一次宿主地址并配对。
+
+Docker 一键部署：宿主 + 面板（安装 / 升级 / 删除应用包、看日志、填密钥、配对设备）+ 可选 cloudflared。现有的 rednote / weibo / x / webtoon 服务器可以先原样保留，对应应用的 `server.js` 只做转发和格式转换，以后再逐步并进宿主。它们的端口只在服务器内部（同一台机器或同一个 Docker 网络）互通，不再暴露给设备。
+
+---
+
+## 12. 系统应用 / System apps
+
+嵌在固件里，也是 JS 应用，只是有额外权限，并随固件 OTA 更新：
+
+| 应用 | 职责 |
+| --- | --- |
+| 桌面 | 应用网格、角标、底部常用栏；KEY3 / 中键行为 |
+| 设置 | 显示大小、语言、字体、刷新档、锁屏、睡眠、时间、关于 |
+| Wi-Fi | 扫描、保存多个网络、热点配网 |
+| 商店 | 配对服务器、应用目录、安装 / 更新 / 卸载、侧载确认 |
+| 系统更新 | 固件 OTA |
+
+锁屏、电源键、USB 传书、出厂自检属于系统本身，不是应用。
+
+---
+
+## 13. 从 Treader 复用 / Reuse from Treader
+
+| Treader 组件 | 在 TreaderOS 里 |
+| --- | --- |
+| `read_pico`（BSP、EPD 时序、SD、蜂鸣器、flash HPM） | 原样复用 |
+| `epdiy`、`e0470_epaper_waveform`、`continuous_du` | 原样复用 |
+| `cst836u`、`sc7a20h`、`fca9555`、`sy7636a`、`read_pico_pmu` | 原样复用 |
+| `read_pico_usb` | 复用，系统功能 |
+| `read_pico_cache_pack` | 复用，作为 `Apps/<id>/cache/` 的存储 |
+| `read_pico_wifi_vault`、`read_pico_transfer` | 复用，给 Wi-Fi 系统应用和侧载 |
+| `pinyin_ime`、`read_pico_search` | 复用，给键盘和搜索 |
+| `main/font`（字形缓存、内置字体） | 复用 |
+| `main/book`（TXT / EPUB、图片） | 拆成原生组件 `reader` |
+| 漫画看图、`zip_reader` | 拆成原生组件 `comic` |
+| `components/tomato` 的联网任务、HTTP、OTA | 拆成系统服务（联网、远程调用、固件 OTA） |
+| `main/app/app_loop.c`、`main/apps/*`、`tr_ui` | 不复用代码，刷新策略和交互规则作为参考 |
+| `read_pico_totp`、`read_pico_weread` | 以后按需做成应用（验证器需要专门的密钥权限，另议） |
+
+复制过来的组件保留原许可证和版权声明。
+
+**Treader 功能 → TreaderOS 应用**
+
+| 应用 | 设备端 | 服务器端 |
+| --- | --- | --- |
+| 书库 | 列表 / 网格、`reader` 组件、进度 | 可选：WebDAV 同步 |
+| 番茄 / 书城 | 搜索、详情、下载进度 | 转发到番茄下载服务器 |
+| 漫画 | 我的漫画、`comic` 组件 | 转发到 webtoon 服务器 |
+| 小红书 / 微博 / X | 列表、详情、看图 | 转发到各自服务器 |
+| 虎扑 | 列表、详情 | 抓取和解析 |
+| 塔罗、单词卡、待办… | 本地为主 | 可选 |
+
+---
+
+## 14. 开发体验 / Developer experience
+
+- 提供 `treaderos.d.ts`，可以用 TypeScript 写，打包时转成 JS。
+- 电脑上的模拟器：用 Treader `tools/page_render` 的思路，把渲染层编成主机程序，加上 QuickJS，在电脑上直接跑应用、出截图，不用真机。
+- `tos` 命令行工具：`tos new`、`tos run`（模拟器）、`tos pack`、`tos publish`（推到宿主）。
+- 设备开发者模式：串口打 JS 日志和报错堆栈。
+
+---
+
+## 15. 分阶段计划 / Phases
+
+| 阶段 | 内容 | 验收 |
+| --- | --- | --- |
+| **P0 骨架** | ESP-IDF 工程；搬硬件层；开机显示、触摸、按键、锁屏睡眠 | 真机开机出画面，触摸和按键有日志，能睡眠唤醒 |
+| **P1 渲染层** | 积木树 → 排版 → 差异 → 刷新策略；主机渲染工具 | C 写的示例树在真机和主机上画得一样；刷新方式按 §7.3 选 |
+| **P2 JS 运行时** | QuickJS 组件、JS 堆预留区、时间上限、`ui` / `storage` / `timer` / `app` | 本地示例应用（计数器、待办）在真机跑；实测内存，修订 §3.2 |
+| **P3 本地应用管理** | 包格式、哈希、侧载、桌面、版本切换和回滚 | 拷 `.tpk` 进 inbox 能装、能开、能升、坏包能回滚 |
+| **P4 宿主与远程** | 宿主服务、配对、签名、清单 304、`remote.call`、资源、缓存、离线队列、后台同步 | 断网 / 联网 / 版本不一致三种情况都按 §5、§9 表现 |
+| **P5 原生组件** | `reader`、`comic`、`keyboard` | 书库应用能看 TXT / EPUB，翻页速度不低于 Treader |
+| **P6 系统应用与迁移** | 设置、Wi-Fi、商店、系统更新；迁移番茄、漫画、小红书、微博 | 日常使用可替代 Treader |
+| **P7 发布** | CI、文档、英文、示例应用、开发工具 | 公开发布第一个版本 |
+
+P0–P2 是可行性验证：如果 P2 实测 JS 堆和原生组件在 8 MB PSRAM 里放不下，回到本文档调整（缩小积木集、改用更小的引擎或减少常驻缓存）再往下走。
+
+---
+
+## 16. 待定问题 / Open questions
+
+1. **服务器跑 `server.js` 用什么**：建议 Node.js（生态大、`sharp` 处理图片），每个应用一个 worker；备选 QuickJS（和设备完全同一引擎）。
+2. **签名是否必须**：建议从服务器来的包必须签名，侧载可选。
+3. **分区表是否保持和 Treader 一致**：建议一致，方便两个固件互相 OTA 切换。
+4. **语言**：Treader 是中英文两版固件；TreaderOS 建议做成一个固件、设置里切换语言（内置字体已覆盖中英文），应用用 `i18n/` 自带翻译。
+5. **验证器这类需要硬件密钥的应用**：是否开放 `keystore` 权限，还是做成系统功能。
+6. **许可证**：系统代码沿用 Apache-2.0；应用包的许可证由作者自定。
+7. **项目名**：TreaderOS 暂作仓库名；对外产品文案仍用“小纸 Pico / Read Pico”。

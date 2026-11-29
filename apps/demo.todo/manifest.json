@@ -1,0 +1,8 @@
+{
+  "id": "demo.todo",
+  "name": { "zh": "待办", "en": "To-do" },
+  "version": "1.0.0",
+  "runtime": 1,
+  "permissions": ["storage"],
+  "memory": "1M"
+}

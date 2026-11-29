@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Treader contributors
+# SPDX-License-Identifier: Apache-2.0
+# 在仓库根运行：用设备同一份渲染层和演示代码在电脑上画三档 PNG 到 build/render/，检查刷新方式；
+# 再用设备同一份包管理和 JS 运行时测应用的安装和运行（包要先用 tools/render/make_test_tpks.py 造到 build/tpk-test）。
+#   python tools/render/make_test_tpks.py
+#   docker run --rm -v "$PWD:/w" -w /w gcc:14 bash tools/render/run.sh
+# Run from the repository root: draw the three sizes with the device's renderer and demo code into build/render/ and
+# check the refresh modes; then test installing and running apps with the device's package manager and JS runtime
+# (build the packages into build/tpk-test with tools/render/make_test_tpks.py first), inside a gcc container as shown.
+set -euo pipefail
+OUT=${OUT:-build/render}
+OBJ=build/render-obj
+mkdir -p "$OUT" "$OBJ"
+INC="-Itools/render/stubs -Icomponents/epdiy/src -Icomponents/epdiy/include -Icomponents/tos_ui/include -Icomponents/tos_font/include -Icomponents/tos_font -Imain/demo"
+CFLAGS="-std=gnu11 -O1 -g -w -fno-pie -no-pie"
+(cd components/tos_font/assets && ld -r -b binary -o "../../../$OBJ/builtin_ttf.o" builtin.ttf)
+gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_font/ttf_font.c \
+    main/demo/tos_demo.c "$OBJ/builtin_ttf.o" -lz -lm -o "$OBJ/render"
+"$OBJ/render" "$OUT"
+
+# 应用：设备同一份包管理、QuickJS 和 tos_js。/ Apps with the device's own package manager, QuickJS and tos_js.
+gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -Icomponents/quickjs/include \
+    -Icomponents/tos_pkg/include -Icomponents/tos_pkg \
+    tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
+    components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c \
+    components/tos_font/ttf_font.c components/quickjs/quickjs-amalgam.c \
+    "$OBJ/builtin_ttf.o" -lz -lm -lpthread -o "$OBJ/apps"
+"$OBJ/apps" "$OUT"

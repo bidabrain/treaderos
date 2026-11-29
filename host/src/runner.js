@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 管 server.js 的 worker：按“应用@版本”懒启动，空闲 10 分钟关掉；一次调用最多 60 秒，超时就杀掉 worker。
+// Manages the server.js workers: started lazily per "app@version", closed after 10 idle minutes; one call may take at
+// most 60 seconds, after which the worker is killed.
+
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+
+const WORKER = fileURLToPath(new URL("./app-worker.js", import.meta.url));
+const IDLE_MS = 10 * 60 * 1000;
+
+export class Runner {
+  constructor(store, settings, logs) {
+    this.store = store;
+    this.settings = settings;
+    this.logs = logs;
+    this.timeoutMs = Number(process.env.CALL_TIMEOUT_MS || 60000);
+    this.workers = new Map();
+    this.seq = 0;
+    this.timer = setInterval(() => this.reap(), 60000);
+    this.timer.unref();
+  }
+
+  key(id, short) {
+    return id + "@" + short;
+  }
+
+  spawn(id, short) {
+    const v = this.store.version(id, short);
+    const w = new Worker(WORKER, {
+      workerData: {
+        id,
+        codeDir: this.store.versionDir(id, short),
+        dataDir: this.store.dataDir(id),
+        hosts: Array.isArray(v.manifest.server?.hosts) ? v.manifest.server.hosts : [],
+        functions: v.manifest.remote?.functions || [],
+        settings: this.settings.values(id, v.manifest),
+      },
+      resourceLimits: { maxOldGenerationSizeMb: Number(process.env.APP_HEAP_MB || 256) },
+    });
+    const entry = { w, pending: new Map(), last: Date.now() };
+    w.on("message", (m) => {
+      if (m.type === "log") this.logs.add(id, m.level, m.msg);
+      else if (m.type === "result") {
+        const p = entry.pending.get(m.callId);
+        if (!p) return;
+        entry.pending.delete(m.callId);
+        clearTimeout(p.timer);
+        m.ok ? p.resolve(m.value) : p.reject(Object.assign(new Error(m.error), { status: m.code }));
+      }
+    });
+    const fail = (err) => {
+      this.logs.add(id, "error", "worker stopped: " + (err?.message || err));
+      for (const p of entry.pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(Object.assign(new Error("app server stopped"), { status: 500 }));
+      }
+      entry.pending.clear();
+      this.workers.delete(this.key(id, short));
+    };
+    w.on("error", fail);
+    w.on("exit", (code) => code !== 0 && fail(new Error("exit " + code)));
+    this.workers.set(this.key(id, short), entry);
+    return entry;
+  }
+
+  call(id, short, fn, args, device) {
+    const k = this.key(id, short);
+    const entry = this.workers.get(k) || this.spawn(id, short);
+    entry.last = Date.now();
+    const callId = ++this.seq;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        entry.pending.delete(callId);
+        this.logs.add(id, "error", `${fn}: no answer within ${this.timeoutMs / 1000} s, worker restarted`);
+        this.stop(id, short);
+        reject(Object.assign(new Error("app server timed out"), { status: 504 }));
+      }, this.timeoutMs);
+      entry.pending.set(callId, { resolve, reject, timer });
+      entry.w.postMessage({ type: "call", callId, fn, args, device });
+    });
+  }
+
+  stop(id, short) {
+    for (const [k, e] of this.workers) {
+      if (k === this.key(id, short) || (short === undefined && k.startsWith(id + "@"))) {
+        this.workers.delete(k);
+        e.w.terminate();
+      }
+    }
+  }
+
+  // 设置改了：告诉还在跑的 worker。/ Settings changed: tell the running workers.
+  pushSettings(id) {
+    for (const [k, e] of this.workers) {
+      if (!k.startsWith(id + "@")) continue;
+      const short = k.slice(id.length + 1);
+      const v = this.store.version(id, short);
+      if (v) e.w.postMessage({ type: "settings", settings: this.settings.values(id, v.manifest) });
+    }
+  }
+
+  reap() {
+    const now = Date.now();
+    for (const [k, e] of this.workers) {
+      if (!e.pending.size && now - e.last > IDLE_MS) {
+        this.workers.delete(k);
+        e.w.terminate();
+      }
+    }
+  }
+
+  close() {
+    clearInterval(this.timer);
+    for (const e of this.workers.values()) e.w.terminate();
+    this.workers.clear();
+  }
+}

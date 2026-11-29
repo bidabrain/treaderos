@@ -1,0 +1,202 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：电脑上的渲染测试台。用设备同一份 tos_ui、字体和演示代码，在 100 / 115 / 130 三档画出 PNG，
+ * 并模拟点按，打印每次提交选的刷新方式，和预期不符就算失败。epdiy 只替换了画点和填矩形。
+ *
+ * English: Host render bench. Using the device's own tos_ui, font and demo code, it draws PNGs at 100 / 115 / 130,
+ * simulates taps and prints the refresh mode chosen by each commit, failing when it differs from the expectation.
+ * Only epdiy's pixel and rectangle drawing are replaced.
+ *
+ * 冻结：只在电脑上跑。/ Frozen: host-only.
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <zlib.h>
+
+#include "epdiy.h"
+#include "tos_demo.h"
+#include "tos_ui.h"
+#include "ttf_font.h"
+
+#define W 684
+#define H 1216
+
+static uint8_t s_fb[W * H / 2];
+static long s_offscreen;
+
+/* ---- epdiy 替身 / epdiy shim ---- */
+
+void epd_draw_pixel(int x, int y, uint8_t color, uint8_t* fb) {
+    if (x < 0 || y < 0 || x >= W || y >= H) {
+        if (color < 0xC0) s_offscreen++;
+        return;
+    }
+    const int px = H - y - 1, py = x;
+    uint8_t* b = &fb[py * H / 2 + px / 2];
+    if (px % 2) *b = (*b & 0x0F) | (color & 0xF0);
+    else *b = (*b & 0xF0) | (color >> 4);
+}
+static uint8_t px_get(const uint8_t* fb, int x, int y) {
+    const int px = H - y - 1, py = x;
+    const uint8_t b = fb[py * H / 2 + px / 2];
+    return px % 2 ? (b & 0xF0) : (uint8_t)(b << 4);
+}
+void epd_fill_rect(EpdRect r, uint8_t color, uint8_t* fb) {
+    for (int y = r.y; y < r.y + r.height; y++)
+        for (int x = r.x; x < r.x + r.width; x++) epd_draw_pixel(x, y, color, fb);
+}
+int epd_rotated_display_width(void) { return W; }
+int epd_rotated_display_height(void) { return H; }
+int epd_width(void) { return H; }
+int epd_height(void) { return W; }
+
+/* ---- PNG ---- */
+
+static void put32(FILE* f, uint32_t v) {
+    const uint8_t b[4] = {v >> 24, v >> 16, v >> 8, v};
+    fwrite(b, 1, 4, f);
+}
+static void chunk(FILE* f, const char* type, const uint8_t* data, uint32_t len) {
+    put32(f, len);
+    fwrite(type, 1, 4, f);
+    if (len) fwrite(data, 1, len, f);
+    uint32_t crc = crc32(0, (const Bytef*)type, 4);
+    if (len) crc = crc32(crc, data, len);
+    put32(f, crc);
+}
+static void write_png(const char* path) {
+    const size_t row = W + 1, raw_len = row * H;
+    uint8_t* raw = malloc(raw_len);
+    for (int y = 0; y < H; y++) {
+        raw[y * row] = 0;
+        for (int x = 0; x < W; x++) raw[y * row + 1 + x] = (uint8_t)((px_get(s_fb, x, y) >> 4) * 17);
+    }
+    uLongf zlen = compressBound(raw_len);
+    uint8_t* z = malloc(zlen);
+    compress2(z, &zlen, raw, raw_len, 9);
+    FILE* f = fopen(path, "wb");
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
+    uint8_t ihdr[13] = {0};
+    ihdr[2] = W >> 8; ihdr[3] = W & 0xFF;
+    ihdr[6] = H >> 8; ihdr[7] = H & 0xFF;
+    ihdr[8] = 8;
+    chunk(f, "IHDR", ihdr, 13);
+    chunk(f, "IDAT", z, (uint32_t)zlen);
+    chunk(f, "IEND", NULL, 0);
+    fclose(f);
+    free(raw);
+    free(z);
+}
+
+// 给 apps.c 用：同一块帧缓冲和 PNG 输出。/ For apps.c: the same framebuffer and PNG writer.
+uint8_t* host_fb(void) { return s_fb; }
+void host_png(const char* path) { write_png(path); }
+
+#ifndef TOS_APPS_RUNNER
+/* ---- 场景 / Scenes ---- */
+
+static const char* s_out;
+static int s_bad, s_shots;
+
+static const char* mode_name(tos_refresh_t m) {
+    return m == TOS_REFRESH_DU ? "DU" : m == TOS_REFRESH_GL16 ? "GL16" : m == TOS_REFRESH_GC16 ? "GC16" : "none";
+}
+
+static void shot(const char* name) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s_%d.png", s_out, name, tos_ui_scale());
+    write_png(path);
+    s_shots++;
+    if (s_offscreen) {
+        printf("CHECK %s %d%%: %ld ink pixels off screen\n", name, tos_ui_scale(), s_offscreen);
+        s_bad++;
+    }
+    s_offscreen = 0;
+}
+
+static void expect(const char* what, tos_present_t p, tos_refresh_t want) {
+    const bool ok = p.mode == want;
+    s_bad += !ok;
+    printf("%-5s %3d%% %-28s -> %-4s %dx%d+%d+%d%s\n", ok ? "ok" : "CHECK", tos_ui_scale(), what, mode_name(p.mode),
+           p.area.width, p.area.height, p.area.x, p.area.y, ok ? "" : " (unexpected)");
+}
+
+static tos_present_t commit(int how) { return tos_ui_commit(demo_build(), (tos_commit_t)how); }
+
+// 模拟点一下：按下、抬起、交给演示处理、提交。返回那次提交的刷新方式。/ Simulate a tap: press, release, hand to the
+// demo, commit. Returns the refresh of that commit.
+static tos_present_t tap(int handler, int index) {
+    int x, y;
+    // 放大后可能被挤到后面几页，翻过去找。/ Scaled up it may sit on a later page; turn to find it.
+    bool hit = tos_ui_find(handler, index, &x, &y);
+    if (!hit)
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+    hit = hit || tos_ui_find(handler, index, &x, &y);
+    while (!hit && tos_ui_page() + 1 < tos_ui_pages()) {
+        tos_ui_turn(1);
+        hit = tos_ui_find(handler, index, &x, &y);
+    }
+    if (!hit) {
+        printf("CHECK %3d%% tap %d not found\n", tos_ui_scale(), handler);
+        s_bad++;
+        return (tos_present_t){0};
+    }
+    const tos_present_t down = tos_ui_press(x, y);
+    if (down.mode != TOS_REFRESH_DU && down.mode != TOS_REFRESH_NONE) {
+        printf("CHECK %3d%% press %d gave %s\n", tos_ui_scale(), handler, mode_name(down.mode));
+        s_bad++;
+    }
+    tos_present_t out;
+    const tos_event_t ev = tos_ui_release(true, &out);
+    const int how = demo_handle(ev);
+    return how < 0 ? out : commit(how);
+}
+
+static void scenes(void) {
+    demo_init();
+    expect("enter home", commit(TOS_COMMIT_ENTER), TOS_REFRESH_GC16);
+    shot("home");
+    expect("toggle switch", tap(H_FAST, 0), TOS_REFRESH_DU);
+    expect("pick tab", tap(H_TABS, 2), TOS_REFRESH_DU);
+    shot("home_changed");
+    expect("progress +20", tap(H_SYNC, 0), TOS_REFRESH_GL16);
+    expect("open list", tap(H_LIST, 0), TOS_REFRESH_GL16);
+    shot("list");
+    expect("check a row", tap(H_CHECK + 1, 0), TOS_REFRESH_GL16);
+    expect("next page", tos_ui_turn(1), TOS_REFRESH_GL16);
+    shot("list_p2");
+    demo_set_screen(DEMO_TEXT);
+    expect("open text", commit(TOS_COMMIT_NAV), TOS_REFRESH_GL16);
+    shot("text");
+    tos_ui_turn(1);
+    shot("text_p2");
+    demo_set_screen(DEMO_GRID);
+    commit(TOS_COMMIT_NAV);
+    shot("grid");
+    demo_set_screen(DEMO_SETTINGS);
+    commit(TOS_COMMIT_NAV);
+    shot("settings");
+    expect("no change", commit(TOS_COMMIT_UPDATE), TOS_REFRESH_NONE);
+}
+
+int main(int argc, char** argv) {
+    const char* out = argc > 1 ? argv[1] : "build/render";
+    mkdir("build", 0755);
+    mkdir(out, 0755);
+    s_out = out;
+    ttf_font_init();
+    tos_ui_init(s_fb, W, H);
+    static const int scales[] = {100, 115, 130};
+    for (int i = 0; i < 3; i++) {
+        tos_ui_set_scale(scales[i]);
+        scenes();
+    }
+    printf("%d shots, %d need a look\n", s_shots, s_bad);
+    return s_bad ? 1 : 0;
+}
+#endif

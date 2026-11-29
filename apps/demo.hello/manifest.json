@@ -1,0 +1,17 @@
+{
+  "id": "demo.hello",
+  "name": { "zh": "你好服务器", "en": "Hello server" },
+  "version": "1.0.0",
+  "runtime": 1,
+  "permissions": ["remote", "storage"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["greet", "counter", "note"],
+    "cache": { "greet": "1h" }
+  },
+  "server": { "hosts": ["example.com"] },
+  "settings": [
+    { "key": "greeting", "type": "string", "label": "问候语", "default": "你好" },
+    { "key": "token", "type": "secret", "label": "示例密钥" }
+  ]
+}

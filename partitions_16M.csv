@@ -1,0 +1,8 @@
+# Treader 分区表：两个 7 MB 程序槽（TF 卡升级写到另一个槽，失败自动退回），NVS 位置不变，旧设置可保留。
+# Treader layout: two 7 MB app slots (TF upgrades write the other slot and roll back on failure); NVS stays put.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+phy_init, data, phy,     0xE000,   0x1000,
+ota_0,    app,  ota_0,   0x10000,  0x700000,
+ota_1,    app,  ota_1,   0x710000, 0x700000,
+otadata,  data, ota,     0xE10000, 0x2000,

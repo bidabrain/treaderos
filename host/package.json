@@ -1,0 +1,13 @@
+{
+  "name": "treaderos-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TreaderOS app host: device API and admin panel",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/*.test.js"
+  }
+}

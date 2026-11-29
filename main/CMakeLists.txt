@@ -1,0 +1,27 @@
+idf_component_register(
+    SRCS
+        "tos_main.c"
+        "tos_power.c"
+        "display.c"
+        "app_touch.c"
+    INCLUDE_DIRS "."
+    EMBED_TXTFILES
+        "apps/launcher.js"
+    REQUIRES
+        tos_js
+        tos_pkg
+        tos_ui
+        tos_font
+        read_pico
+        read_pico_pmu
+        epdiy
+        e0470_epaper_waveform
+        cst836u
+        sc7a20h
+        app_update
+        esp_app_format
+        esp_hw_support
+        esp_timer
+        esp_driver_gpio
+        heap
+)

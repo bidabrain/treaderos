@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Treader contributors
+# SPDX-License-Identifier: Apache-2.0
+"""给电脑上的安装测试造包：apps/ 里的示例应用，加上升级版、会崩溃的新版本和几个坏包，写到 build/tpk-test/。
+
+Build packages for the host install test: the sample apps in apps/, plus an upgrade, a crashing new version and a few
+broken packages, into build/tpk-test/.
+"""
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tpk import content_hash, pack  # noqa: E402
+
+OUT = Path("build/tpk-test")
+
+
+def write(name, files):
+    OUT.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(OUT / name, "w", zipfile.ZIP_DEFLATED) as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+    print(f"{OUT / name}  {content_hash(files)[:16]}")
+
+
+def manifest(app_id, version, name="Test"):
+    return json.dumps({"id": app_id, "name": name, "version": version, "runtime": 1}).encode()
+
+
+for d in sorted(Path("apps").iterdir()):
+    if d.is_dir():
+        pack(d, OUT)
+
+todo = Path("apps/demo.todo")
+m = json.loads((todo / "manifest.json").read_text(encoding="utf-8"))
+m["version"] = "1.1.0"
+write("demo.todo-1.1.0.tpk", {"manifest.json": json.dumps(m).encode(), "app.js": (todo / "app.js").read_bytes()})
+
+ok_js = b'ui.render({title: "Crashy", back: true, body: [{type: "text", text: "v1 works"}]});'
+bad_js = b'throw new Error("v2 is broken");'
+write("crashy-1.tpk", {"manifest.json": manifest("demo.crashy", "1.0.0"), "app.js": ok_js})
+write("crashy-2.tpk", {"manifest.json": manifest("demo.crashy", "2.0.0"), "app.js": bad_js})
+
+write("bad-noapp.tpk", {"manifest.json": manifest("demo.noapp", "1.0.0")})
+write("bad-id.tpk", {"manifest.json": manifest("Bad ID", "1.0.0"), "app.js": ok_js})
+write("bad-path.tpk", {"manifest.json": manifest("demo.path", "1.0.0"), "app.js": ok_js, "../escape.js": ok_js})
+write("bad-runtime.tpk", {"manifest.json": json.dumps({"id": "demo.future", "runtime": 9}).encode(), "app.js": ok_js})
+(OUT / "bad-notzip.tpk").write_bytes(b"this is not a zip file")
+print(f"{OUT / 'bad-notzip.tpk'}")

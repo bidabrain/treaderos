@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Treader contributors
+# SPDX-License-Identifier: Apache-2.0
+# TreaderOS 应用宿主：一个端口给设备和管理面板用，数据全在 ./data。
+# 外网访问可选 cloudflared：COMPOSE_PROFILES=tunnel 并填 TUNNEL_TOKEN。
+# TreaderOS app host: one port for devices and the panel, all data in ./data. Optional cloudflared for outside access:
+# COMPOSE_PROFILES=tunnel plus TUNNEL_TOKEN.
+
+services:
+  host:
+    # GitHub 自动构建的镜像；想在本机自己构建，把这一行换成 build: . / The image built by GitHub; to build locally,
+    # replace this line with build: .
+    image: ghcr.io/bidabrain/treaderos-host:latest
+    container_name: treaderos-host
+    restart: unless-stopped
+    # 和 ./data 的属主一致（群晖一般是 1026:100，其他 NAS 多是 1000:1000）。/ Match the owner of ./data (often 1026:100
+    # on Synology, 1000:1000 elsewhere).
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?在 .env 里设置 ADMIN_PASSWORD / set ADMIN_PASSWORD in .env}
+      PORT: 8090
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${HOST_PORT:-8090}:8090"
+    volumes:
+      - ./data:/data
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: treaderos-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - host

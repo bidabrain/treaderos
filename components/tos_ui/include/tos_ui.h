@@ -1,0 +1,150 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：TreaderOS 渲染层。应用（P1 是 C 写的演示，之后是 JS）把当前页面描述成一棵积木树交给这里；
+ * 这里负责排版、按显示大小放大、分页、画进帧缓冲、和上一帧比出变化区域、选刷新方式，以及触摸命中和按下态。
+ *
+ * English: TreaderOS rendering layer. An app (a C demo in P1, JS later) describes the current page as a block tree;
+ * this layer lays it out, scales it to the display size, pages it, draws it into the framebuffer, diffs it against the
+ * previous frame, picks the refresh mode, and handles touch hits and the pressed state.
+ *
+ * 冻结：不碰硬件、不刷屏，只返回“刷哪里、用什么方式”，由调用方推屏；应用不能直接选波形。
+ * Frozen: no hardware access and no presenting; it only returns where and how to refresh and the caller presents.
+ * Apps never pick a waveform directly.
+ */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "epdiy.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// 积木种类（runtime 1，见 docs/DESIGN.md §7.2）。/ Block kinds (runtime 1, see docs/DESIGN.md §7.2).
+typedef enum {
+    TOS_PAGE = 1,   ///< 页面：text 标题，子节点是 ACTION 和正文积木 / Page: text is the title; children are actions and body
+    TOS_ACTION,     ///< 标题栏右侧的按钮 / Header button on the right
+    TOS_SECTION,    ///< 分组标题（灰字）/ Group caption (gray)
+    TOS_TABS,       ///< 分段选择：items、num 选中项 / Segmented choice: items, num is the selection
+    TOS_ROW,        ///< 列表行：text、sub、value / List row: text, sub, value
+    TOS_TEXT,       ///< 正文段落，长了按页切 / Body text, split across pages when long
+    TOS_BUTTON,     ///< 按钮 / Button
+    TOS_TOGGLE,     ///< 开关行：text 标签，num 开关 / Switch row: text label, num on/off
+    TOS_PROGRESS,   ///< 进度：text 标签，num 百分比 / Progress: text label, num percent
+    TOS_INPUT,      ///< 输入框：value 内容，sub 占位 / Input: value content, sub placeholder
+    TOS_GRID,       ///< 封面网格，子节点是 CELL / Cover grid; children are CELLs
+    TOS_CELL,       ///< 网格单元：text 标题，sub 角标 / Grid cell: text title, sub badge
+    TOS_STACK,      ///< 横排：子节点等宽 / Horizontal stack: children share the width
+    TOS_DIVIDER,    ///< 分隔线 / Divider
+    TOS_SPACER,     ///< 空白：num 是高度（按 100% 计）/ Gap: num is the height at 100%
+    TOS_DIALOG,     ///< 确认框：页面的子节点，text 标题，value 说明，子节点是 BUTTON；出现时只有它能点
+                    ///< / Dialog: a page child with text as title, value as message and BUTTON children; while
+                    ///< shown, only it takes taps
+} tos_kind_t;
+
+#define TOS_F_BACK 0x01      ///< 页面：左上角返回 / Page: back arrow
+#define TOS_F_CHECK 0x02     ///< 行：左边勾选框，num 为是否勾上 / Row: check box, num is checked
+#define TOS_F_PRIMARY 0x04   ///< 按钮：实心 / Button: filled
+#define TOS_F_DISABLED 0x08  ///< 变灰不响应 / Grayed and inert
+#define TOS_F_CHEVRON 0x10   ///< 行：右边“›” / Row: trailing chevron
+
+typedef struct tos_node tos_node_t;
+struct tos_node {
+    tos_kind_t kind;
+    const char* text;
+    const char* sub;
+    const char* value;
+    const char* const* items;   ///< TABS 的选项 / TABS choices
+    int item_n;
+    int num;
+    int flags;
+    int on_tap;                 ///< 点按的处理编号，0 表示不响应 / Tap handler id, 0 for none
+    tos_node_t* child;
+    tos_node_t* last;
+    tos_node_t* next;
+};
+
+/// 一棵积木树，所有节点和字符串都在它自己的内存里，整棵一起释放。
+/// / A block tree; every node and string lives in its own memory and is freed as a whole.
+typedef struct tos_tree tos_tree_t;
+
+tos_tree_t* tos_tree_new(void);
+void tos_tree_free(tos_tree_t* tree);
+/// 新建节点；parent 为 NULL 时是根（页面）。text 会被复制。/ New node; NULL parent makes the root page. text is copied.
+tos_node_t* tos_add(tos_tree_t* tree, tos_node_t* parent, tos_kind_t kind, const char* text);
+/// 把字符串复制进树里。/ Copy a string into the tree.
+const char* tos_str(tos_tree_t* tree, const char* s);
+/// 在树里分配一块清零的内存（随树释放）。/ Allocate zeroed memory inside the tree (freed with it).
+void* tos_alloc(tos_tree_t* tree, size_t n);
+
+typedef enum {
+    TOS_REFRESH_NONE = 0,
+    TOS_REFRESH_DU,     ///< 只有黑白的小变化 / Small black-and-white change
+    TOS_REFRESH_GL16,   ///< 内容变化 / Content change
+    TOS_REFRESH_GC16,   ///< 定稿 / Settle
+} tos_refresh_t;
+
+/// 要推屏的区域和方式。/ Where and how to present.
+typedef struct {
+    tos_refresh_t mode;
+    EpdRect area;
+} tos_present_t;
+
+typedef enum {
+    TOS_COMMIT_ENTER,   ///< 打开应用：整屏 GC16 / App opened: full GC16
+    TOS_COMMIT_NAV,     ///< 换了一页（进入子页、返回）：整屏 GL16 / New page (sub-page, back): full GL16
+    TOS_COMMIT_UPDATE,  ///< 同一页的状态变化：只刷变化处 / State change on the same page: refresh the changes
+} tos_commit_t;
+
+/// 绑定帧缓冲和屏幕逻辑尺寸（旋转后）。/ Bind the framebuffer and the logical (rotated) screen size.
+void tos_ui_init(uint8_t* fb, int width, int height);
+/// 显示大小百分比：100 / 115 / 130。/ Display size percent: 100 / 115 / 130.
+void tos_ui_set_scale(int pct);
+int tos_ui_scale(void);
+
+/// 交出新的一棵树（之后归渲染层管，旧树释放），排版、画进帧缓冲，返回要刷的区域。
+/// / Hand over a new tree (owned from now on; the old one is freed), lay out, draw into the framebuffer and return
+/// what to present.
+tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how);
+/// 整屏重画当前页（中键长按、唤醒后）。/ Redraw the whole current page (middle-key hold, after waking).
+tos_present_t tos_ui_redraw(tos_refresh_t mode);
+
+int tos_ui_page(void);
+int tos_ui_pages(void);
+/// 翻页：dir 为 -1 / +1；翻不动返回 NONE。/ Turn the page by -1 / +1; NONE when it cannot.
+tos_present_t tos_ui_turn(int dir);
+
+/// 触摸结果。/ Touch result.
+#define TOS_H_NONE 0
+#define TOS_H_BACK (-1)   ///< 点了返回 / Back tapped
+#define TOS_H_PAGE (-2)   ///< 点了翻页（渲染层已经翻好，out 里是要刷的区域）/ Pager tapped (already turned)
+
+typedef struct {
+    int handler;   ///< on_tap 编号或 TOS_H_* / on_tap id or TOS_H_*
+    int index;     ///< TABS 的分段、其他为 0 / TABS segment, otherwise 0
+} tos_event_t;
+
+/// 手指按下：命中可点的东西就画按下态，返回要立刻刷的区域（DU）。/ Finger down: on a hit, draw the pressed state
+/// and return the area to present at once (DU).
+tos_present_t tos_ui_press(int x, int y);
+/// 手指抬起：inside 为 false（滑出）时取消。返回事件；out 是要刷的区域（取消按下态或翻页）。
+/// 处理事件后应用通常会提交新树，按下态由那次提交一起擦掉。
+/// / Finger up; inside false (slid off) cancels. Returns the event; out is what to present (cancelled press or page
+/// turn). After handling, the app usually commits a new tree, which also clears the pressed state.
+tos_event_t tos_ui_release(bool inside, tos_present_t* out);
+
+/// 调试用：最近一次提交的格子数和页数。/ Debug: boxes and pages of the last commit.
+int tos_ui_box_count(void);
+/// 测试用：当前页上 on_tap 为 handler（TABS 还要分段 index）的格子中心。/ Tests: centre of the box on the current
+/// page whose on_tap is handler (and segment index for TABS).
+bool tos_ui_find(int handler, int index, int* x, int* y);
+
+#ifdef __cplusplus
+}
+#endif

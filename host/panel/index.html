@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TreaderOS 宿主</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<div id="login" class="center" hidden>
+  <form id="login-form" class="card narrow">
+    <h1>TreaderOS 宿主</h1>
+    <p class="muted">输入 .env 里的 ADMIN_PASSWORD</p>
+    <input id="password" type="password" autocomplete="current-password" placeholder="管理员密码" required>
+    <button class="primary" type="submit">登录</button>
+    <p id="login-error" class="error"></p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <strong>TreaderOS 宿主</strong>
+    <nav>
+      <button data-tab="apps" class="tab active">应用</button>
+      <button data-tab="devices" class="tab">设备</button>
+      <button data-tab="logs" class="tab">日志</button>
+    </nav>
+    <button id="logout" class="link">退出</button>
+  </header>
+
+  <main>
+    <section id="tab-apps">
+      <div class="card upload">
+        <div>
+          <h2>安装或升级应用</h2>
+          <p class="muted">选择 .tpk 应用包。同一个 id 的新版本就是升级，旧版本保留最近 3 个，可以回退。</p>
+        </div>
+        <label class="primary button">选择 .tpk<input id="upload" type="file" accept=".tpk" hidden></label>
+      </div>
+      <p id="upload-msg"></p>
+      <div id="app-list"></div>
+    </section>
+
+    <section id="tab-devices" hidden>
+      <div class="card">
+        <h2>等待配对</h2>
+        <p class="muted">设备上打开“配对宿主”后，屏幕上会显示 6 位配对码。核对一致再批准。</p>
+        <div id="pending"></div>
+      </div>
+      <div class="card">
+        <h2>已配对的设备</h2>
+        <div id="device-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-logs" hidden>
+      <div class="card">
+        <div class="row">
+          <select id="log-app"></select>
+          <button id="log-refresh">刷新</button>
+        </div>
+        <pre id="log-lines"></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlg-form">
+    <h2 id="dlg-title"></h2>
+    <div id="dlg-body"></div>
+    <div class="row end">
+      <button value="cancel">取消</button>
+      <button value="ok" class="primary" id="dlg-ok">确定</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="panel.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+idf_component_register(
+    SRCS "tos_js.c"
+    INCLUDE_DIRS "include"
+    REQUIRES tos_ui
+    PRIV_REQUIRES quickjs tos_pkg heap log esp_timer
+)

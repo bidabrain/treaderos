@@ -1,0 +1,8 @@
+{
+  "id": "demo.counter",
+  "name": { "zh": "计数器", "en": "Counter" },
+  "version": "1.0.0",
+  "runtime": 1,
+  "permissions": ["storage"],
+  "memory": "1M"
+}

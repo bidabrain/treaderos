@@ -1,0 +1,212 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 宿主测试：起一个真的服务器（临时数据目录），用 fetch 模拟面板和设备走完整流程。
+// Host tests: start a real server on a temp data directory and walk the whole flow with fetch as panel and device.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createHost } from "../src/main.js";
+import { contentHash } from "../src/pkg.js";
+import { unzip, zipStored } from "../src/zip.js";
+
+const REPO = fileURLToPath(new URL("../../", import.meta.url));
+const PASSWORD = "test-password-123";
+let host, base, dataDir, cookie;
+
+function appFiles(dir) {
+  const files = new Map();
+  const walk = (d) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else files.set(relative(dir, p).split("\\").join("/"), readFileSync(p));
+    }
+  };
+  walk(dir);
+  return files;
+}
+
+function tpk(files) {
+  return zipStored(files);
+}
+
+function helloPkg(patch = (f) => f) {
+  return tpk(patch(appFiles(join(REPO, "apps", "demo.hello"))));
+}
+
+async function panel(method, path, body, raw) {
+  const r = await fetch(base + path, {
+    method,
+    headers: { cookie, "x-tos-panel": "1", ...(raw ? { "content-type": "application/octet-stream" } : { "content-type": "application/json" }) },
+    body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.status, body: r.headers.get("content-type")?.includes("json") ? await r.json() : null };
+}
+
+let token;
+async function dev(method, path, body, headers = {}) {
+  const r = await fetch(base + path, {
+    method,
+    headers: { authorization: "Bearer " + token, "content-type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return r;
+}
+
+before(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "tos-host-"));
+  process.env.LOG_STDOUT = "0";
+  process.env.CALL_TIMEOUT_MS = "3000";
+  host = createHost({ dataDir, adminPassword: PASSWORD });
+  await new Promise((r) => host.server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${host.server.address().port}`;
+});
+
+after(async () => {
+  await host.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("content hash matches the device and the packer", () => {
+  // tools/tpk.py 给 demo.counter 算出的哈希前 16 位。/ First 16 hex the packer computes for demo.counter.
+  const files = appFiles(join(REPO, "apps", "demo.counter"));
+  assert.equal(contentHash(files).slice(0, 16), "4583a472102b8057");
+  assert.deepEqual([...unzip(tpk(files)).keys()].sort(), [...files.keys()].sort());
+});
+
+test("panel needs the password and the panel header", async () => {
+  assert.equal((await fetch(base + "/panel/api/apps")).status, 401);
+  const bad = await fetch(base + "/panel/api/login", { method: "POST", body: JSON.stringify({ password: "nope" }) });
+  assert.equal(bad.status, 401);
+  const ok = await fetch(base + "/panel/api/login", { method: "POST", body: JSON.stringify({ password: PASSWORD }) });
+  assert.equal(ok.status, 200);
+  cookie = ok.headers.get("set-cookie").split(";")[0];
+  const noHeader = await fetch(base + "/panel/api/apps", { method: "POST", headers: { cookie }, body: "x" });
+  assert.equal(noHeader.status, 403);
+});
+
+test("upload installs, bad packages are refused with a reason", async () => {
+  const r = await panel("POST", "/panel/api/apps", helloPkg(), true);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.id, "demo.hello");
+  const bad = await panel("POST", "/panel/api/apps", Buffer.from("not a zip"), true);
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /不是有效的应用包/);
+  const escape = await panel("POST", "/panel/api/apps", tpk(new Map([
+    ["manifest.json", Buffer.from(JSON.stringify({ id: "demo.bad" }))],
+    ["app.js", Buffer.from("1")],
+    ["../x.js", Buffer.from("1")],
+  ])), true);
+  assert.equal(escape.status, 400);
+  const list = await panel("GET", "/panel/api/apps");
+  assert.deepEqual(list.body.apps.map((a) => a.id), ["demo.hello"]);
+});
+
+test("pairing: device starts, admin approves, device gets a token once", async () => {
+  const start = await (await fetch(base + "/v1/pair/start", { method: "POST", body: JSON.stringify({ name: "Pico" }) })).json();
+  assert.match(start.code, /^\d{6}$/);
+  const pending = await fetch(base + "/v1/pair/poll", { method: "POST", body: JSON.stringify({ pairId: start.pairId }) });
+  assert.equal(pending.status, 202);
+  const list = await panel("GET", "/panel/api/devices");
+  assert.equal(list.body.pending[0].code, start.code);
+  assert.equal((await panel("POST", `/panel/api/pairs/${start.pairId}/approve`)).status, 200);
+  const got = await (await fetch(base + "/v1/pair/poll", { method: "POST", body: JSON.stringify({ pairId: start.pairId }) })).json();
+  assert.equal(got.status, "approved");
+  assert.ok(got.token && got.hostKey);
+  token = got.token;
+  const again = await fetch(base + "/v1/pair/poll", { method: "POST", body: JSON.stringify({ pairId: start.pairId }) });
+  assert.equal(again.status, 410);
+  assert.ok(!readFileSync(join(dataDir, "devices.json"), "utf8").includes(token), "token is not stored in clear");
+});
+
+test("device API needs a token", async () => {
+  const r = await fetch(base + "/v1/catalog");
+  assert.equal(r.status, 401);
+});
+
+test("catalog, manifest 304 and package download", async () => {
+  const cat = await (await dev("GET", "/v1/catalog")).json();
+  const app = cat.apps.find((a) => a.id === "demo.hello");
+  assert.ok(app);
+  const m = await dev("GET", "/v1/apps/demo.hello/manifest");
+  assert.equal(m.status, 200);
+  const etag = m.headers.get("etag");
+  assert.equal(etag, `"${app.short}"`);
+  assert.equal((await dev("GET", "/v1/apps/demo.hello/manifest", undefined, { "if-none-match": etag })).status, 304);
+  const pkg = await dev("GET", `/v1/apps/demo.hello/pkg/${app.short}.tpk`);
+  const buf = Buffer.from(await pkg.arrayBuffer());
+  assert.equal(contentHash(unzip(buf)), pkg.headers.get("x-tos-hash"));
+  // 签名用宿主公钥能验过。/ The signature verifies with the host public key.
+  assert.ok(host.keys.verifyPackage("demo.hello", app.hash, pkg.headers.get("x-tos-signature")));
+  const part = await dev("GET", `/v1/apps/demo.hello/pkg/${app.short}.tpk`, undefined, { range: "bytes=0-9" });
+  assert.equal(part.status, 206);
+  assert.equal((await part.arrayBuffer()).byteLength, 10);
+});
+
+test("remote calls: settings, kv, blobs, undeclared functions", async () => {
+  const short = (await (await dev("GET", "/v1/catalog")).json()).apps[0].short;
+  const h = { "x-app-hash": short };
+  let r = await (await dev("POST", "/v1/apps/demo.hello/call/greet", { args: { name: "小纸" } }, h)).json();
+  assert.equal(r.result.text, "你好，小纸！");
+  assert.equal(r.result.hasToken, false);
+  await panel("PUT", "/panel/api/apps/demo.hello/settings", { greeting: "早上好", token: "s3cret" });
+  r = await (await dev("POST", "/v1/apps/demo.hello/call/greet", { args: {} }, h)).json();
+  assert.equal(r.result.text, "早上好，Pico！");
+  assert.equal(r.result.hasToken, true);
+  const fields = (await panel("GET", "/panel/api/apps/demo.hello/settings")).body.fields;
+  assert.equal(fields.find((f) => f.key === "token").value, undefined, "secret not shown");
+  assert.equal((await (await dev("POST", "/v1/apps/demo.hello/call/counter", { args: { add: 2 } }, h)).json()).result.n, 2);
+  assert.equal((await (await dev("POST", "/v1/apps/demo.hello/call/counter", { args: {} }, h)).json()).result.n, 3);
+  const note = (await (await dev("POST", "/v1/apps/demo.hello/call/note", { args: { text: "墨水屏" } }, h)).json()).result;
+  const blob = await dev("GET", `/v1/apps/demo.hello/blob/${note.blob.$blob}`);
+  assert.equal(await blob.text(), "墨水屏");
+  assert.equal((await dev("POST", "/v1/apps/demo.hello/call/secretAdmin", { args: {} }, h)).status, 404);
+});
+
+test("stale version gets 409, upgrade and rollback switch the version", async () => {
+  const old = (await (await dev("GET", "/v1/catalog")).json()).apps[0].short;
+  const up = await panel("POST", "/panel/api/apps", helloPkg((f) => {
+    const m = JSON.parse(f.get("manifest.json"));
+    m.version = "1.1.0";
+    f.set("manifest.json", Buffer.from(JSON.stringify(m)));
+    return f;
+  }), true);
+  assert.equal(up.body.upgraded, true);
+  // 旧版本还在保留范围内，照样能调。/ The old version is still kept, so calls still work.
+  assert.equal((await dev("POST", "/v1/apps/demo.hello/call/greet", { args: {} }, { "x-app-hash": old })).status, 200);
+  const unknown = await dev("POST", "/v1/apps/demo.hello/call/greet", { args: {} }, { "x-app-hash": "0123456789abcdef" });
+  assert.equal(unknown.status, 409);
+  assert.equal((await unknown.json()).current, up.body.short);
+  assert.equal((await panel("POST", "/panel/api/apps/demo.hello/rollback")).body.short, old);
+  assert.equal((await (await dev("GET", "/v1/catalog")).json()).apps[0].short, old);
+});
+
+test("a hanging server function times out and the worker restarts", async () => {
+  await panel("POST", "/panel/api/apps", helloPkg((f) => {
+    const m = JSON.parse(f.get("manifest.json"));
+    m.version = "1.2.0";
+    m.remote.functions.push("hang");
+    f.set("manifest.json", Buffer.from(JSON.stringify(m)));
+    f.set("server.js", Buffer.concat([f.get("server.js"), Buffer.from("\nexport async function hang() { for (;;) {} }\n")]));
+    return f;
+  }), true);
+  const short = (await (await dev("GET", "/v1/catalog")).json()).apps[0].short;
+  const t0 = Date.now();
+  const r = await dev("POST", "/v1/apps/demo.hello/call/hang", { args: {} }, { "x-app-hash": short });
+  assert.equal(r.status, 504);
+  assert.ok(Date.now() - t0 < 6000);
+  const ok = await dev("POST", "/v1/apps/demo.hello/call/counter", { args: {} }, { "x-app-hash": short });
+  assert.equal(ok.status, 200, "next call works on a fresh worker");
+});
+
+test("unpair revokes the token; uninstall keeps data unless asked", async () => {
+  const devs = (await panel("GET", "/panel/api/devices")).body.devices;
+  assert.equal((await panel("DELETE", `/panel/api/devices/${devs[0].id}`)).status, 200);
+  assert.equal((await dev("GET", "/v1/catalog")).status, 401);
+  assert.equal((await panel("DELETE", "/panel/api/apps/demo.hello")).status, 200);
+  assert.ok(readdirSync(join(dataDir, "appdata")).includes("demo.hello"), "data kept");
+});
