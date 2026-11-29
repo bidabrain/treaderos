@@ -23,6 +23,7 @@
     <nav>
       <button data-tab="apps" class="tab active">应用</button>
       <button data-tab="devices" class="tab">设备</button>
+      <button data-tab="screen" class="tab">远程画面</button>
       <button data-tab="logs" class="tab">日志</button>
     </nav>
     <button id="logout" class="link">退出</button>
@@ -51,6 +52,24 @@
         <h2>已配对的设备</h2>
         <div id="device-list"></div>
       </div>
+    </section>
+
+    <section id="tab-screen" hidden>
+      <div class="card">
+        <div class="app-head">
+          <div>
+            <h2>共享浏览器</h2>
+            <p class="muted">小红书、微博、X 这类应用共用宿主里的一个浏览器。要登录时在这里的画面上操作，登录状态会一直留着。</p>
+          </div>
+          <div class="row">
+            <button id="browser-start">打开画面</button>
+            <button id="browser-stop">关掉浏览器</button>
+          </div>
+        </div>
+        <p id="browser-status" class="muted"></p>
+        <div id="browser-human"></div>
+      </div>
+      <div id="screen" class="screen"></div>
     </section>
 
     <section id="tab-logs" hidden>

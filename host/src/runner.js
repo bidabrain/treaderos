@@ -12,8 +12,9 @@ const WORKER = fileURLToPath(new URL("./app-worker.js", import.meta.url));
 const IDLE_MS = 10 * 60 * 1000;
 
 export class Runner {
-  constructor(store, settings, logs) {
+  constructor(store, settings, logs, browser) {
     this.store = store;
+    this.browser = browser;
     this.settings = settings;
     this.logs = logs;
     this.timeoutMs = Number(process.env.CALL_TIMEOUT_MS || 60000);
@@ -44,7 +45,22 @@ export class Runner {
     const entry = { w, pending: new Map(), last: Date.now(), busy: 0 };
     w.on("message", (m) => {
       if (m.type === "log") this.logs.add(id, m.level, m.msg);
-      else if (m.type === "busy") {
+      else if (m.type === "browser-acquire") {
+        // 排队拿共享浏览器；拿到了把 CDP 地址告诉 worker。/ Queue for the shared browser and pass the CDP address on.
+        entry.browser = true;
+        this.browser.acquire(id).then(
+          (endpoint) => w.postMessage({ type: "browser-granted", reqId: m.reqId, endpoint }),
+          (e) => {
+            entry.browser = false;
+            w.postMessage({ type: "browser-granted", reqId: m.reqId, error: e.message });
+          },
+        );
+      } else if (m.type === "browser-release") {
+        entry.browser = false;
+        this.browser.release(id);
+      } else if (m.type === "browser-human") {
+        this.browser.needHuman(id, m.reason, m.loginUrl);
+      } else if (m.type === "busy") {
         entry.busy = Math.max(0, entry.busy + m.delta);
         entry.last = Date.now();
       }
@@ -57,6 +73,7 @@ export class Runner {
       }
     });
     const fail = (err) => {
+      if (entry.browser) this.browser?.release(id);
       this.logs.add(id, "error", "worker stopped: " + (err?.message || err));
       for (const p of entry.pending.values()) {
         clearTimeout(p.timer);
@@ -92,6 +109,7 @@ export class Runner {
     for (const [k, e] of this.workers) {
       if (k === this.key(id, short) || (short === undefined && k.startsWith(id + "@"))) {
         this.workers.delete(k);
+        if (e.browser) this.browser?.release(id);
         e.w.terminate();
       }
     }

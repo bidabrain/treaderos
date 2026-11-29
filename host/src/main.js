@@ -4,11 +4,13 @@
 // TreaderOS app host entry: one port serves the device API /v1 and the panel /panel. Configuration comes from the
 // environment (see .env.example).
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceApi } from "./api-device.js";
+import { BrowserService, VNC_PORT } from "./browser.js";
+import { bridge } from "./vnc-proxy.js";
 import { panelApi } from "./api-panel.js";
 import { Devices } from "./devices.js";
 import { HttpError, json } from "./http.js";
@@ -20,6 +22,7 @@ import { Store } from "./store.js";
 
 export const VERSION = "0.2.0";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
+const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
 export function createHost({ dataDir, adminPassword }) {
@@ -28,8 +31,9 @@ export function createHost({ dataDir, adminPassword }) {
   const settings = new Settings(dataDir);
   const logs = new Logs(dataDir);
   const devices = new Devices(dataDir);
-  const runner = new Runner(store, settings, logs);
-  const ctx = { store, settings, logs, devices, runner, keys, adminPassword };
+  const browser = new BrowserService(dataDir, logs);
+  const runner = new Runner(store, settings, logs, browser);
+  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser };
   const device = deviceApi(ctx);
   const panel = panelApi(ctx);
 
@@ -43,6 +47,13 @@ export function createHost({ dataDir, adminPassword }) {
       }
       if (path.startsWith("/v1/") && (await device(req, res, path))) return;
       if (path.startsWith("/panel/api/") && (await panel(req, res, path))) return;
+      // 远程画面用的 noVNC（npm 包里的原始 ES 模块）。/ noVNC for the remote screen (the npm package's ES modules).
+      if (path.startsWith("/panel/novnc/") && req.method === "GET") {
+        const file = resolve(NOVNC_DIR, decodeURIComponent(path.slice("/panel/novnc/".length)));
+        if (!file.startsWith(NOVNC_DIR) || !file.endsWith(".js") || !existsSync(file)) throw new HttpError(404, "not found");
+        res.writeHead(200, { "Content-Type": TYPES[".js"], "Cache-Control": "max-age=86400" });
+        return res.end(readFileSync(file));
+      }
       if (path.startsWith("/panel/") && req.method === "GET") {
         const name = path === "/panel/" ? "index.html" : path.slice("/panel/".length);
         if (!/^[\w.-]+$/.test(name)) throw new HttpError(404, "not found");
@@ -54,7 +65,7 @@ export function createHost({ dataDir, adminPassword }) {
         }
         res.writeHead(200, {
           "Content-Type": TYPES[extname(name)] || "application/octet-stream",
-          "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+          "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:",
           "X-Frame-Options": "DENY",
         });
         return res.end(data);
@@ -68,11 +79,33 @@ export function createHost({ dataDir, adminPassword }) {
     }
   });
 
+  // 远程画面：WebSocket 升级到 /panel/api/vnc，登录过面板才转给 x11vnc。/ The remote screen: a WebSocket upgrade on
+  // /panel/api/vnc, relayed to x11vnc only after the panel sign-in.
+  server.on("upgrade", async (req, socket) => {
+    const path = new URL(req.url, "http://host").pathname;
+    if (path !== "/panel/api/vnc" || !panel.signedIn(req)) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return;
+    }
+    try {
+      if (!browser.login) await browser.ensure();
+    } catch (e) {
+      socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n");
+      return;
+    }
+    browser.viewers++;
+    bridge(req, socket, VNC_PORT, () => {
+      browser.viewers = Math.max(0, browser.viewers - 1);
+      browser.last = Date.now();
+    });
+  });
+
   return {
     server,
     ...ctx,
     close: () =>
       new Promise((r) => {
+        browser.close();
         runner.close();
         server.close(r);
         server.closeAllConnections?.();

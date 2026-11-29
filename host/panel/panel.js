@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 管理面板前端：登录、应用（上传、设置、回退、停用、卸载）、设备（批准配对、改名、解除）、日志。不依赖任何库。
+// 管理面板前端：登录、应用（上传、设置、回退、停用、卸载）、设备（批准配对、改名、解除）、远程画面（共享浏览器，
+// noVNC 按需加载）、日志。
 // Panel front end: login, apps (upload, settings, roll back, disable, uninstall), devices (approve pairing, rename,
-// unpair) and logs. No libraries.
+// unpair), the remote screen (the shared browser; noVNC loaded on demand) and logs.
 
 const $ = (id) => document.getElementById(id);
 
@@ -75,7 +76,7 @@ for (const b of document.querySelectorAll(".tab")) {
   b.addEventListener("click", () => {
     current = b.dataset.tab;
     for (const x of document.querySelectorAll(".tab")) x.classList.toggle("active", x === b);
-    for (const t of ["apps", "devices", "logs"]) $("tab-" + t).hidden = t !== current;
+    for (const t of ["apps", "devices", "screen", "logs"]) $("tab-" + t).hidden = t !== current;
     refresh();
   });
 }
@@ -88,7 +89,91 @@ function refresh() {
     poll = setInterval(loadDevices, 3000);
   }
   if (current === "logs") loadLogs();
+  if (current === "screen") {
+    loadBrowser();
+    poll = setInterval(loadBrowser, 5000);
+  } else {
+    closeScreen();
+  }
 }
+
+/* ---- 远程画面 / Remote screen ---- */
+
+let rfb = null;
+
+async function loadBrowser() {
+  const st = await api("GET", "/browser");
+  $("browser-status").textContent = !st.available
+    ? "这个宿主镜像里没有浏览器。"
+    : (st.running ? "浏览器开着" : "浏览器没开（应用要用时会自己打开）")
+      + (st.holder ? "，" + st.holder + " 正在用" : "")
+      + (st.queued ? "，还有 " + st.queued + " 个在排队" : "")
+      + (st.login ? "。登录模式：在下面的画面里登录，好了点“登录好了”" : "");
+  $("browser-human").replaceChildren(
+    ...st.human.map((h) => el("p", { class: "notice" }, el("strong", {}, h.app), "：" + h.reason,
+      h.loginUrl && !st.login ? el("button", { onclick: () => startLogin(h.loginUrl) }, "去登录") : "")),
+    st.login ? el("p", {}, el("button", { class: "primary", onclick: endLogin }, "登录好了")) : "",
+  );
+}
+
+async function startLogin(url) {
+  closeScreen();
+  try {
+    await api("POST", "/browser/login", { url });
+  } catch (e) {
+    $("browser-status").textContent = "进不了登录模式：" + e.message;
+    return;
+  }
+  await openScreen();
+}
+
+async function endLogin() {
+  closeScreen();
+  $("browser-status").textContent = "正在保存登录…";
+  try {
+    await api("POST", "/browser/login/done");
+  } catch (e) {
+    $("browser-status").textContent = e.message;
+  }
+  loadBrowser();
+}
+
+async function openScreen() {
+  if (rfb) return;
+  $("browser-status").textContent = "正在打开浏览器…";
+  try {
+    await api("POST", "/browser/start");
+  } catch (e) {
+    $("browser-status").textContent = "打不开：" + e.message;
+    return;
+  }
+  const { default: RFB } = await import("/panel/novnc/core/rfb.js");
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  rfb = new RFB($("screen"), `${proto}//${location.host}/panel/api/vnc`, { wsProtocols: ["binary"] });
+  rfb.scaleViewport = true;
+  rfb.addEventListener("disconnect", () => {
+    rfb = null;
+    $("screen").replaceChildren();
+  });
+  loadBrowser();
+}
+
+function closeScreen() {
+  if (rfb) rfb.disconnect();
+  rfb = null;
+}
+
+$("browser-start").addEventListener("click", openScreen);
+$("browser-stop").addEventListener("click", async () => {
+  closeScreen();
+  try {
+    await api("POST", "/browser/stop");
+  } catch (e) {
+    $("browser-status").textContent = e.message;
+    return;
+  }
+  loadBrowser();
+});
 
 /* ---- 应用 / Apps ---- */
 

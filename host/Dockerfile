@@ -1,17 +1,25 @@
 # SPDX-FileCopyrightText: 2026 Treader contributors
 # SPDX-License-Identifier: Apache-2.0
-# TreaderOS 应用宿主镜像：只有一个 npm 依赖 sharp（给应用做图片处理，自带 libvips 预编译包）。以 root 启动后由
+# TreaderOS 应用宿主镜像。npm 依赖：sharp（图片处理）、playwright-core（server.js 连共享浏览器）、noVNC（面板的远程
+# 画面）。系统包：Chromium、Xvfb、x11vnc 和中日韩字体，给共享浏览器用（约多 400 MB）。以 root 启动后由
 # docker-entrypoint.sh 改好数据目录的属主，再降成 PUID:PGID 运行。
-# TreaderOS app host image: one npm dependency, sharp (image processing for apps, with prebuilt libvips). It starts as
-# root; docker-entrypoint.sh fixes the data directory's owner and then runs as PUID:PGID.
+# TreaderOS app host image. npm: sharp (image processing), playwright-core (server.js reaches the shared browser) and
+# noVNC (the panel's remote screen). System packages: Chromium, Xvfb, x11vnc and CJK fonts for the shared browser
+# (about 400 MB more). It starts as root; docker-entrypoint.sh fixes the data directory's owner and then runs as
+# PUID:PGID.
 FROM node:22-slim
 LABEL org.opencontainers.image.source="https://github.com/bidabrain/treaderos"
 
 ENV NODE_ENV=production \
+    CHROMIUM_PATH=/usr/bin/chromium \
     DATA_DIR=/data \
     PORT=8090 \
     PUID=1000 \
     PGID=1000
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium xvfb x11vnc fonts-noto-cjk fonts-noto-color-emoji ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY package.json package-lock.json ./

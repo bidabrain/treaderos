@@ -13,6 +13,8 @@
     "test": "node --test --test-timeout=30000 --test-force-exit test/*.test.js"
   },
   "dependencies": {
+    "@novnc/novnc": "1.4.0",
+    "playwright-core": "1.48.2",
     "sharp": "0.33.5"
   }
 }

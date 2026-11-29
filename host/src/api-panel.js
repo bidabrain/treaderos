@@ -14,7 +14,7 @@ import { Settings } from "./settings.js";
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const ID = "(?<id>[a-z0-9_.-]{3,64})";
 
-export function panelApi({ store, devices, runner, settings, logs, adminPassword }) {
+export function panelApi({ store, devices, runner, settings, logs, adminPassword, browser }) {
   const sessions = new Map();
   const pwHash = createHash("sha256").update(adminPassword || "").digest();
 
@@ -37,7 +37,34 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
     return cur.manifest;
   }
 
-  return router([
+  const route = router([
+    // 共享浏览器：状态、启动、关闭。/ The shared browser: status, start and stop.
+    ["GET", /^\/panel\/api\/browser$/, async (req, res) => {
+      auth(req);
+      json(res, 200, browser.status());
+    }],
+    ["POST", /^\/panel\/api\/browser\/start$/, async (req, res) => {
+      auth(req);
+      if (!browser.login) await browser.ensure();
+      json(res, 200, browser.status());
+    }],
+    ["POST", /^\/panel\/api\/browser\/login$/, async (req, res) => {
+      auth(req);
+      await browser.startLogin((await readJson(req)).url);
+      json(res, 200, browser.status());
+    }],
+    ["POST", /^\/panel\/api\/browser\/login\/done$/, async (req, res) => {
+      auth(req);
+      await browser.endLogin();
+      json(res, 200, browser.status());
+    }],
+    ["POST", /^\/panel\/api\/browser\/stop$/, async (req, res) => {
+      auth(req);
+      if (browser.holder) throw new HttpError(409, browser.holder + " 正在用浏览器 / in use by " + browser.holder);
+      await browser.endLogin();
+      browser.stop();
+      json(res, 200, browser.status());
+    }],
     ["POST", /^\/panel\/api\/login$/, async (req, res) => {
       if (!adminPassword) throw new HttpError(503, "没有设置 ADMIN_PASSWORD / ADMIN_PASSWORD is not set");
       const body = await readJson(req);
@@ -149,6 +176,13 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
       json(res, 200, { ok: true });
     }],
   ]);
+  // WebSocket 升级用：只看登录 cookie（升级请求带不了自定义头）。/ For WebSocket upgrades: only the sign-in cookie
+  // (an upgrade cannot carry custom headers).
+  route.signedIn = (req) => {
+    const s = sessions.get(cookie(req));
+    return !!s && Date.now() <= s;
+  };
+  return route;
 }
 
 export { Settings };

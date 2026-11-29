@@ -52,6 +52,17 @@ already run, such as Treader's Tomato server: leave `tomato` off and set its add
 Treader's hub) under Apps › Tomato › Settings in the panel, so Treader, the Android app and TreaderOS share one
 library.
 
+## 共享浏览器和远程画面 / Shared browser and remote screen
+
+镜像里带一个 Chromium（约多 400 MB 压缩后），有界面地跑在虚拟屏幕上，用户资料在 `data/browser/profile`，小红书、微博、X 这类应用共用它，登录状态长期保存。第一次有应用要用时才打开，空闲 15 分钟关掉。面板“远程画面”能看到并操作这块屏幕；有的网站（比如 X）看到调试端口就不让登录，所以登录走“登录模式”：应用提示要登录时点“去登录”，在画面里登录好点“登录好了”。远程画面只在登录面板后能看，不经过设备接口。
+
+The image carries a Chromium (about 400 MB more compressed) running with a window on a virtual screen, its profile in
+`data/browser/profile`; apps such as Xiaohongshu, Weibo and X share it and their sign-ins persist. It opens when an
+app first needs it and closes after 15 idle minutes. The panel's remote screen shows and controls that screen; some
+sites (X, for one) refuse sign-in with a debugging port open, so sign-ins use login mode: press "sign in" when an app
+asks, sign in on the screen, then press "done". The remote screen needs the panel sign-in and never goes through the
+device API.
+
 ## 面板能做什么 / What the panel does
 
 - **应用**：上传 `.tpk` 安装或升级（同一个 id 的新版本就是升级，保留最近 3 个版本）；回退、停用、卸载（可选保留数据）；按 manifest 的 `settings` 声明填设置（`secret` 类型只存在宿主、不发给设备）；看每个应用的日志。
@@ -97,6 +108,8 @@ Put `server.js` in the package; exported functions listed in `manifest.remote.fu
 | `ctx.image.stripPager({width, height, quality})` | 竖长条漫画按分镜空白切成一屏一页：`feed(图)`、`finish()` 得到每页 JPEG / cut tall comic strips into one page per screen in the gutters: `feed(image)`, `finish()` gives each page as a JPEG |
 | `ctx.zip(files)` | 打不压缩的 ZIP（CBZ）/ pack an uncompressed ZIP (CBZ) |
 | `ctx.background(key, fn)` / `ctx.isRunning(key)` | 调用返回后接着跑的后台任务（同一个 key 同时一个），跑的时候 worker 不会因为空闲被关掉 / a background task that keeps running after the call returns (one per key); the worker is not closed for idleness meanwhile |
+| `ctx.browser.use(async (page, context) => …)` | 共享浏览器（Playwright 页面）：一次只有一个应用在用，排队；用完自动关标签页 / the shared browser (a Playwright page): one app at a time, queued; the tab closes afterwards |
+| `ctx.browser.needHuman(原因, {loginUrl})` / `ctx.browser.done()` | 在面板“远程画面”上提示要人来做事，给了 loginUrl 就有“去登录” / ask for a person on the panel's remote screen; with loginUrl it offers a sign-in |
 | `ctx.device` | 调用的设备：id、名字、语言、显示大小 / calling device |
 | `ctx.log(...)` / `ctx.warn(...)` | 写到面板的日志 / to the panel log |
 

@@ -65,6 +65,17 @@ function kvSave() {
 
 const filesDir = join(dataDir, "files");
 const running = new Set();
+let cdp = null;
+let browserSeq = 0;
+const browserWaits = new Map();
+
+function acquireBrowser() {
+  const reqId = ++browserSeq;
+  return new Promise((resolve, reject) => {
+    browserWaits.set(reqId, { resolve, reject });
+    parentPort.postMessage({ type: "browser-acquire", reqId });
+  });
+}
 const blobsDir = join(dataDir, "blobs");
 
 const ctx = {
@@ -159,10 +170,35 @@ const ctx = {
     return true;
   },
   isRunning: (key) => running.has(String(key)),
+  // 共享浏览器：use(fn) 排队拿到浏览器后开一个新标签页交给 fn，用完关掉标签页、放开浏览器。一次只有一个应用在用。
+  // needHuman(原因, {loginUrl}) 在面板上提示要人来做事，给了 loginUrl 面板上就有“去登录”（登录模式打开它），done() 清掉。
+  // The shared browser: use(fn) queues for it, opens a new tab for fn, then closes the tab and lets go. One app at a
+  // time. needHuman(reason, {loginUrl}) asks for a person on the panel; with loginUrl the panel offers "sign in" (login
+  // mode opens it); done() clears it.
   browser: {
-    async open() {
-      throw new Error("ctx.browser is not available yet");
+    async use(fn, { timeoutMs = 120000 } = {}) {
+      const endpoint = await acquireBrowser();
+      let page;
+      try {
+        const pw = await import("playwright-core");
+        if (!cdp || !cdp.isConnected()) cdp = await pw.chromium.connectOverCDP(endpoint);
+        const context = cdp.contexts()[0] || (await cdp.newContext());
+        page = await context.newPage();
+        let timer;
+        return await Promise.race([
+          fn(page, context),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("浏览器操作太久了")), timeoutMs);
+          }),
+        ]).finally(() => clearTimeout(timer));
+      } finally {
+        await page?.close().catch(() => {});
+        parentPort.postMessage({ type: "browser-release" });
+      }
     },
+    needHuman: (reason, { loginUrl } = {}) =>
+      parentPort.postMessage({ type: "browser-human", reason: String(reason || ""), loginUrl: loginUrl || null }),
+    done: () => parentPort.postMessage({ type: "browser-human", reason: "" }),
   },
 };
 
@@ -173,6 +209,12 @@ async function load() {
 }
 
 parentPort.on("message", async (m) => {
+  if (m.type === "browser-granted") {
+    const w = browserWaits.get(m.reqId);
+    browserWaits.delete(m.reqId);
+    if (w) m.error ? w.reject(Object.assign(new Error(m.error), { code: 503 })) : w.resolve(m.endpoint);
+    return;
+  }
   if (m.type === "settings") {
     settings = m.settings;
     return;
