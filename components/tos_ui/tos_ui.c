@@ -1209,10 +1209,10 @@ static void read_remember(void) {
     s_read_pos = (tos_read_pos_t){.chapter = (int)ch, .offset = (int)off, .pct = pct, .px = px};
 }
 
-tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px) {
+tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px, const char* save_dir) {
     s_pressed = NULL;
     s_pressed_kind = 0;
-    if (!tread_open(path, chapter > 0 ? (size_t)chapter : 0, offset > 0 ? (size_t)offset : 0, px)) {
+    if (!tread_open(path, chapter > 0 ? (size_t)chapter : 0, offset > 0 ? (size_t)offset : 0, px, save_dir)) {
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     read_remember();
@@ -1221,6 +1221,7 @@ tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px
 }
 
 bool tos_ui_read_active(void) { return tread_active(); }
+bool tos_ui_draw_picture(const char* path) { return path && path[0] && tread_draw_picture(path); }
 const char* tos_ui_read_error(void) { return tread_error(); }
 tos_read_pos_t tos_ui_read_position(void) {
     read_remember();

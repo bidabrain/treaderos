@@ -1,9 +1,9 @@
 {
   "id": "xhs.notes",
   "name": { "zh": "小红书", "en": "Xiaohongshu" },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "runtime": 1,
-  "permissions": ["storage", "remote"],
+  "permissions": ["storage", "remote", "pictures"],
   "memory": "1M",
   "remote": {
     "functions": ["status", "feed", "refresh", "note", "images", "release", "resume"]

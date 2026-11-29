@@ -75,6 +75,7 @@ typedef struct {
     int chapter;
     int offset;
     int px;
+    char save_dir[400];   ///< 存图目录（卡上路径），空是不存 / Save folder (card path); empty for none
 } tos_js_read_req_t;
 bool tos_js_take_read(tos_js_read_req_t* out);
 void* tos_js_native_calloc(size_t n);

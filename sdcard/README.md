@@ -10,12 +10,14 @@ TF 卡根目录/
 ├── Apps/
 │   └── .inbox/       自带应用（书架、漫画）和示例应用（待办、计数器）；开机回到桌面时自动安装，装好后从这里移走
 ├── fonts/            中文字体 ChillDuanSansVF.ttf（建议放，否则用内置字体，很多字缺）
+├── pictures/         共享图片：小红书、微博、X 看图时“存图”存到这里（各一个文件夹），设置里的锁屏壁纸从这里选；也可以用电脑拷 JPEG、PNG 进来
 └── ime/              拼音词库 pinyin-v1.bin（键盘打中文要它，没有只能打英文）
 ```
 
 - `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。书架（`library.books`）列出卡上 `books/` 里的 TXT、EPUB，漫画（`library.comics`）列出 `comics/` 里的系列和 CBZ，都不用宿主；示例应用可以不要，删掉 `.tpk` 就行。
+- `books/`、`comics/`、`pictures/` 是共享目录：哪个应用都能用（要对应权限），卸载应用也不删。`books/`、`comics/` 第一次下载时自动建，`pictures/` 模板里带了空文件夹。
 - 设备运行时自己会生成这些，不用复制：
-  - `TreaderOS/config.json`：设置页里填的宿主地址和显示大小；
+  - `TreaderOS/config.json`：设置页里填的宿主地址、显示大小和锁屏壁纸；
   - `TreaderOS/wifi.bin`：Wi-Fi 页保存的网络，加密存放，钥匙在这台设备里，换设备读不出来；
   - `Apps/<应用 id>/`：装好的应用和它们的数据。
 - 可选：中日韩字体 `NotoSansCJKsc-VF.ttf`（36 MB）在 Treader 仓库的 `sdcard/fonts/` 里，要看日文、韩文时拷进 `fonts/`。开机用 Treader 设置里选的字体，没选过就用 `fonts/` 里按名字排第一个。
@@ -25,8 +27,11 @@ TF 卡根目录/
   apps live in `Apps/<app id>/` (code and data). Books (`library.books`) lists the TXT and EPUB files in `books/` and
   Comics (`library.comics`) the series and CBZ files in `comics/`, both without a host; the samples are optional;
   delete their `.tpk` files if unwanted.
-- The device creates these itself, so do not copy them: `TreaderOS/config.json` (host address and display size from
-  Settings), `TreaderOS/wifi.bin` (networks saved on the Wi-Fi page, encrypted under a key held by this device) and
+- `books/`, `comics/` and `pictures/` are shared folders any app may use (with the permission) and uninstalling keeps
+  them. `pictures/` holds images saved with "存图" in Xiaohongshu, Weibo and X (one folder each) and is where Settings
+  picks the lock wallpaper; JPEG and PNG copied from a computer work too.
+- The device creates these itself, so do not copy them: `TreaderOS/config.json` (host address, display size and lock
+  wallpaper from Settings), `TreaderOS/wifi.bin` (networks saved on the Wi-Fi page, encrypted under a key held by this device) and
   `Apps/<app id>/`.
 - Optional: the CJK font `NotoSansCJKsc-VF.ttf` (36 MB) is in the Treader repository under `sdcard/fonts/`; copy it into
   `fonts/` for Japanese or Korean. At boot the font picked in Treader's settings is used, else the first one by name

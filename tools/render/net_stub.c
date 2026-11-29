@@ -64,6 +64,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         s_st.has_host = c->host[0] != 0;
     }
     if (c->scale) s_st.scale = c->scale;
+    if (c->wallpaper) snprintf(s_st.wallpaper, sizeof(s_st.wallpaper), "%s", c->wallpaper);
     if (c->clear_wifi) {
         s_st.has_wifi = false;
         s_st.ssid[0] = 0;

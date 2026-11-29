@@ -46,6 +46,7 @@ typedef struct {
     bool online;            ///< Wi-Fi 现在连着 / Wi-Fi is up right now
     char last_error[96];    ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
     int scale;              ///< config.json 里的显示大小，0 没设 / Display size in config.json, 0 when unset
+    char wallpaper[200];    ///< 锁屏壁纸，pictures/ 下的相对路径，空是不用 / Lock wallpaper under pictures/, empty for none
 } tos_net_status_t;
 void tos_net_status(tos_net_status_t* out);
 
@@ -60,6 +61,7 @@ typedef struct {
     const char* password;
     bool clear_wifi;
     int scale;   ///< 显示大小百分比，0 不改 / Display size percent, 0 to keep
+    const char* wallpaper;   ///< 锁屏壁纸（pictures/ 下的相对路径），NULL 不改，"" 不用 / Lock wallpaper under pictures/; NULL keeps, "" clears
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
 

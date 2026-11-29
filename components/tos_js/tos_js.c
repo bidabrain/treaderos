@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <dirent.h>
 #include <sys/stat.h>
 
@@ -1003,10 +1004,13 @@ static bool has_perm(const char* name) {
     return hit && (!end || hit < end);
 }
 
+static bool is_launcher(void);
+
 // 应用给的路径换成卡上路径：“data:”是应用自己的数据目录，“books:”是卡上书库（要 library 权限），“comics:”是卡上
-// 漫画（要 comics 权限）。不许 ..、反斜杠和空段。/ Map an app path to a card path: "data:" is the app's own data
-// folder, "books:" the card library (needs the library permission) and "comics:" the card comics (needs the comics
-// permission). No "..", backslashes or empty segments.
+// 漫画（要 comics 权限），“pictures:”是共享图片（要 pictures 权限，桌面也能用）。不许 ..、反斜杠和空段。
+// Map an app path to a card path: "data:" is the app's own data folder, "books:" the card library (needs the library
+// permission), "comics:" the card comics (needs the comics permission) and "pictures:" the shared pictures (needs the
+// pictures permission; the launcher may too). No "..", backslashes or empty segments.
 static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
     const char* rest;
     char base[200];
@@ -1027,8 +1031,15 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
         }
         rest = in + 7;
         snprintf(base, sizeof(base), "/sdcard/comics");
+    } else if (!strncmp(in, "pictures:", 9)) {
+        if (!has_perm("pictures") && !is_launcher()) {
+            JS_ThrowTypeError(c, "pictures: needs the pictures permission");
+            return false;
+        }
+        rest = in + 9;
+        snprintf(base, sizeof(base), "/sdcard/pictures");
     } else {
-        JS_ThrowTypeError(c, "path must start with data:, books: or comics:");
+        JS_ThrowTypeError(c, "path must start with data:, books:, comics: or pictures:");
         return false;
     }
     while (*rest == '/') rest++;
@@ -1144,10 +1155,12 @@ static int prop_int_or(JSContext* c, JSValueConst o, const char* key, int def) {
     return n;
 }
 
-// ui.read({src, chapter, offset, px, onProgress}) → Promise<{chapter, offset, pct, px} | {error}>：整屏打开系统阅读页；
-// src 用 data: 或 books: 路径；读的时候换章或翻几页调一次 onProgress，退出时 Promise 交回最后的位置。
-// Opens the system reading page full screen; src is a data: or books: path; onProgress runs on a chapter change or
-// every few turns, and on exit the Promise gives the last position.
+// ui.read({src, chapter, offset, px, saveTo, onProgress}) → Promise<{chapter, offset, pct, px} | {error}>：整屏打开系统
+// 阅读页；src 是卡上路径（TXT、EPUB、CBZ 或单张 JPEG / PNG）；saveTo 给一个目录（一般是 pictures:…）时看漫画工具条有
+// “存图”；读的时候换章或翻几页调一次 onProgress，退出时 Promise 交回最后的位置。
+// Opens the system reading page full screen; src is a card path (TXT, EPUB, CBZ or a single JPEG / PNG); with saveTo
+// (a folder, usually pictures:…) the comic toolbar offers "存图"; onProgress runs on a chapter change or every few
+// turns, and on exit the Promise gives the last position.
 static JSValue js_read(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     if (JS_IsFunction(c, s_read_resolve)) return JS_ThrowTypeError(c, "a book is already open");
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.read({src})");
@@ -1162,6 +1175,14 @@ static JSValue js_read(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     s_read_req.chapter = prop_int_or(c, argv[0], "chapter", 0);
     s_read_req.offset = prop_int_or(c, argv[0], "offset", 0);
     s_read_req.px = prop_int_or(c, argv[0], "px", 40);
+    JSValue to = JS_GetPropertyStr(c, argv[0], "saveTo");
+    const char* save = JS_IsString(to) ? JS_ToCString(c, to) : NULL;
+    JS_FreeValue(c, to);
+    if (save) {
+        const bool save_ok = card_path(c, save, s_read_req.save_dir, sizeof(s_read_req.save_dir));
+        JS_FreeCString(c, save);
+        if (!save_ok) return JS_EXCEPTION;
+    }
     JS_FreeValue(c, s_read_progress);
     s_read_progress = JS_GetPropertyStr(c, argv[0], "onProgress");
     JSValue fns[2];
@@ -1304,6 +1325,40 @@ static JSValue js_display_set_scale(JSContext* c, JSValueConst t, int argc, JSVa
     tos_ui_set_scale(pct);
     const tos_net_config_t cfg = {.scale = pct};
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
+// os.wallpaper.get() → 锁屏壁纸（pictures/ 下的相对路径，"" 是不用）；os.wallpaper.set(name) 改并存进 config.json，
+// name 要是 pictures/ 里有的 JPEG / PNG，"" 是不用。只有桌面能用。
+// os.wallpaper.get() → the lock wallpaper (relative to pictures/, "" for none); os.wallpaper.set(name) changes it and
+// saves it to config.json; name must be a JPEG / PNG in pictures/, "" for none. Launcher only.
+static JSValue js_wallpaper_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    return JS_NewString(c, st.wallpaper);
+}
+static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* name = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!name) return JS_EXCEPTION;
+    char in[220], path[400];
+    snprintf(in, sizeof(in), "pictures:%s", name);
+    bool ok = !name[0];
+    if (!ok) {
+        const char* dot = strrchr(name, '.');
+        struct stat st;
+        ok = strlen(name) < 200 && dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"))
+             && card_path(c, in, path, sizeof(path)) && stat(path, &st) == 0 && !S_ISDIR(st.st_mode);
+        if (JS_HasException(c)) {
+            JS_FreeCString(c, name);
+            return JS_EXCEPTION;
+        }
+    }
+    if (ok) {
+        const tos_net_config_t cfg = {.wallpaper = name};
+        ok = tos_net_configure(&cfg) == ESP_OK;
+    }
+    JS_FreeCString(c, name);
+    return JS_NewBool(c, ok);
 }
 
 static JSValue js_host_reload(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
@@ -1550,6 +1605,10 @@ static void install_api(void) {
     put_fn(display, "scale", js_display_scale, 0);
     put_fn(display, "setScale", js_display_set_scale, 1);
     JS_SetPropertyStr(s_ctx, os, "display", display);
+    JSValue wallpaper = JS_NewObject(s_ctx);
+    put_fn(wallpaper, "get", js_wallpaper_get, 0);
+    put_fn(wallpaper, "set", js_wallpaper_set, 1);
+    JS_SetPropertyStr(s_ctx, os, "wallpaper", wallpaper);
     put_fn(host, "request", js_host_request, 2);
     put_fn(host, "download", js_host_download, 2);
     put_fn(host, "unpair", js_host_unpair, 0);

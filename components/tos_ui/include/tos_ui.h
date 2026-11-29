@@ -190,7 +190,10 @@ typedef struct {
     int pct;      ///< 全书百分比 / Whole-book percent
     int px;       ///< 字号 / Font size
 } tos_read_pos_t;
-tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px);
+/// save_dir 非空时漫画工具条有“存图”，当前这张原样存进这个目录。也能打开单张 JPEG / PNG（一页）。
+/// / With save_dir, the comic toolbar has "存图" storing the current image as it is in that folder. A single JPEG /
+/// PNG opens as one page too.
+tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px, const char* save_dir);
 bool tos_ui_read_active(void);
 const char* tos_ui_read_error(void);
 /// 现在（或最后一次）的阅读位置。/ The current (or last) reading position.
@@ -198,6 +201,11 @@ tos_read_pos_t tos_ui_read_position(void);
 /// 该给应用报进度了：换章或翻了几页。主循环每轮问一次。/ Time to report progress (a new chapter or a few turns); the
 /// main loop asks every round.
 bool tos_ui_read_take_report(void);
+
+/// 把一张 JPEG / PNG 铺满整屏画进 fb（锁屏壁纸）；解不开返回 false，fb 已经刷白。调用方自己推屏。
+/// / Draw a JPEG / PNG filling the screen into the fb (lock wallpaper); false when it cannot be decoded, with the fb
+/// already white. The caller presents.
+bool tos_ui_draw_picture(const char* path);
 
 /// 调试用：最近一次提交的格子数和页数。/ Debug: boxes and pages of the last commit.
 int tos_ui_box_count(void);

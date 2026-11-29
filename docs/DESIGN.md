@@ -330,7 +330,10 @@ ui.render({
 
 ### 7.5 卡上文件 / Card files
 
-应用读写卡上文件只用三种路径前缀：`data:`（自己的 `Apps/<id>/data/`）、`books:`（卡上书库 `books/`，要 manifest 声明 `library` 权限）和 `comics:`（卡上漫画 `comics/`，要 `comics` 权限）；不许 `..`。
+应用读写卡上文件只用四种路径前缀：`data:`（自己的 `Apps/<id>/data/`）、`books:`（卡上书库 `books/`，要 manifest 声明 `library` 权限）、`comics:`（卡上漫画 `comics/`，要 `comics` 权限）和 `pictures:`（共享图片 `pictures/`，要 `pictures` 权限）；不许 `..`。
+
+`books/`、`comics/`、`pictures/` 是**共享目录**：不属于哪个应用，谁有权限谁就能读写，卸载应用也不删；应用自己的东西放 `data:`。往共享目录存东西时各用一个子文件夹（比如 `pictures/小红书/`），方便认出来源。
+Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`books/`, `library` permission), `comics:` (`comics/`, `comics` permission) and `pictures:` (`pictures/`, `pictures` permission). `books/`, `comics/` and `pictures/` are shared folders: no app owns them, any app with the permission reads and writes them, and uninstalling keeps them; an app's own files go in `data:`. Apps saving into a shared folder use a subfolder of their own (such as `pictures/小红书/`).
 `fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
 
 ### 7.6 番茄书库 / Tomato
@@ -347,7 +350,7 @@ ui.render({
 
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
-三个独立的 tpk（`apps/xhs.notes`、`apps/weibo.posts`、`apps/x.posts`），设备部分同一个写法：分段列表（离线能看上次的）、刷新（宿主后台取，按各自的防风控节奏）、正文和评论、看图（宿主把图转灰度装进整屏、长图按屏切，打成 CBZ，设备存进 `data:cache/` 用阅读页看，只留最近 30 条）、暂停时显示原因和“继续”。都用宿主的共享浏览器，不加镜像：
+三个独立的 tpk（`apps/xhs.notes`、`apps/weibo.posts`、`apps/x.posts`），设备部分同一个写法：分段列表（离线能看上次的）、刷新（宿主后台取，按各自的防风控节奏）、正文和评论、看图（宿主把图转灰度装进整屏、长图按屏切，打成 CBZ，设备存进 `data:cache/` 用阅读页看，只留最近 30 条；工具条“存图”把当前这张存进共享图片 `pictures/小红书/`、`pictures/微博/`、`pictures/X/`，可以拿来当锁屏壁纸）、暂停时显示原因和“继续”。都用宿主的共享浏览器，不加镜像：
 
 - **小红书**：照 xiaohongshu-mcp，真浏览器打开作者主页、`/explore`、笔记页，读 `window.__INITIAL_STATE__`，不伪造签名；防风控照 rednote 服务器（关注每轮至少隔 120 分钟、作者之间 15～30 秒、每人最多 5 条、推荐 10 分钟缓存、每天 200 次/推荐 60 次、视频跳过）；关注的作者在宿主面板应用设置里填主页链接。
 - **微博**：浏览器只用来拿游客 Cookie（打开 m.weibo.cn，缓存 30 分钟），之后照 weibo 服务器调 m.weibo.cn 接口（关注 uid、热门、长微博、评论）；每轮至少隔 30 分钟、用户之间 30～60 秒、长微博每天 150 次、视频跳过。
@@ -373,7 +376,10 @@ separate from the Tomato, WeRead and WEBTOON apps.
 
 ### 7.4 系统设置 / System settings
 
-桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、Wi-Fi、显示大小（正常 / 大 / 特大）、版本、字体、拼音词库、重启和关机。宿主地址和显示大小写进卡上 `TreaderOS/config.json`，不写 NVS。
+桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、Wi-Fi、显示大小（正常 / 大 / 特大）、锁屏壁纸、版本、字体、拼音词库、重启和关机。宿主地址、显示大小和壁纸写进卡上 `TreaderOS/config.json`，不写 NVS。
+
+**锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。
+Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level and one folder down); a tap offers a full-screen preview and "set as wallpaper", or "no wallpaper". Locking draws it filling the screen like a comic page, falling back to TreaderOS when unset, missing or undecodable. Launcher-only JS: `os.wallpaper.get()` and `os.wallpaper.set(name)` with `name` relative to `pictures/`, `""` for none.
 
 **Wi-Fi 照 Treader 的做法存多个**：列表加密放在卡上 `TreaderOS/wifi.bin`（`read_pico_wifi_vault`，AES-256-GCM），钥匙是 NVS `tos/wkey` 里的 32 字节随机数，单拿卡或单看 NVS 都拿不到密码。联网时按顺序试：TreaderOS 保存的（最近连上的在前）、`config.json` 里手写的、Treader 当前的网络（`rp_wifi/credentials`，只读）、Treader 卡上保存的（`treader/wifi/known.bin`，用 Treader 的 `rp_wifi/card_key` 只读）。保存了不止一个时先扫描，只连在范围里的，最多试 3 个。Wi-Fi 页可以搜索附近的网络、点一下输密码保存（`ui.keyboard`）、忘记自己保存的。JS 接口：`os.wifi.known()`、`os.wifi.scan()`、`os.wifi.save(ssid, password)`、`os.wifi.forget(ssid)`，密码只进不出。
 
@@ -385,7 +391,7 @@ separate from the Tomato, WeRead and WEBTOON apps.
 
 | 组件 | 来源 | JS 用法 |
 | --- | --- | --- |
-| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开，点左边上一页、其余下一页、中间出工具条（返回、目录、字号），左右键翻页，每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。插图先显示占位，快速翻页档以后再加 |
+| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, saveTo, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开（TXT、EPUB、CBZ 或单张 JPEG / PNG；给了 `saveTo` 目录时看图工具条有“存图”，当前这张原样存成“包名-页码”），点左边上一页、其余下一页、中间出工具条（返回、目录、字号），左右键翻页，每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。插图先显示占位，快速翻页档以后再加 |
 | `comic` | Treader 的 CBZ 看图、`zip_reader`、`book_image` | `{type:"comic", src, page, onPage}` |
 | `keyboard` | `tr_kbd` + `pinyin_ime`（已做，`components/tos_ui/tos_kbd.c`） | 由 `input` 积木自动调起：`{type:"input", text:标题, value, placeholder, chinese, onSubmit(text)}`；`chinese:false` 只开英文键盘（网址、密码）。键盘盖住整页，按确定才把文字交给 `onSubmit`，返回取消、不通知应用 |
 | `qr` | 现有二维码生成 | `{type:"qr", text}` |
@@ -442,6 +448,7 @@ manifest 声明了 `sync` 时，系统在后台联网时段（和固件更新检
 | `remote` | `remote.*`：只能访问配对服务器上本包的函数和资源 |
 | `library` | 读写卡上的书库 `books/`（`books:` 路径，书库类应用用） |
 | `comics` | 读写卡上的漫画 `comics/`（`comics:` 路径，漫画类应用用） |
+| `pictures` | 读写卡上的共享图片 `pictures/`（`pictures:` 路径，存图、壁纸用） |
 | `buzzer` | 蜂鸣器 |
 | `sensors` | 加速度计事件 |
 | `notify` | 在锁屏 / 桌面显示角标和一行通知 |

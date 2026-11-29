@@ -151,7 +151,7 @@ async function showImages(b) {
     }
     busy = "";
   }
-  const r = await ui.read({ src: file });
+  const r = await ui.read({ src: file, saveTo: "pictures:X" });
   if (r.error) note = "打不开：" + r.error;
   draw();
 }

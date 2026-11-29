@@ -134,7 +134,7 @@ static void pump(int force) {
     if (tos_js_take_kbd(&kr)) present(tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese));
     static tos_js_read_req_t rr;
     if (tos_js_take_read(&rr)) {
-        const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px);
+        const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir);
         if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         else present(p);
     }
@@ -231,9 +231,17 @@ static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "lock");
     app_touch_pause();
     epd_hl_set_all_white(&s_hl);
-    const int px = 56;
-    ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(px), px, "TreaderOS", EPD_DRAW_ALIGN_CENTER, 0x00,
-                     0xFF);
+    // 设置里选了壁纸就铺满整屏画它，没选或解不开显示 TreaderOS。/ A wallpaper picked in Settings fills the screen;
+    // none, or one that cannot be decoded, shows TreaderOS.
+    tos_net_status_t st;
+    tos_net_status(&st);
+    char wp[260] = "";
+    if (st.wallpaper[0]) snprintf(wp, sizeof(wp), "/sdcard/pictures/%s", st.wallpaper);
+    if (!tos_ui_draw_picture(wp)) {
+        const int px = 56;
+        ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(px), px, "TreaderOS", EPD_DRAW_ALIGN_CENTER,
+                         0x00, 0xFF);
+    }
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));

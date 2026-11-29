@@ -18,6 +18,12 @@
  * decoded, filling the screen (aspect kept, small images enlarged); turning and the toolbar work as for books and the
  * position is the page number.
  *
+ * 打开时给了存图目录（应用的 ui.read saveTo）：漫画工具条多一个“存图”，把当前这张原样（不重新编码）存进去，文件名是
+ * “包名-页码”。锁屏壁纸也借这里的铺满整屏画法（tread_draw_picture）。
+ * With a save folder given at open (the app's ui.read saveTo), the comic toolbar gains "存图", which stores the current
+ * image as it is (not re-encoded) under "<package>-<page>". The lock-screen wallpaper borrows the same fill-the-screen
+ * drawing (tread_draw_picture).
+ *
  * 冻结：不碰应用的数据，阅读位置只通过事件交给打开它的应用。
  * Frozen: never touches the app's data; the reading position reaches the opening app only through events.
  */
@@ -28,6 +34,7 @@
 
 #include <ctype.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 #include "book_image.h"
 #include "book_layout.h"
@@ -68,6 +75,9 @@ static struct {
     zip_reader_t* zip;
     int* pics;             // 图片在包里的下标，按名字排好 / Image entry indexes, sorted by name
     int npics;
+    char pic_path[400];    // 单张图片的路径（不是漫画包）/ Path of a single picture (not a comic package)
+    char save_dir[200];    // 存图目录，空就不显示“存图” / Save folder; empty hides "存图"
+    bool saved;            // 这一页已经存过 / This page has been saved
 } R;
 
 static int footer_h(void) { return S(56); }
@@ -177,22 +187,16 @@ static void comic_free(void) {
     R.npics = 0;
 }
 
-// 解当前页并铺满整屏（等比、居中，小图用最近邻放大）。/ Decode the current page and fill the screen (aspect kept,
-// centered, small images enlarged with nearest neighbour).
-static void comic_draw_page(void) {
+// 解一张 JPEG / PNG 并铺满整屏（等比、居中，小图用最近邻放大）；解不开返回 false，屏幕已经刷白。
+// Decode a JPEG / PNG and fill the screen (aspect kept, centered, small images enlarged with nearest neighbour); false
+// when it cannot be decoded, with the screen already white.
+static bool draw_fit(const uint8_t* data, size_t len) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
-    const int idx = R.pics[R.page];
-    const size_t len = zip_entry_size(R.zip, idx);
-    uint8_t* data = len && len <= 8 * 1024 * 1024 ? heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
     uint8_t* px = NULL;
     uint16_t w = 0, h = 0;
-    const bool ok = data && zip_extract(R.zip, idx, data, len) == ESP_OK &&
-                    book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h);
-    heap_caps_free(data);
-    if (!ok || !w || !h) {
-        tui_text(W / 2, H / 2 - S(20), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
+    if (!data || !book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h) || !w || !h) {
         free(px);
-        return;
+        return false;
     }
     // 放大到刚好装进整屏。/ Scale up to just fit the screen.
     int dw = W, dh = (int)((int64_t)h * W / w);
@@ -207,10 +211,114 @@ static void comic_draw_page(void) {
         for (int x = 0; x < dw; x++) epd_draw_pixel(x0 + x, y0 + y, row[(int64_t)x * w / dw], fb);
     }
     free(px);
+    return true;
 }
 
-bool tread_open(const char* path, size_t chapter, size_t offset, int px) {
+// 当前页原样取出来，调用方 heap_caps_free。/ The current page's bytes as stored; the caller frees them.
+static uint8_t* read_file(const char* path, size_t* len) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t* data = n > 0 && n <= 8 * 1024 * 1024 ? heap_caps_malloc((size_t)n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    if (data && fread(data, 1, (size_t)n, f) != (size_t)n) {
+        heap_caps_free(data);
+        data = NULL;
+    }
+    fclose(f);
+    *len = data ? (size_t)n : 0;
+    return data;
+}
+
+static uint8_t* comic_page_bytes(size_t* len) {
+    if (!R.zip) return read_file(R.pic_path, len);
+    const int idx = R.pics[R.page];
+    *len = zip_entry_size(R.zip, idx);
+    uint8_t* data = *len && *len <= 8 * 1024 * 1024 ? heap_caps_malloc(*len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    if (data && zip_extract(R.zip, idx, data, *len) != ESP_OK) {
+        heap_caps_free(data);
+        data = NULL;
+    }
+    return data;
+}
+
+static void comic_draw_page(void) {
+    size_t len = 0;
+    uint8_t* data = comic_page_bytes(&len);
+    const bool ok = draw_fit(data, len);
+    heap_caps_free(data);
+    if (!ok) tui_text(W / 2, H / 2 - S(20), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
+}
+
+bool tread_draw_picture(const char* path) {
+    size_t n = 0;
+    uint8_t* data = read_file(path, &n);
+    const bool ok = data && draw_fit(data, n);
+    heap_caps_free(data);
+    return ok;
+}
+
+// 单张 JPEG / PNG 当一页的漫画看（设置里预览壁纸用）。/ A single JPEG / PNG viewed as a one-page comic (wallpaper
+// preview in Settings).
+static bool picture_open(const char* path) {
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        snprintf(R.error, sizeof(R.error), "找不到这张图");
+        return false;
+    }
+    snprintf(R.pic_path, sizeof(R.pic_path), "%s", path);
+    R.comic = true;
+    R.npics = 1;
+    const char* base = strrchr(path, '/');
+    snprintf(R.title, sizeof(R.title), "%s", base ? base + 1 : path);
+    return true;
+}
+
+// 一级级建目录。/ Create the folders level by level.
+static void mkdirs(const char* dir) {
+    char p[220];
+    snprintf(p, sizeof(p), "%s", dir);
+    for (char* s = p + 1; *s; s++) {
+        if (*s != '/') continue;
+        *s = 0;
+        mkdir(p, 0755);
+        *s = '/';
+    }
+    mkdir(p, 0755);
+}
+
+// 当前这张原样存进存图目录：先写 .part 再改名。/ Store the current image as it is in the save folder: .part first,
+// then renamed.
+static bool comic_save_page(void) {
+    const char* name = R.zip ? zip_entry_name(R.zip, R.pics[R.page]) : R.pic_path;
+    const char* dot = name ? strrchr(name, '.') : NULL;
+    char ext[8];
+    snprintf(ext, sizeof(ext), "%s", dot && strlen(dot) < sizeof(ext) ? dot : ".jpg");
+    for (char* e = ext; *e; e++) *e = (char)tolower((unsigned char)*e);
+    char path[400], part[408];
+    snprintf(path, sizeof(path), "%s/%s-%u%s", R.save_dir, R.title, (unsigned)R.page + 1, ext);
+    snprintf(part, sizeof(part), "%s.part", path);
+    size_t len = 0;
+    uint8_t* data = comic_page_bytes(&len);
+    if (!data) return false;
+    mkdirs(R.save_dir);
+    FILE* f = fopen(part, "wb");
+    bool ok = f && fwrite(data, 1, len, f) == len;
+    if (f && fclose(f) != 0) ok = false;
+    heap_caps_free(data);
+    if (ok) {
+        remove(path);
+        ok = rename(part, path) == 0;
+    }
+    if (!ok) remove(part);
+    ESP_LOGI(TAG, "save %s: %s", path, ok ? "ok" : "failed");
+    return ok;
+}
+
+bool tread_open(const char* path, size_t chapter, size_t offset, int px, const char* save_dir) {
     memset(&R, 0, sizeof(R));
+    if (save_dir) snprintf(R.save_dir, sizeof(R.save_dir), "%s", save_dir);
     const char* dot = strrchr(path, '.');
     if (dot && (!strcasecmp(dot, ".cbz") || !strcasecmp(dot, ".zip"))) {
         if (!comic_open(path, offset)) {
@@ -219,6 +327,11 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px) {
         }
         R.on = true;
         ESP_LOGI(TAG, "open comic %s: %d pages, page %u", path, R.npics, (unsigned)R.page + 1);
+        return true;
+    }
+    if (dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"))) {
+        if (!picture_open(path)) return false;
+        R.on = true;
         return true;
     }
     R.px = px >= PX_MIN && px <= PX_MAX ? px : 40;
@@ -324,7 +437,18 @@ static void draw_bar(void) {
     if (R.comic) {
         char label[32];
         snprintf(label, sizeof(label), "%u / %d", (unsigned)R.page + 1, R.npics);
-        tui_text(W / 2, b.y + (b.height - S(32)) / 2, S(32), label, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
+        if (!R.save_dir[0]) {
+            tui_text(W / 2, b.y + (b.height - S(32)) / 2, S(32), label, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
+            return;
+        }
+        // 有存图目录：左边页码，右边“存图”（存过变“已存”）。/ With a save folder: the page on the left and "存图" on
+        // the right ("已存" once saved).
+        tui_text(32, b.y + (b.height - S(32)) / 2, S(32), label, EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, true);
+        const EpdRect r = btn(2);
+        if (R.saved) tui_fill_round(r, r.height / 2, TUI_BLACK);
+        else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), R.saved ? "已存" : "存图", EPD_DRAW_ALIGN_CENTER,
+                 R.saved ? TUI_WHITE : TUI_BLACK, R.saved ? TUI_BLACK : TUI_WHITE, true);
         return;
     }
     static const char* const LABELS[3] = {"目录", "字号 −", "字号 +"};
@@ -390,6 +514,7 @@ static bool turn(int dir) {
         const int next = (int)R.page + dir;
         if (next < 0 || next >= R.npics) return false;
         R.page = (size_t)next;
+        R.saved = false;
         R.moved = true;
         return true;
     }
@@ -475,7 +600,16 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
             return TREAD_NONE;
         }
         if (in_rect(bar_bottom(), x, y)) {
-            if (R.comic) return TREAD_NONE;
+            if (R.comic) {
+                if (!R.save_dir[0] || R.saved || !in_rect(btn(2), x, y)) return TREAD_NONE;
+                if (!comic_save_page()) {
+                    snprintf(R.error, sizeof(R.error), "这张图存不进 TF 卡");
+                    return TREAD_NONE;
+                }
+                R.saved = true;
+                draw_bar();
+                return TREAD_REDRAW;
+            }
             if (in_rect(btn(0), x, y)) {
                 R.view = V_TOC;
                 R.toc_first = (int)(R.chapter / TOC_ROWS) * TOC_ROWS;

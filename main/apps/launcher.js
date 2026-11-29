@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // 桌面：打开时先装 TF 卡 Apps/.inbox 里的新包，再列出所有应用；“管理”里卸载应用；“设置”里填宿主地址、配对和同步、
-// 管理保存的 Wi-Fi、改显示大小、看系统信息、重启和关机。设置存在卡上 TreaderOS/config.json，Wi-Fi 加密存在
-// TreaderOS/wifi.bin。
+// 管理保存的 Wi-Fi、改显示大小、选锁屏壁纸（卡上共享图片 pictures/ 里的）、看系统信息、重启和关机。设置存在卡上
+// TreaderOS/config.json，Wi-Fi 加密存在 TreaderOS/wifi.bin。
 // Launcher: on opening it installs new packages from Apps/.inbox on the TF card, then lists every app; "Manage"
 // uninstalls apps; "Settings" sets the host address, pairs and syncs, manages saved Wi-Fi, changes the display size,
-// shows system info, restarts and powers off. Settings live on the card in TreaderOS/config.json and Wi-Fi encrypted
-// in TreaderOS/wifi.bin.
+// picks the lock wallpaper from the shared pictures/ on the card, shows system info, restarts and powers off. Settings
+// live on the card in TreaderOS/config.json and Wi-Fi encrypted in TreaderOS/wifi.bin.
 
 let results = os.install();
-let page = "home";          // home | manage | settings | wifi
+let page = "home";          // home | manage | settings | wifi | wallpaper
 let confirming = null;      // 等确认要卸载的应用 / App waiting for uninstall confirmation
 let forgetting = null;      // 等确认要忘记的 Wi-Fi / Wi-Fi waiting for forget confirmation
 let pairing = null;         // {code, pairId} 配对中 / Pairing in progress
@@ -18,6 +18,7 @@ let busy = "";              // 正在做的事 / What is in progress
 let note = "";              // 上一次操作的结果 / Outcome of the last action
 let nearby = null;          // 扫描到的网络 / Scanned networks
 let scanning = false;
+let picking = null;         // 壁纸页上点了的那张 / Picture tapped on the wallpaper page
 
 const SCALES = [100, 115, 130];
 const SCALE_NAMES = ["正常", "大", "特大"];
@@ -216,6 +217,16 @@ function settingsPage() {
     onChange(i) { os.display.setScale(SCALES[i]); draw(); },
   });
 
+  body.push({ type: "section", text: "锁屏" });
+  const wp = os.wallpaper.get();
+  body.push({
+    type: "row",
+    text: "锁屏壁纸",
+    value: wp ? wp.split("/").pop() : "不用",
+    chevron: true,
+    onTap() { go("wallpaper"); },
+  });
+
   body.push({ type: "section", text: "系统" });
   body.push({ type: "row", text: "版本", value: info.version });
   body.push({ type: "row", text: "字体", value: info.font || "内置" });
@@ -314,18 +325,82 @@ function wifiPage() {
   ui.render({ title: "Wi-Fi", back: true, body, dialog });
 }
 
+/* ---- 锁屏壁纸 / Lock wallpaper ---- */
+
+const PIC = /\.(jpe?g|png)$/i;
+
+// 卡上 pictures/ 里的图：根上的和下一层文件夹里的（应用存图各用一个文件夹）。/ Pictures in pictures/ on the card: at
+// the top and one folder down (each app saves into its own folder).
+function pictures() {
+  const out = [];
+  for (const e of fs.list("pictures:")) {
+    if (e.dir) {
+      for (const f of fs.list("pictures:" + e.name)) if (!f.dir && PIC.test(f.name)) out.push(e.name + "/" + f.name);
+    } else if (PIC.test(e.name)) out.push(e.name);
+  }
+  return out.sort();
+}
+
+async function previewPicture(name) {
+  const r = await ui.read({ src: "pictures:" + name });
+  if (r.error) note = "打不开：" + r.error;
+  draw();
+}
+
+function wallpaperPage() {
+  const cur = os.wallpaper.get();
+  const list = pictures();
+  const body = [];
+  if (note) body.push({ type: "text", text: note });
+  body.push({
+    type: "row",
+    text: "不用壁纸",
+    sub: "锁屏显示 TreaderOS",
+    value: cur ? "" : "使用中",
+    onTap() { note = os.wallpaper.set("") ? "锁屏不用壁纸了" : "写不进 TF 卡"; draw(); },
+  });
+  body.push({ type: "section", text: "pictures 文件夹里的图（" + list.length + " 张）" });
+  if (!list.length)
+    body.push({ type: "text", text: "卡上的 pictures 文件夹里还没有图。在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。竖的、和屏幕一样大（684×1216）的图最合适。" });
+  for (const name of list) {
+    const i = name.lastIndexOf("/");
+    body.push({
+      type: "row",
+      text: name.slice(i + 1),
+      sub: i > 0 ? name.slice(0, i) : undefined,
+      value: name === cur ? "使用中" : "",
+      onTap() { picking = name; draw(); },
+    });
+  }
+  const dialog = picking && {
+    title: picking.split("/").pop(),
+    text: "设成锁屏壁纸前可以先整屏看一下。",
+    buttons: [
+      { text: "看一下", onTap() { const n = picking; picking = null; previewPicture(n); } },
+      {
+        text: "设为壁纸",
+        primary: true,
+        onTap() { note = os.wallpaper.set(picking) ? "锁屏壁纸已换好" : "没设上（图不在了，或者卡写不进）"; picking = null; draw(); },
+      },
+    ],
+  };
+  ui.render({ title: "锁屏壁纸", back: true, body, dialog });
+}
+
 function draw() {
   if (page === "manage") managePage();
   else if (page === "settings") settingsPage();
   else if (page === "wifi") wifiPage();
+  else if (page === "wallpaper") wallpaperPage();
   else homePage();
 }
 
 app.onBack(() => {
   if (confirming) confirming = null;
   else if (forgetting) forgetting = null;
+  else if (picking) picking = null;
   else if (pairing) stopPairing();
-  else if (page === "wifi") page = "settings";
+  else if (page === "wifi" || page === "wallpaper") page = "settings";
   else if (page !== "home") page = "home";
   note = "";
   draw();

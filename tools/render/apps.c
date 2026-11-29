@@ -81,7 +81,7 @@ static void pump(void) {
         tos_js_kbd_req_t kr;
         if (tos_js_take_kbd(&kr)) tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese);
         static tos_js_read_req_t rr;
-        if (tos_js_take_read(&rr) && tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px).mode == TOS_REFRESH_NONE)
+        if (tos_js_take_read(&rr) && tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir).mode == TOS_REFRESH_NONE)
             tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         const tos_js_app_t* next = tos_js_take_switch();
         if (!next) return;
@@ -435,7 +435,7 @@ int main(int argc, char** argv) {
             for (int i = 1; i <= 120; i++) fprintf(f, "这是第%d章的第%d段，用来测试分页、翻页和跨章。\n", ch, i);
         }
         fclose(f);
-        const tos_present_t p = tos_ui_read_open(txt, 0, 0, 40);
+        const tos_present_t p = tos_ui_read_open(txt, 0, 0, 40, NULL);
         check("reader opens a TXT", p.mode == TOS_REFRESH_GC16 && tos_ui_read_active());
         shot("reader_page");
         int turns = 0;
@@ -462,7 +462,7 @@ int main(int argc, char** argv) {
         shot("reader_bigger");
         tap_xy(40, 50);      // 工具条还开着：左上返回 / Toolbar still open: back at the top left
         check("back leaves the reader", !tos_ui_read_active());
-        const tos_present_t bad = tos_ui_read_open("/tmp/no-such-book.txt", 0, 0, 40);
+        const tos_present_t bad = tos_ui_read_open("/tmp/no-such-book.txt", 0, 0, 40, NULL);
         check("a missing book fails with a reason", bad.mode == TOS_REFRESH_NONE && tos_ui_read_error()[0]);
         remove(txt);
     }
@@ -471,7 +471,7 @@ int main(int argc, char** argv) {
     // Comics: one CBZ image per screen in natural name order (1, 2, 10); turning past the last page does nothing; the
     // toolbar shows the page number.
     {
-        const tos_present_t p = tos_ui_read_open("build/tpk-test/comic-test.cbz", 0, 0, 40);
+        const tos_present_t p = tos_ui_read_open("build/tpk-test/comic-test.cbz", 0, 0, 40, NULL);
         check("a CBZ opens in the reader", p.mode == TOS_REFRESH_GC16 && tos_ui_read_active());
         shot("comic_page1");
         tos_ui_turn(1);
@@ -591,8 +591,8 @@ int main(int argc, char** argv) {
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
-        const char* feeds[][2] = {{"xhs.notes-0.1.0.tpk", "xhs.notes"}, {"weibo.posts-0.1.0.tpk", "weibo.posts"},
-                                  {"x.posts-0.1.0.tpk", "x.posts"}};
+        const char* feeds[][2] = {{"xhs.notes-0.1.1.tpk", "xhs.notes"}, {"weibo.posts-0.1.1.tpk", "weibo.posts"},
+                                  {"x.posts-0.1.1.tpk", "x.posts"}};
         for (int i = 0; i < 3; i++) {
             put_inbox(feeds[i][0]);
             launcher();
@@ -706,6 +706,49 @@ int main(int argc, char** argv) {
         check("back goes from the series to the list", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
         for (int i = 0; i < 3; i++) remove(eps[i]);
         rmdir("/sdcard/comics/自然排序");
+    }
+
+    // 共享图片：看漫画时“存图”把当前这张原样存进 pictures/ 的文件夹；设置里的锁屏壁纸列出它，看一下、设为壁纸，
+    // 壁纸能整屏画出来。/ Shared pictures: "存图" in the comic viewer stores the current image as it is in a pictures/
+    // folder; the lock wallpaper page in Settings lists it, previews it and sets it, and the wallpaper draws full screen.
+    {
+        mkdir("/sdcard", 0755);
+        tos_ui_read_open("build/tpk-test/comic-test.cbz", 0, 0, 40, "/sdcard/pictures/测试");
+        tap_xy(W / 2, H / 2);
+        shot("comic_save_bar");
+        tap_xy(554, 1152);
+        shot("comic_saved");
+        check("存图 stores the current image", exists("/sdcard/pictures/测试/comic-test-1.png"));
+        tap_xy(40, 50);
+        settle_net();
+        launcher();
+        tap_text("设置");
+        tap_text("锁屏壁纸");
+        shot("wallpaper_list");
+        tap_text("comic-test-1.png");
+        tap_text("看一下");
+        check("a picture previews in the reader", tos_ui_read_active());
+        shot("wallpaper_preview");
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving the preview returns to the list", !tos_ui_read_active() && on("os.launcher"));
+        tap_text("comic-test-1.png");
+        tap_text("设为壁纸");
+        tos_net_status_t st;
+        tos_net_status(&st);
+        check("the wallpaper is saved in the settings", !strcmp(st.wallpaper, "测试/comic-test-1.png"));
+        shot("wallpaper_set");
+        char wp[260];
+        snprintf(wp, sizeof(wp), "/sdcard/pictures/%s", st.wallpaper);
+        check("the wallpaper draws full screen", tos_ui_draw_picture(wp));
+        shot("lock_wallpaper");
+        check("a missing wallpaper falls back", !tos_ui_draw_picture("/sdcard/pictures/none.png"));
+        tap_text("不用壁纸");
+        tos_net_status(&st);
+        check("no wallpaper clears it", !st.wallpaper[0]);
+        remove("/sdcard/pictures/测试/comic-test-1.png");
+        rmdir("/sdcard/pictures/测试");
     }
 
     // 卸载（保留数据）。/ Uninstall, keeping data.

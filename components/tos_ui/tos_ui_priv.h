@@ -67,7 +67,10 @@ bool tkbd_find(int c, int* x, int* y);
 /* ---- 阅读页（tos_read.c）/ Reading page (tos_read.c) ---- */
 
 typedef enum { TREAD_NONE, TREAD_REDRAW, TREAD_EXIT } tread_result_t;
-bool tread_open(const char* path, size_t chapter, size_t offset, int px);
+bool tread_open(const char* path, size_t chapter, size_t offset, int px, const char* save_dir);
+/// 把一张 JPEG / PNG 文件铺满整屏画进 fb；解不开返回 false。/ Draw a JPEG / PNG file filling the screen into the fb;
+/// false when it cannot be decoded.
+bool tread_draw_picture(const char* path);
 bool tread_active(void);
 const char* tread_error(void);
 void tread_close(void);

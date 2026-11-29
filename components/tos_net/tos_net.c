@@ -54,6 +54,7 @@ static SemaphoreHandle_t s_lock;
 static char s_ssid[33], s_host[160], s_token[96];
 static bool s_has_wifi, s_from_treader, s_online;
 static int s_scale;
+static char s_wallpaper[200];
 static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
 static char s_error[96];
 static void (*s_activity)(bool);
@@ -79,9 +80,11 @@ void tos_net_reload(void) {
     char ssid[33] = "", host[160] = "", token[96] = "";
     bool has_wifi = false, from_treader = false;
     int scale = 0;
+    char wallpaper[200] = "";
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
         tos_json_get_str(cfg, "host", host, sizeof(host));
+        tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* sc = tos_json_find(cfg, "scale");
         scale = sc ? atoi(sc) : 0;
         memset(cfg, 0, strlen(cfg));
@@ -118,6 +121,7 @@ void tos_net_reload(void) {
     s_has_wifi = has_wifi;
     s_from_treader = from_treader;
     s_scale = scale;
+    memcpy(s_wallpaper, wallpaper, sizeof(s_wallpaper));
     xSemaphoreGive(s_lock);
     memset(token, 0, sizeof(token));
     ESP_LOGI(TAG, "config: wifi %s%s, host %s, %s", has_wifi ? ssid : "none", from_treader ? " (Treader)" : "",
@@ -143,9 +147,11 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     char host[160] = "", ssid[33] = "", pass[65] = "";
     bool wifi = false;
     int scale = 0;
+    char wallpaper[200] = "";
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
         tos_json_get_str(cfg, "host", host, sizeof(host));
+        tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* sc = tos_json_find(cfg, "scale");
         scale = sc ? atoi(sc) : 0;
         const char* w = tos_json_find(cfg, "wifi");
@@ -159,6 +165,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     bool wifi_changed = false;
     if (c->host) snprintf(host, sizeof(host), "%s", c->host);
     if (c->scale) scale = c->scale;
+    if (c->wallpaper) snprintf(wallpaper, sizeof(wallpaper), "%s", c->wallpaper);
     if (c->clear_wifi) {
         wifi_changed = wifi;
         wifi = false;
@@ -184,6 +191,10 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         fputs("{\n  \"host\": ", f);
         put_json_str(f, host);
         if (scale) fprintf(f, ",\n  \"scale\": %d", scale);
+        if (wallpaper[0]) {
+            fputs(",\n  \"wallpaper\": ", f);
+            put_json_str(f, wallpaper);
+        }
         if (wifi) {
             fputs(",\n  \"wifi\": {\"ssid\": ", f);
             put_json_str(f, ssid);
@@ -223,6 +234,7 @@ void tos_net_status(tos_net_status_t* out) {
     out->online = s_online;
     memcpy(out->last_error, s_error, sizeof(out->last_error));
     out->scale = s_scale;
+    memcpy(out->wallpaper, s_wallpaper, sizeof(out->wallpaper));
     xSemaphoreGive(s_lock);
 }
 
