@@ -300,7 +300,7 @@ ui.render({
 | --- | --- |
 | `page` | `title`、`back`、`actions`、`body`、`footer` |
 | `tabs` / `choice` | 分段选择，`items`、`value`、`onChange` |
-| `list` | `rows`，按页显示，KEY1 / KEY3 和左右滑翻页 |
+| `list` | `rows`，按页显示，左右滑和翻页条翻页 |
 | `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold` |
 | `grid` | 封面网格，`cells`（`image`、`text`、`badge`） |
 | `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |
@@ -322,7 +322,7 @@ ui.render({
 2. 按变化类型选刷新：
    - 按下态、勾选、计数这类局部小变化 → DU；
    - 换页、内容更新 → GL16；
-   - 进入应用、累计若干次局刷、长按中键 → GC16 定稿。
+   - 进入应用、累计若干次局刷、按住中键 0.5 秒 → GC16 定稿。
 3. 按下态由系统在触摸瞬间直接画（不等 JS），JS 处理完再提交新树。
 4. 应用可以提示 `ui.refresh("full")`，但不能直接选波形。
 
@@ -389,9 +389,13 @@ Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level an
 
 ### 7.11 桌面和图标 / Launcher and icons
 
-桌面照 Firefox OS 的大图标样式：应用排成一行 4 个的圆形图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑、按屏下键）翻页。底栏是一条胶囊横栏，三个带图标的按钮：左边 Wi-Fi（保存和搜索网络，已经从设置里分出来）、中间应用管理（卸载、重新检查收件箱）、右边设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。
+桌面照 Firefox OS 的大图标样式：应用排成一行 4 个的圆形图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑）翻页。底栏是一条胶囊横栏，三个带图标的按钮：左边 Wi-Fi（保存和搜索网络，已经从设置里分出来）、中间应用管理（卸载、重新检查收件箱）、右边设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。
 
 图标风格照 Firefox OS / webOS：圆形图块（上浅下深的灰，抖动成 16 级灰，下方一圈淡阴影），中间一个白色扁平图形。manifest 的 `icon` 可以是内置图形名（`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`），或照官方图标做的 `weread`（摊开的书，中灰底）、`weibo`（眼睛和信号弧，浅底深图）、`xhs`（“小红书”字标，官方图标本身就是字）、`x`（黑底）；也可以是包里的图片路径（如 `assets/icon.png`，裁成圆）；都没有就是通用的 `app` 图形，图块上不写字。画好的图块按图标和边长缓存在 PSRAM。底栏按钮只画深色图形。
+
+**屏下三键照安卓**：左键返回（键盘开着时是取消）、中键 Home（回桌面首页，按住 0.5 秒是整屏 GC16 刷新）、右键“最近”（最近打开过的应用，新的在前，点一下接着用，可以清空）。阅读页里左右键照旧上一页 / 下一页。按 Home 或右键离开阅读页时，系统先关掉阅读页、把位置交给应用（和点返回一样），再回桌面。“最近”只存在内存里、只记打开成功的应用、不含桌面；每次重读应用列表（装、卸、换卡）都去掉已经不在的，所以卸掉的应用不会出现；重新装回来的也要打开一次才回到“最近”。桌面排列里卸掉的应用一起去掉。
+
+Keys follow Android: left is Back, middle is Home (hold 0.5 s for a full refresh), right is Recents; in the reading page left and right still turn pages, and leaving it with Home or Recents first hands the position to the app. Recents lives in memory, records only successful launches, never the launcher, and drops apps that are no longer installed on every reread of the app list.
 
 The launcher follows Firefox OS: round icons four per row with names below, paged with the pager above the dock (or swipes and keys). The dock is a capsule with three icon buttons: Wi-Fi (moved out of Settings), app management and Settings. The order is changed in Settings › desktop order and kept in the launcher's data; new apps follow by name. Icons follow Firefox OS / webOS: a round shaded tile with a flat white pictogram; a manifest `icon` is a built-in pictogram name (WeRead, Weibo, Xiaohongshu and X follow their official icons) or a package picture, falling back to a generic app pictogram, never text.
 

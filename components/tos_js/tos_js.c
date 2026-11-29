@@ -259,11 +259,43 @@ static tos_pkg_app_t s_pkgs[TOS_PKG_MAX_APPS];
 static tos_js_app_t s_pkg_apps[TOS_PKG_MAX_APPS];
 static int s_pkg_n;
 
+/* ---- 最近用过 / Recent apps ---- */
+
+// 最近打开过的应用（新的在前，不含桌面），只存 id、只在内存里。每次重读应用列表（装、卸、换卡）都把已经不在的
+// 去掉，所以卸掉的应用不会再出现在“最近”里。/ Recently opened apps (newest first, launcher excluded), ids only and
+// in memory only. Every reread of the app list (install, uninstall, card swap) drops the ones no longer there, so an
+// uninstalled app never shows up in Recents again.
+#define RECENT_MAX 8
+static char s_recent[RECENT_MAX][65];
+static int s_recent_n;
+static char s_start_page[16];
+
+static void recent_remove(const char* id) {
+    for (int i = 0; i < s_recent_n; i++) {
+        if (strcmp(s_recent[i], id)) continue;
+        memmove(&s_recent[i], &s_recent[i + 1], sizeof(s_recent[0]) * (size_t)(s_recent_n - i - 1));
+        s_recent_n--;
+        return;
+    }
+}
+
+static void recent_push(const char* id) {
+    recent_remove(id);
+    if (s_recent_n == RECENT_MAX) s_recent_n--;
+    memmove(&s_recent[1], &s_recent[0], sizeof(s_recent[0]) * (size_t)s_recent_n);
+    snprintf(s_recent[0], sizeof(s_recent[0]), "%s", id);
+    s_recent_n++;
+}
+
+void tos_js_set_start_page(const char* page) { snprintf(s_start_page, sizeof(s_start_page), "%s", page ? page : ""); }
+
 void tos_js_refresh_apps(void) {
     s_pkg_n = tos_pkg_list(s_pkgs, TOS_PKG_MAX_APPS);
     for (int i = 0; i < s_pkg_n; i++)
         s_pkg_apps[i] = (tos_js_app_t){s_pkgs[i].id, s_pkgs[i].name, NULL, (size_t)s_pkgs[i].heap_kb * 1024,
                                        s_pkgs[i].dir};
+    for (int i = s_recent_n - 1; i >= 0; i--)
+        if (!tos_js_find(s_recent[i])) recent_remove(s_recent[i]);
 }
 
 static const tos_pkg_app_t* pkg_of(const tos_js_app_t* a) {
@@ -781,6 +813,50 @@ static void put_str(JSContext* c, JSValueConst o, const char* k, const char* v) 
 }
 
 // os.apps()：内置应用（桌面除外）加上 TF 卡上装的。/ os.apps(): built-ins (except the launcher) plus installed apps.
+// 图标：内置图形名原样给；包里的图片换成卡上路径（文件在才给）。/ Icon: a built-in name as is; a package picture as
+// its card path (only when the file is there).
+static void put_icon(JSContext* c, JSValue o, const tos_pkg_app_t* pkg) {
+    const char* ic = pkg ? pkg->icon : "";
+    if (ic[0] && !strchr(ic, '/') && !strchr(ic, '.')) put_str(c, o, "icon", ic);
+    else if (ic[0] && !strstr(ic, "..") && ic[0] != '/') {
+        char p[300];
+        struct stat st;
+        snprintf(p, sizeof(p), "%s/%s", pkg->dir, ic);
+        if (stat(p, &st) == 0 && !S_ISDIR(st.st_mode)) put_str(c, o, "icon", p);
+    }
+}
+
+// os.recent() → [{id, name, icon}]：最近打开过、现在还装着的应用，新的在前；只有桌面能用。os.clearRecent() 清空。
+// os.startPage() 是这次打开桌面要先显示的页（"recents" 或 ""），读一次就清掉。
+// os.recent() → [{id, name, icon}]: apps opened lately and still installed, newest first; launcher only.
+// os.clearRecent() empties it. os.startPage() is the page the launcher should show first this time ("recents" or ""),
+// cleared once read.
+static JSValue js_recent(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    JSValue arr = JS_NewArray(c);
+    uint32_t k = 0;
+    for (int i = 0; i < s_recent_n; i++) {
+        const tos_js_app_t* a = tos_js_find(s_recent[i]);
+        if (!a || a == &s_catalog[0]) continue;
+        JSValue o = JS_NewObject(c);
+        put_str(c, o, "id", a->id);
+        put_str(c, o, "name", a->name);
+        put_icon(c, o, pkg_of(a));
+        JS_SetPropertyUint32(c, arr, k++, o);
+    }
+    return arr;
+}
+static JSValue js_clear_recent(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    s_recent_n = 0;
+    return JS_UNDEFINED;
+}
+static JSValue js_start_page(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    JSValue v = JS_NewString(c, is_launcher() ? s_start_page : "");
+    s_start_page[0] = 0;
+    return v;
+}
+
 static JSValue js_apps(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     JSValue arr = JS_NewArray(c);
     uint32_t k = 0;
@@ -797,16 +873,7 @@ static JSValue js_apps(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
         put_str(c, o, "name", s_pkgs[i].name);
         put_str(c, o, "version", s_pkgs[i].version);
         put_str(c, o, "hash", s_pkgs[i].hash);
-        // 图标：内置图形名原样给；包里的图片换成卡上路径（文件在才给）。/ Icon: a built-in name as is; a package
-        // picture as its card path (only when the file is there).
-        const char* ic = s_pkgs[i].icon;
-        if (ic[0] && !strchr(ic, '/') && !strchr(ic, '.')) put_str(c, o, "icon", ic);
-        else if (ic[0] && !strstr(ic, "..") && ic[0] != '/') {
-            char p[300];
-            struct stat st;
-            snprintf(p, sizeof(p), "%s/%s", s_pkgs[i].dir, ic);
-            if (stat(p, &st) == 0 && !S_ISDIR(st.st_mode)) put_str(c, o, "icon", p);
-        }
+        put_icon(c, o, &s_pkgs[i]);
         JS_SetPropertyStr(c, o, "trial", JS_NewBool(c, s_pkgs[i].trial));
         JS_SetPropertyStr(c, o, "rolledBack", JS_NewBool(c, s_pkgs[i].rolled_back));
         JS_SetPropertyUint32(c, arr, k++, o);
@@ -1641,6 +1708,9 @@ static void install_api(void) {
     JS_SetPropertyStr(s_ctx, g, "storage", st);
     JSValue os = JS_NewObject(s_ctx);
     put_fn(os, "apps", js_apps, 0);
+    put_fn(os, "recent", js_recent, 0);
+    put_fn(os, "clearRecent", js_clear_recent, 0);
+    put_fn(os, "startPage", js_start_page, 0);
     put_fn(os, "open", js_open, 1);
     put_fn(os, "now", js_now, 0);
     put_fn(os, "mem", js_mem, 0);
@@ -1749,6 +1819,8 @@ bool tos_js_start(const tos_js_app_t* app) {
     s_launch_ms = now_ms() - t0;
     ESP_LOGI(TAG, "%s started in %lld ms: heap %u KB, used %u KB", app->id, (long long)s_launch_ms,
              (unsigned)(bytes / 1024), (unsigned)(heap_used() / 1024));
+    // 打开成功的应用记进“最近”（桌面不记）。/ A successfully opened app goes into Recents (the launcher does not).
+    if (ok && s_catalog_n > 0 && app != &s_catalog[0]) recent_push(app->id);
     return ok;
 }
 

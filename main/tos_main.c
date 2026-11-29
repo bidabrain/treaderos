@@ -180,26 +180,46 @@ static int key_hit(int x, int y) {
     return k < KEY_COUNT ? k : -1;
 }
 
+// 回到桌面（Home）或最近用过的应用：先让当前应用收尾——阅读页关掉并把位置交给它、键盘取消——再打开桌面。
+// Go to the launcher (Home) or the recent apps: first let the current app wind down (the reading page closes and
+// hands it the position, the keyboard cancels), then open the launcher.
+static void to_launcher(const char* page) {
+    if (tos_ui_read_active()) {
+        tos_ui_read_close();
+        tos_js_event((tos_event_t){TOS_H_READ_DONE, 0});
+        tos_js_tick();
+    }
+    if (tos_ui_kbd_active()) {
+        tos_ui_kbd_cancel();
+        tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
+        tos_js_tick();
+    }
+    tos_js_set_start_page(page);
+    launch(&APPS[0], false);
+}
+
+// 屏下三键照安卓：左返回、中 Home（按住 0.5 秒整屏刷新）、右最近用过的应用；阅读页里左右键照旧翻页。
+// The keys below the panel follow Android: left is Back, middle is Home (hold 0.5 s for a full refresh), right is the
+// recent apps; in the reading page left and right still turn pages.
 static void on_key(int k) {
-    if (k == 1) {
-        present(tos_ui_redraw(TOS_REFRESH_GC16));
-    } else if (k == 0) {
+    if (k == 0) {
         if (tos_ui_read_active()) {
             present(tos_ui_turn(-1));
         } else if (tos_ui_kbd_active()) {
             present(tos_ui_kbd_cancel());
             tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
             pump(-1);
-        }
-        else if (tos_ui_page() > 0) present(tos_ui_turn(-1));
-        else {
+        } else {
             tos_js_event((tos_event_t){TOS_H_BACK, 0});
             pump(-1);
         }
     } else if (k == 2) {
-        present(tos_ui_turn(1));
+        if (tos_ui_read_active()) present(tos_ui_turn(1));
+        else if (!tos_ui_kbd_active()) to_launcher("recents");
     }
 }
+
+#define HOME_HOLD_MS 500
 
 // 关机或重启前画一张提示，墨水屏断电后画面还留着。/ Draw a notice before powering off or restarting; the e-ink keeps
 // it after power is gone.
@@ -348,7 +368,9 @@ void app_main(void) {
     esp_ota_mark_app_valid_cancel_rollback();
     if (!hw.touch_ready) ESP_LOGE(TAG, "no touch controller");
 
-    bool down = false, on_key_strip = false;
+    bool down = false, on_key_strip = false, key_held = false;
+    int key_down = -1;
+    int64_t key_down_ms = 0;
     int x0 = 0, y0 = 0, lx = 0, ly = 0;
     int64_t last_status_ms = esp_timer_get_time() / 1000;
     int64_t last_pmu_ms = 0, ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
@@ -365,13 +387,19 @@ void app_main(void) {
                 y0 = ly = t.y;
                 const int k = key_hit(t.x, t.y);
                 on_key_strip = k >= 0;
-                if (on_key_strip) on_key(k);
-                else present(tos_ui_press(t.x, t.y));
+                key_down = k;
+                key_down_ms = now;
+                key_held = false;
+                // 中键等松手（短按 Home）或按满 0.5 秒（整屏刷新）。/ The middle key waits for the release (Home)
+                // or a 0.5 s hold (full refresh).
+                if (on_key_strip && k != 1) on_key(k);
+                else if (!on_key_strip) present(tos_ui_press(t.x, t.y));
             } else if (t.touched) {
                 lx = t.x;
                 ly = t.y;
             } else if (down) {
                 down = false;
+                if (on_key_strip && key_down == 1 && !key_held) to_launcher(NULL);
                 if (!on_key_strip) {
                     const int dx = lx - x0, dy = ly - y0;
                     tos_present_t out;
@@ -394,6 +422,11 @@ void app_main(void) {
                     }
                 }
             }
+        }
+
+        if (down && on_key_strip && key_down == 1 && !key_held && now - key_down_ms >= HOME_HOLD_MS) {
+            key_held = true;
+            present(tos_ui_redraw(TOS_REFRESH_GC16));
         }
 
         tos_js_tick();

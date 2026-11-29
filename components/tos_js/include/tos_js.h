@@ -97,6 +97,9 @@ void tos_js_set_data_root(const char* dir);
 /// 打开应用：划 JS 堆、执行源码。失败返回 false（日志里有原因）。/ Launch an app: carve the heap and run the source.
 /// Returns false on failure (the log says why).
 bool tos_js_start(const tos_js_app_t* app);
+/// 下次打开桌面时先显示哪一页（"recents" 是最近用过的应用，NULL 或 "" 是首页）。/ The page the launcher shows first
+/// next time it opens ("recents" for recent apps, NULL or "" for home).
+void tos_js_set_start_page(const char* page);
 /// 退出当前应用，整块释放。/ End the current app and free everything.
 void tos_js_stop(void);
 const tos_js_app_t* tos_js_current(void);

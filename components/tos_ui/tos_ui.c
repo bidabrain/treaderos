@@ -1314,6 +1314,11 @@ tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px
 }
 
 bool tos_ui_read_active(void) { return tread_active(); }
+void tos_ui_read_close(void) {
+    if (!tread_active()) return;
+    read_remember();
+    tread_close();
+}
 bool tos_ui_draw_picture(const char* path) { return path && path[0] && tread_draw_picture(path); }
 bool tos_ui_draw_picture_mem(const uint8_t* data, size_t len) { return tread_draw_picture_mem(data, len); }
 const char* tos_ui_read_error(void) { return tread_error(); }

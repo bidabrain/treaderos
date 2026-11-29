@@ -199,6 +199,9 @@ typedef struct {
 /// PNG opens as one page too.
 tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px, const char* save_dir);
 bool tos_ui_read_active(void);
+/// 直接关掉阅读页（按 Home）；位置用 tos_ui_read_position 取，调用方再发 TOS_H_READ_DONE。/ Close the reading page
+/// directly (Home); the position stays readable with tos_ui_read_position and the caller sends TOS_H_READ_DONE.
+void tos_ui_read_close(void);
 const char* tos_ui_read_error(void);
 /// 现在（或最后一次）的阅读位置。/ The current (or last) reading position.
 tos_read_pos_t tos_ui_read_position(void);

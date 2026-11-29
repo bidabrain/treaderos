@@ -783,6 +783,40 @@ int main(int argc, char** argv) {
         shot("launcher_home_reordered");
     }
 
+    // 最近用过（右键）：打开过的应用按新到旧列出、不含桌面；之前用过又卸掉的（Crashy）不出现；再卸一个刚用过的
+    // 也马上消失。阅读页按 Home 关掉时位置照样交给应用。/ Recent apps (the right key): opened apps newest first,
+    // never the launcher; one used and then uninstalled earlier (Crashy) is absent, and uninstalling one just used makes
+    // it vanish at once. Closing the reading page with Home still hands the position to the app.
+    {
+        open_app("demo.todo");
+        open_app("demo.counter");
+        tos_js_set_start_page("recents");
+        launcher();
+        shot("launcher_recents");
+        int rx, ry, sx, sy;
+        check("recents lists the opened apps newest first", tos_ui_find_text("计数器", &rx, &ry) &&
+                                                                tos_ui_find_text("待办", &sx, &sy) &&
+                                                                (ry < sy || (ry == sy && rx < sx)));
+        check("an uninstalled app is not in recents", !tos_ui_find_text("Test", &rx, &ry));
+        check("the launcher is not in recents", !tos_ui_find_text("桌面", &rx, &ry));
+        tos_pkg_uninstall("demo.counter", true);
+        tos_js_refresh_apps();
+        tos_js_set_start_page("recents");
+        launcher();
+        check("uninstalling drops the app from recents at once",
+              !tos_ui_find_text("计数器", &rx, &ry) && tos_ui_find_text("待办", &sx, &sy));
+        tap_text("待办");
+        check("a recent app opens", on("demo.todo"));
+        launcher();
+        check("the next launcher opening starts on home", !tos_ui_find_text("清空最近", &rx, &ry));
+        put_inbox("demo.counter-1.0.0.tpk");
+        launcher();
+        tap_text("知道了");
+        tos_js_set_start_page("recents");
+        launcher();
+        check("a reinstalled app is not back in recents until opened", !tos_ui_find_text("计数器", &rx, &ry));
+    }
+
     // 开机画面：编进固件的那张能解开、铺满整屏。/ Boot splash: the one built into the firmware decodes and fills the
     // screen.
     {

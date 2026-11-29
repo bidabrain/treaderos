@@ -11,7 +11,8 @@
 // on the card in TreaderOS/config.json, Wi-Fi encrypted in TreaderOS/wifi.bin and the order in the launcher's data.
 
 let results = os.install();
-let page = "home";          // home | manage | settings | wifi | wallpaper | order
+// 右键（最近用过的应用）打开桌面时直接到“最近”页。/ Opened by the right key (recent apps), start on Recents.
+let page = os.startPage() === "recents" ? "recents" : "home"; // home | recents | manage | settings | wifi | wallpaper | order
 let confirming = null;      // 等确认要卸载的应用 / App waiting for uninstall confirmation
 let forgetting = null;      // 等确认要忘记的 Wi-Fi / Wi-Fi waiting for forget confirmation
 let pairing = null;         // {code, pairId} 配对中 / Pairing in progress
@@ -71,6 +72,22 @@ const DOCK = [
   { text: "应用", icon: "apps", onTap() { go("manage"); } },
   { text: "设置", icon: "gear", onTap() { os.host.reload(); go("settings"); } },
 ];
+
+/* ---- 最近用过 / Recent apps ---- */
+
+// 最近打开过、现在还装着的应用（系统已经去掉卸载了的），新的在前；点一下接着用（应用从自己存的状态恢复）。
+// Apps opened lately and still installed (the system already drops uninstalled ones), newest first; a tap resumes
+// one (the app restores from its own saved state).
+function recentsPage() {
+  const list = os.recent();
+  const body = [];
+  if (!list.length) body.push({ type: "text", text: "还没有最近用过的应用。" });
+  else {
+    body.push({ type: "apps", items: list.map((a) => ({ text: a.name, icon: a.icon, onTap: () => os.open(a.id) })) });
+    body.push({ type: "button", text: "清空最近", onTap() { os.clearRecent(); draw(); } });
+  }
+  ui.render({ title: "最近", back: true, body });
+}
 
 /* ---- 桌面排列 / Launcher order ---- */
 
@@ -140,7 +157,17 @@ function managePage() {
     text: "会删掉应用本身，保留它的数据。以后把安装包放回 Apps/.inbox 就能装回来，数据接着用。",
     buttons: [
       { text: "取消", onTap() { confirming = null; draw(); } },
-      { text: "卸载", primary: true, onTap() { os.uninstall(confirming.id, true); confirming = null; draw(); } },
+      {
+        text: "卸载",
+        primary: true,
+        onTap() {
+          // 卸掉的应用也从桌面排列里去掉（“最近”由系统去掉）。/ An uninstalled app also leaves the desktop order
+          // (the system drops it from Recents).
+          if (os.uninstall(confirming.id, true)) storage.set("order", storage.get("order", []).filter((id) => id !== confirming.id));
+          confirming = null;
+          draw();
+        },
+      },
     ],
   };
   body.push({ type: "button", text: "重新检查收件箱", onTap() { results = os.install(); go("home"); } });
@@ -442,6 +469,7 @@ function draw() {
   else if (page === "wifi") wifiPage();
   else if (page === "wallpaper") wallpaperPage();
   else if (page === "order") orderPage();
+  else if (page === "recents") recentsPage();
   else homePage();
 }
 
