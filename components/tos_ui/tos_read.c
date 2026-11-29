@@ -18,6 +18,10 @@
  * decoded, filling the screen (aspect kept, small images enlarged); turning and the toolbar work as for books and the
  * position is the page number.
  *
+ * 看 pictures/ 里的图时按住：弹出菜单“删除 / 设为壁纸”，删除再确认一次；删了接着看下一张，删光了就关掉。
+ * Holding a picture in pictures/ raises a menu (delete / set as wallpaper); delete asks once more, then shows the next
+ * picture, closing once none is left.
+ *
  * 打开时给了存图目录（应用的 ui.read saveTo）：漫画工具条多一个“存图”，把当前这张原样（不重新编码）存进去，文件名是
  * “包名-页码”。锁屏壁纸也借这里的铺满整屏画法（tread_draw_picture）。
  * With a save folder given at open (the app's ui.read saveTo), the comic toolbar gains "存图", which stores the current
@@ -57,7 +61,7 @@ static const char* TAG = "tos_read";
 #define TOC_ROWS 12
 #define SETTLE_EVERY 10   // 翻这么多页整屏 GC16 一次清残影 / A full GC16 every this many turns to clear ghosting
 
-typedef enum { V_PAGE, V_BAR, V_TOC, V_WALL } view_t;
+typedef enum { V_PAGE, V_BAR, V_TOC, V_MENU, V_DELETE } view_t;
 
 static struct {
     bool on;
@@ -78,7 +82,7 @@ static struct {
     int npics;
     char pic_path[400];    // 单张图片或图片文件夹的路径（不是漫画包）/ A single picture or a picture folder (not a package)
     char** files;          // 文件夹里的图片名，自然顺序 / Picture names in the folder, in natural order
-    bool set_wall;         // 刚设成了壁纸，这一页画个提示 / Just set as the wallpaper; this page shows a note
+    const char* note;      // 这一页底部的提示（设了壁纸、删了图）/ A note at the bottom of this page (wallpaper, delete)
     char save_dir[200];    // 存图目录，空就不显示“存图” / Save folder; empty hides "存图"
     bool saved;            // 这一页已经存过 / This page has been saved
 } R;
@@ -541,29 +545,40 @@ static void draw_toc(void) {
     tui_text(W / 2, py + S(40), S(28), pager, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
 }
 
-// 长按图片：底部弹出“设为锁屏壁纸？”，取消 / 设为壁纸。/ Long-pressing a picture raises "设为锁屏壁纸？" at the
-// bottom with cancel and set.
-static EpdRect wall_panel(void) { return (EpdRect){32, H - S(260), W - 64, S(220)}; }
-static EpdRect wall_btn(int i) {
-    const EpdRect p = wall_panel();
-    const int gap = S(16), w = (p.width - S(64) - gap) / 2;
+// 按住图片的菜单（取消 / 删除 / 设为壁纸）和删除确认（取消 / 删除），都从底部弹出。/ The hold menu (cancel / delete /
+// set as wallpaper) and the delete confirmation (cancel / delete), both rising from the bottom.
+static int panel_buttons(void) { return R.view == V_MENU ? 3 : 2; }
+static EpdRect panel_rect(void) { return (EpdRect){32, H - S(300), W - 64, S(260)}; }
+static EpdRect panel_btn(int i) {
+    const EpdRect p = panel_rect();
+    const int n = panel_buttons(), gap = S(16), w = (p.width - S(64) - gap * (n - 1)) / n;
     return (EpdRect){p.x + S(32) + i * (w + gap), p.y + p.height - S(32) - S(72), w, S(72)};
 }
 
-static void draw_wall(void) {
-    const EpdRect p = wall_panel();
+static void draw_panel(void) {
+    const EpdRect p = panel_rect();
     tui_fill_round((EpdRect){p.x - S(4), p.y - S(4), p.width + S(8), p.height + S(8)}, S(26), TUI_WHITE);
     tui_stroke_round(p, S(22), S(3), TUI_BLACK, TUI_WHITE);
+    const bool menu = R.view == V_MENU;
+    char name[160], buf[160];
+    if (R.files) snprintf(name, sizeof(name), "%s", R.files[R.page]);
+    else snprintf(name, sizeof(name), "%s", R.title);
     tui_bold(true);
-    tui_text(p.x + S(32), p.y + S(32), S(34), "设为锁屏壁纸？", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_text(p.x + S(32), p.y + S(28), S(34), menu ? tui_fit(name, S(34), p.width - S(64), buf, sizeof(buf)) : "删掉这张图？",
+             EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
-    static const char* const LABELS[2] = {"取消", "设为壁纸"};
-    for (int i = 0; i < 2; i++) {
-        const EpdRect r = wall_btn(i);
-        if (i) tui_fill_round(r, r.height / 2, TUI_BLACK);
+    tui_text(p.x + S(32), p.y + S(88), S(26), menu ? "删除，或者设成锁屏壁纸。" : "从 TF 卡上删掉，删了找不回来。",
+             EPD_DRAW_ALIGN_LEFT, TUI_GRAY, TUI_WHITE, false);
+    static const char* const MENU[3] = {"取消", "删除", "设为壁纸"};
+    static const char* const CONFIRM[2] = {"取消", "删除"};
+    const int n = panel_buttons();
+    for (int i = 0; i < n; i++) {
+        const EpdRect r = panel_btn(i);
+        const bool primary = i == n - 1;
+        if (primary) tui_fill_round(r, r.height / 2, TUI_BLACK);
         else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), LABELS[i], EPD_DRAW_ALIGN_CENTER,
-                 i ? TUI_WHITE : TUI_BLACK, i ? TUI_BLACK : TUI_WHITE, true);
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), menu ? MENU[i] : CONFIRM[i],
+                 EPD_DRAW_ALIGN_CENTER, primary ? TUI_WHITE : TUI_BLACK, primary ? TUI_BLACK : TUI_WHITE, true);
     }
 }
 
@@ -586,8 +601,8 @@ void tread_draw(void) {
     }
     draw_footer();
     if (R.view == V_BAR) draw_bar();
-    if (R.view == V_WALL) draw_wall();
-    else if (R.set_wall) draw_note("已设为锁屏壁纸");
+    if (R.view == V_MENU || R.view == V_DELETE) draw_panel();
+    else if (R.note) draw_note(R.note);
 }
 
 // 只有共享图片 pictures/ 里的单张图（不是漫画包里的页）能设成壁纸。/ Only a single picture in the shared pictures/
@@ -601,9 +616,34 @@ static bool wallpaper_ok(void) {
 
 tread_result_t tread_hold(void) {
     if (R.view != V_PAGE || !wallpaper_ok()) return TREAD_NONE;
-    R.view = V_WALL;
+    R.view = V_MENU;
     tread_draw();
     return TREAD_REDRAW;
+}
+
+// 删掉当前这张：文件夹里的从列表去掉、停在下一张（删的是最后一张就停在新的最后一张），删光了或者只开了一张就关掉。
+// Delete the current picture: in a folder it leaves the list and the next one shows (the new last one when it was
+// last); with none left, or a single picture open, the page closes.
+static tread_result_t delete_current(void) {
+    char p[700];
+    current_picture(p, sizeof(p));
+    if (strncmp(p, "/sdcard/pictures/", 17) || remove(p) != 0) {
+        ESP_LOGW(TAG, "cannot delete %s", p);
+        R.note = "这张图删不掉";
+        tread_draw();
+        return TREAD_REDRAW;
+    }
+    ESP_LOGI(TAG, "deleted %s", p);
+    if (!R.files || R.npics <= 1) return TREAD_EXIT;
+    free(R.files[R.page]);
+    memmove(&R.files[R.page], &R.files[R.page + 1], sizeof(char*) * (size_t)(R.npics - R.page - 1));
+    R.npics--;
+    if (R.page >= (size_t)R.npics) R.page = (size_t)R.npics - 1;
+    R.saved = false;
+    R.moved = true;
+    R.note = "已删除";
+    tread_draw();
+    return TREAD_DELETED;
 }
 
 bool tread_picture_path(char* out, size_t cap) {
@@ -622,7 +662,7 @@ static bool turn(int dir) {
         if (next < 0 || next >= R.npics) return false;
         R.page = (size_t)next;
         R.saved = false;
-        R.set_wall = false;
+        R.note = NULL;
         R.moved = true;
         return true;
     }
@@ -676,13 +716,22 @@ static void set_px(int px) {
 
 tread_result_t tread_tap(int x, int y, bool* settle) {
     *settle = false;
-    if (R.view == V_WALL) {
-        // 点“设为壁纸”交给系统去存；点别处都算取消。/ "设为壁纸" goes to the system to save; anywhere else cancels.
-        const bool set = in_rect(wall_btn(1), x, y);
-        R.view = V_PAGE;
-        R.set_wall = set;
+    if (R.view == V_MENU) {
+        // 菜单：“设为壁纸”交给系统去存，“删除”再问一次，点别处都算取消。/ Menu: "设为壁纸" goes to the system to
+        // save, "删除" asks once more, anywhere else cancels.
+        const bool set = in_rect(panel_btn(2), x, y), del = in_rect(panel_btn(1), x, y);
+        R.view = del ? V_DELETE : V_PAGE;
+        R.note = set ? "已设为锁屏壁纸" : NULL;
         tread_draw();
         return set ? TREAD_WALLPAPER : TREAD_REDRAW;
+    }
+    if (R.view == V_DELETE) {
+        const bool del = in_rect(panel_btn(1), x, y);
+        R.view = V_PAGE;
+        R.note = NULL;
+        if (del) return delete_current();
+        tread_draw();
+        return TREAD_REDRAW;
     }
     if (R.view == V_TOC) {
         if (y < S(110)) {

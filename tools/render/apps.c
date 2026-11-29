@@ -850,19 +850,42 @@ int main(int argc, char** argv) {
         tos_ui_press(W / 2, H / 3);
         tos_present_t hp = tos_ui_read_hold();
         shot("gallery_hold");
-        check("holding a picture asks about the wallpaper", hp.mode != TOS_REFRESH_NONE);
+        check("holding a picture opens the menu", hp.mode != TOS_REFRESH_NONE);
         tos_present_t o;
         tos_ui_release(true, &o);
         check("the held press turns no page", tos_ui_read_position().offset == 2);
-        tap_xy(485, 1108);
+        tap_xy(531, 1108);   // 设为壁纸 / Set as wallpaper
         tos_net_status_t st;
         tos_net_status(&st);
         check("set as wallpaper saves it", !strcmp(st.wallpaper, "图库测试/pic-3.png"));
         shot("gallery_wallpaper_set");
+        // 删除：菜单 → 确认 → 删掉第三张、停在第二张；它是壁纸，壁纸跟着清掉。/ Delete: menu, confirm, the third
+        // picture goes and the second shows; it was the wallpaper, so the wallpaper clears too.
+        tos_ui_press(W / 2, H / 3);
+        tos_ui_read_hold();
+        tos_ui_release(true, &o);
+        tap_xy(341, 1108);   // 删除 / Delete
+        shot("gallery_delete_confirm");
+        check("delete asks first", exists("/sdcard/pictures/图库测试/pic-3.png"));
+        tap_xy(485, 1108);   // 确认删除 / Confirm
+        check("confirming deletes the picture", !exists("/sdcard/pictures/图库测试/pic-3.png"));
+        check("the viewer moves to the remaining picture", tos_ui_read_active() && tos_ui_read_position().offset == 1);
+        tos_net_status(&st);
+        check("deleting the wallpaper picture clears the wallpaper", !st.wallpaper[0]);
+        shot("gallery_deleted");
+        // 取消删除不删。/ Cancelling a delete keeps the picture.
+        tos_ui_press(W / 2, H / 3);
+        tos_ui_read_hold();
+        tos_ui_release(true, &o);
+        tap_xy(341, 1108);
+        tap_xy(199, 1108);   // 取消 / Cancel
+        check("cancel keeps the picture", exists("/sdcard/pictures/图库测试/pic-2.png") && tos_ui_read_active());
         tap_xy(W / 2, H / 2);
         tap_xy(40, 50);
         settle_net();
         check("leaving the picture returns to the album", !tos_ui_read_active() && on("library.pictures"));
+        int gx, gy;
+        check("the album lists what is left", tos_ui_find_text("pic-2", &gx, &gy) && !tos_ui_find_text("pic-3", &gx, &gy));
         const tos_net_config_t clear = {.wallpaper = ""};
         tos_net_configure(&clear);
         for (int i = 1; i <= 3; i++) {

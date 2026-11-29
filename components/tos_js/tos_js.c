@@ -1874,12 +1874,32 @@ void tos_js_stop(void) {
     heap_close();
 }
 
+// 设了的壁纸文件已经不在（看图时删了）：改成不用壁纸。/ The wallpaper file is gone (deleted while viewing): switch
+// to no wallpaper.
+static void wallpaper_check(void) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    if (!st.wallpaper[0]) return;
+    char p[260];
+    struct stat sb;
+    snprintf(p, sizeof(p), "/sdcard/pictures/%s", st.wallpaper);
+    if (stat(p, &sb) == 0) return;
+    const tos_net_config_t cfg = {.wallpaper = ""};
+    ESP_LOGI(TAG, "wallpaper %s is gone, cleared", st.wallpaper);
+    tos_net_configure(&cfg);
+}
+
 void tos_js_event(tos_event_t ev) {
     if (!s_ctx) return;
     // 键盘按了确定：把文字交给打开它的输入框的 onSubmit。/ Keyboard Go: hand the text to the onSubmit of the input
     // that opened it.
     // 阅读页：报进度给 onProgress；退出（或打不开，index 为 1）时兑现 ui.read 的 Promise。/ The reading page: report
     // progress to onProgress; on exit (or a failed open, index 1) settle the ui.read Promise.
+    // 看图时删了图：壁纸要是那张就不用了。/ A picture was deleted while viewing: drop the wallpaper if it was that one.
+    if (ev.handler == TOS_H_READ_DELETED) {
+        wallpaper_check();
+        return;
+    }
     // 看图时长按设壁纸：系统自己存（只认 pictures/ 里的），不经过应用。/ Long-press wallpaper while viewing: the system
     // saves it itself (pictures/ only), not the app.
     if (ev.handler == TOS_H_READ_WALLPAPER) {
@@ -1903,6 +1923,7 @@ void tos_js_event(tos_event_t ev) {
         return;
     }
     if (ev.handler == TOS_H_READ_DONE) {
+        wallpaper_check();
         JSValue res = s_read_resolve;
         s_read_resolve = JS_UNDEFINED;
         JS_FreeValue(s_ctx, s_read_progress);

@@ -1352,6 +1352,9 @@ static tos_event_t read_release(bool inside, tos_present_t* out) {
         } else if (r == TREAD_WALLPAPER) {
             p = full(TOS_REFRESH_GL16);
             ev.handler = TOS_H_READ_WALLPAPER;
+        } else if (r == TREAD_DELETED) {
+            p = full(TOS_REFRESH_GL16);
+            ev.handler = TOS_H_READ_DELETED;
         } else if (r == TREAD_EXIT) {
             read_remember();
             tread_close();
