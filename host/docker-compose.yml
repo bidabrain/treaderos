@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Treader contributors
 # SPDX-License-Identifier: Apache-2.0
 # TreaderOS 应用宿主：一个端口给设备和管理面板用，数据全在 ./data。
-# 可选（在 .env 的 COMPOSE_PROFILES 里打开，多个用逗号隔开）：
-#   tunnel  外网访问用的 cloudflared，要填 TUNNEL_TOKEN；
+# 外网访问（Cloudflare 隧道）是宿主自带的，在面板“外网”页里开，不用另起容器。
+# 可选（在 .env 的 COMPOSE_PROFILES 里打开）：
 #   tomato  番茄小说下载器（官方 Tomato-Novel-Downloader 镜像），给“番茄书库”应用用。
-# TreaderOS app host: one port for devices and the panel, all data in ./data. Optional, enabled in COMPOSE_PROFILES in
-# .env (comma separated):
-#   tunnel  cloudflared for outside access, needs TUNNEL_TOKEN;
+# TreaderOS app host: one port for devices and the panel, all data in ./data. Outside access (a Cloudflare tunnel) is
+# built in and switched on in the panel's 外网 tab; no extra container. Optional, enabled in COMPOSE_PROFILES in .env:
 #   tomato  the Tomato novel downloader (the official Tomato-Novel-Downloader image) for the Tomato app.
 
 services:
@@ -24,6 +23,9 @@ services:
       PGID: ${PGID:-1000}
       PORT: 8090
       TZ: ${TZ:-Asia/Shanghai}
+      # 老的 .env 里填过 TUNNEL_TOKEN：第一次启动自动当作面板里的“我的隧道”。/ A TUNNEL_TOKEN from an old .env becomes
+      # the panel's "my tunnel" on first start.
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     ports:
       - "${HOST_PORT:-8090}:8090"
     volumes:
@@ -52,14 +54,3 @@ services:
     # web page, uncomment the next two lines (it has no password; keep it on the LAN).
     # ports:
     #   - "18423:18423"
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: treaderos-tunnel
-    profiles: ["tunnel"]
-    restart: unless-stopped
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
-    depends_on:
-      - host

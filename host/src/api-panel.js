@@ -14,7 +14,7 @@ import { Settings } from "./settings.js";
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const ID = "(?<id>[a-z0-9_.-]{3,64})";
 
-export function panelApi({ store, devices, runner, settings, logs, adminPassword, browser }) {
+export function panelApi({ store, devices, runner, settings, logs, adminPassword, browser, tunnel }) {
   const sessions = new Map();
   const pwHash = createHash("sha256").update(adminPassword || "").digest();
 
@@ -38,6 +38,20 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
   }
 
   const route = router([
+    // 外网隧道：状态和设置（令牌只进不出）。/ The outside tunnel: status and settings (the token goes in, never out).
+    ["GET", /^\/panel\/api\/tunnel$/, async (req, res) => {
+      auth(req);
+      json(res, 200, tunnel.status());
+    }],
+    ["PUT", /^\/panel\/api\/tunnel$/, async (req, res) => {
+      auth(req);
+      const body = await readJson(req, 16 * 1024);
+      try {
+        json(res, 200, tunnel.configure({ mode: body.mode, token: body.token }));
+      } catch (e) {
+        throw new HttpError(e.status || 500, e.message);
+      }
+    }],
     // 共享浏览器：状态、启动、关闭。/ The shared browser: status, start and stop.
     ["GET", /^\/panel\/api\/browser$/, async (req, res) => {
       auth(req);

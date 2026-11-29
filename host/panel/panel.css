@@ -56,3 +56,5 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .screen:empty { display: none; }
 .notice { border-left: 3px solid var(--danger); padding: 6px 10px; margin-top: 8px; }
 label.field { display: grid; gap: 4px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+input[type=radio] { width: auto; margin-right: 6px; }
+#tab-tunnel .row { flex-wrap: wrap; gap: 12px; }

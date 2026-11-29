@@ -20,13 +20,14 @@ import { Logs } from "./logs.js";
 import { Runner } from "./runner.js";
 import { Settings } from "./settings.js";
 import { Store } from "./store.js";
+import { Tunnel, viaTunnel } from "./tunnel.js";
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.3.2";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
-export function createHost({ dataDir, adminPassword }) {
+export function createHost({ dataDir, adminPassword, port = Number(process.env.PORT || 8090) }) {
   const layout = migrate(dataDir, (msg) => console.log(msg));
   const keys = loadKeys(layout.host);
   const store = new Store(layout, keys);
@@ -35,7 +36,8 @@ export function createHost({ dataDir, adminPassword }) {
   const devices = new Devices(layout.host);
   const browser = new BrowserService(layout, logs);
   const runner = new Runner(store, settings, logs, browser);
-  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout };
+  const tunnel = new Tunnel(layout.host, port, logs, { envToken: process.env.TUNNEL_TOKEN || "" });
+  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout, tunnel };
   const device = deviceApi(ctx);
   const panel = panelApi(ctx);
 
@@ -43,6 +45,9 @@ export function createHost({ dataDir, adminPassword }) {
     const path = new URL(req.url, "http://host").pathname;
     try {
       if (path === "/healthz") return json(res, 200, { ok: true, version: VERSION });
+      // 面板只在局域网用：从隧道进来的只能用设备接口。/ The panel is LAN only: tunnel requests reach the device API
+      // alone.
+      if (viaTunnel(req) && !path.startsWith("/v1/")) throw new HttpError(403, "面板只能在局域网打开 / the panel is LAN only");
       if (path === "/" || path === "/panel") {
         res.writeHead(302, { Location: "/panel/" });
         return res.end();
@@ -85,7 +90,7 @@ export function createHost({ dataDir, adminPassword }) {
   // /panel/api/vnc, relayed to x11vnc only after the panel sign-in.
   server.on("upgrade", async (req, socket) => {
     const path = new URL(req.url, "http://host").pathname;
-    if (path !== "/panel/api/vnc" || !panel.signedIn(req)) {
+    if (path !== "/panel/api/vnc" || viaTunnel(req) || !panel.signedIn(req)) {
       socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
       return;
     }
@@ -110,6 +115,7 @@ export function createHost({ dataDir, adminPassword }) {
       new Promise((r) => {
         browser.close();
         runner.close();
+        tunnel.stop();
         server.close(r);
         server.closeAllConnections?.();
       }),
@@ -120,8 +126,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env.PORT || 8090);
   const dataDir = process.env.DATA_DIR || "/data";
   if (!process.env.ADMIN_PASSWORD) console.warn("ADMIN_PASSWORD is not set: the panel stays locked until it is.");
-  const host = createHost({ dataDir, adminPassword: process.env.ADMIN_PASSWORD });
-  host.server.listen(port, () => console.log(`TreaderOS host ${VERSION} on :${port}, data in ${dataDir}`));
+  const host = createHost({ dataDir, adminPassword: process.env.ADMIN_PASSWORD, port });
+  host.server.listen(port, () => {
+    console.log(`TreaderOS host ${VERSION} on :${port}, data in ${dataDir}`);
+    host.tunnel.apply();
+  });
   const stop = () => host.close().then(() => process.exit(0));
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);

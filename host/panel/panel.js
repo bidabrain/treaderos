@@ -76,7 +76,7 @@ for (const b of document.querySelectorAll(".tab")) {
   b.addEventListener("click", () => {
     current = b.dataset.tab;
     for (const x of document.querySelectorAll(".tab")) x.classList.toggle("active", x === b);
-    for (const t of ["apps", "devices", "screen", "logs"]) $("tab-" + t).hidden = t !== current;
+    for (const t of ["apps", "devices", "screen", "tunnel", "logs"]) $("tab-" + t).hidden = t !== current;
     refresh();
   });
 }
@@ -89,6 +89,10 @@ function refresh() {
     poll = setInterval(loadDevices, 3000);
   }
   if (current === "logs") loadLogs();
+  if (current === "tunnel") {
+    loadTunnel(true);
+    poll = setInterval(() => loadTunnel(false), 3000);
+  }
   if (current === "screen") {
     loadBrowser();
     poll = setInterval(loadBrowser, 5000);
@@ -96,6 +100,42 @@ function refresh() {
     closeScreen();
   }
 }
+
+/* ---- 外网隧道 / Outside tunnel ---- */
+
+let tunnelMode = "off";
+
+function showTokenRow() {
+  const m = document.querySelector("input[name=tmode]:checked")?.value || "off";
+  $("token-row").hidden = $("token-help").hidden = m !== "token";
+}
+
+async function loadTunnel(first) {
+  const t = await api("GET", "/tunnel");
+  if (first) {
+    tunnelMode = t.mode;
+    for (const r of document.querySelectorAll("input[name=tmode]")) r.checked = r.value === t.mode;
+    $("tunnel-token").value = "";
+    $("tunnel-token").placeholder = t.hasToken ? "已保存令牌（要换就重新贴）" : "隧道令牌（Cloudflare 后台“安装连接器”里那一长串）";
+    showTokenRow();
+  }
+  $("tunnel-status").textContent = (t.available ? "" : "这个镜像里没有 cloudflared。") + "状态：" + t.status;
+  $("tunnel-url").textContent = t.url ? "外网地址：" + t.url : "";
+  $("tunnel-error").textContent = t.error || "";
+}
+
+for (const r of document.querySelectorAll("input[name=tmode]")) r.addEventListener("change", showTokenRow);
+
+$("tunnel-save").addEventListener("click", async () => {
+  const mode = document.querySelector("input[name=tmode]:checked")?.value || "off";
+  const token = $("tunnel-token").value.trim();
+  try {
+    await api("PUT", "/tunnel", token ? { mode, token } : { mode });
+    loadTunnel(true);
+  } catch (e) {
+    $("tunnel-error").textContent = e.message;
+  }
+});
 
 /* ---- 远程画面 / Remote screen ---- */
 

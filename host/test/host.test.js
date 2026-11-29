@@ -89,6 +89,31 @@ test("panel needs the password and the panel header", async () => {
   assert.equal(noHeader.status, 403);
 });
 
+test("tunnel: settings keep the token private; tunnel requests reach only the device API", async () => {
+  let t = await panel("GET", "/panel/api/tunnel");
+  assert.equal(t.body.mode, "off");
+  assert.equal(t.body.hasToken, false);
+  assert.equal((await panel("PUT", "/panel/api/tunnel", { mode: "token" })).status, 400, "token mode needs a token");
+  assert.equal((await panel("PUT", "/panel/api/tunnel", { mode: "token", token: "short" })).status, 400, "bad token");
+  const secret = "eyJhIjoiMDEyMzQ1Njc4OWFiY2RlZiIsInQiOiJ0dW5uZWwifQ==";
+  t = await panel("PUT", "/panel/api/tunnel", { mode: "token", token: secret });
+  assert.equal(t.status, 200);
+  assert.equal(t.body.hasToken, true);
+  assert.ok(!JSON.stringify(t.body).includes(secret), "the token never comes back");
+  // 测试机没有 cloudflared：说清楚，不崩。/ No cloudflared on the test machine: say so without crashing.
+  assert.match(t.body.status, /cloudflared/);
+  t = await panel("PUT", "/panel/api/tunnel", { mode: "off" });
+  assert.equal(t.body.mode, "off");
+  assert.equal(t.body.hasToken, true, "turning off keeps the saved token");
+  // 从隧道进来的（带 CF-Connecting-IP）：面板 403，设备接口照常。/ Through the tunnel: the panel is 403 and the device
+  // API works as usual.
+  const cf = { "cf-connecting-ip": "203.0.113.7" };
+  assert.equal((await fetch(base + "/panel/", { headers: cf })).status, 403);
+  assert.equal((await fetch(base + "/panel/api/me", { headers: { ...cf, cookie } })).status, 403);
+  assert.equal((await fetch(base + "/v1/catalog", { headers: cf })).status, 401, "device API reachable (needs a token)");
+  assert.equal((await fetch(base + "/healthz", { headers: cf })).status, 200);
+});
+
 test("upload installs, bad packages are refused with a reason", async () => {
   const r = await panel("POST", "/panel/api/apps", helloPkg(), true);
   assert.equal(r.status, 200);

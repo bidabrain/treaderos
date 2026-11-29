@@ -33,19 +33,30 @@ The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`
 
 ## 外网访问（可选）/ Outside access (optional)
 
-在 Cloudflare Zero Trust 里建一条隧道，公共主机名指向 `http://host:8090`，把隧道令牌填进 `.env` 的 `TUNNEL_TOKEN`，并打开 `COMPOSE_PROFILES=tunnel`，再 `docker compose up -d`。
+宿主镜像自带 `cloudflared`（固定版本），在面板的“外网”页里设置，不用另起容器：
 
-Create a tunnel in Cloudflare Zero Trust with a public hostname pointing to `http://host:8090`, put its token in `TUNNEL_TOKEN`, enable `COMPOSE_PROFILES=tunnel` and run `docker compose up -d`.
+- **快速隧道**：不用 Cloudflare 账号，马上给一个 `https://…trycloudflare.com` 的临时地址；宿主重启地址就变。
+- **我的隧道**：在 Cloudflare Zero Trust › 网络 › 隧道 新建隧道，加一个公网主机名，服务填 `http://localhost:8090`，把“安装连接器”里的令牌贴进面板。地址固定。令牌只存在宿主的 `data/host/tunnel.json`，面板不再显示。
+- 隧道只放行设备接口（`/v1/`）和 `/healthz`：从隧道进来的请求打不开面板，面板只能在局域网用。
+- 以前在 `.env` 里填过 `TUNNEL_TOKEN` 的，升级后第一次启动会自动变成“我的隧道”；原来的 `cloudflared` 容器可以删掉（新的 compose 文件里已经没有）。
+- 设备上的“宿主地址”换成外网地址后要重新配对一次（配对和地址绑在一起）。
+
+The host image bundles a pinned `cloudflared`, configured in the panel's 外网 tab with no extra container: a quick
+tunnel (a temporary trycloudflare.com address, no account) or your own tunnel token (fixed address; public hostname
+service `http://localhost:8090`). The token stays in `data/host/tunnel.json`. The tunnel carries only the device API
+`/v1/` and `/healthz`; the panel stays LAN only. A `TUNNEL_TOKEN` from an old `.env` becomes "my tunnel" on the first
+start, and the old `cloudflared` container can go. Changing the device's host address to the outside one needs a new
+pairing.
 
 ## 番茄下载器（可选）/ Tomato downloader (optional)
 
 “番茄书库”应用（`apps/tomato.books`）要一个 [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader)。两种用法：
 
-- **跟宿主一起起**：`.env` 里写 `COMPOSE_PROFILES=tomato`（要外网就写 `tunnel,tomato`），再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。
+- **跟宿主一起起**：`.env` 里写 `COMPOSE_PROFILES=tomato`，再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。
 - **用已有的**：比如 Treader 那套番茄服务器，就不用开 `tomato`。在面板“应用 › 番茄书库 › 设置”里把地址改成它的地址（连 Treader 的 hub 就再填 hub 的密码）。这样 Treader、安卓 App 和 TreaderOS 共用一个书库。
 
 The Tomato app (`apps/tomato.books`) needs a Tomato-Novel-Downloader. Either start one with the host:
-`COMPOSE_PROFILES=tomato` in `.env` (`tunnel,tomato` with outside access), then `docker compose up -d`, which also
+`COMPOSE_PROFILES=tomato` in `.env`, then `docker compose up -d`, which also
 pulls the official image; it stays inside the compose network with no published port and keeps books in
 `data/tomato/books`, and the app's default address `http://tomato-downloader:18423` needs no change. Or use one you
 already run, such as Treader's Tomato server: leave `tomato` off and set its address (plus the hub password for

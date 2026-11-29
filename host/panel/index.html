@@ -24,6 +24,7 @@
       <button data-tab="apps" class="tab active">应用</button>
       <button data-tab="devices" class="tab">设备</button>
       <button data-tab="screen" class="tab">远程画面</button>
+      <button data-tab="tunnel" class="tab">外网</button>
       <button data-tab="logs" class="tab">日志</button>
     </nav>
     <button id="logout" class="link">退出</button>
@@ -70,6 +71,30 @@
         <div id="browser-human"></div>
       </div>
       <div id="screen" class="screen"></div>
+    </section>
+
+    <section id="tab-tunnel" hidden>
+      <div class="card">
+        <h2>外网访问（Cloudflare 隧道）</h2>
+        <p class="muted">不在家时设备也能连宿主。隧道只放行设备接口，这个面板仍然只能在局域网打开。</p>
+        <div class="row">
+          <label><input type="radio" name="tmode" value="off"> 关闭</label>
+          <label><input type="radio" name="tmode" value="quick"> 快速隧道（不用账号，地址是临时的，宿主重启会变）</label>
+          <label><input type="radio" name="tmode" value="token"> 我的隧道（地址固定）</label>
+        </div>
+        <div id="token-row" class="row">
+          <input id="tunnel-token" type="password" autocomplete="off" placeholder="隧道令牌（Cloudflare 后台“安装连接器”里那一长串）">
+        </div>
+        <p class="muted" id="token-help">在 Cloudflare Zero Trust › 网络 › 隧道 新建一个隧道，加一个公网主机名，服务填 http://localhost:8090，再把令牌贴在上面。令牌只存在宿主上，不会再显示出来。</p>
+        <div class="row end"><button id="tunnel-save" class="primary">保存并应用</button></div>
+      </div>
+      <div class="card">
+        <h2>状态</h2>
+        <p id="tunnel-status"></p>
+        <p id="tunnel-url"></p>
+        <p id="tunnel-error" class="muted"></p>
+        <p class="muted">有了外网地址后，在设备的“设置 › 宿主地址”里填它（快速隧道的地址重启会变，每次都要改）。</p>
+      </div>
     </section>
 
     <section id="tab-logs" hidden>
