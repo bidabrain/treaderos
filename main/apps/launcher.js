@@ -14,6 +14,7 @@ let results = os.install();
 // 右键（最近用过的应用）打开桌面时直接到“最近”页。/ Opened by the right key (recent apps), start on Recents.
 let page = os.startPage() === "recents" ? "recents" : "home"; // home | recents | manage | settings | wifi | wallpaper | order
 let confirming = null;      // 等确认要卸载的应用 / App waiting for uninstall confirmation
+let wiping = false;         // 卸载时连数据一起删，等第二次确认 / Uninstalling with its data, awaiting the second confirmation
 let forgetting = null;      // 等确认要忘记的 Wi-Fi / Wi-Fi waiting for forget confirmation
 let pairing = null;         // {code, pairId} 配对中 / Pairing in progress
 let pollTimer = 0;
@@ -141,7 +142,7 @@ function orderPage() {
 
 function managePage() {
   const apps = os.apps().filter((a) => !a.builtin);
-  const body = [{ type: "section", text: "点一下卸载（保留应用数据）" }];
+  const body = [{ type: "section", text: "点一下卸载" }];
   if (!apps.length) body.push({ type: "text", text: "TF 卡上还没有装应用。" });
   for (const a of apps) {
     body.push({
@@ -152,24 +153,37 @@ function managePage() {
       onTap() { confirming = a; draw(); },
     });
   }
-  const dialog = confirming && {
-    title: "卸载" + confirming.name + "？",
-    text: "会删掉应用本身，保留它的数据。以后把安装包放回 Apps/.inbox 就能装回来，数据接着用。",
-    buttons: [
-      { text: "取消", onTap() { confirming = null; draw(); } },
-      {
-        text: "卸载",
-        primary: true,
-        onTap() {
-          // 卸掉的应用也从桌面排列里去掉（“最近”由系统去掉）。/ An uninstalled app also leaves the desktop order
-          // (the system drops it from Recents).
-          if (os.uninstall(confirming.id, true)) storage.set("order", storage.get("order", []).filter((id) => id !== confirming.id));
-          confirming = null;
-          draw();
-        },
-      },
-    ],
+  // 卸载：先问保留数据还是连数据一起删；连数据删再确认一次。/ Uninstall: first ask whether to keep the data or delete
+  // it too; deleting the data asks once more.
+  const uninstall = (keep) => {
+    const id = confirming.id;
+    // 卸掉的应用也从桌面排列里去掉（“最近”由系统去掉）。/ An uninstalled app also leaves the desktop order (the
+    // system drops it from Recents).
+    if (os.uninstall(id, keep)) storage.set("order", storage.get("order", []).filter((x) => x !== id));
+    confirming = null;
+    wiping = false;
+    draw();
   };
+  const dialog =
+    confirming &&
+    (wiping
+      ? {
+          title: "连数据一起删掉" + confirming.name + "？",
+          text: "应用和它在 TF 卡上的全部数据（进度、记录、缓存）都会删掉，删了找不回来。",
+          buttons: [
+            { text: "取消", onTap() { confirming = null; wiping = false; draw(); } },
+            { text: "删除", primary: true, onTap() { uninstall(false); } },
+          ],
+        }
+      : {
+          title: "卸载" + confirming.name + "？",
+          text: "“卸载”只删应用本身，数据留着，以后装回来接着用；“删除数据”连它的进度、记录和缓存一起删掉。",
+          buttons: [
+            { text: "取消", onTap() { confirming = null; draw(); } },
+            { text: "删除数据", onTap() { wiping = true; draw(); } },
+            { text: "卸载", primary: true, onTap() { uninstall(true); } },
+          ],
+        });
   body.push({ type: "button", text: "重新检查收件箱", onTap() { results = os.install(); go("home"); } });
   ui.render({ title: "管理应用", back: true, body, dialog });
 }
@@ -474,7 +488,8 @@ function draw() {
 }
 
 app.onBack(() => {
-  if (confirming) confirming = null;
+  if (wiping) wiping = false;
+  else if (confirming) confirming = null;
   else if (forgetting) forgetting = null;
   else if (picking) picking = null;
   else if (moving) moving = null;

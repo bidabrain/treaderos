@@ -335,19 +335,29 @@ int main(int argc, char** argv) {
     tap_text("应用");   // 底栏中间：应用管理 / The dock's middle button: app management
     tap(1);   // 第一行（按名字排序）/ First row (sorted by name)
     shot("launcher_confirm");
-    int ids[2], found = 0, x, y;
-    for (int id = 1; id < 60 && found < 2; id++)
+    int ids[3], found = 0, x, y;
+    for (int id = 1; id < 60 && found < 3; id++)
         if (tos_ui_find(id, 0, &x, &y)) ids[found++] = id;
-    check("dialog is modal with two buttons", found == 2);
+    check("dialog is modal with three buttons", found == 3);
     const int before_n = tos_js_find("demo.crashy") ? 1 : 0;
-    if (found == 2) tap(ids[0]);   // 取消 / Cancel
+    tap_text("取消");
     check("cancel keeps the app", (tos_js_find("demo.crashy") ? 1 : 0) == before_n && before_n == 1);
     tap(1);
-    found = 0;
-    for (int id = 1; id < 60 && found < 2; id++)
-        if (tos_ui_find(id, 0, &x, &y)) ids[found++] = id;
-    if (found == 2) tap(ids[1]);   // 卸载 / Uninstall
-    check("confirm uninstalls the app", !tos_js_find("demo.crashy"));
+    tap_text("卸载");
+    check("uninstall keeps the data folder", !tos_js_find("demo.crashy") && exists(ROOT "/demo.crashy") &&
+                                                 !exists(ROOT "/demo.crashy/code"));
+    // 连数据一起删：先问一次，再确认才删掉整个文件夹。/ Deleting with the data: asked once more, then the whole folder
+    // goes.
+    mkdir(ROOT "/demo.limits/data", 0755);
+    FILE* lf = fopen(ROOT "/demo.limits/data/note.txt", "w");
+    if (lf) fclose(lf);
+    tos_js_refresh_apps();
+    tap_text("限制测试");
+    tap_text("删除数据");
+    shot("launcher_confirm_wipe");
+    check("deleting data asks again", tos_js_find("demo.limits") && exists(ROOT "/demo.limits/data/note.txt"));
+    tap_text("删除");
+    check("delete with data removes the whole folder", !tos_js_find("demo.limits") && !exists(ROOT "/demo.limits"));
 
     // 宿主页：离线时也能打开；remote.call 离线没有缓存就报错，应用不会崩。/ Host page opens offline; remote.call
     // offline without a cache rejects and the app does not crash.
