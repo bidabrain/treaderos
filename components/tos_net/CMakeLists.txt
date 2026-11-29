@@ -1,6 +1,6 @@
 idf_component_register(
-    SRCS "tos_net.c"
+    SRCS "tos_net.c" "tos_wifi.c"
     INCLUDE_DIRS "include"
     REQUIRES esp_common
-    PRIV_REQUIRES tos_json esp_wifi esp_netif esp_event esp_http_client mbedtls nvs_flash heap log esp_timer
+    PRIV_REQUIRES read_pico_wifi_vault bootloader_support tos_json esp_wifi esp_netif esp_event esp_http_client mbedtls nvs_flash heap log esp_timer
 )

@@ -8,15 +8,72 @@
  *
  * 冻结：只在电脑上跑。/ Frozen: host-only.
  */
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "tos_net.h"
 
-static int s_seq, s_ready[16], s_n;
+static tos_net_status_t s_st;
+
+static int s_seq, s_ready[16], s_n, s_scan_job;
+// 保存的网络（电脑上只在内存里）。/ Saved networks (in memory on the host).
+static tos_wifi_known_t s_known[8];
+static int s_known_n;
+
+int tos_net_wifi_known(tos_wifi_known_t* out, int max) {
+    int n = s_known_n < max ? s_known_n : max;
+    memcpy(out, s_known, sizeof(*out) * (size_t)n);
+    return n;
+}
+esp_err_t tos_net_wifi_save(const char* ssid, const char* pass) {
+    for (int i = 0; i < s_known_n; i++)
+        if (!strcmp(s_known[i].ssid, ssid)) return ESP_OK;
+    if (s_known_n >= 8) return ESP_FAIL;
+    memmove(s_known + 1, s_known, sizeof(*s_known) * (size_t)s_known_n++);
+    memset(&s_known[0], 0, sizeof(s_known[0]));
+    snprintf(s_known[0].ssid, sizeof(s_known[0].ssid), "%s", ssid);
+    s_st.has_wifi = true;
+    snprintf(s_st.ssid, sizeof(s_st.ssid), "%s", ssid);
+    return ESP_OK;
+}
+esp_err_t tos_net_wifi_forget(const char* ssid) {
+    for (int i = 0; i < s_known_n; i++)
+        if (!strcmp(s_known[i].ssid, ssid)) {
+            memmove(s_known + i, s_known + i + 1, sizeof(*s_known) * (size_t)(--s_known_n - i));
+            break;
+        }
+    s_st.has_wifi = s_known_n > 0;
+    snprintf(s_st.ssid, sizeof(s_st.ssid), "%s", s_known_n ? s_known[0].ssid : "");
+    return ESP_OK;
+}
+void tos_net_wifi_changed(void) {}
+int tos_net_submit_scan(void) {
+    if (s_n >= 16) return 0;
+    s_ready[s_n++] = ++s_seq;
+    s_scan_job = s_seq;
+    return s_seq;
+}
 
 esp_err_t tos_net_start(void (*activity)(bool online)) { return ESP_OK; }
 void tos_net_reload(void) {}
-void tos_net_status(tos_net_status_t* out) { memset(out, 0, sizeof(*out)); }
+void tos_net_status(tos_net_status_t* out) { *out = s_st; }
+esp_err_t tos_net_configure(const tos_net_config_t* c) {
+    if (c->host) {
+        snprintf(s_st.host, sizeof(s_st.host), "%s", c->host);
+        s_st.has_host = c->host[0] != 0;
+    }
+    if (c->scale) s_st.scale = c->scale;
+    if (c->clear_wifi) {
+        s_st.has_wifi = false;
+        s_st.ssid[0] = 0;
+    }
+    if (c->ssid && c->ssid[0]) {
+        snprintf(s_st.ssid, sizeof(s_st.ssid), "%s", c->ssid);
+        s_st.has_wifi = true;
+    }
+    return ESP_OK;
+}
 esp_err_t tos_net_set_token(const char* token) { return ESP_OK; }
 
 int tos_net_submit(const tos_net_req_t* req) {
@@ -30,9 +87,21 @@ bool tos_net_take(tos_net_result_t* out) {
     memset(out, 0, sizeof(*out));
     out->job = s_ready[0];
     memmove(s_ready, s_ready + 1, sizeof(int) * --s_n);
+    if (out->job == s_scan_job) {
+        // 扫描给一份固定的附近网络。/ A scan returns a fixed set of nearby networks.
+        static const char list[] = "[{\"ssid\":\"Home-5G\",\"rssi\":-48,\"secure\":true},"
+                                   "{\"ssid\":\"Cafe\",\"rssi\":-70,\"secure\":false}]";
+        out->status = 200;
+        out->body = strdup(list);
+        out->len = strlen(list);
+        return true;
+    }
     out->err = ESP_FAIL;
     strcpy(out->error, "offline");
     return true;
 }
 
-void tos_net_free(tos_net_result_t* r) {}
+void tos_net_free(tos_net_result_t* r) {
+    free(r->body);
+    r->body = NULL;
+}

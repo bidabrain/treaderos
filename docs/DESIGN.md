@@ -325,6 +325,14 @@ ui.render({
 
 ---
 
+### 7.4 系统设置 / System settings
+
+桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、Wi-Fi、显示大小（正常 / 大 / 特大）、版本、字体、拼音词库、重启和关机。宿主地址和显示大小写进卡上 `TreaderOS/config.json`，不写 NVS。
+
+**Wi-Fi 照 Treader 的做法存多个**：列表加密放在卡上 `TreaderOS/wifi.bin`（`read_pico_wifi_vault`，AES-256-GCM），钥匙是 NVS `tos/wkey` 里的 32 字节随机数，单拿卡或单看 NVS 都拿不到密码。联网时按顺序试：TreaderOS 保存的（最近连上的在前）、`config.json` 里手写的、Treader 当前的网络（`rp_wifi/credentials`，只读）、Treader 卡上保存的（`treader/wifi/known.bin`，用 Treader 的 `rp_wifi/card_key` 只读）。保存了不止一个时先扫描，只连在范围里的，最多试 3 个。Wi-Fi 页可以搜索附近的网络、点一下输密码保存（`ui.keyboard`）、忘记自己保存的。JS 接口：`os.wifi.known()`、`os.wifi.scan()`、`os.wifi.save(ssid, password)`、`os.wifi.forget(ssid)`，密码只进不出。
+
+键盘：英文布局左下角“ABC / abc”切大小写，数字符号布局左下角“#+= / 123”切第二页符号（`[]{}#%^*+=`、``\|~<>$` ``、引号和下划线），够输入常见的 Wi-Fi 密码。`ui.keyboard({title, value, placeholder, chinese})` 不经输入框直接打开键盘，返回 `Promise<string|null>`，取消得到 `null`。
+
 ## 8. 原生组件 / Native components
 
 性能要求高、已经在 Treader 里用 C 调好的功能做成原生积木，JS 只配置和接收事件：

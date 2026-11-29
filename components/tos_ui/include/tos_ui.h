@@ -136,6 +136,7 @@ tos_present_t tos_ui_turn(int dir);
 /// 触摸结果。/ Touch result.
 #define TOS_H_NONE 0
 #define TOS_H_BACK (-1)   ///< 点了返回 / Back tapped
+#define TOS_H_KBD_CANCEL (-4)   ///< 键盘取消了 / Keyboard cancelled
 #define TOS_H_KBD (-3)    ///< 键盘按了确定，文字用 tos_ui_kbd_text 取 / Keyboard Go; read the text with tos_ui_kbd_text
 /// 输入框的事件里 index 为它时，表示键盘刚为这个输入框打开。/ An input event with this index means the keyboard
 /// just opened for it.
@@ -162,8 +163,11 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out);
 bool tos_ui_kbd_active(void);
 /// 键盘最后的文字（关了以后到下次打开之前都在）。/ The keyboard's last text (kept after closing until the next open).
 const char* tos_ui_kbd_text(void);
-/// 取消键盘、整屏画回页面。/ Cancel the keyboard and draw the page back in full.
+/// 取消键盘、整屏画回页面（调用方自己通知应用）。/ Cancel the keyboard and draw the page back in full (the caller
+/// tells the app).
 tos_present_t tos_ui_kbd_cancel(void);
+/// 不经输入框直接打开键盘（ui.keyboard 用）。/ Open the keyboard without an input (for ui.keyboard).
+tos_present_t tos_ui_kbd_open(const char* title, const char* value, const char* placeholder, bool chinese);
 /// 应用退出时：关掉键盘、放掉词库，不画。/ On app exit: close the keyboard and free the lexicon without drawing.
 void tos_ui_kbd_reset(void);
 /// 测试用：键盘上某个键的中心。c 是字符本身，换行是确定，空格是空格，退格是删除，1 是第一个候选。
@@ -176,6 +180,9 @@ int tos_ui_box_count(void);
 /// 测试用：当前页上 on_tap 为 handler（TABS 还要分段 index）的格子中心。/ Tests: centre of the box on the current
 /// page whose on_tap is handler (and segment index for TABS).
 bool tos_ui_find(int handler, int index, int* x, int* y);
+/// 测试用：当前页上文字是 text、能点的格子（或标题按钮）的中心。/ Tests: centre of a tappable box (or header button)
+/// on the current page whose text is text.
+bool tos_ui_find_text(const char* text, int* x, int* y);
 
 #ifdef __cplusplus
 }

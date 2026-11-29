@@ -11,9 +11,10 @@
  * drawing and hit testing. The pinyin lexicon is read from the TF card into the running app's area (the allocator
  * tos_js sets) when the keyboard opens and freed when it closes.
  *
- * 冻结：键盘只改自己的文字，交给应用只在按确定的那一刻；取消不通知应用。
- * Frozen: the keyboard only edits its own text and hands it to the app only when Go is pressed; cancelling does not
- * notify the app.
+ * 冻结：键盘只改自己的文字，交给应用只在按确定的那一刻；取消时输入框的 onSubmit 不调用（ui.keyboard 的 Promise
+ * 得到 null）。
+ * Frozen: the keyboard only edits its own text and hands it to the app only when Go is pressed; cancelling never calls
+ * an input's onSubmit (a ui.keyboard Promise gets null).
  */
 
 #include <stdio.h>
@@ -40,6 +41,8 @@ static struct {
     char comp[PINYIN_IME_MAX_INPUT + 8];
     mode_t_ mode, letters;
     bool ime_ok, want_ime;
+    bool caps;   // 英文大写 / English upper case
+    bool sym2;   // 第二页符号 / Second symbol page
     pinyin_ime_cand_t cands[CANDS];
     int cand_count, cand_first;
     // 按下的东西：键编号，或候选、返回。/ What is pressed: a key id, a candidate or back.
@@ -56,6 +59,8 @@ enum {
 
 static const char* const ROWS_LETTERS[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
 static const char* const ROWS_SYMBOLS[3] = {"1234567890", "-/:;()@&\"", ".,?!'_="};
+// 第二页：密码里常见的其余符号。/ Second page: the other symbols common in passwords.
+static const char* const ROWS_SYMBOLS2[3] = {"[]{}#%^*+=", "\\|~<>$`", ".,?!'\"_"};
 static const char* const T9_LETTERS[10] = {"", "", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ"};
 
 typedef struct {
@@ -108,7 +113,7 @@ static int layout(key_t_* keys) {
         keys[n++] = (key_t_){{rx, row_y(0), W - KB_EDGE - rx, KEY_H}, K_BACK};
         keys[n++] = (key_t_){{rx, row_y(1), W - KB_EDGE - rx, KEY_H}, K_CLEAR};
     } else {
-        const char* const* rows = K.mode == M_SYMBOL ? ROWS_SYMBOLS : ROWS_LETTERS;
+        const char* const* rows = K.mode == M_SYMBOL ? (K.sym2 ? ROWS_SYMBOLS2 : ROWS_SYMBOLS) : ROWS_LETTERS;
         const int kw = key_w();
         int x3 = 0;
         for (int r = 0; r < 3; r++) {
@@ -135,7 +140,10 @@ static int layout(key_t_* keys) {
 
 static const char* key_label(int id, char buf[4]) {
     switch (id) {
-    case K_FN_LEFT: return composing() ? "分词" : ".";
+    case K_FN_LEFT:
+        if (composing()) return "分词";
+        if (K.mode == M_SYMBOL) return K.sym2 ? "123" : "#+=";
+        return K.caps ? "abc" : "ABC";
     case K_BACK: return "删除";
     case K_CLEAR: return "清空";
     case K_MODE:
@@ -149,7 +157,7 @@ static const char* key_label(int id, char buf[4]) {
     case K_GO: return "确定";
     default:
         if (K.mode == M_T9 && id >= '2' && id <= '9') return T9_LETTERS[id - '0'];
-        buf[0] = (char)id;
+        buf[0] = (char)(K.mode == M_ENGLISH && K.caps && id >= 'a' && id <= 'z' ? id - 32 : id);
         buf[1] = 0;
         return buf;
     }
@@ -462,8 +470,10 @@ static void handle_key(int id) {
                 K.comp[len + 1] = 0;
             }
             refresh_cands();
+        } else if (K.mode == M_SYMBOL) {
+            K.sym2 = !K.sym2;
         } else {
-            append_text(".");
+            K.caps = !K.caps;
         }
         break;
     case K_BACK:
@@ -482,6 +492,7 @@ static void handle_key(int id) {
         commit_comp();
         K.comp[0] = 0;
         K.mode = K.mode == M_SYMBOL ? K.letters : M_SYMBOL;
+        K.sym2 = false;
         refresh_cands();
         break;
     case K_LANG:
@@ -503,7 +514,7 @@ static void handle_key(int id) {
             }
             refresh_cands();
         } else {
-            const char c[2] = {(char)id, 0};
+            const char c[2] = {(char)(K.mode == M_ENGLISH && K.caps && id >= 'a' && id <= 'z' ? id - 32 : id), 0};
             append_text(c);
         }
         break;
@@ -533,6 +544,7 @@ tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray) {
         return TKBD_SUBMIT;
     }
     const mode_t_ before = K.mode;
+    const bool caps0 = K.caps, sym20 = K.sym2;
     char text0[TEXT_MAX], comp0[sizeof(K.comp)];
     memcpy(text0, K.text, sizeof(text0));
     memcpy(comp0, K.comp, sizeof(comp0));
@@ -563,7 +575,7 @@ tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray) {
         const int h = field_h0 > s_field_h ? field_h0 : s_field_h;
         field_area = (EpdRect){0, f.y - S(4), W, h + S(8)};
     }
-    if (K.mode != before) {
+    if (K.mode != before || K.caps != caps0 || K.sym2 != sym20) {
         draw_strip();
         draw_keys();
         *area = span((EpdRect){0, kbd_top(), W, H - kbd_top()}, field_area);
@@ -588,7 +600,7 @@ bool tkbd_find(int c, int* x, int* y) {
         *y = CAND_Y + CAND_H / 2;
         return true;
     }
-    const int id = c == '\n' ? K_GO : c == ' ' ? K_SPACE : c == '\b' ? K_BACK : c;
+    const int id = c == '\n' ? K_GO : c == ' ' ? K_SPACE : c == '\b' ? K_BACK : c;   // 256 起是功能键 / 256+ are function keys
     key_t_ keys[48];
     const int n = layout(keys);
     for (int i = 0; i < n; i++)

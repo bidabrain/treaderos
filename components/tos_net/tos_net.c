@@ -35,6 +35,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "tos_json.h"
+#include "tos_wifi_priv.h"
 
 static const char* TAG = "tos_net";
 
@@ -50,8 +51,10 @@ static const char* TAG = "tos_net";
 /* ---- 配置 / Config ---- */
 
 static SemaphoreHandle_t s_lock;
-static char s_ssid[33], s_pass[65], s_host[160], s_token[96];
+static char s_ssid[33], s_host[160], s_token[96];
 static bool s_has_wifi, s_from_treader, s_online;
+static int s_scale;
+static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
 static char s_error[96];
 static void (*s_activity)(bool);
 
@@ -71,45 +74,29 @@ static char* load_file(const char* path, size_t max) {
     return buf;
 }
 
-// Treader 存的 Wi-Fi：rp_wifi/credentials，一个 99 字节的块（版本 1、网络名、密码）。只读。
-// Treader's saved Wi-Fi: rp_wifi/credentials, a 99-byte blob (version 1, SSID, password). Read only.
-static bool load_treader_wifi(char ssid[33], char pass[65]) {
-    struct {
-        uint8_t version;
-        char ssid[33];
-        char password[65];
-    } c = {0};
-    nvs_handle_t h;
-    if (nvs_open("rp_wifi", NVS_READONLY, &h) != ESP_OK) return false;
-    size_t n = sizeof(c);
-    const esp_err_t err = nvs_get_blob(h, "credentials", &c, &n);
-    nvs_close(h);
-    const bool ok = err == ESP_OK && n == sizeof(c) && c.version == 1 && memchr(c.ssid, 0, sizeof(c.ssid))
-                    && memchr(c.password, 0, sizeof(c.password)) && c.ssid[0];
-    if (ok) {
-        memcpy(ssid, c.ssid, 33);
-        memcpy(pass, c.password, 65);
-    }
-    memset(&c, 0, sizeof(c));
-    return ok;
-}
-
 void tos_net_reload(void) {
     if (!s_lock) return;
-    char ssid[33] = "", pass[65] = "", host[160] = "", token[96] = "";
+    char ssid[33] = "", host[160] = "", token[96] = "";
     bool has_wifi = false, from_treader = false;
+    int scale = 0;
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
         tos_json_get_str(cfg, "host", host, sizeof(host));
-        const char* wifi = tos_json_find(cfg, "wifi");
-        if (wifi && *wifi == '{' && tos_json_get_str(wifi, "ssid", ssid, sizeof(ssid)) && ssid[0]) {
-            tos_json_get_str(wifi, "password", pass, sizeof(pass));
-            has_wifi = true;
-        }
+        const char* sc = tos_json_find(cfg, "scale");
+        scale = sc ? atoi(sc) : 0;
         memset(cfg, 0, strlen(cfg));
         heap_caps_free(cfg);
     }
-    if (!has_wifi && load_treader_wifi(ssid, pass)) has_wifi = from_treader = true;
+    // 保存的 Wi-Fi：只记会先试的那个名字，密码连的时候再取。/ Saved Wi-Fi: keep only the name tried first; the password
+    // is fetched when joining.
+    {
+        tos_wifi_known_t k[1];
+        if (tos_net_wifi_known(k, 1) == 1) {
+            memcpy(ssid, k[0].ssid, sizeof(ssid));
+            has_wifi = true;
+            from_treader = k[0].source == TOS_WIFI_TREADER;
+        }
+    }
     // 地址末尾的 / 去掉，路径都以 / 开头。/ Drop a trailing / from the address; paths start with one.
     size_t hl = strlen(host);
     while (hl && host[hl - 1] == '/') host[--hl] = 0;
@@ -125,17 +112,101 @@ void tos_net_reload(void) {
         nvs_close(h);
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    memcpy(s_ssid, ssid, sizeof(s_ssid));
-    memcpy(s_pass, pass, sizeof(s_pass));
+    if (!s_online) memcpy(s_ssid, ssid, sizeof(s_ssid));
     memcpy(s_host, host, sizeof(s_host));
     memcpy(s_token, token, sizeof(s_token));
     s_has_wifi = has_wifi;
     s_from_treader = from_treader;
+    s_scale = scale;
     xSemaphoreGive(s_lock);
-    memset(pass, 0, sizeof(pass));
     memset(token, 0, sizeof(token));
-    ESP_LOGI(TAG, "config: wifi %s (%s), host %s, %s", has_wifi ? ssid : "none",
-             from_treader ? "from Treader" : "config.json", host[0] ? host : "not set", s_token[0] ? "paired" : "not paired");
+    ESP_LOGI(TAG, "config: wifi %s%s, host %s, %s", has_wifi ? ssid : "none", from_treader ? " (Treader)" : "",
+             host[0] ? host : "not set", s_token[0] ? "paired" : "not paired");
+}
+
+/* ---- 写设置 / Writing settings ---- */
+
+// 写一个 JSON 字符串（转义引号、反斜杠和控制字符）。/ Write a JSON string, escaping quotes, backslashes and controls.
+static void put_json_str(FILE* f, const char* s) {
+    fputc('"', f);
+    for (const unsigned char* p = (const unsigned char*)s; *p; p++) {
+        if (*p == '"' || *p == '\\') fprintf(f, "\\%c", *p);
+        else if (*p < 0x20) fprintf(f, "\\u%04x", *p);
+        else fputc(*p, f);
+    }
+    fputc('"', f);
+}
+
+esp_err_t tos_net_configure(const tos_net_config_t* c) {
+    if (!s_lock || !c) return ESP_ERR_INVALID_STATE;
+    // 先读出卡上现在的设置，只改给了的字段。/ Read what the card has now and change only the given fields.
+    char host[160] = "", ssid[33] = "", pass[65] = "";
+    bool wifi = false;
+    int scale = 0;
+    char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
+    if (cfg) {
+        tos_json_get_str(cfg, "host", host, sizeof(host));
+        const char* sc = tos_json_find(cfg, "scale");
+        scale = sc ? atoi(sc) : 0;
+        const char* w = tos_json_find(cfg, "wifi");
+        if (w && *w == '{' && tos_json_get_str(w, "ssid", ssid, sizeof(ssid)) && ssid[0]) {
+            tos_json_get_str(w, "password", pass, sizeof(pass));
+            wifi = true;
+        }
+        memset(cfg, 0, strlen(cfg));
+        heap_caps_free(cfg);
+    }
+    bool wifi_changed = false;
+    if (c->host) snprintf(host, sizeof(host), "%s", c->host);
+    if (c->scale) scale = c->scale;
+    if (c->clear_wifi) {
+        wifi_changed = wifi;
+        wifi = false;
+        ssid[0] = pass[0] = 0;
+    }
+    if (c->ssid && c->ssid[0]) {
+        if (!wifi || strcmp(ssid, c->ssid)) {
+            wifi_changed = true;
+            if (!c->password) pass[0] = 0;
+        }
+        snprintf(ssid, sizeof(ssid), "%s", c->ssid);
+        wifi = true;
+    }
+    if (c->password && wifi) {
+        wifi_changed |= strcmp(pass, c->password) != 0;
+        snprintf(pass, sizeof(pass), "%s", c->password);
+    }
+    mkdir("/sdcard/TreaderOS", 0755);
+    const char* tmp = TOS_NET_CONFIG_PATH ".tmp";
+    FILE* f = fopen(tmp, "wb");
+    esp_err_t err = f ? ESP_OK : ESP_FAIL;
+    if (f) {
+        fputs("{\n  \"host\": ", f);
+        put_json_str(f, host);
+        if (scale) fprintf(f, ",\n  \"scale\": %d", scale);
+        if (wifi) {
+            fputs(",\n  \"wifi\": {\"ssid\": ", f);
+            put_json_str(f, ssid);
+            fputs(", \"password\": ", f);
+            put_json_str(f, pass);
+            fputc('}', f);
+        }
+        fputs("\n}\n", f);
+        if (fclose(f) != 0) err = ESP_FAIL;
+        if (err == ESP_OK) {
+            remove(TOS_NET_CONFIG_PATH);
+            if (rename(tmp, TOS_NET_CONFIG_PATH) != 0) err = ESP_FAIL;
+        }
+        if (err != ESP_OK) remove(tmp);
+    }
+    memset(pass, 0, sizeof(pass));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "cannot write %s", TOS_NET_CONFIG_PATH);
+        return err;
+    }
+    if (wifi_changed) s_reconnect = true;
+    tos_net_reload();
+    return ESP_OK;
 }
 
 void tos_net_status(tos_net_status_t* out) {
@@ -151,6 +222,7 @@ void tos_net_status(tos_net_status_t* out) {
     out->paired = s_token[0] != 0;
     out->online = s_online;
     memcpy(out->last_error, s_error, sizeof(out->last_error));
+    out->scale = s_scale;
     xSemaphoreGive(s_lock);
 }
 
@@ -193,6 +265,7 @@ static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
 
 static void wifi_down(void) {
     if (s_wifi_started) {
+        if (s_activity && !s_online) s_activity(false);
         esp_wifi_disconnect();
         esp_wifi_stop();
         s_wifi_started = false;
@@ -204,27 +277,60 @@ static void wifi_down(void) {
     }
 }
 
-static esp_err_t wifi_up(void) {
-    if (s_online) return ESP_OK;
-    char ssid[33], pass[65];
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    const bool has = s_has_wifi;
-    memcpy(ssid, s_ssid, sizeof(ssid));
-    memcpy(pass, s_pass, sizeof(pass));
-    xSemaphoreGive(s_lock);
-    if (!has) {
-        set_error("没有可用的 Wi-Fi");
-        return ESP_ERR_INVALID_STATE;
+static esp_err_t wifi_init_once(void) {
+    if (s_wifi_inited) return ESP_OK;
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    esp_err_t err = esp_wifi_init(&init);
+    if (err != ESP_OK) return err;
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_wifi_set_country_code("CN", true);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    s_wifi_inited = true;
+    return ESP_OK;
+}
+
+static esp_err_t radio_on(void) {
+    esp_err_t err = wifi_init_once();
+    if (err == ESP_OK && !s_wifi_started) {
+        if (s_activity) s_activity(true);
+        err = esp_wifi_start();
+        if (err == ESP_OK) s_wifi_started = true;
+        else if (s_activity) s_activity(false);
     }
-    if (!s_wifi_inited) {
-        wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-        esp_err_t err = esp_wifi_init(&init);
-        if (err != ESP_OK) return err;
-        esp_wifi_set_storage(WIFI_STORAGE_RAM);
-        esp_wifi_set_country_code("CN", true);
-        esp_wifi_set_mode(WIFI_MODE_STA);
-        s_wifi_inited = true;
+    return err;
+}
+
+// 没联网就把射频关掉。/ Turn the radio off unless online.
+static void radio_off_unless_online(void) {
+    if (s_online || !s_wifi_started) return;
+    esp_wifi_stop();
+    s_wifi_started = false;
+    if (s_activity) s_activity(false);
+}
+
+// 扫描附近的网络，结果交给调用方释放。/ Scan nearby networks; the caller frees the records.
+static wifi_ap_record_t* scan(uint16_t* count) {
+    *count = 0;
+    if (radio_on() != ESP_OK) return NULL;
+    wifi_scan_config_t sc = {.show_hidden = false};
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return NULL;
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n > 40) n = 40;
+    wifi_ap_record_t* recs = heap_caps_calloc(n ? n : 1, sizeof(*recs), PSRAM);
+    if (!recs) {
+        esp_wifi_clear_ap_list();
+        return NULL;
     }
+    esp_wifi_scan_get_ap_records(&n, recs);
+    *count = n;
+    return recs;
+}
+
+// 用一个网络连一次。/ Try joining one network.
+static bool try_join(const char* ssid) {
+    char pass[65];
+    if (!tos_wifi_password(ssid, pass)) return false;
     wifi_config_t wc = {0};
     memcpy(wc.sta.ssid, ssid, strnlen(ssid, sizeof(wc.sta.ssid)));
     memcpy(wc.sta.password, pass, strnlen(pass, sizeof(wc.sta.password)));
@@ -234,32 +340,115 @@ static esp_err_t wifi_up(void) {
     wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wc);
     memset(&wc, 0, sizeof(wc));
-    if (err != ESP_OK) return err;
-    if (s_activity) s_activity(true);
+    if (err != ESP_OK) return false;
     xEventGroupClearBits(s_bits, BIT_IP | BIT_FAIL);
-    err = esp_wifi_start();
-    if (err == ESP_OK) {
-        s_wifi_started = true;
-        err = esp_wifi_connect();
+    if (esp_wifi_connect() != ESP_OK) return false;
+    const EventBits_t bits =
+        xEventGroupWaitBits(s_bits, BIT_IP | BIT_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(CONNECT_MS));
+    if (bits & BIT_IP) return true;
+    set_error(bits & BIT_FAIL ? "连不上 Wi-Fi（密码不对或信号太弱）" : "连上了 Wi-Fi 但没拿到地址");
+    ESP_LOGW(TAG, "wifi %s failed (%s)", ssid, bits & BIT_FAIL ? "rejected" : "timeout");
+    esp_wifi_disconnect();
+    return false;
+}
+
+// 连 Wi-Fi：保存的只有一个就直接连；有好几个先扫描，按保存列表的顺序连在范围里的（最多试 3 个，同 Treader）。
+// Join Wi-Fi: with one saved network join it directly; with several, scan first and join those in range in saved-list
+// order (at most three tries, as in Treader).
+static esp_err_t wifi_up(void) {
+    if (s_online) return ESP_OK;
+    tos_wifi_known_t* k = heap_caps_calloc(24, sizeof(*k), PSRAM);
+    const int n = k ? tos_net_wifi_known(k, 24) : 0;
+    if (!n) {
+        heap_caps_free(k);
+        set_error("没有保存的 Wi-Fi");
+        return ESP_ERR_INVALID_STATE;
     }
-    EventBits_t bits = 0;
-    if (err == ESP_OK)
-        bits = xEventGroupWaitBits(s_bits, BIT_IP | BIT_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(CONNECT_MS));
-    if (!(bits & BIT_IP)) {
-        set_error(bits & BIT_FAIL ? "连不上 Wi-Fi（密码不对或信号太弱）" : "连上了 Wi-Fi 但没拿到地址");
-        ESP_LOGW(TAG, "wifi connect failed (%s)", bits & BIT_FAIL ? "rejected" : "timeout");
-        esp_wifi_disconnect();
-        esp_wifi_stop();
-        s_wifi_started = false;
-        if (s_activity) s_activity(false);
+    esp_err_t err = radio_on();
+    if (err != ESP_OK) {
+        heap_caps_free(k);
+        return err;
+    }
+    bool in_range[24] = {false};
+    if (n > 1) {
+        uint16_t cnt = 0;
+        wifi_ap_record_t* recs = scan(&cnt);
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < cnt; j++)
+                if (!strcmp((const char*)recs[j].ssid, k[i].ssid)) in_range[i] = true;
+        heap_caps_free(recs);
+    } else {
+        in_range[0] = true;
+    }
+    int tries = 0;
+    bool ok = false;
+    char joined[33] = "";
+    for (int i = 0; i < n && tries < 3 && !ok; i++) {
+        if (!in_range[i]) continue;
+        tries++;
+        ok = try_join(k[i].ssid);
+        if (ok) snprintf(joined, sizeof(joined), "%s", k[i].ssid);
+    }
+    heap_caps_free(k);
+    if (!ok) {
+        if (!tries) set_error("附近没有保存过的 Wi-Fi");
+        radio_off_unless_online();
         return ESP_FAIL;
     }
     // 联网时关掉 Wi-Fi 省电（同 Treader：省电会把下载拖到很慢）。/ Power save off while online (as in Treader:
     // it drags downloads down a lot).
     esp_wifi_set_ps(WIFI_PS_NONE);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(s_ssid, joined, sizeof(s_ssid));
     s_online = true;
-    ESP_LOGI(TAG, "wifi up: %s", ssid);
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "wifi up: %s", joined);
+    tos_wifi_joined(joined);
     return ESP_OK;
+}
+
+void tos_net_wifi_changed(void) { s_reconnect = true; }
+
+// 扫描任务：结果写成 JSON 数组，同名只留最强的。/ The scan job: results as a JSON array, strongest per name.
+static void run_scan(tos_net_result_t* r) {
+    uint16_t cnt = 0;
+    wifi_ap_record_t* recs = scan(&cnt);
+    radio_off_unless_online();
+    if (!recs) {
+        r->err = ESP_FAIL;
+        snprintf(r->error, sizeof(r->error), "扫描失败");
+        return;
+    }
+    char* out = heap_caps_malloc((size_t)cnt * 120 + 4, PSRAM);
+    if (!out) {
+        heap_caps_free(recs);
+        r->err = ESP_ERR_NO_MEM;
+        return;
+    }
+    size_t len = 0;
+    out[len++] = '[';
+    int shown = 0;
+    // 记录已经按信号从强到弱排好。/ Records come strongest first.
+    for (int i = 0; i < cnt; i++) {
+        const char* ssid = (const char*)recs[i].ssid;
+        if (!ssid[0]) continue;
+        bool dup = false;
+        for (int j = 0; j < i && !dup; j++) dup = !strcmp(ssid, (const char*)recs[j].ssid);
+        if (dup) continue;
+        len += sprintf(out + len, "%s{\"ssid\":\"", shown++ ? "," : "");
+        for (const char* p = ssid; *p; p++) {
+            if (*p == '"' || *p == '\\') out[len++] = '\\';
+            if ((unsigned char)*p >= 0x20) out[len++] = *p;
+        }
+        len += sprintf(out + len, "\",\"rssi\":%d,\"secure\":%s}", recs[i].rssi,
+                       recs[i].authmode == WIFI_AUTH_OPEN ? "false" : "true");
+    }
+    out[len++] = ']';
+    out[len] = 0;
+    heap_caps_free(recs);
+    r->status = 200;
+    r->body = out;
+    r->len = len;
 }
 
 /* ---- HTTP ---- */
@@ -309,6 +498,10 @@ static void mkdirs_for(const char* file) {
 static void run(job_t* j, tos_net_result_t* r) {
     memset(r, 0, sizeof(*r));
     r->job = j->job;
+    if (!strcmp(j->method, "SCAN")) {
+        run_scan(r);
+        return;
+    }
     char url[400], auth[112];
     xSemaphoreTake(s_lock, portMAX_DELAY);
     snprintf(url, sizeof(url), "%s%s", s_host, j->path);
@@ -437,6 +630,10 @@ static void task(void* arg) {
             wifi_down();
             continue;
         }
+        if (s_reconnect) {
+            s_reconnect = false;
+            wifi_down();
+        }
         tos_net_result_t r;
         run(&j, &r);
         job_free(&j);
@@ -480,6 +677,19 @@ int tos_net_submit(const tos_net_req_t* req) {
     if (req->app_hash) snprintf(j.app_hash, sizeof(j.app_hash), "%s", req->app_hash);
     if (req->if_none_match) snprintf(j.inm, sizeof(j.inm), "%s", req->if_none_match);
     j.max_body = req->max_body;
+    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+        job_free(&j);
+        return 0;
+    }
+    return j.job;
+}
+
+int tos_net_submit_scan(void) {
+    if (!s_jobs) return 0;
+    job_t j = {0};
+    j.job = ++s_seq;
+    snprintf(j.method, sizeof(j.method), "SCAN");
+    j.path = dup_psram("scan");
     if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;

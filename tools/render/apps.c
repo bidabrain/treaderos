@@ -24,6 +24,7 @@
 #include "tos_pkg.h"
 #include "tos_ui.h"
 #include "pinyin_ime.h"
+#include "tos_net.h"
 #include "ttf_font.h"
 
 #define W 684
@@ -77,6 +78,8 @@ static void pump(void) {
         tos_commit_t how;
         tos_tree_t* t = tos_js_take(&how);
         if (t) tos_ui_commit(t, how);
+        tos_js_kbd_req_t kr;
+        if (tos_js_take_kbd(&kr)) tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese);
         const tos_js_app_t* next = tos_js_take_switch();
         if (!next) return;
         tos_js_start(next);
@@ -120,6 +123,29 @@ static void type_keys(const char* keys) {
         tos_present_t out;
         const tos_event_t ev = tos_ui_release(true, &out);
         if (ev.handler != TOS_H_NONE) tos_js_event(ev);
+        pump();
+    }
+}
+
+// 按文字点一下。/ Tap by text.
+static void tap_text(const char* text) {
+    int x, y;
+    if (!tos_ui_find_text(text, &x, &y)) {
+        printf("CHECK \"%s\" not found on %s\n", text, tos_js_current() ? tos_js_current()->id : "?");
+        s_bad++;
+        return;
+    }
+    tos_ui_press(x, y);
+    tos_present_t out;
+    const tos_event_t ev = tos_ui_release(true, &out);
+    if (ev.handler != TOS_H_NONE) tos_js_event(ev);
+    pump();
+}
+
+// 让网络结果回来、Promise 跑完。/ Let network results arrive and Promises run.
+static void settle_net(void) {
+    for (int i = 0; i < 4; i++) {
+        tos_js_tick();
         pump();
     }
 }
@@ -313,9 +339,52 @@ int main(int argc, char** argv) {
     // 宿主页：离线时也能打开；remote.call 离线没有缓存就报错，应用不会崩。/ Host page opens offline; remote.call
     // offline without a cache rejects and the app does not crash.
     launcher();
-    tap(1);   // 宿主 / Host
-    shot("launcher_host");
-    check("host page opens", on("os.launcher"));
+    tap_text("设置");
+    shot("launcher_settings");
+    check("settings page opens", on("os.launcher"));
+
+    // 设置：填宿主地址（英文键盘，自动补 http://）、显示大小、Wi-Fi 搜索和保存。/ Settings: the host address (English
+    // keyboard, http:// added), the display size, Wi-Fi scan and save.
+    tap_text("宿主地址");
+    check("host address opens the keyboard", tos_ui_kbd_active() && !pinyin_ime_ready());
+    type_keys("nas\n");
+    {
+        tos_net_status_t st;
+        tos_net_status(&st);
+        check("host address saved with http://", !strcmp(st.host, "http://nas"));
+    }
+    tap_text("大");
+    check("display size changes to 115%", tos_ui_scale() == 115);
+    shot("launcher_settings_large");
+    tap_text("正常");
+    check("display size back to 100%", tos_ui_scale() == 100);
+    tap_text("网络");
+    tap_text("搜索附近的网络");
+    settle_net();
+    shot("launcher_wifi_scan");
+    tap_text("Cafe");
+    tos_wifi_known_t k[4];
+    check("an open network saves without a password", tos_net_wifi_known(k, 4) == 1 && !strcmp(k[0].ssid, "Cafe"));
+    tap_text("Home-5G");
+    settle_net();
+    check("a secured network asks for the password", tos_ui_kbd_active());
+    type_keys("abc");
+    int kx, ky;
+    // 大写和第二页符号：ABC 切大写，123 → #+= 打 %。/ Upper case and the second symbol page: ABC for capitals, 123 → #+=
+    // for %.
+    if (tos_ui_kbd_key(256, &kx, &ky)) {   // 左下功能键 / The bottom-left function key
+        tos_ui_press(kx, ky);
+        tos_present_t o;
+        tos_ui_release(true, &o);
+    }
+    type_keys("d");
+    printf("      password typed: %s\n", tos_ui_kbd_text());
+    check("caps types upper case", !strcmp(tos_ui_kbd_text(), "abcD"));
+    type_keys("\n");
+    settle_net();
+    check("the secured network is saved first", tos_net_wifi_known(k, 4) == 2 && !strcmp(k[0].ssid, "Home-5G"));
+    shot("launcher_wifi_saved");
+    tap_text("Cafe");   // 已保存：再点一下也只是保存 / Already saved: tapping again only saves
     put_inbox("demo.hello-1.0.0.tpk");
     launcher();
     open_app("demo.hello");

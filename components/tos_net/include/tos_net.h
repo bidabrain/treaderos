@@ -33,20 +33,59 @@ extern "C" {
 /// activity is called when Wi-Fi goes up or down (the main program adjusts presenting).
 esp_err_t tos_net_start(void (*activity)(bool online));
 
-/// 重新读配置（宿主地址、Wi-Fi）。/ Re-read the config (host address, Wi-Fi).
+/// 重新读配置（宿主地址、保存的 Wi-Fi）。/ Re-read the config (host address, saved Wi-Fi).
 void tos_net_reload(void);
 
 typedef struct {
-    bool has_wifi;          ///< 有能用的 Wi-Fi / A usable Wi-Fi network
-    bool wifi_from_treader; ///< Wi-Fi 来自 Treader 保存的 / Wi-Fi taken from Treader's saved network
-    char ssid[33];
+    bool has_wifi;          ///< 有保存过的 Wi-Fi / Some Wi-Fi network is saved
+    bool wifi_from_treader; ///< ssid 来自 Treader 保存的 / ssid comes from Treader's saved networks
+    char ssid[33];          ///< 联网时是连着的网络，否则是会先试的那个 / The joined network while online, else the one tried first
     bool has_host;          ///< 填了宿主地址 / A host address is set
     char host[160];
     bool paired;            ///< 有令牌 / Holds a token
     bool online;            ///< Wi-Fi 现在连着 / Wi-Fi is up right now
     char last_error[96];    ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
+    int scale;              ///< config.json 里的显示大小，0 没设 / Display size in config.json, 0 when unset
 } tos_net_status_t;
 void tos_net_status(tos_net_status_t* out);
+
+/// 改卡上 config.json 里的设置；字段为 NULL 表示不改。换了 Wi-Fi 名又没给密码时密码清空；clear_wifi 删掉
+/// config.json 里的 Wi-Fi（之后用 Treader 保存的）。写成功后重新读设置，换了 Wi-Fi 的话断开旧连接。
+/// / Change the settings in config.json on the card; NULL fields stay as they are. A new Wi-Fi name without a
+/// password clears the password; clear_wifi removes the Wi-Fi from config.json (Treader's saved one is used then).
+/// After a successful write the settings are read again and a changed Wi-Fi drops the old connection.
+typedef struct {
+    const char* host;
+    const char* ssid;
+    const char* password;
+    bool clear_wifi;
+    int scale;   ///< 显示大小百分比，0 不改 / Display size percent, 0 to keep
+} tos_net_config_t;
+esp_err_t tos_net_configure(const tos_net_config_t* c);
+
+/// 保存的 Wi-Fi（不含密码），来源见 TOS_WIFI_*。/ A saved Wi-Fi network (no password); see TOS_WIFI_* for sources.
+#define TOS_WIFI_OWN 0       ///< TreaderOS 自己保存的（卡上加密文件）/ Saved by TreaderOS (encrypted card file)
+#define TOS_WIFI_CONFIG 1    ///< config.json 里手写的 / Written by hand in config.json
+#define TOS_WIFI_TREADER 2   ///< Treader 保存的（只读）/ Saved by Treader (read only)
+typedef struct {
+    char ssid[33];
+    uint8_t source;
+    uint32_t last_ok;   ///< 上次连上的 Unix 时间，0 不知道 / Unix time of the last join, 0 when unknown
+} tos_wifi_known_t;
+/// 联网时会依次试的网络：自己保存的（最近连上的在前）、config.json、Treader 的。返回个数。/ The networks tried when
+/// joining, in order: our own (most recent first), config.json, Treader's. Returns the count.
+int tos_net_wifi_known(tos_wifi_known_t* out, int max);
+/// 保存一个网络到卡上的加密列表，并排到最前。/ Save a network to the encrypted card list, first in line.
+esp_err_t tos_net_wifi_save(const char* ssid, const char* pass);
+/// 从卡上的列表删掉（只能删自己保存的）。/ Remove it from the card list (only our own can be removed).
+esp_err_t tos_net_wifi_forget(const char* ssid);
+/// 排一个扫描：结果的 body 是 JSON 数组 [{"ssid","rssi","secure"}]（同名只留信号最强的，从强到弱）。返回编号。
+/// / Queue a scan: the result body is a JSON array [{"ssid","rssi","secure"}] (strongest per name, strongest first).
+/// Returns the job id.
+int tos_net_submit_scan(void);
+/// 下个请求前断开 Wi-Fi，重新挑网络（保存了新网络后用）。/ Drop Wi-Fi before the next request and pick a network
+/// again (after saving a new one).
+void tos_net_wifi_changed(void);
 
 /// 存 / 清配对令牌（NVS tos 命名空间）。/ Store or clear the pairing token (NVS namespace tos).
 esp_err_t tos_net_set_token(const char* token);

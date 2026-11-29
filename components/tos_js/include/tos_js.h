@@ -53,6 +53,19 @@ size_t tos_js_area_size(void);
 /// / The part of the app area after the JS heap, for system components (the pinyin lexicon and so on): allocations
 /// are zeroed and the whole part is void once the current app exits, so users free it before then (tos_js_stop calls
 /// tos_ui_kbd_reset first). NULL when nothing is left.
+/// 系统信息，给设置页的 os.info()：固件版本、正在用的字体名。/ System info for os.info() on the settings page:
+/// firmware version and the font in use.
+void tos_js_set_info(const char* version, const char* font);
+
+/// ui.keyboard 请求打开键盘时的参数；主循环取走后用 tos_ui_kbd_open 打开。/ Options of a ui.keyboard request; the
+/// main loop takes them and opens the keyboard with tos_ui_kbd_open.
+typedef struct {
+    char title[96];
+    char value[256];
+    char placeholder[96];
+    bool chinese;
+} tos_js_kbd_req_t;
+bool tos_js_take_kbd(tos_js_kbd_req_t* out);
 void* tos_js_native_calloc(size_t n);
 void tos_js_native_free(void* p);
 size_t tos_js_native_free_bytes(void);

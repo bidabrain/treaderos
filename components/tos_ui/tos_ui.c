@@ -1048,6 +1048,26 @@ bool tos_ui_find(int handler, int index, int* x, int* y) {
     return false;
 }
 
+bool tos_ui_find_text(const char* text, int* x, int* y) {
+    const bool modal = has_dialog(&s_cur);
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        const box_t* b = &s_cur.boxes.v[i];
+        if ((modal ? b->page != DIALOG_PAGE : b->page != s_page) || !b->node->on_tap) continue;
+        const char* t = b->role == BX_TAB && b->index < b->node->item_n ? b->node->items[b->index] : b->node->text;
+        if (!t || strcmp(t, text)) continue;
+        *x = b->r.x + b->r.width / 2;
+        *y = b->r.y + b->r.height / 2;
+        return true;
+    }
+    for (int i = 0; !modal && i < s_act_count; i++) {
+        if (strcmp(s_act_n[i]->text, text)) continue;
+        *x = s_act_r[i].x + s_act_r[i].width / 2;
+        *y = s_act_r[i].y + s_act_r[i].height / 2;
+        return true;
+    }
+    return false;
+}
+
 tos_present_t tos_ui_turn(int dir) {
     const int next = s_page + dir;
     if (tkbd_active() || next < 0 || next >= s_cur.pages) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
@@ -1162,7 +1182,7 @@ static tos_event_t kbd_release(bool inside, tos_present_t* out) {
                        .area = area};
     if (r == TKBD_SUBMIT || r == TKBD_CANCEL) {
         p = kbd_close_redraw();
-        if (r == TKBD_SUBMIT) ev.handler = TOS_H_KBD;
+        ev.handler = r == TKBD_SUBMIT ? TOS_H_KBD : TOS_H_KBD_CANCEL;
     }
     if (out) *out = p;
     return ev;
@@ -1174,6 +1194,15 @@ tos_present_t tos_ui_kbd_cancel(void) {
     if (!tkbd_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_pressed_kind = 0;
     return kbd_close_redraw();
+}
+
+tos_present_t tos_ui_kbd_open(const char* title, const char* value, const char* placeholder, bool chinese) {
+    const tkbd_open_t o = {.title = title, .value = value, .placeholder = placeholder, .chinese = chinese};
+    s_pressed = NULL;
+    s_pressed_kind = 0;
+    tkbd_open(&o);
+    tkbd_draw();
+    return full(TOS_REFRESH_GL16);
 }
 bool tos_ui_kbd_key(int c, int* x, int* y) { return tkbd_active() && tkbd_find(c, x, y); }
 void tos_ui_kbd_reset(void) {

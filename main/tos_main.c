@@ -25,6 +25,7 @@
 #include "epdiy.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -129,6 +130,8 @@ static void pump(int force) {
     tos_commit_t how;
     tos_tree_t* t = tos_js_take(&how);
     if (t) present(tos_ui_commit(t, force >= 0 ? (tos_commit_t)force : how));
+    tos_js_kbd_req_t kr;
+    if (tos_js_take_kbd(&kr)) present(tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese));
     const tos_js_app_t* next = tos_js_take_switch();
     if (next) launch(next, false);
 }
@@ -175,7 +178,11 @@ static void on_key(int k) {
     if (k == 1) {
         present(tos_ui_redraw(TOS_REFRESH_GC16));
     } else if (k == 0) {
-        if (tos_ui_kbd_active()) present(tos_ui_kbd_cancel());
+        if (tos_ui_kbd_active()) {
+            present(tos_ui_kbd_cancel());
+            tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
+            pump(-1);
+        }
         else if (tos_ui_page() > 0) present(tos_ui_turn(-1));
         else {
             tos_js_event((tos_event_t){TOS_H_BACK, 0});
@@ -269,6 +276,13 @@ void app_main(void) {
     // Switch to the full card font (needs NVS initialized and the card mounted), before carving the app area so the
     // font tables count against the system share.
     if (card_ready()) tos_fonts_open_card();
+    {
+        // 设置里存的显示大小。/ The display size saved in settings.
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        if (ns.scale == 100 || ns.scale == 115 || ns.scale == 130) tos_ui_set_scale(ns.scale);
+        tos_js_set_info(esp_app_get_description()->version, ttf_font_display_name());
+    }
     {
         const tos_status_t st = read_status();
         tos_ui_set_status(&st);

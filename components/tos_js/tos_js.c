@@ -212,7 +212,12 @@ static bool s_first_render;
 static JSValue s_store;      // storage 的内容 / storage contents
 static tos_sys_t s_system;   // 等主循环执行的系统动作 / System action waiting for the main loop
 static JSValue s_on_back;    // app.onBack
-static JSValue s_kbd_fn = JS_UNDEFINED;   // 键盘确定后要调的 onSubmit / onSubmit to call on keyboard Go
+static JSValue s_kbd_fn = JS_UNDEFINED;
+// ui.keyboard 的 Promise：resolve 函数，和等主循环打开的键盘参数。/ ui.keyboard's Promise: its resolve function and the
+// keyboard options waiting for the main loop to open it.
+static JSValue s_kbd_resolve = JS_UNDEFINED;
+static tos_js_kbd_req_t s_kbd_req;
+static bool s_kbd_req_on;   // 键盘确定后要调的 onSubmit / onSubmit to call on keyboard Go
 
 // 点按回调：一次 render 里的函数，按编号存。/ Tap callbacks: the functions of one render, stored by id.
 #define MAX_HANDLERS 160
@@ -854,7 +859,7 @@ static void put_fn(JSValueConst obj, const char* name, JSCFunction* fn, int argc
 /* ---- 联网（异步，Promise）/ Networking (async, Promises) ---- */
 
 // 发出去还没回来的请求：回来时按编号找到对应的 Promise。/ Requests in flight; results find their Promise by id.
-typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL } pkind_t;
+typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL, PK_SCAN } pkind_t;
 #define MAX_PENDING 8
 typedef struct {
     int job;
@@ -990,6 +995,104 @@ static JSValue js_host_status(JSContext* c, JSValueConst t, int argc, JSValueCon
     return o;
 }
 
+// os.host.configure({host, ssid, password, useTreaderWifi})：改卡上 config.json，只有桌面能用。成功返回 true，写不进去
+// 返回 false。/ Change config.json on the card; launcher only. true on success, false when it cannot be written.
+static JSValue js_host_configure(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "configure({host, ssid, password})");
+    const char* keys[3] = {"host", "ssid", "password"};
+    const char* vals[3] = {NULL, NULL, NULL};
+    for (int i = 0; i < 3; i++) {
+        JSValue v = JS_GetPropertyStr(c, argv[0], keys[i]);
+        if (JS_IsString(v)) vals[i] = JS_ToCString(c, v);
+        JS_FreeValue(c, v);
+    }
+    JSValue u = JS_GetPropertyStr(c, argv[0], "useTreaderWifi");
+    const tos_net_config_t cfg = {.host = vals[0], .ssid = vals[1], .password = vals[2],
+                                  .clear_wifi = JS_ToBool(c, u) > 0};
+    JS_FreeValue(c, u);
+    const esp_err_t err = tos_net_configure(&cfg);
+    for (int i = 0; i < 3; i++)
+        if (vals[i]) JS_FreeCString(c, vals[i]);
+    return JS_NewBool(c, err == ESP_OK);
+}
+
+/* ---- 键盘 / Keyboard ---- */
+
+// ui.keyboard({title, value, placeholder, chinese}) → Promise<string|null>：直接打开系统键盘，确定给文字、取消给 null。
+// 键盘由主循环在这一轮末尾打开（tos_js_take_kbd）。/ Opens the system keyboard directly; Go gives the text and cancel
+// null. The main loop opens it at the end of this round (tos_js_take_kbd).
+static JSValue js_keyboard(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (JS_IsFunction(c, s_kbd_resolve)) return JS_ThrowTypeError(c, "keyboard already open");
+    memset(&s_kbd_req, 0, sizeof(s_kbd_req));
+    s_kbd_req.chinese = true;
+    if (argc > 0 && JS_IsObject(argv[0])) {
+        const char* keys[3] = {"title", "value", "placeholder"};
+        char* outs[3] = {s_kbd_req.title, s_kbd_req.value, s_kbd_req.placeholder};
+        const size_t caps[3] = {sizeof(s_kbd_req.title), sizeof(s_kbd_req.value), sizeof(s_kbd_req.placeholder)};
+        for (int i = 0; i < 3; i++) {
+            JSValue v = JS_GetPropertyStr(c, argv[0], keys[i]);
+            const char* s = JS_IsString(v) ? JS_ToCString(c, v) : NULL;
+            if (s) {
+                snprintf(outs[i], caps[i], "%s", s);
+                JS_FreeCString(c, s);
+            }
+            JS_FreeValue(c, v);
+        }
+        JSValue ch = JS_GetPropertyStr(c, argv[0], "chinese");
+        if (JS_IsBool(ch)) s_kbd_req.chinese = JS_ToBool(c, ch) > 0;
+        JS_FreeValue(c, ch);
+    }
+    JSValue fns[2];
+    JSValue p = JS_NewPromiseCapability(c, fns);
+    if (JS_IsException(p)) return p;
+    s_kbd_resolve = fns[0];
+    JS_FreeValue(c, fns[1]);
+    s_kbd_req_on = true;
+    return p;
+}
+
+bool tos_js_take_kbd(tos_js_kbd_req_t* out) {
+    if (!s_kbd_req_on) return false;
+    s_kbd_req_on = false;
+    *out = s_kbd_req;
+    return true;
+}
+
+/* ---- 显示与系统信息 / Display and system info ---- */
+
+static char s_info_version[32], s_info_font[64];
+void tos_js_set_info(const char* version, const char* font) {
+    snprintf(s_info_version, sizeof(s_info_version), "%s", version ? version : "");
+    snprintf(s_info_font, sizeof(s_info_font), "%s", font ? font : "");
+}
+
+// os.info() → {version, font, ime}：ime 表示卡上有拼音词库。/ ime tells whether the card has the pinyin lexicon.
+static JSValue js_info(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "version", JS_NewString(c, s_info_version));
+    JS_SetPropertyStr(c, o, "font", JS_NewString(c, s_info_font));
+    struct stat st;
+    JS_SetPropertyStr(c, o, "ime", JS_NewBool(c, stat("/sdcard/ime/pinyin-v1.bin", &st) == 0));
+    return o;
+}
+
+// os.display.scale() 读显示大小；os.display.setScale(100 | 115 | 130) 改并存进 config.json，只有桌面能改。
+// os.display.scale() reads the display size; os.display.setScale(100 | 115 | 130) changes it and saves it to
+// config.json, launcher only.
+static JSValue js_display_scale(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewInt32(c, tos_ui_scale());
+}
+static JSValue js_display_set_scale(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t pct = 100;
+    if (argc < 1 || JS_ToInt32(c, &pct, argv[0])) return JS_EXCEPTION;
+    if (pct != 100 && pct != 115 && pct != 130) return JS_ThrowRangeError(c, "scale is 100, 115 or 130");
+    tos_ui_set_scale(pct);
+    const tos_net_config_t cfg = {.scale = pct};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
 static JSValue js_host_reload(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
     tos_net_reload();
@@ -1034,6 +1137,61 @@ static JSValue js_host_download(JSContext* c, JSValueConst t, int argc, JSValueC
     if (id) JS_FreeCString(c, id);
     if (sh) JS_FreeCString(c, sh);
     return promise_for(c, job, PK_DOWNLOAD, NULL);
+}
+
+/* ---- Wi-Fi（只有桌面能用；密码只进不出）/ Wi-Fi (launcher only; passwords go in, never out) ---- */
+
+// os.wifi.known() → [{ssid, source: "own" | "config" | "treader", lastOk}]，按联网时试的顺序。/ In joining order.
+static JSValue js_wifi_known(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    tos_wifi_known_t* k = heap_caps_calloc(24, sizeof(*k), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const int n = k ? tos_net_wifi_known(k, 24) : 0;
+    JSValue arr = JS_NewArray(c);
+    for (int i = 0; i < n; i++) {
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "ssid", JS_NewString(c, k[i].ssid));
+        JS_SetPropertyStr(c, o, "source", JS_NewString(c, k[i].source == TOS_WIFI_OWN ? "own"
+                                                           : k[i].source == TOS_WIFI_CONFIG ? "config" : "treader"));
+        JS_SetPropertyStr(c, o, "lastOk", JS_NewFloat64(c, (double)k[i].last_ok * 1000.0));
+        JS_SetPropertyUint32(c, arr, (uint32_t)i, o);
+    }
+    heap_caps_free(k);
+    return arr;
+}
+
+// os.wifi.scan() → Promise<[{ssid, rssi, secure}]>，信号从强到弱。/ Strongest first.
+static JSValue js_wifi_scan(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    return promise_for(c, tos_net_submit_scan(), PK_SCAN, NULL);
+}
+
+// os.wifi.save(ssid, password) → 是否存好；存好后下次联网重新挑网络。/ Whether it was saved; the next connection picks a
+// network again.
+static JSValue js_wifi_save(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* ssid = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    const char* pass = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
+    const bool ok = ssid && pass && tos_net_wifi_save(ssid, pass) == ESP_OK;
+    if (ssid) JS_FreeCString(c, ssid);
+    if (pass) JS_FreeCString(c, pass);
+    if (ok) {
+        tos_net_wifi_changed();
+        tos_net_reload();
+    }
+    return JS_NewBool(c, ok);
+}
+
+// os.wifi.forget(ssid)：只删自己保存的。/ Removes only our own saved network.
+static JSValue js_wifi_forget(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* ssid = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    const bool ok = ssid && tos_net_wifi_forget(ssid) == ESP_OK;
+    if (ssid) JS_FreeCString(c, ssid);
+    if (ok) {
+        tos_net_wifi_changed();
+        tos_net_reload();
+    }
+    return JS_NewBool(c, ok);
 }
 
 static JSValue js_host_unpair(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
@@ -1082,6 +1240,16 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             else if (r->status == 401) snprintf(msg, sizeof(msg), "设备还没有配对");
             else snprintf(msg, sizeof(msg), "宿主出错（%d）", r->status);
             v = error_value(c, msg);
+        }
+    } else if (q->kind == PK_SCAN) {
+        JSValue list = r->err == ESP_OK && r->body ? JS_ParseJSON(c, r->body, r->len, "scan") : JS_UNDEFINED;
+        if (JS_IsArray(list)) {
+            v = list;
+            ok = true;
+        } else {
+            if (JS_IsException(list)) JS_FreeValue(c, JS_GetException(c));
+            JS_FreeValue(c, list);
+            v = error_value(c, r->error[0] ? r->error : "扫描失败");
         }
     } else if (q->kind == PK_DOWNLOAD) {
         ok = r->err == ESP_OK && r->status == 200;
@@ -1140,6 +1308,7 @@ static void install_api(void) {
     JSValue g = JS_GetGlobalObject(s_ctx);
     JSValue ui = JS_NewObject(s_ctx);
     put_fn(ui, "render", js_render, 2);
+    put_fn(ui, "keyboard", js_keyboard, 1);
     JS_SetPropertyStr(s_ctx, g, "ui", ui);
     put_fn(g, "setTimeout", js_set_timeout, 2);
     put_fn(g, "setInterval", js_set_interval, 2);
@@ -1161,10 +1330,22 @@ static void install_api(void) {
     JSValue host = JS_NewObject(s_ctx);
     put_fn(host, "status", js_host_status, 0);
     put_fn(host, "reload", js_host_reload, 0);
+    put_fn(host, "configure", js_host_configure, 1);
+    put_fn(os, "info", js_info, 0);
+    JSValue display = JS_NewObject(s_ctx);
+    put_fn(display, "scale", js_display_scale, 0);
+    put_fn(display, "setScale", js_display_set_scale, 1);
+    JS_SetPropertyStr(s_ctx, os, "display", display);
     put_fn(host, "request", js_host_request, 2);
     put_fn(host, "download", js_host_download, 2);
     put_fn(host, "unpair", js_host_unpair, 0);
     JS_SetPropertyStr(s_ctx, os, "host", host);
+    JSValue wifi = JS_NewObject(s_ctx);
+    put_fn(wifi, "known", js_wifi_known, 0);
+    put_fn(wifi, "scan", js_wifi_scan, 0);
+    put_fn(wifi, "save", js_wifi_save, 2);
+    put_fn(wifi, "forget", js_wifi_forget, 1);
+    JS_SetPropertyStr(s_ctx, os, "wifi", wifi);
     JS_SetPropertyStr(s_ctx, g, "os", os);
     JSValue remote = JS_NewObject(s_ctx);
     put_fn(remote, "call", js_remote_call, 2);
@@ -1257,7 +1438,9 @@ void tos_js_stop(void) {
     JS_FreeValue(s_ctx, s_store);
     JS_FreeValue(s_ctx, s_on_back);
     JS_FreeValue(s_ctx, s_kbd_fn);
-    s_store = s_on_back = s_kbd_fn = JS_UNDEFINED;
+    JS_FreeValue(s_ctx, s_kbd_resolve);
+    s_store = s_on_back = s_kbd_fn = s_kbd_resolve = JS_UNDEFINED;
+    s_kbd_req_on = false;
     if (s_pending) {
         tos_tree_free(s_pending);
         s_pending = NULL;
@@ -1274,6 +1457,19 @@ void tos_js_event(tos_event_t ev) {
     if (!s_ctx) return;
     // 键盘按了确定：把文字交给打开它的输入框的 onSubmit。/ Keyboard Go: hand the text to the onSubmit of the input
     // that opened it.
+    if (ev.handler == TOS_H_KBD_CANCEL || (ev.handler == TOS_H_KBD && JS_IsFunction(s_ctx, s_kbd_resolve))) {
+        // ui.keyboard 打开的：确定给文字，取消给 null；输入框的取消什么都不做。/ Opened by ui.keyboard: Go gives the text and
+        // cancel null; an input's cancel does nothing.
+        JSValue res = s_kbd_resolve;
+        s_kbd_resolve = JS_UNDEFINED;
+        if (JS_IsFunction(s_ctx, res)) {
+            JSValue arg = ev.handler == TOS_H_KBD ? JS_NewString(s_ctx, tos_ui_kbd_text()) : JS_NULL;
+            call0(res, 1, &arg);
+            if (s_ctx) JS_FreeValue(s_ctx, arg);
+        }
+        if (s_ctx) JS_FreeValue(s_ctx, res);
+        return;
+    }
     if (ev.handler == TOS_H_KBD) {
         JSValue fn = s_kbd_fn;
         s_kbd_fn = JS_UNDEFINED;
