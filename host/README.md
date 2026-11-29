@@ -17,7 +17,7 @@ The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`
    cp .env.example .env
    ```
 
-3. 编辑 `.env`：填 `ADMIN_PASSWORD`；`PUID`、`PGID` 改成 `data` 文件夹的属主（`ls -n` 看第三、四列；群晖一般是 1026 和 100）。/ Edit `.env`: set `ADMIN_PASSWORD`, and `PUID`/`PGID` to the owner of `data`.
+3. 编辑 `.env`：填 `ADMIN_PASSWORD`。`PUID`、`PGID` 是宿主运行用的用户，启动时会自动把 `data` 的属主改成它，不用手动改权限。/ Edit `.env`: set `ADMIN_PASSWORD`. `PUID`/`PGID` is the user the host runs as; `data` is handed to it automatically on start.
 4. 拉镜像并启动：/ Pull and start:
 
    ```bash

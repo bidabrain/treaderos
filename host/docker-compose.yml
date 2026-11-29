@@ -12,11 +12,12 @@ services:
     image: ghcr.io/bidabrain/treaderos-host:latest
     container_name: treaderos-host
     restart: unless-stopped
-    # 和 ./data 的属主一致（群晖一般是 1026:100，其他 NAS 多是 1000:1000）。/ Match the owner of ./data (often 1026:100
-    # on Synology, 1000:1000 elsewhere).
-    user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?在 .env 里设置 ADMIN_PASSWORD / set ADMIN_PASSWORD in .env}
+      # 宿主以这个用户运行；启动时会把 ./data 的属主自动改成它。/ The host runs as this user; ./data is handed to it
+      # on start.
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
       PORT: 8090
       TZ: ${TZ:-Asia/Shanghai}
     ports:

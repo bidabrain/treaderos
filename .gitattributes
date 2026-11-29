@@ -1,0 +1,2 @@
+# 脚本必须是 LF，否则在 Linux 容器里跑不起来。/ Scripts must use LF or they fail in Linux containers.
+*.sh text eol=lf
