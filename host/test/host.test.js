@@ -120,7 +120,7 @@ test("pairing: device starts, admin approves, device gets a token once", async (
   token = got.token;
   const again = await fetch(base + "/v1/pair/poll", { method: "POST", body: JSON.stringify({ pairId: start.pairId }) });
   assert.equal(again.status, 410);
-  assert.ok(!readFileSync(join(dataDir, "devices.json"), "utf8").includes(token), "token is not stored in clear");
+  assert.ok(!readFileSync(join(dataDir, "host", "devices.json"), "utf8").includes(token), "token is not stored in clear");
 });
 
 test("device API needs a token", async () => {
@@ -208,7 +208,8 @@ test("unpair revokes the token; uninstall keeps data unless asked", async () => 
   assert.equal((await panel("DELETE", `/panel/api/devices/${devs[0].id}`)).status, 200);
   assert.equal((await dev("GET", "/v1/catalog")).status, 401);
   assert.equal((await panel("DELETE", "/panel/api/apps/demo.hello")).status, 200);
-  assert.ok(readdirSync(join(dataDir, "appdata")).includes("demo.hello"), "data kept");
+  assert.ok(readdirSync(join(dataDir, "Apps", "demo.hello")).includes("data"), "data kept");
+  assert.ok(!readdirSync(join(dataDir, "Apps", "demo.hello")).includes("code"), "code removed");
 });
 
 test("tomato.books talks to a Tomato downloader set in the app settings", async () => {

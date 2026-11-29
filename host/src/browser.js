@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 共享浏览器（宿主主线程里跑）：一个有界面的 Chromium 跑在虚拟屏幕 Xvfb 上，用户资料长期存在 data/browser/profile
-// （小红书、微博、X 的登录都留在里面），x11vnc 把这块屏幕交给面板的“远程画面”。第一次有应用要用时才启动，空闲
-// 15 分钟（又没人看远程画面）就关，资料不丢。应用一次只能有一个在用（锁），排队等；用的时候 server.js 经 CDP 连上来，
-// 拿到完整的 Playwright 页面。
-// The shared browser (in the host's main thread): one Chromium with a window on the Xvfb virtual screen, its profile
-// kept in data/browser/profile (sign-ins to Xiaohongshu, Weibo and X live there), with x11vnc handing that screen to
-// the panel's remote screen. It starts when an app first needs it and stops after 15 idle minutes with nobody watching
-// the remote screen; the profile stays. Only one app uses it at a time (a lock, others queue); while in use, server.js
+// 宿主提供的浏览器（主线程里跑）：虚拟屏幕 Xvfb 和 x11vnc（面板的“远程画面”）大家共用，Chromium 用的是当前这个应用
+// 自己的资料 Apps/<id>/browser/profile——各应用的登录互不影响，卸载应用（不保留数据）时一起删掉。第一次有应用要用时才
+// 启动，空闲 15 分钟（又没人看远程画面）就关，资料不丢。一次只有一个应用在用（锁），排队等；轮到别的应用时先正常关掉
+// 再用它的资料打开。用的时候 server.js 经 CDP 连上来，拿到完整的 Playwright 页面。
+// The browser the host provides (in the main thread): the Xvfb virtual screen and x11vnc (the panel's remote screen)
+// are shared, while Chromium runs on the current app's own profile, Apps/<id>/browser/profile, so apps' sign-ins stay
+// apart and go with the app when it is uninstalled without keeping data. It starts when an app first needs it and
+// stops after 15 idle minutes with nobody watching the remote screen; profiles stay. One app at a time (a lock, others
+// queue); another app's turn closes Chromium cleanly and reopens it on that app's profile. While in use, server.js
 // connects over CDP and gets the full Playwright page API.
 //
 // 登录模式：有的网站（比如 X）看到浏览器开着调试端口就不让登录。登录时关掉受控的浏览器，用同一份资料起一个不开调试端口
@@ -19,7 +20,6 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
 
 const DISPLAY = ":99";
 const CDP_PORT = 9222;
@@ -30,9 +30,10 @@ const SCREEN = { width: 1280, height: 900 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class BrowserService {
-  constructor(dataDir, logs, { chromium = process.env.CHROMIUM_PATH || "/usr/bin/chromium" } = {}) {
-    this.dir = join(dataDir, "browser");
+  constructor(layout, logs, { chromium = process.env.CHROMIUM_PATH || "/usr/bin/chromium" } = {}) {
+    this.layout = layout;
     this.logs = logs;
+    this.profileApp = null;   // Chromium 现在用的是哪个应用的资料 / Whose profile Chromium runs on
     this.chromium = chromium;
     this.procs = [];
     this.starting = null;
@@ -57,6 +58,10 @@ export class BrowserService {
   // 开着调试端口的那个 Chromium 还在不在。/ Whether the Chromium with the debugging port is alive.
   get controlled() {
     return !this.login && !!this.cdpProc && this.procs.includes(this.cdpProc);
+  }
+
+  get chromiumUp() {
+    return this.procs.some((p) => p.cmd === this.chromium);
   }
 
   get endpoint() {
@@ -88,12 +93,19 @@ export class BrowserService {
     return sleep(800);
   }
 
-  profileArgs() {
-    const profile = join(this.dir, "profile");
+  home(app) {
+    return this.layout.browser(app) + "/home";
+  }
+
+  profileArgs(app) {
+    const profile = this.layout.browser(app) + "/profile";
     mkdirSync(profile, { recursive: true });
-    mkdirSync(join(this.dir, "home"), { recursive: true });
-    // 上次没正常关留下的锁文件会让 Chromium 拒绝启动。/ Lock files left by an unclean stop make Chromium refuse.
-    for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) rmSync(join(profile, f), { force: true });
+    mkdirSync(this.home(app), { recursive: true });
+    for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) rmSync(profile + "/" + f, { force: true });
+    return this.chromeArgs(profile);
+  }
+
+  chromeArgs(profile) {
     // 容器里没有用户命名空间，Chromium 只能关沙箱；宿主只跑管理员自己装的应用。/ Containers lack user namespaces, so
     // Chromium runs without its sandbox; the host only runs apps the admin installed.
     return [
@@ -117,11 +129,13 @@ export class BrowserService {
     for (let i = 0; i < 60 && ps.some((p) => p.exitCode === null && p.signalCode === null); i++) await sleep(500);
     for (const p of ps) if (p.exitCode === null && p.signalCode === null) p.kill("SIGKILL");
     this.procs = this.procs.filter((p) => !ps.includes(p));
+    this.profileApp = null;
   }
 
   // 进登录模式：不开调试端口的普通浏览器打开 url。浏览器正被应用用着时不行。/ Enter login mode: a plain browser without a
   // debugging port opens url. Not while an app holds the browser.
-  async startLogin(url) {
+  async startLogin(app, url) {
+    if (!app || !/^[a-z0-9_.-]{3,64}$/.test(app)) throw Object.assign(new Error("要说明是哪个应用登录"), { code: 400 });
     if (this.holder) throw Object.assign(new Error(this.holder + " 正在用浏览器，等它用完"), { code: 409 });
     if (!this.available()) throw Object.assign(new Error("这个宿主镜像里没有浏览器"), { code: 503 });
     const u = new URL(String(url || "about:blank"), "https://x.invalid");
@@ -129,10 +143,11 @@ export class BrowserService {
     if (this.starting) await this.starting.catch(() => {});
     await this.stopChromium();
     await this.startScreen();
-    const proc = this.spawn(this.chromium, [...this.profileArgs(), u.href], { HOME: join(this.dir, "home") });
-    this.login = { url: u.href, proc, t: Date.now() };
+    const proc = this.spawn(this.chromium, [...this.profileArgs(app), u.href], { HOME: this.home(app) });
+    this.profileApp = app;
+    this.login = { app, url: u.href, proc, t: Date.now() };
     this.last = Date.now();
-    this.log("info", "login mode: " + u.origin);
+    this.log("info", `login mode for ${app}: ${u.origin}`);
   }
 
   async endLogin() {
@@ -143,24 +158,28 @@ export class BrowserService {
     this.log("info", "login mode ended");
   }
 
-  ensure() {
-    if (this.controlled) return Promise.resolve();
+  // 用 app 的资料把受控的 Chromium 准备好（别的应用的在跑就先正常关掉）。/ Get the controlled Chromium ready on app's
+  // profile (closing another app's cleanly first).
+  ensure(app) {
+    if (this.controlled && this.profileApp === app) return Promise.resolve();
     if (this.login) return Promise.reject(Object.assign(new Error("浏览器在登录模式，先在面板里点“登录好了”"), { code: 409 }));
-    if (this.starting) return this.starting;
+    if (this.starting) return this.starting.then(() => this.ensure(app));
     this.starting = (async () => {
       if (!this.available()) throw Object.assign(new Error("这个宿主镜像里没有浏览器"), { code: 503 });
+      if (this.chromiumUp) await this.stopChromium();
       await this.startScreen();
       this.cdpProc = this.spawn(this.chromium, [
-        ...this.profileArgs(),
+        ...this.profileArgs(app),
         `--remote-debugging-port=${CDP_PORT}`,
         "--remote-debugging-address=127.0.0.1",
         "about:blank",
-      ], { HOME: join(this.dir, "home") });
+      ], { HOME: this.home(app) });
+      this.profileApp = app;
       for (let i = 0; i < 60; i++) {
         try {
           const r = await fetch(this.endpoint + "/json/version");
           if (r.ok) {
-            this.log("info", "browser started");
+            this.log("info", "browser started for " + app);
             this.last = Date.now();
             return;
           }
@@ -182,7 +201,7 @@ export class BrowserService {
     if (this.holder) await new Promise((resolve) => this.queue.push({ app, resolve }));
     this.holder = app;
     try {
-      await this.ensure();
+      await this.ensure(app);
     } catch (e) {
       this.release(app);
       throw e;
@@ -220,7 +239,8 @@ export class BrowserService {
       holder: this.holder,
       queued: this.queue.length,
       viewers: this.viewers,
-      login: this.login ? { url: this.login.url, since: this.login.t } : null,
+      login: this.login ? { app: this.login.app, url: this.login.url, since: this.login.t } : null,
+      profile: this.profileApp,
       human: [...this.human].map(([app, h]) => ({ app, ...h })),
     };
   }
@@ -235,6 +255,7 @@ export class BrowserService {
   stop() {
     for (const p of [...this.procs].reverse()) p.kill("SIGTERM");
     this.procs = [];
+    this.profileApp = null;
   }
 
   close() {

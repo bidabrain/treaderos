@@ -6,6 +6,7 @@
 // main thread, passing the shared ctx. ctx reaches only the app's own data folder and the hosts declared in the
 // manifest. A worker is not a security sandbox: the host runs only apps the admin installed.
 
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -14,7 +15,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { grayJpeg, imageSize, StripPager } from "./image.js";
 import { zipStored } from "./zip.js";
 
-const { id, codeDir, dataDir, hosts, settingHosts, functions } = workerData;
+const { id, codeDir, dataDir, pythonDir, hosts, settingHosts, functions } = workerData;
 let settings = workerData.settings;
 
 const log = (level, args) =>
@@ -66,6 +67,68 @@ function kvSave() {
 const filesDir = join(dataDir, "files");
 const running = new Set();
 let cdp = null;
+
+/* ---- Python ---- */
+
+const PYTHON = process.env.PYTHON || "python3";
+
+// 跑一个命令，收齐输出；超时就杀掉。/ Run a command and collect its output; kill it on timeout.
+function exec(cmd, args, { cwd, input, timeoutMs = 120000, env } = {}) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    const out = [], err = [];
+    let size = 0;
+    p.stdout.on("data", (d) => {
+      size += d.length;
+      if (size <= 64 * 1024 * 1024) out.push(d);
+    });
+    p.stderr.on("data", (d) => err.length < 2000 && err.push(d));
+    const timer = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error(`${cmd} 跑不起来：${e.message}`), { code: 503 }));
+    });
+    p.on("close", (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code: signal ? -1 : code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString("utf8").slice(-8000) });
+    });
+    p.stdin.end(input === undefined ? undefined : Buffer.isBuffer(input) ? input : Buffer.from(String(input)));
+  });
+}
+
+let pyReady = null;
+
+// 有 requirements.txt 就在 Apps/<id>/python/venv 建虚拟环境装依赖（内容变了才重装），没有就用系统的 python3。
+// With a requirements.txt, build a virtual environment in Apps/<id>/python/venv and install it (again only when it
+// changes); without one, use the system python3.
+function pythonReady() {
+  if (pyReady) return pyReady;
+  pyReady = (async () => {
+    const req = join(codeDir, "requirements.txt");
+    if (!existsSync(req)) return PYTHON;
+    const venv = join(pythonDir, "venv");
+    const bin = join(venv, "bin", "python");
+    const want = createHash("sha256").update(readFileSync(req)).digest("hex");
+    const stamp = join(pythonDir, "requirements.sha256");
+    if (existsSync(bin) && existsSync(stamp) && readFileSync(stamp, "utf8") === want) return bin;
+    mkdirSync(pythonDir, { recursive: true });
+    if (!existsSync(bin)) {
+      const v = await exec(PYTHON, ["-m", "venv", venv], { timeoutMs: 120000 });
+      if (v.code) throw new Error("建不了 Python 虚拟环境：" + v.stderr);
+    }
+    log("info", ["installing Python requirements"]);
+    const pip = await exec(bin, ["-m", "pip", "install", "--disable-pip-version-check", "--no-input", "-r", req], {
+      timeoutMs: 15 * 60000,
+    });
+    if (pip.code) throw new Error("装不上 Python 依赖：" + pip.stderr.slice(-1500));
+    writeFileSync(stamp, want);
+    return bin;
+  })().catch((e) => {
+    pyReady = null;
+    throw e;
+  });
+  return pyReady;
+}
 let browserSeq = 0;
 const browserWaits = new Map();
 
@@ -171,6 +234,30 @@ const ctx = {
     return true;
   },
   isRunning: (key) => running.has(String(key)),
+  // Python：跑包里的脚本，工作目录是应用自己的 data/files。run 给退出码和输出；json 从标准输入传 JSON、从标准输出读
+  // JSON，退出码不是 0 就报错。/ Python: run a script from the package with the app's data/files as the working folder.
+  // run gives the exit code and output; json passes JSON on stdin and reads JSON from stdout, throwing on a non-zero
+  // exit.
+  python: {
+    ready: () => pythonReady().then(() => true),
+    async run(script, args = [], { input, timeoutMs = 120000 } = {}) {
+      const py = await pythonReady();
+      const file = inside(codeDir, String(script));
+      mkdirSync(filesDir, { recursive: true });
+      const r = await exec(py, [file, ...args.map(String)], {
+        cwd: filesDir,
+        input,
+        timeoutMs,
+        env: { TOS_APP_ID: id, TOS_APP_DATA: dataDir, PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" },
+      });
+      return { code: r.code, stdout: r.stdout.toString("utf8"), stderr: r.stderr };
+    },
+    async json(script, value, opts) {
+      const r = await ctx.python.run(script, [], { ...opts, input: JSON.stringify(value ?? null) });
+      if (r.code !== 0) throw new Error(`${script} 失败（${r.code}）：${r.stderr.slice(-1000)}`);
+      return JSON.parse(r.stdout || "null");
+    },
+  },
   // 共享浏览器：use(fn) 排队拿到浏览器后开一个新标签页交给 fn，用完关掉标签页、放开浏览器。一次只有一个应用在用。
   // needHuman(原因, {loginUrl}) 在面板上提示要人来做事，给了 loginUrl 面板上就有“去登录”（登录模式打开它），done() 清掉。
   // The shared browser: use(fn) queues for it, opens a new tab for fn, then closes the tab and lets go. One app at a

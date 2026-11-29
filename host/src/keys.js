@@ -8,8 +8,8 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export function loadKeys(dataDir) {
-  const dir = join(dataDir, "keys");
+export function loadKeys(hostDir) {
+  const dir = join(hostDir, "keys");
   const file = join(dir, "host-ed25519.pem");
   if (!existsSync(file)) {
     mkdirSync(dir, { recursive: true });

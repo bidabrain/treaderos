@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // 应用设置：manifest 的 settings 声明字段（key、type、label、default），面板按声明生成表单，值存在 settings/<id>.json。
-// 类型：string、number、bool、secret。secret 在面板里只显示“已填写”，永远不发给设备。
+// 类型：string、number、bool、secret。secret 在面板里只显示“已填写”，永远不发给设备。设置存在 Apps/<id>/settings.json。
 // App settings: manifest.settings declares fields (key, type, label, default); the panel builds a form from it and
-// values live in settings/<id>.json. Types: string, number, bool, secret. Secrets show only as "set" in the panel and
+// values live in Apps/<id>/settings.json. Types: string, number, bool, secret. Secrets show only as "set" in the panel and
 // never reach devices.
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -12,9 +12,8 @@ import { join } from "node:path";
 const TYPES = new Set(["string", "number", "bool", "secret"]);
 
 export class Settings {
-  constructor(dataDir) {
-    this.dir = join(dataDir, "settings");
-    mkdirSync(this.dir, { recursive: true });
+  constructor(layout) {
+    this.layout = layout;
   }
 
   static schema(manifest) {
@@ -25,7 +24,7 @@ export class Settings {
   }
 
   raw(id) {
-    const file = join(this.dir, id + ".json");
+    const file = this.layout.settings(id);
     return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   }
 
@@ -66,7 +65,8 @@ export class Settings {
         raw[f.key] = String(v ?? "").slice(0, 4000);
       }
     }
-    const file = join(this.dir, id + ".json");
+    const file = this.layout.settings(id);
+    mkdirSync(this.layout.app(id), { recursive: true });
     writeFileSync(file + ".tmp", JSON.stringify(raw, null, 2), { mode: 0o600 });
     renameSync(file + ".tmp", file);
   }

@@ -14,8 +14,8 @@ const PAIR_TTL_MS = 10 * 60 * 1000;
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
 export class Devices {
-  constructor(dataDir) {
-    this.file = join(dataDir, "devices.json");
+  constructor(hostDir) {
+    this.file = join(hostDir, "devices.json");
     this.devices = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : [];
     this.pairs = new Map();
     this.dirty = false;

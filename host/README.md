@@ -54,7 +54,7 @@ library.
 
 ## 共享浏览器和远程画面 / Shared browser and remote screen
 
-镜像里带一个 Chromium（约多 400 MB 压缩后），有界面地跑在虚拟屏幕上，用户资料在 `data/browser/profile`，小红书、微博、X 这类应用共用它，登录状态长期保存。第一次有应用要用时才打开，空闲 15 分钟关掉。面板“远程画面”能看到并操作这块屏幕；有的网站（比如 X）看到调试端口就不让登录，所以登录走“登录模式”：应用提示要登录时点“去登录”，在画面里登录好点“登录好了”。远程画面只在登录面板后能看，不经过设备接口。
+宿主只提供通用能力（浏览器、VNC 远程画面、Python、图片处理、后台任务、HTTP），具体功能都在应用包里。镜像里带一个 Chromium，有界面地跑在虚拟屏幕上；每个应用用自己的资料（`Apps/<id>/browser/`），登录状态互不影响、长期保存。第一次有应用要用时才打开，空闲 15 分钟关掉。面板“远程画面”能看到并操作这块屏幕；有的网站（比如 X）看到调试端口就不让登录，所以登录走“登录模式”：应用提示要登录时点“去登录”，在画面里登录好点“登录好了”。远程画面只在登录面板后能看，不经过设备接口。
 
 The image carries a Chromium (about 400 MB more compressed) running with a window on a virtual screen, its profile in
 `data/browser/profile`; apps such as Xiaohongshu, Weibo and X share it and their sign-ins persist. It opens when an
@@ -75,21 +75,33 @@ device API.
 
 ## 数据目录 / Data directory
 
+每个应用一个文件夹，和设备 TF 卡上的 `Apps/<id>/` 对应；备份、搬家或彻底删掉一个应用都只动这一个文件夹。宿主自己的东西在 `host/`。0.2 以前的布局（`apps/`、`appdata/`、`settings/`、`logs/`）第一次启动时自动搬过来，只改名不删东西。
+
+One folder per app, matching `Apps/<id>/` on the device's TF card; backing up, moving or removing an app touches that
+folder alone. The host's own files are under `host/`. The pre-0.3 layout (`apps/`, `appdata/`, `settings/`, `logs/`)
+moves over on first start, by renaming only.
+
 ```
 data/
-  apps/<id>/state.json            当前版本和保留的版本 / current and kept versions
-  apps/<id>/versions/<短哈希>/     解开的包 / unpacked package
-  apps/<id>/versions/<短哈希>.tpk  原始包 / original package
-  appdata/<id>/                   应用在服务器上的数据（kv.json、files/、blobs/）/ app data on the server
-  tomato/                         番茄下载器的数据和书（打开 tomato 才有）/ the Tomato downloader's data and books (with tomato on)
-  settings/<id>.json              应用设置（含密钥）/ app settings (with secrets)
-  devices.json                    已配对设备（只存令牌哈希）/ paired devices (token hashes only)
-  keys/host-ed25519.pem           宿主签名私钥 / host signing key
-  logs/                           日志 / logs
+  Apps/<id>/
+    code/                 各版本的包和解开的代码、state.json（宿主管）/ packages, unpacked code, state.json (host-managed)
+    data/                 应用的数据：kv.json、files/、blobs/ / the app's data
+    settings.json         面板里填的设置（含密钥）/ settings from the panel (with secrets)
+    logs/app.log          这个应用的日志 / this app's log
+    browser/              这个应用自己的浏览器资料（登录状态）/ this app's browser profile (its sign-ins)
+    python/               Python 虚拟环境（按 requirements.txt 建，可删了重建）/ Python venv (rebuildable)
+  host/
+    devices.json          已配对设备（只存令牌哈希）/ paired devices (token hashes only)
+    keys/                 宿主签名私钥 / host signing key
+    logs/                 宿主和浏览器的日志 / host and browser logs
+  tomato/                 番茄下载器（打开 tomato 才有）/ the Tomato downloader (with tomato on)
 ```
 
-备份就是备份整个 `data`。`keys/` 和 `settings/` 里有密钥，不要放到公开的地方。
-Back up the whole `data` folder. `keys/` and `settings/` hold secrets; keep them private.
+卸载时选“保留数据”只删 `code/` 和 `python/`，其余都留着，以后装回来接着用；不保留就整个 `Apps/<id>/` 删掉。备份就是备份整个 `data`；`host/keys/` 和各应用的 `settings.json`、`browser/` 里有密钥和登录，不要放到公开的地方。
+
+Uninstalling with "keep data" removes only `code/` and `python/`; otherwise the whole `Apps/<id>/` goes. Back up the
+whole `data` folder; `host/keys/`, each app's `settings.json` and `browser/` hold secrets and sign-ins, so keep them
+private.
 
 ## 写应用的服务器部分 / Writing an app's server part
 
@@ -111,6 +123,7 @@ Put `server.js` in the package; exported functions listed in `manifest.remote.fu
 | `ctx.background(key, fn)` / `ctx.isRunning(key)` | 调用返回后接着跑的后台任务（同一个 key 同时一个），跑的时候 worker 不会因为空闲被关掉 / a background task that keeps running after the call returns (one per key); the worker is not closed for idleness meanwhile |
 | `ctx.browser.use(async (page, context) => …)` | 共享浏览器（Playwright 页面）：一次只有一个应用在用，排队；用完自动关标签页 / the shared browser (a Playwright page): one app at a time, queued; the tab closes afterwards |
 | `ctx.browser.needHuman(原因, {loginUrl})` / `ctx.browser.done()` | 在面板“远程画面”上提示要人来做事，给了 loginUrl 就有“去登录” / ask for a person on the panel's remote screen; with loginUrl it offers a sign-in |
+| `ctx.python.run(脚本, 参数, {input})` / `ctx.python.json(脚本, 数据)` | 跑包里的 Python 脚本，工作目录是应用的 `data/files`；包里有 `requirements.txt` 就在 `Apps/<id>/python/` 建虚拟环境装依赖（内容变了才重装）/ run a Python script from the package in the app's `data/files`; a `requirements.txt` gets its own venv under `Apps/<id>/python/` (reinstalled only when it changes) |
 | `ctx.device` | 调用的设备：id、名字、语言、显示大小 / calling device |
 | `ctx.log(...)` / `ctx.warn(...)` | 写到面板的日志 / to the panel log |
 

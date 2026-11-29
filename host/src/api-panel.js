@@ -43,14 +43,20 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
       auth(req);
       json(res, 200, browser.status());
     }],
+    // 只把屏幕和 VNC 打开（看看现在的画面）；浏览器由应用自己按需打开。/ Open only the screen and VNC (to look at
+    // what is there); apps open the browser when they need it.
     ["POST", /^\/panel\/api\/browser\/start$/, async (req, res) => {
       auth(req);
-      if (!browser.login) await browser.ensure();
+      if (!browser.available()) throw new HttpError(503, "这个宿主镜像里没有浏览器 / no browser in this image");
+      await browser.startScreen();
       json(res, 200, browser.status());
     }],
     ["POST", /^\/panel\/api\/browser\/login$/, async (req, res) => {
       auth(req);
-      await browser.startLogin((await readJson(req)).url);
+      const body = await readJson(req);
+      await browser.startLogin(String(body.app || ""), body.url).catch((e) => {
+        throw new HttpError(e.code || 500, e.message);
+      });
       json(res, 200, browser.status());
     }],
     ["POST", /^\/panel\/api\/browser\/login\/done$/, async (req, res) => {

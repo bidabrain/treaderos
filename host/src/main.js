@@ -15,25 +15,27 @@ import { panelApi } from "./api-panel.js";
 import { Devices } from "./devices.js";
 import { HttpError, json } from "./http.js";
 import { loadKeys } from "./keys.js";
+import { migrate } from "./layout.js";
 import { Logs } from "./logs.js";
 import { Runner } from "./runner.js";
 import { Settings } from "./settings.js";
 import { Store } from "./store.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
 export function createHost({ dataDir, adminPassword }) {
-  const keys = loadKeys(dataDir);
-  const store = new Store(dataDir, keys);
-  const settings = new Settings(dataDir);
-  const logs = new Logs(dataDir);
-  const devices = new Devices(dataDir);
-  const browser = new BrowserService(dataDir, logs);
+  const layout = migrate(dataDir, (msg) => console.log(msg));
+  const keys = loadKeys(layout.host);
+  const store = new Store(layout, keys);
+  const settings = new Settings(layout);
+  const logs = new Logs(layout);
+  const devices = new Devices(layout.host);
+  const browser = new BrowserService(layout, logs);
   const runner = new Runner(store, settings, logs, browser);
-  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser };
+  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout };
   const device = deviceApi(ctx);
   const panel = panelApi(ctx);
 
@@ -88,7 +90,8 @@ export function createHost({ dataDir, adminPassword }) {
       return;
     }
     try {
-      if (!browser.login) await browser.ensure();
+      if (!browser.available()) throw new Error("no browser");
+      await browser.startScreen();
     } catch (e) {
       socket.end("HTTP/1.1 503 Service Unavailable\r\n\r\n");
       return;

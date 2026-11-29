@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 宿主上的应用包仓库。数据目录布局：
-//   apps/<id>/state.json            当前版本、保留的版本（最近 3 个）、是否停用
-//   apps/<id>/versions/<短哈希>/     解开的包（server.js 从这里跑）
-//   apps/<id>/versions/<短哈希>.tpk  原始包（设备下载这个）
-//   appdata/<id>/                   应用在服务器上的数据（kv、文件、资源），换版本、卸载（保留数据时）都不动
-// Package store on the host. Data directory layout:
-//   apps/<id>/state.json            current version, kept versions (last 3), disabled flag
-//   apps/<id>/versions/<short>/     unpacked package (server.js runs from here)
-//   apps/<id>/versions/<short>.tpk  original package (what devices download)
-//   appdata/<id>/                   the app's data on the server (kv, files, blobs); untouched by upgrades and by
-//                                   uninstalls that keep data
+// 宿主上的应用包仓库，布局见 layout.js：
+//   Apps/<id>/code/state.json                当前版本、保留的版本（最近 3 个）、是否停用
+//   Apps/<id>/code/versions/<短哈希>/         解开的包（server.js 从这里跑）
+//   Apps/<id>/code/versions/<短哈希>.tpk      原始包（设备下载这个）
+//   Apps/<id>/data/                          应用的数据，换版本、卸载（保留数据时）都不动
+// Package store on the host; see layout.js for the layout:
+//   Apps/<id>/code/state.json                current version, kept versions (last 3), disabled flag
+//   Apps/<id>/code/versions/<short>/         unpacked package (server.js runs from here)
+//   Apps/<id>/code/versions/<short>.tpk      original package (what devices download)
+//   Apps/<id>/data/                          the app's data; untouched by upgrades and by uninstalls that keep data
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,19 +25,17 @@ function writeAtomic(file, data) {
 }
 
 export class Store {
-  constructor(dataDir, keys) {
-    this.dir = dataDir;
+  constructor(layout, keys) {
+    this.layout = layout;
     this.keys = keys;
-    mkdirSync(join(dataDir, "apps"), { recursive: true });
-    mkdirSync(join(dataDir, "appdata"), { recursive: true });
     this.cache = new Map();
   }
 
   appDir(id) {
-    return join(this.dir, "apps", id);
+    return this.layout.code(id);
   }
   dataDir(id) {
-    return join(this.dir, "appdata", id);
+    return this.layout.data(id);
   }
   versionDir(id, short) {
     return join(this.appDir(id), "versions", short);
@@ -62,9 +59,8 @@ export class Store {
   }
 
   ids() {
-    const root = join(this.dir, "apps");
-    return readdirSync(root, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && existsSync(join(root, d.name, "state.json")))
+    return readdirSync(this.layout.apps, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && existsSync(join(this.layout.code(d.name), "state.json")))
       .map((d) => d.name)
       .sort();
   }
@@ -161,10 +157,14 @@ export class Store {
     return true;
   }
 
+  // 卸载：保留数据时只删代码和 Python 环境（能重建的），数据、设置、日志、浏览器资料都留着；不保留就整个文件夹删掉。
+  // Uninstall: keeping data removes only the code and the Python environment (both rebuildable) and keeps data,
+  // settings, logs and the browser profile; otherwise the whole folder goes.
   uninstall(id, keepData) {
     if (!this.state(id)) return false;
     rmSync(this.appDir(id), { recursive: true, force: true });
-    if (!keepData) rmSync(this.dataDir(id), { recursive: true, force: true });
+    rmSync(this.layout.python(id), { recursive: true, force: true });
+    if (!keepData) rmSync(this.layout.app(id), { recursive: true, force: true });
     this.cache.delete(id);
     return true;
   }

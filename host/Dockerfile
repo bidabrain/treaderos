@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Treader contributors
 # SPDX-License-Identifier: Apache-2.0
-# TreaderOS 应用宿主镜像。npm 依赖：sharp（图片处理）、playwright-core（server.js 连共享浏览器）、noVNC（面板的远程
-# 画面）。系统包：Chromium、Xvfb、x11vnc 和中日韩字体，给共享浏览器用（约多 400 MB）。以 root 启动后由
-# docker-entrypoint.sh 改好数据目录的属主，再降成 PUID:PGID 运行。
-# TreaderOS app host image. npm: sharp (image processing), playwright-core (server.js reaches the shared browser) and
-# noVNC (the panel's remote screen). System packages: Chromium, Xvfb, x11vnc and CJK fonts for the shared browser
-# (about 400 MB more). It starts as root; docker-entrypoint.sh fixes the data directory's owner and then runs as
-# PUID:PGID.
+# TreaderOS 应用宿主镜像：宿主只提供通用能力，具体功能都在应用包里。npm 依赖：sharp（图片处理）、playwright-core
+# （server.js 连浏览器）、noVNC（面板的远程画面）。系统包：Chromium、Xvfb、x11vnc、中日韩字体（浏览器和远程画面），
+# python3 和 venv（应用的 Python 脚本，各自的虚拟环境）。以 root 启动后由 docker-entrypoint.sh 改好数据目录的属主，
+# 再降成 PUID:PGID 运行。
+# TreaderOS app host image: the host provides general abilities only and features live in app packages. npm: sharp
+# (image processing), playwright-core (server.js reaches the browser) and noVNC (the panel's remote screen). System
+# packages: Chromium, Xvfb, x11vnc and CJK fonts (browser and remote screen), python3 and venv (apps' Python scripts,
+# each in its own environment). It starts as root; docker-entrypoint.sh fixes the data directory's owner and then runs
+# as PUID:PGID.
 FROM node:22-slim
 LABEL org.opencontainers.image.source="https://github.com/bidabrain/treaderos"
 
@@ -19,6 +21,7 @@ ENV NODE_ENV=production \
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium xvfb x11vnc fonts-noto-cjk fonts-noto-color-emoji ca-certificates \
+      python3 python3-venv python3-pip \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

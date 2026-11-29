@@ -108,18 +108,19 @@ async function loadBrowser() {
     : (st.running ? "浏览器开着" : "浏览器没开（应用要用时会自己打开）")
       + (st.holder ? "，" + st.holder + " 正在用" : "")
       + (st.queued ? "，还有 " + st.queued + " 个在排队" : "")
-      + (st.login ? "。登录模式：在下面的画面里登录，好了点“登录好了”" : "");
+      + (st.profile ? "（" + st.profile + " 的资料）" : "")
+      + (st.login ? "。" + st.login.app + " 的登录模式：在下面的画面里登录，好了点“登录好了”" : "");
   $("browser-human").replaceChildren(
     ...st.human.map((h) => el("p", { class: "notice" }, el("strong", {}, h.app), "：" + h.reason,
-      h.loginUrl && !st.login ? el("button", { onclick: () => startLogin(h.loginUrl) }, "去登录") : "")),
+      h.loginUrl && !st.login ? el("button", { onclick: () => startLogin(h.app, h.loginUrl) }, "去登录") : "")),
     st.login ? el("p", {}, el("button", { class: "primary", onclick: endLogin }, "登录好了")) : "",
   );
 }
 
-async function startLogin(url) {
+async function startLogin(app, url) {
   closeScreen();
   try {
-    await api("POST", "/browser/login", { url });
+    await api("POST", "/browser/login", { app, url });
   } catch (e) {
     $("browser-status").textContent = "进不了登录模式：" + e.message;
     return;
