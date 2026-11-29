@@ -16,7 +16,10 @@
 
 static tos_net_status_t s_st;
 
-static int s_seq, s_ready[16], s_n, s_scan_job;
+static int s_seq, s_ready[16], s_n, s_scan_job, s_link_job[16], s_link_mode[16], s_link_n;
+// 测试用：为真时连 Wi-Fi 失败（看会不会改开热点）。/ For tests: when true, joining Wi-Fi fails (to see the hotspot
+// fallback).
+bool g_net_wifi_fails;
 // 保存的网络（电脑上只在内存里）。/ Saved networks (in memory on the host).
 static tos_wifi_known_t s_known[8];
 static int s_known_n;
@@ -48,6 +51,14 @@ esp_err_t tos_net_wifi_forget(const char* ssid) {
     return ESP_OK;
 }
 void tos_net_wifi_changed(void) {}
+int tos_net_submit_link(int mode) {
+    if (s_n >= 16 || s_link_n >= 16) return 0;
+    s_ready[s_n++] = ++s_seq;
+    s_link_job[s_link_n] = s_seq;
+    s_link_mode[s_link_n++] = mode;
+    return s_seq;
+}
+
 int tos_net_submit_scan(void) {
     if (s_n >= 16) return 0;
     s_ready[s_n++] = ++s_seq;
@@ -88,6 +99,26 @@ bool tos_net_take(tos_net_result_t* out) {
     memset(out, 0, sizeof(*out));
     out->job = s_ready[0];
     memmove(s_ready, s_ready + 1, sizeof(int) * --s_n);
+    for (int i = 0; i < s_link_n; i++) {
+        if (s_link_job[i] != out->job) continue;
+        const int mode = s_link_mode[i];
+        memmove(s_link_job + i, s_link_job + i + 1, sizeof(int) * (size_t)(s_link_n - i - 1));
+        memmove(s_link_mode + i, s_link_mode + i + 1, sizeof(int) * (size_t)(s_link_n - i - 1));
+        s_link_n--;
+        // 传文件的连接：Wi-Fi 给一个局域网地址，热点给 192.168.4.1。/ Transfer links: a LAN address on Wi-Fi,
+        // 192.168.4.1 on the hotspot.
+        const char* body = mode == 2 ? "{\"mode\":\"ap\",\"ip\":\"192.168.4.1\",\"ssid\":\"ReadPico-ABCD\",\"password\":\"readpico\"}"
+                         : mode == 1 ? "{\"mode\":\"wifi\",\"ip\":\"192.168.1.50\",\"ssid\":\"Home-5G\"}" : "{}";
+        if (mode == 1 && g_net_wifi_fails) {
+            out->err = ESP_FAIL;
+            strcpy(out->error, "附近没有保存过的 Wi-Fi");
+            return true;
+        }
+        out->status = 200;
+        out->body = strdup(body);
+        out->len = strlen(body);
+        return true;
+    }
     if (out->job == s_scan_job) {
         // 扫描给一份固定的附近网络。/ A scan returns a fixed set of nearby networks.
         static const char list[] = "[{\"ssid\":\"Home-5G\",\"rssi\":-48,\"secure\":true},"

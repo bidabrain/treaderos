@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "epdiy.h"
+#include "tos_ui.h"
 
 #define TUI_BLACK 0x00
 #define TUI_GRAY 0x77
@@ -74,6 +75,16 @@ typedef enum { TKBD_NONE, TKBD_CHANGED, TKBD_RELAYOUT, TKBD_SUBMIT, TKBD_CANCEL 
 tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray);
 const char* tkbd_text(void);
 bool tkbd_find(int c, int* x, int* y);
+
+/* ---- 传文件页（tos_xfer.c）/ Transfer page (tos_xfer.c) ---- */
+
+typedef enum { TXFER_NONE, TXFER_STATUS, TXFER_ALL } txfer_change_t;
+bool txfer_active(void);
+void txfer_draw(void);
+txfer_change_t txfer_show(const tos_xfer_view_t* v);
+EpdRect txfer_status_rect(void);
+bool txfer_hit_stop(int x, int y);
+void txfer_close(void);
 
 /* ---- 阅读页（tos_read.c）/ Reading page (tos_read.c) ---- */
 

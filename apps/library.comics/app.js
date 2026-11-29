@@ -98,6 +98,15 @@ async function open(ep) {
   draw();
 }
 
+// Wi-Fi 传漫画：系统传文件页，手机把 CBZ 传进 comics/（单本；系列文件夹在电脑上建）。/ Wi-Fi transfer: the system
+// page takes CBZ files into comics/ from a phone (single books; series folders are made on a computer).
+async function wifi() {
+  const r = await ui.transfer({ title: "Wi-Fi 传漫画", folders: [{ path: "comics:", label: "漫画", exts: [".cbz"] }] });
+  note = r.count ? "收到 " + r.count + " 本漫画" : "";
+  scan();
+  draw();
+}
+
 function drawSeries() {
   const s = series;
   const body = [];
@@ -136,7 +145,7 @@ function draw() {
       });
     } else body.push({ type: "row", text: it.name, sub: "单本", value: status(it.path), onTap() { open(it); } });
   }
-  ui.render({ title: "漫画", back: true, body });
+  ui.render({ title: "漫画", back: true, actions: [{ text: "Wi-Fi 传漫画", onTap: wifi }], body });
 }
 
 app.onBack(() => {

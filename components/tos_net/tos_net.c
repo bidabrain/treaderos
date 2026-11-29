@@ -55,6 +55,8 @@ static char s_ssid[33], s_host[160], s_token[96];
 static bool s_has_wifi, s_from_treader, s_online;
 static int s_scale;
 static char s_wallpaper[200];
+static volatile bool s_hold;      // 传文件时一直开着，不按空闲关 / Kept on for a transfer, no idle shutdown
+static volatile bool s_ap;        // 开着设备热点 / The device hotspot is on
 static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
 static char s_error[96];
 static void (*s_activity)(bool);
@@ -268,6 +270,7 @@ esp_err_t tos_net_set_token(const char* token) {
 
 static EventGroupHandle_t s_bits;
 static esp_netif_t* s_netif;
+static esp_netif_t* s_ap_netif;
 static bool s_wifi_inited, s_wifi_started;
 
 static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
@@ -421,6 +424,99 @@ static esp_err_t wifi_up(void) {
 
 void tos_net_wifi_changed(void) { s_reconnect = true; }
 
+/* ---- 传文件时的连接 / Links for transfers ---- */
+
+// 热点：名字 ReadPico-<MAC 后四位>，口令和 Treader 传书一样，最多 2 台，地址 192.168.4.1。
+// Hotspot: named ReadPico-<last four MAC hex>, the same passphrase as Treader's transfer, at most two stations,
+// address 192.168.4.1.
+#define AP_PASSWORD "readpico"
+
+static void ap_down(void) {
+    if (!s_ap) return;
+    esp_wifi_stop();
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    s_wifi_started = false;
+    s_ap = false;
+    if (s_activity) s_activity(false);
+    ESP_LOGI(TAG, "hotspot off");
+}
+
+static esp_err_t ap_up(char* ssid, size_t cap) {
+    wifi_down();
+    esp_err_t err = wifi_init_once();
+    if (err != ESP_OK) return err;
+    if (!s_ap_netif) s_ap_netif = esp_netif_create_default_wifi_ap();
+    uint8_t mac[6] = {0};
+    esp_wifi_get_mac(WIFI_IF_AP, mac);
+    snprintf(ssid, cap, "ReadPico-%02X%02X", mac[4], mac[5]);
+    wifi_config_t wc = {0};
+    memcpy(wc.ap.ssid, ssid, strlen(ssid));
+    wc.ap.ssid_len = (uint8_t)strlen(ssid);
+    memcpy(wc.ap.password, AP_PASSWORD, strlen(AP_PASSWORD));
+    wc.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    wc.ap.max_connection = 2;
+    wc.ap.channel = 6;
+    if ((err = esp_wifi_set_mode(WIFI_MODE_AP)) != ESP_OK) return err;
+    if ((err = esp_wifi_set_config(WIFI_IF_AP, &wc)) != ESP_OK) return err;
+    if (s_activity) s_activity(true);
+    if ((err = esp_wifi_start()) != ESP_OK) {
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        if (s_activity) s_activity(false);
+        return err;
+    }
+    s_wifi_started = true;
+    s_ap = true;
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    ESP_LOGI(TAG, "hotspot on: %s", ssid);
+    return ESP_OK;
+}
+
+// LINK 任务：mode 1 连保存的 Wi-Fi 并一直开着，2 开设备热点，0 放开（热点关掉、Wi-Fi 回到按空闲关）。
+// 回复是 JSON：{"mode":"wifi"|"ap","ip":…,"ssid":…,"password":…}（password 只在热点时给，是公开的固定口令）。
+// The LINK job: mode 1 joins saved Wi-Fi and keeps it on, 2 opens the device hotspot, 0 lets go (hotspot off, Wi-Fi
+// back to idle shutdown). The reply is JSON {"mode":"wifi"|"ap","ip":…,"ssid":…,"password":…} (password only for the
+// hotspot, a fixed public passphrase).
+static void run_link(int mode, tos_net_result_t* r) {
+    char body[256];
+    if (mode == 0) {
+        s_hold = false;
+        ap_down();
+        r->status = 200;
+        snprintf(body, sizeof(body), "{}");
+    } else if (mode == 2) {
+        char ssid[33];
+        r->err = ap_up(ssid, sizeof(ssid));
+        if (r->err != ESP_OK) {
+            snprintf(r->error, sizeof(r->error), "开不了热点（%s）", esp_err_to_name(r->err));
+            return;
+        }
+        s_hold = true;
+        r->status = 200;
+        snprintf(body, sizeof(body), "{\"mode\":\"ap\",\"ip\":\"192.168.4.1\",\"ssid\":\"%s\",\"password\":\"%s\"}", ssid,
+                 AP_PASSWORD);
+    } else {
+        ap_down();
+        if ((r->err = wifi_up()) != ESP_OK) {
+            tos_net_status_t st;
+            tos_net_status(&st);
+            snprintf(r->error, sizeof(r->error), "%s", st.last_error);
+            return;
+        }
+        s_hold = true;
+        esp_netif_ip_info_t ip = {0};
+        esp_netif_get_ip_info(s_netif, &ip);
+        char ssid[33];
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(ssid, s_ssid, sizeof(ssid));
+        xSemaphoreGive(s_lock);
+        r->status = 200;
+        snprintf(body, sizeof(body), "{\"mode\":\"wifi\",\"ip\":\"" IPSTR "\",\"ssid\":\"%s\"}", IP2STR(&ip.ip), ssid);
+    }
+    r->len = strlen(body);
+    r->body = heap_caps_malloc(r->len + 1, PSRAM);
+    if (r->body) memcpy(r->body, body, r->len + 1);
+}
+
 // 扫描任务：结果写成 JSON 数组，同名只留最强的。/ The scan job: results as a JSON array, strongest per name.
 static void run_scan(tos_net_result_t* r) {
     uint16_t cnt = 0;
@@ -512,6 +608,16 @@ static void run(job_t* j, tos_net_result_t* r) {
     r->job = j->job;
     if (!strcmp(j->method, "SCAN")) {
         run_scan(r);
+        return;
+    }
+    if (!strncmp(j->method, "LINK", 4)) {
+        run_link(j->method[4] - '0', r);
+        return;
+    }
+    // 开着热点时连不了外网。/ No internet while the hotspot is on.
+    if (s_ap) {
+        r->err = ESP_ERR_INVALID_STATE;
+        snprintf(r->error, sizeof(r->error), "设备热点开着，先停掉传文件");
         return;
     }
     char url[400], auth[112];
@@ -638,11 +744,12 @@ static void run(job_t* j, tos_net_result_t* r) {
 static void task(void* arg) {
     job_t j;
     for (;;) {
-        if (xQueueReceive(s_jobs, &j, s_online ? pdMS_TO_TICKS(IDLE_OFF_MS) : portMAX_DELAY) != pdTRUE) {
+        const bool idle_off = s_online && !s_hold;
+        if (xQueueReceive(s_jobs, &j, idle_off ? pdMS_TO_TICKS(IDLE_OFF_MS) : portMAX_DELAY) != pdTRUE) {
             wifi_down();
             continue;
         }
-        if (s_reconnect) {
+        if (s_reconnect && !s_hold) {
             s_reconnect = false;
             wifi_down();
         }
@@ -689,6 +796,19 @@ int tos_net_submit(const tos_net_req_t* req) {
     if (req->app_hash) snprintf(j.app_hash, sizeof(j.app_hash), "%s", req->app_hash);
     if (req->if_none_match) snprintf(j.inm, sizeof(j.inm), "%s", req->if_none_match);
     j.max_body = req->max_body;
+    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+        job_free(&j);
+        return 0;
+    }
+    return j.job;
+}
+
+int tos_net_submit_link(int mode) {
+    if (!s_jobs || mode < 0 || mode > 2) return 0;
+    job_t j = {0};
+    j.job = ++s_seq;
+    snprintf(j.method, sizeof(j.method), "LINK%d", mode);
+    j.path = dup_psram("link");
     if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;

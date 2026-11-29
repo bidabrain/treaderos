@@ -138,8 +138,21 @@ static void pump(int force) {
         if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         else present(p);
     }
+    // 应用开着 ui.transfer：画（或更新）系统传文件页。/ An app has ui.transfer open: draw (or update) the system
+    // transfer page.
+    tos_xfer_view_t xv;
+    if (tos_js_take_xfer(&xv)) present(tos_ui_xfer_show(&xv));
     const tos_js_app_t* next = tos_js_take_switch();
     if (next) launch(next, false);
+}
+
+// 关掉传文件页并停服务（返回键、Home、锁屏前）；应用收到 Promise 结果。/ Close the transfer page and stop the
+// service (Back, Home, before locking); the app gets its Promise result.
+static void xfer_stop(void) {
+    if (!tos_ui_xfer_active()) return;
+    present(tos_ui_xfer_close());
+    tos_js_event((tos_event_t){TOS_H_XFER_STOP, 0});
+    pump(-1);
 }
 
 static void launch(const tos_js_app_t* app, bool boot) {
@@ -184,6 +197,11 @@ static int key_hit(int x, int y) {
 // Go to the launcher (Home) or the recent apps: first let the current app wind down (the reading page closes and
 // hands it the position, the keyboard cancels), then open the launcher.
 static void to_launcher(const char* page) {
+    if (tos_ui_xfer_active()) {
+        tos_ui_xfer_close();
+        tos_js_event((tos_event_t){TOS_H_XFER_STOP, 0});
+        tos_js_tick();
+    }
     if (tos_ui_read_active()) {
         tos_ui_read_close();
         tos_js_event((tos_event_t){TOS_H_READ_DONE, 0});
@@ -202,6 +220,10 @@ static void to_launcher(const char* page) {
 // The keys below the panel follow Android: left is Back, middle is Home (hold 0.5 s for a full refresh), right is the
 // recent apps; in the reading page left and right still turn pages.
 static void on_key(int k) {
+    if (k == 0 && tos_ui_xfer_active()) {
+        xfer_stop();
+        return;
+    }
     if (k == 0) {
         if (tos_ui_read_active()) {
             present(tos_ui_turn(-1));
@@ -264,6 +286,8 @@ static void boot_splash(void) {
 
 static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "lock");
+    // 锁屏会关 Wi-Fi，传文件先停掉。/ Locking turns Wi-Fi off, so stop a transfer first.
+    xfer_stop();
     app_touch_pause();
     epd_hl_set_all_white(&s_hl);
     // 设置里选了壁纸就铺满整屏画它，没选或解不开显示 TreaderOS。/ A wallpaper picked in Settings fills the screen;
@@ -455,6 +479,10 @@ void app_main(void) {
             if (read_pico_pmu_take_key_short()) {
                 if (now < ignore_key_until) {
                     ESP_LOGI(TAG, "ignore power key right after wake");
+                } else if (tos_ui_xfer_active()) {
+                    // 传文件时不锁屏不休眠（锁屏会关 Wi-Fi）；点“停止”以后再按。/ No lock or sleep during a transfer
+                    // (locking turns Wi-Fi off); press again after "停止".
+                    ESP_LOGI(TAG, "ignore power key during a Wi-Fi transfer");
                 } else {
                     lock_and_sleep();
                     down = false;

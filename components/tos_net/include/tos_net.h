@@ -85,6 +85,11 @@ esp_err_t tos_net_wifi_forget(const char* ssid);
 /// / Queue a scan: the result body is a JSON array [{"ssid","rssi","secure"}] (strongest per name, strongest first).
 /// Returns the job id.
 int tos_net_submit_scan(void);
+/// 传文件用的连接：mode 1 连保存的 Wi-Fi 并一直开着（不按空闲关），2 开设备热点，0 放开。结果的 body 是 JSON
+/// {"mode","ip","ssid","password"}。开着热点时普通请求直接报错。/ A link for transfers: mode 1 joins saved Wi-Fi
+/// and keeps it on (no idle shutdown), 2 opens the device hotspot, 0 lets go. The result body is JSON
+/// {"mode","ip","ssid","password"}. While the hotspot is on, ordinary requests fail at once.
+int tos_net_submit_link(int mode);
 /// 下个请求前断开 Wi-Fi，重新挑网络（保存了新网络后用）。/ Drop Wi-Fi before the next request and pick a network
 /// again (after saving a new one).
 void tos_net_wifi_changed(void);

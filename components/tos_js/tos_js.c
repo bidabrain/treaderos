@@ -32,6 +32,7 @@
 #include "tos_json.h"
 #include "tos_net.h"
 #include "tos_pkg.h"
+#include "tos_transfer.h"
 
 #ifdef ESP_PLATFORM
 #include "multi_heap.h"
@@ -1695,9 +1696,17 @@ static void settle(pending_t* q, tos_net_result_t* r) {
     leave(ret);
 }
 
+static void xfer_link_done(tos_net_result_t* r);
+static bool xfer_is_link(int job);
+
 static void net_tick(void) {
     tos_net_result_t r;
     while (tos_net_take(&r)) {
+        if (xfer_is_link(r.job)) {
+            xfer_link_done(&r);
+            tos_net_free(&r);
+            continue;
+        }
         pending_t* q = NULL;
         for (int i = 0; i < MAX_PENDING; i++)
             if (s_pending_calls[i].job == r.job) q = &s_pending_calls[i];
@@ -1707,12 +1716,262 @@ static void net_tick(void) {
     }
 }
 
+// 对象的字符串属性（调用方 JS_FreeCString）；不是字符串返回 NULL。/ A string property of an object (the caller
+// frees it with JS_FreeCString); NULL when it is not a string.
+static const char* prop_cstr(JSContext* c, JSValueConst o, const char* key) {
+    JSValue v = JS_GetPropertyStr(c, o, key);
+    const char* s = JS_IsString(v) ? JS_ToCString(c, v) : NULL;
+    JS_FreeValue(c, v);
+    return s;
+}
+
+/* ---- Wi-Fi 传文件 / Wi-Fi transfer ---- */
+
+// ui.transfer({title, folders: [{path, label, exts}], network}) → Promise<{count}>：打开系统传文件页，手机或电脑在
+// 网页上把文件传进给的目录，点“停止”后交回这次收了几个。path 和读写一样查权限（books: / comics: / pictures: /
+// data:），inbox:（装应用的收件箱）和 fonts:（字体）只有桌面能用；exts 是扩展名（如 [".txt", ".epub"]）。network
+// 默认 "auto"：有保存的 Wi-Fi 先连，连不上开设备热点；"wifi" / "hotspot" 只用那一种。
+// ui.transfer({title, folders: [{path, label, exts}], network}) → Promise<{count}>: opens the system transfer page; a
+// phone or computer uploads files on a web page into the given folders, and "停止" resolves with how many arrived.
+// path is permission checked as for file access (books: / comics: / pictures: / data:); inbox: (the install inbox) and
+// fonts: are for the launcher only; exts are extensions (such as [".txt", ".epub"]). network defaults to "auto": saved
+// Wi-Fi first, the device hotspot when that fails; "wifi" / "hotspot" use only that one.
+static struct {
+    bool on;
+    int net;           // 0 自动 1 Wi-Fi 2 热点 / 0 auto 1 Wi-Fi 2 hotspot
+    int link_job, link_mode;
+    bool server;
+    tos_transfer_folder_t folders[TOS_TRANSFER_MAX_FOLDERS];
+    int n;
+    tos_xfer_view_t view;
+    bool dirty;
+    JSValue resolve;
+    int64_t poll_ms;
+} X;
+
+static bool xfer_is_link(int job) { return X.on && job && job == X.link_job; }
+
+static bool xfer_dir(JSContext* c, const char* in, char* out, size_t cap) {
+    const bool inbox = !strncmp(in, "inbox:", 6), fonts = !strncmp(in, "fonts:", 6);
+    if (inbox || fonts) {
+        if (!is_launcher()) {
+            JS_ThrowTypeError(c, "%s is for the launcher only", inbox ? "inbox:" : "fonts:");
+            return false;
+        }
+        snprintf(out, cap, "%s", inbox ? "/sdcard/Apps/.inbox" : "/sdcard/fonts");
+        return true;
+    }
+    return card_path(c, in, out, cap);
+}
+
+static void xfer_set(const char* line, const char* detail, int pct) {
+    if (strcmp(X.view.line, line) || strcmp(X.view.detail, detail) || X.view.pct != pct) X.dirty = true;
+    snprintf(X.view.line, sizeof(X.view.line), "%s", line);
+    snprintf(X.view.detail, sizeof(X.view.detail), "%s", detail);
+    X.view.pct = pct;
+}
+
+static void xfer_fail(const char* why) {
+    X.view.state = 2;
+    xfer_set(why, "点“关闭”回去。", -1);
+    X.dirty = true;
+}
+
+static void xfer_link_done(tos_net_result_t* r) {
+    X.link_job = 0;
+    if (r->err == ESP_OK && r->status == 200 && r->body) {
+        char mode[8] = "", ip[20] = "";
+        tos_json_get_str(r->body, "mode", mode, sizeof(mode));
+        tos_json_get_str(r->body, "ip", ip, sizeof(ip));
+        tos_json_get_str(r->body, "ssid", X.view.ssid, sizeof(X.view.ssid));
+        tos_json_get_str(r->body, "password", X.view.password, sizeof(X.view.password));
+        X.view.hotspot = !strcmp(mode, "ap");
+        snprintf(X.view.url, sizeof(X.view.url), "http://%s", ip);
+        if (tos_transfer_start(X.folders, X.n) != ESP_OK) {
+            tos_net_submit_link(0);
+            xfer_fail("传文件服务开不起来");
+            return;
+        }
+        X.server = true;
+        X.view.state = 1;
+        xfer_set("等待上传…", "传的时候不会锁屏，传完点“停止”。", -1);
+        X.dirty = true;
+        return;
+    }
+    // 自动：Wi-Fi 连不上就改开设备热点。/ Auto: when Wi-Fi fails, open the device hotspot instead.
+    if (X.net == 0 && X.link_mode == 1) {
+        char line[160];
+        snprintf(line, sizeof(line), "连不上 Wi-Fi，改开设备热点…");
+        X.link_mode = 2;
+        X.link_job = tos_net_submit_link(2);
+        xfer_set(line, r->error, -1);
+        if (!X.link_job) xfer_fail("开不了设备热点");
+        return;
+    }
+    char line[160];
+    snprintf(line, sizeof(line), "连不上：%s", r->error[0] ? r->error : "网络出错");
+    tos_net_submit_link(0);
+    xfer_fail(line);
+}
+
+// 每半秒看一下服务的状态，变了才重画。/ Check the service every half second; redraw only on a change.
+static void xfer_poll(void) {
+    if (!X.on || !X.server || now_ms() - X.poll_ms < 500) return;
+    X.poll_ms = now_ms();
+    tos_transfer_status_t st;
+    tos_transfer_status(&st);
+    char line[160], detail[160];
+    if (st.uploading) {
+        snprintf(line, sizeof(line), "正在收：%s", st.name);
+        snprintf(detail, sizeof(detail), "已收好 %d 个", st.done);
+        xfer_set(line, detail, st.total ? (int)(st.got * 100 / st.total) : 0);
+        return;
+    }
+    if (st.done) snprintf(line, sizeof(line), "已收好 %d 个文件", st.done);
+    else snprintf(line, sizeof(line), "等待上传…");
+    if (st.error[0]) snprintf(detail, sizeof(detail), "上次出错：%s", st.error);
+    else if (st.last[0]) snprintf(detail, sizeof(detail), "最近：%s", st.last);
+    else snprintf(detail, sizeof(detail), "传的时候不会锁屏，传完点“停止”。");
+    xfer_set(line, detail, -1);
+}
+
+// 收尾：停服务、放开网络，call_js 时把收了几个交给应用。/ Wind down: stop the service and let the network go; with
+// call_js, hand the app how many arrived.
+static void xfer_finish(bool call_js) {
+    if (!X.on) return;
+    int done = 0;
+    if (X.server) {
+        tos_transfer_status_t st;
+        tos_transfer_status(&st);
+        done = st.done;
+        tos_transfer_stop();
+    }
+    tos_net_submit_link(0);
+    JSValue res = X.resolve;
+    X.resolve = JS_UNDEFINED;
+    X.on = X.server = false;
+    X.link_job = 0;
+    if (!s_ctx) return;
+    if (call_js && JS_IsFunction(s_ctx, res)) {
+        JSValue arg = JS_NewObject(s_ctx);
+        JS_SetPropertyStr(s_ctx, arg, "count", JS_NewInt32(s_ctx, done));
+        call0(res, 1, &arg);
+        if (s_ctx) JS_FreeValue(s_ctx, arg);
+    }
+    if (s_ctx) JS_FreeValue(s_ctx, res);
+}
+
+bool tos_js_take_xfer(tos_xfer_view_t* out) {
+    if (!X.on || !X.dirty) return false;
+    X.dirty = false;
+    *out = X.view;
+    return true;
+}
+
+static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (X.on) return JS_ThrowTypeError(c, "a transfer is already open");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.transfer({folders})");
+    memset(X.folders, 0, sizeof(X.folders));
+    memset(&X.view, 0, sizeof(X.view));
+    X.n = 0;
+    JSValue fl = JS_GetPropertyStr(c, argv[0], "folders");
+    int64_t count = 0;
+    if (JS_IsArray(fl)) JS_GetLength(c, fl, &count);
+    if (count < 1 || count > TOS_TRANSFER_MAX_FOLDERS) {
+        JS_FreeValue(c, fl);
+        return JS_ThrowRangeError(c, "folders: 1 to %d entries", TOS_TRANSFER_MAX_FOLDERS);
+    }
+    char desc[200] = "收：";
+    for (int64_t i = 0; i < count; i++) {
+        JSValue f = JS_GetPropertyUint32(c, fl, (uint32_t)i);
+        tos_transfer_folder_t* d = &X.folders[X.n];
+        const char* path = JS_IsObject(f) ? prop_cstr(c, f, "path") : NULL;
+        const bool ok = path && xfer_dir(c, path, d->dir, sizeof(d->dir));
+        if (path) JS_FreeCString(c, path);
+        if (!ok) {
+            JS_FreeValue(c, f);
+            JS_FreeValue(c, fl);
+            return JS_HasException(c) ? JS_EXCEPTION : JS_ThrowTypeError(c, "folders[%d].path", (int)i);
+        }
+        const char* label = prop_cstr(c, f, "label");
+        snprintf(d->label, sizeof(d->label), "%s", label ? label : "文件");
+        if (label) JS_FreeCString(c, label);
+        // exts：数组或空格分开的字符串，统一成小写。/ exts: an array or a space-separated string, lower-cased.
+        JSValue ex = JS_GetPropertyStr(c, f, "exts");
+        char list[96] = "";
+        if (JS_IsArray(ex)) {
+            int64_t en = 0;
+            JS_GetLength(c, ex, &en);
+            for (int64_t k = 0; k < en; k++) {
+                JSValue e = JS_GetPropertyUint32(c, ex, (uint32_t)k);
+                const char* s = JS_ToCString(c, e);
+                if (s) {
+                    if (strlen(list) + strlen(s) + 2 < sizeof(list)) {
+                        if (list[0]) strcat(list, " ");
+                        strcat(list, s);
+                    }
+                    JS_FreeCString(c, s);
+                }
+                JS_FreeValue(c, e);
+            }
+        } else if (JS_IsString(ex)) {
+            const char* s = JS_ToCString(c, ex);
+            if (s) {
+                snprintf(list, sizeof(list), "%s", s);
+                JS_FreeCString(c, s);
+            }
+        }
+        JS_FreeValue(c, ex);
+        JS_FreeValue(c, f);
+        for (char* p = list; *p; p++)
+            if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
+        // 每个扩展名都要合格。/ Every extension must pass.
+        bool exts_ok = list[0] != 0;
+        char tmp[96];
+        snprintf(tmp, sizeof(tmp), "%s", list);
+        for (char* tok = strtok(tmp, " "); tok && exts_ok; tok = strtok(NULL, " ")) exts_ok = tos_transfer_ext_ok(tok);
+        if (!exts_ok || strlen(list) >= sizeof(d->exts)) {
+            JS_FreeValue(c, fl);
+            return JS_ThrowTypeError(c, "folders[%d].exts: extensions like \".txt\"", (int)i);
+        }
+        snprintf(d->exts, sizeof(d->exts), "%s", list);
+        char part[100];
+        snprintf(part, sizeof(part), "%s%s（%s）", X.n ? "、" : "", d->label, d->exts);
+        if (strlen(desc) + strlen(part) < sizeof(desc)) strcat(desc, part);
+        X.n++;
+    }
+    JS_FreeValue(c, fl);
+    const char* title = prop_cstr(c, argv[0], "title");
+    snprintf(X.view.title, sizeof(X.view.title), "%s", title ? title : "Wi-Fi 传文件");
+    if (title) JS_FreeCString(c, title);
+    const char* net = prop_cstr(c, argv[0], "network");
+    X.net = net && !strcmp(net, "wifi") ? 1 : net && !strcmp(net, "hotspot") ? 2 : 0;
+    if (net) JS_FreeCString(c, net);
+    snprintf(X.view.folders, sizeof(X.view.folders), "%s", desc);
+    tos_wifi_known_t known[1];
+    X.link_mode = X.net ? X.net : tos_net_wifi_known(known, 1) > 0 ? 1 : 2;
+    X.link_job = tos_net_submit_link(X.link_mode);
+    if (!X.link_job) return JS_ThrowInternalError(c, "network queue is full");
+    JSValue fns[2];
+    JSValue p = JS_NewPromiseCapability(c, fns);
+    if (JS_IsException(p)) return p;
+    X.resolve = fns[0];
+    JS_FreeValue(c, fns[1]);
+    X.on = true;
+    X.server = false;
+    X.view.state = 0;
+    xfer_set(X.link_mode == 2 ? "正在开设备热点…" : "正在连 Wi-Fi…", "", -1);
+    X.dirty = true;
+    return p;
+}
+
 static void install_api(void) {
     JSValue g = JS_GetGlobalObject(s_ctx);
     JSValue ui = JS_NewObject(s_ctx);
     put_fn(ui, "render", js_render, 2);
     put_fn(ui, "keyboard", js_keyboard, 1);
     put_fn(ui, "read", js_read, 1);
+    put_fn(ui, "transfer", js_transfer, 1);
     JS_SetPropertyStr(s_ctx, g, "ui", ui);
     put_fn(g, "setTimeout", js_set_timeout, 2);
     put_fn(g, "setInterval", js_set_interval, 2);
@@ -1842,6 +2101,11 @@ bool tos_js_start(const tos_js_app_t* app) {
 
 void tos_js_stop(void) {
     if (!s_rt) return;
+    // 应用退出时传文件一起停，网络放开。/ A transfer stops with its app and the network is let go.
+    if (X.on) {
+        xfer_finish(false);
+        tos_ui_xfer_close();
+    }
     // 键盘和词库在应用区里，先关掉。/ The keyboard and lexicon live in the app area; close them first.
     tos_ui_kbd_reset();
     pending_clear();
@@ -1895,6 +2159,10 @@ void tos_js_event(tos_event_t ev) {
     // that opened it.
     // 阅读页：报进度给 onProgress；退出（或打不开，index 为 1）时兑现 ui.read 的 Promise。/ The reading page: report
     // progress to onProgress; on exit (or a failed open, index 1) settle the ui.read Promise.
+    if (ev.handler == TOS_H_XFER_STOP) {
+        xfer_finish(true);
+        return;
+    }
     // 看图时删了图：壁纸要是那张就不用了。/ A picture was deleted while viewing: drop the wallpaper if it was that one.
     if (ev.handler == TOS_H_READ_DELETED) {
         wallpaper_check();
@@ -2012,6 +2280,7 @@ void tos_js_tick(void) {
         return;
     }
     net_tick();
+    xfer_poll();
     if (!s_ctx) return;
     const int64_t now = now_ms();
     // 新版本稳定跑过 10 秒就算通过试用。/ A new version that runs 10 seconds passes its trial.

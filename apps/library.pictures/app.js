@@ -61,6 +61,15 @@ async function view(a, i) {
   draw();
 }
 
+// Wi-Fi 传图：系统传文件页，手机把 JPEG / PNG 传进 pictures/（算在“其它”相册）。/ Wi-Fi transfer: the system page
+// takes JPEG / PNG into pictures/ from a phone (the "其它" album).
+async function wifi() {
+  const r = await ui.transfer({ title: "Wi-Fi 传图", folders: [{ path: "pictures:", label: "图片", exts: [".jpg", ".jpeg", ".png"] }] });
+  note = r.count ? "收到 " + r.count + " 张图" : "";
+  scan();
+  draw();
+}
+
 function draw() {
   const body = [];
   if (note) body.push({ type: "text", text: note });
@@ -83,7 +92,7 @@ function draw() {
       onTap() { album = a; note = ""; draw(); },
     })),
   });
-  ui.render({ title: "图库", back: true, body });
+  ui.render({ title: "图库", back: true, actions: [{ text: "Wi-Fi 传图", onTap: wifi }], body });
 }
 
 app.onBack(() => {

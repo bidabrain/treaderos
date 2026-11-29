@@ -140,6 +140,16 @@ function orderPage() {
   ui.render({ title: "桌面排列", back: true, body, dialog });
 }
 
+// Wi-Fi 安装：系统传文件页，手机把 .tpk 传进 Apps/.inbox，停了以后马上装。/ Wi-Fi install: the system page takes .tpk
+// files into Apps/.inbox from a phone, installed as soon as it stops.
+async function wifiInstall() {
+  const r = await ui.transfer({ title: "Wi-Fi 安装应用", folders: [{ path: "inbox:", label: "应用包", exts: [".tpk"] }] });
+  if (r.count) {
+    results = os.install();
+    go("home");
+  } else draw();
+}
+
 function managePage() {
   const apps = os.apps().filter((a) => !a.builtin);
   const body = [{ type: "section", text: "点一下卸载" }];
@@ -185,7 +195,7 @@ function managePage() {
           ],
         });
   body.push({ type: "button", text: "重新检查收件箱", onTap() { results = os.install(); go("home"); } });
-  ui.render({ title: "管理应用", back: true, body, dialog });
+  ui.render({ title: "管理应用", back: true, actions: [{ text: "Wi-Fi 安装", onTap: wifiInstall }], body, dialog });
 }
 
 /* ---- 宿主 / Host ---- */

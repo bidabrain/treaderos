@@ -147,6 +147,8 @@ tos_present_t tos_ui_turn(int dir);
 #define TOS_H_READ_PROGRESS (-6)   ///< 阅读位置该报给应用了 / The reading position should reach the app
 #define TOS_H_READ_WALLPAPER (-7)  ///< 看图时长按选了“设为壁纸”，路径用 tos_ui_read_picture 取 / A long press chose
                                    ///< "设为壁纸"; read the path with tos_ui_read_picture
+#define TOS_H_XFER_STOP (-9)       ///< 传文件页点了“停止”（或“关闭”），页面已经关了 / "停止" (or "关闭") on the
+                                   ///< transfer page; the page is already closed
 #define TOS_H_READ_DELETED (-8)    ///< 看图时长按删了一张，阅读页还开着 / A long press deleted a picture; the page
                                    ///< stays open
 #define TOS_H_KBD (-3)    ///< 键盘按了确定，文字用 tos_ui_kbd_text 取 / Keyboard Go; read the text with tos_ui_kbd_text
@@ -219,6 +221,27 @@ tos_read_pos_t tos_ui_read_position(void);
 /// 该给应用报进度了：换章或翻了几页。主循环每轮问一次。/ Time to report progress (a new chapter or a few turns); the
 /// main loop asks every round.
 bool tos_ui_read_take_report(void);
+
+/// 系统传文件页（ui.transfer）：state 0 连接中、1 可以传、2 出错；hotspot 时画连热点和网址两个码。第一次调用打开，
+/// 之后再调只重画变了的（只有状态和进度变时只刷状态那块）。/ The system transfer page (ui.transfer): state 0
+/// connecting, 1 ready, 2 failed; with hotspot it draws codes for joining the hotspot and for the address. The first
+/// call opens it; later calls redraw what changed (only the status block when only status and progress changed).
+typedef struct {
+    int state;
+    bool hotspot;
+    char title[48];
+    char ssid[33];
+    char password[24];
+    char url[64];
+    char folders[200];   ///< 收哪些目录的说明 / What folders are taken
+    char line[160];      ///< 状态一行 / The status line
+    char detail[160];    ///< 状态下面一行小字 / A smaller line below it
+    int pct;             ///< 进度条，-1 不画 / Progress bar, -1 for none
+} tos_xfer_view_t;
+tos_present_t tos_ui_xfer_show(const tos_xfer_view_t* v);
+/// 关掉传文件页，画回应用的页面。/ Close the transfer page and draw the app's page again.
+tos_present_t tos_ui_xfer_close(void);
+bool tos_ui_xfer_active(void);
 
 /// 把一张 JPEG / PNG 铺满整屏画进 fb（锁屏壁纸）；解不开返回 false，fb 已经刷白。调用方自己推屏。
 /// / Draw a JPEG / PNG filling the screen into the fb (lock wallpaper); false when it cannot be decoded, with the fb

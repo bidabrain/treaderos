@@ -389,6 +389,19 @@ Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level an
 
 键盘：英文布局左下角“ABC / abc”切大小写，数字符号布局左下角“#+= / 123”切第二页符号（`[]{}#%^*+=`、``\|~<>$` ``、引号和下划线），够输入常见的 Wi-Fi 密码。`ui.keyboard({title, value, placeholder, chinese})` 不经输入框直接打开键盘，返回 `Promise<string|null>`，取消得到 `null`。
 
+### 7.12 Wi-Fi 传文件 / Wi-Fi transfer
+
+系统接口，任何应用都能用：`ui.transfer({title, folders: [{path, label, exts}], network})` → `Promise<{count}>`。系统盖上一整屏的传文件页（标题、怎么连、二维码、网址、收哪些目录、状态和进度条、“停止”），手机或电脑用浏览器打开设备地址，在网页上把文件传进给的目录；点“停止”（或返回键、Home）后页面关掉、服务停掉，Promise 交回这次收了几个。
+
+- `path` 和读写文件一样查权限：`books:`（`library`）、`comics:`（`comics`）、`pictures:`（`pictures`）、`data:`（应用自己的）；`inbox:`（`Apps/.inbox`，装应用）和 `fonts:` 只有桌面能用。最多 6 个目录。
+- `exts` 是扩展名数组（如 `[".txt", ".epub"]`），点开头、2～6 个小写字母或数字；网页上只收这些。文件名不许带路径、不以点开头、最多 120 字节；同名覆盖；先写 `.part` 收完再改名；一次只收一个；卡上至少留 8 MB。
+- `network`：默认 `"auto"`，有保存的 Wi-Fi 先连，连不上自动开设备热点（`ReadPico-XXXX`，口令 `readpico`，地址 `http://192.168.4.1`，页面上多一个连热点的码）；`"wifi"` / `"hotspot"` 只用那一种。
+- 传的时候 Wi-Fi 不省电、不按空闲断开，电源键短按不锁屏（锁屏会关 Wi-Fi）；应用退出、切走时传文件一起停。
+- 实现：`components/tos_transfer`（esp_http_server，网页 `upload.html`），联网由 `tos_net_submit_link` 负责（1 连 Wi-Fi 并保持、2 开热点、0 放开），页面在 `components/tos_ui/tos_xfer.c`。
+- 用到的地方：书架“Wi-Fi 传书”（`books/`，TXT / EPUB）、漫画“Wi-Fi 传漫画”（`comics/`，CBZ）、图库“Wi-Fi 传图”（`pictures/`，JPEG / PNG）、桌面“应用”页“Wi-Fi 安装”（`Apps/.inbox`，`.tpk`，停了马上安装）。
+
+Any app can call `ui.transfer`: the system shows a full-screen page with QR codes and the address, a phone uploads into the given folders (permission checked like file access; `inbox:` and `fonts:` for the launcher only) with the given extensions, and "停止" resolves with the count. Saved Wi-Fi first, the device hotspot as a fallback; no power saving, idle disconnect or power-key lock while it runs.
+
 ### 7.11 桌面和图标 / Launcher and icons
 
 桌面照 Firefox OS 的大图标样式：应用排成一行 4 个的圆形图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑）翻页。底栏是一条胶囊横栏，三个带图标的按钮：左边 Wi-Fi（保存和搜索网络，已经从设置里分出来）、中间应用管理（卸载、重新检查收件箱；卸载时选“卸载”只删应用、数据留着，选“删除数据”再确认一次后连 `Apps/<id>/` 整个删掉）、右边设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。

@@ -1,0 +1,121 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Treader contributors / SPDX-License-Identifier: Apache-2.0 -->
+<!-- 小纸 Pico 的 Wi-Fi 传文件页：选目录、选文件，一个一个传；下面列出目录里已有的。/ Read Pico's Wi-Fi transfer page:
+     pick a folder and files, uploaded one by one; the folder's files are listed below. -->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小纸 Pico 传文件</title>
+<style>
+  :root { color-scheme: light; }
+  body { font: 16px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f4f4f2; color: #111; }
+  main { max-width: 560px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 22px; margin: 4px 0 4px; }
+  .sub { color: #666; font-size: 14px; margin: 0 0 16px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs button { border: 2px solid #111; background: #fff; border-radius: 999px; padding: 6px 16px; font-size: 15px; }
+  .tabs button.on { background: #111; color: #fff; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  label.pick { display: block; border: 2px dashed #999; border-radius: 12px; padding: 22px; text-align: center; cursor: pointer; }
+  input[type=file] { display: none; }
+  .bar { height: 8px; background: #e5e5e5; border-radius: 4px; overflow: hidden; margin-top: 10px; }
+  .bar i { display: block; height: 100%; width: 0; background: #111; }
+  .msg { font-size: 14px; color: #444; margin-top: 8px; min-height: 1.5em; }
+  .err { color: #b00; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #eee; font-size: 14px; word-break: break-all; }
+  li span:last-child { color: #777; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>小纸 Pico 传文件</h1>
+  <p class="sub" id="free">正在读取…</p>
+  <div class="tabs" id="tabs"></div>
+  <div class="card">
+    <label class="pick" for="file" id="pick">点这里选文件</label>
+    <input type="file" id="file" multiple>
+    <div class="bar"><i id="bar"></i></div>
+    <div class="msg" id="msg"></div>
+  </div>
+  <div class="card"><ul id="list"></ul></div>
+</main>
+<script>
+let info = null, cur = null, busy = false;
+const $ = (id) => document.getElementById(id);
+const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+
+async function load() {
+  info = await (await fetch("/api/info", { cache: "no-store" })).json();
+  $("free").textContent = "TF 卡剩余 " + size(info.free) + "。传完在设备上点“停止”。";
+  if (!cur || !info.targets.some((t) => t.key === cur)) cur = info.targets[0].key;
+  $("tabs").innerHTML = "";
+  $("tabs").style.display = info.targets.length > 1 ? "flex" : "none";
+  for (const t of info.targets) {
+    const b = document.createElement("button");
+    b.textContent = t.label;
+    b.className = t.key === cur ? "on" : "";
+    b.onclick = () => { cur = t.key; render(); };
+    $("tabs").appendChild(b);
+  }
+  render();
+}
+
+function render() {
+  const t = info.targets.find((x) => x.key === cur);
+  [...$("tabs").children].forEach((b, i) => (b.className = info.targets[i].key === cur ? "on" : ""));
+  $("file").accept = t.exts.split(" ").join(",");
+  $("pick").textContent = "点这里选" + t.label + "（" + t.exts.split(" ").join(" ") + "）";
+  $("list").innerHTML = t.files.length ? "" : "<li><span>还没有文件</span><span></span></li>";
+  for (const f of t.files.sort((a, b) => a.name.localeCompare(b.name))) {
+    const li = document.createElement("li");
+    li.innerHTML = "<span></span><span></span>";
+    li.children[0].textContent = f.name;
+    li.children[1].textContent = size(f.size);
+    $("list").appendChild(li);
+  }
+}
+
+function send(file) {
+  return new Promise((resolve) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/upload?to=" + encodeURIComponent(cur) + "&name=" + encodeURIComponent(file.name));
+    x.upload.onprogress = (e) => { if (e.lengthComputable) $("bar").style.width = (100 * e.loaded / e.total) + "%"; };
+    x.onload = () => {
+      let r = {};
+      try { r = JSON.parse(x.responseText); } catch {}
+      resolve(x.status === 200 ? null : r.error || "出错了（" + x.status + "）");
+    };
+    x.onerror = () => resolve("连不上设备");
+    x.send(file);
+  });
+}
+
+$("file").onchange = async (e) => {
+  if (busy) return;
+  const files = [...e.target.files];
+  e.target.value = "";
+  busy = true;
+  let ok = 0;
+  for (let i = 0; i < files.length; i++) {
+    $("msg").className = "msg";
+    $("msg").textContent = "正在传（" + (i + 1) + "/" + files.length + "）" + files[i].name;
+    $("bar").style.width = "0";
+    const err = await send(files[i]);
+    if (err) {
+      $("msg").className = "msg err";
+      $("msg").textContent = files[i].name + "：" + err;
+      break;
+    }
+    ok++;
+  }
+  if (ok === files.length) { $("msg").textContent = "传好了 " + ok + " 个"; $("bar").style.width = "100%"; }
+  busy = false;
+  load();
+};
+
+load().catch(() => { $("free").textContent = "连不上设备，确认手机和设备在同一个网络里。"; });
+</script>
+</body>
+</html>

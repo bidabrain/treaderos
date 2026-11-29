@@ -71,6 +71,15 @@ async function open(b) {
   draw();
 }
 
+// Wi-Fi 传书：系统传文件页，手机把 TXT / EPUB 传进 books/。/ Wi-Fi transfer: the system page takes TXT / EPUB into
+// books/ from a phone.
+async function wifi() {
+  const r = await ui.transfer({ title: "Wi-Fi 传书", folders: [{ path: "books:", label: "书", exts: [".txt", ".epub"] }] });
+  note = r.count ? "收到 " + r.count + " 本书" : "";
+  scan();
+  draw();
+}
+
 async function search() {
   const q = await ui.keyboard({ title: "搜书名", value: query, placeholder: "书名里的字" });
   if (q !== null) query = q;
@@ -120,7 +129,7 @@ function draw() {
       },
     ],
   };
-  ui.render({ title: "书架", back: true, actions: [{ text: "搜索", onTap: search }], body, dialog });
+  ui.render({ title: "书架", back: true, actions: [{ text: "搜索", onTap: search }, { text: "Wi-Fi 传书", onTap: wifi }], body, dialog });
 }
 
 app.onBack(() => {

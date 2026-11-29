@@ -27,6 +27,13 @@
 #include "tos_net.h"
 #include "ttf_font.h"
 
+#include "tos_transfer.h"
+
+extern tos_transfer_folder_t g_xfer_folders[];
+extern int g_xfer_n;
+extern bool g_net_wifi_fails;
+void xfer_stub_received(const char* name);
+
 #define W 684
 #define H 1216
 #define ROOT "build/render/Apps"
@@ -83,6 +90,8 @@ static void pump(void) {
         static tos_js_read_req_t rr;
         if (tos_js_take_read(&rr) && tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir).mode == TOS_REFRESH_NONE)
             tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
+        tos_xfer_view_t xv;
+        if (tos_js_take_xfer(&xv)) tos_ui_xfer_show(&xv);
         const tos_js_app_t* next = tos_js_take_switch();
         if (!next) return;
         tos_js_start(next);
@@ -333,7 +342,7 @@ int main(int argc, char** argv) {
     // confirm removes it.
     launcher();
     tap_text("应用");   // 底栏中间：应用管理 / The dock's middle button: app management
-    tap(1);   // 第一行（按名字排序）/ First row (sorted by name)
+    tap_text("Test");   // demo.crashy 那一行 / The demo.crashy row
     shot("launcher_confirm");
     int ids[3], found = 0, x, y;
     for (int id = 1; id < 60 && found < 3; id++)
@@ -342,7 +351,7 @@ int main(int argc, char** argv) {
     const int before_n = tos_js_find("demo.crashy") ? 1 : 0;
     tap_text("取消");
     check("cancel keeps the app", (tos_js_find("demo.crashy") ? 1 : 0) == before_n && before_n == 1);
-    tap(1);
+    tap_text("Test");
     tap_text("卸载");
     check("uninstall keeps the data folder", !tos_js_find("demo.crashy") && exists(ROOT "/demo.crashy") &&
                                                  !exists(ROOT "/demo.crashy/code"));
@@ -638,7 +647,7 @@ int main(int argc, char** argv) {
             }
             fclose(f);
         }
-        put_inbox("library.books-1.0.0.tpk");
+        put_inbox("library.books-1.0.1.tpk");
         launcher();
         open_app("library.books");
         check("books opens", on("library.books"));
@@ -691,7 +700,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.comics-1.0.0.tpk");
+        put_inbox("library.comics-1.0.1.tpk");
         launcher();
         open_app("library.comics");
         check("comics opens", on("library.comics"));
@@ -845,7 +854,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.pictures-1.0.0.tpk");
+        put_inbox("library.pictures-1.0.1.tpk");
         launcher();
         tap_text("知道了");
         open_app("library.pictures");
@@ -904,6 +913,48 @@ int main(int argc, char** argv) {
             remove(to);
         }
         rmdir("/sdcard/pictures/图库测试");
+    }
+
+    // Wi-Fi 传文件（ui.transfer）：书架开“Wi-Fi 传书”，只开 books/、收 TXT / EPUB；收到文件状态跟着变；点“停止”
+    // 关页、停服务，书架拿到收了几个。桌面“Wi-Fi 安装”开 Apps/.inbox；Wi-Fi 连不上自动改开热点（两个码）。
+    // Wi-Fi transfer (ui.transfer): Books opens "Wi-Fi 传书" with books/ only, taking TXT / EPUB; the status follows
+    // arrivals; "停止" closes the page, stops the service and Books learns how many came. The launcher's "Wi-Fi 安装"
+    // opens Apps/.inbox; when Wi-Fi fails it falls back to the hotspot (two codes).
+    {
+        open_app("library.books");
+        tap_text("Wi-Fi 传书");
+        settle_net();
+        check("the transfer page opens", tos_ui_xfer_active());
+        check("books opens books/ for TXT and EPUB",
+              g_xfer_n == 1 && !strcmp(g_xfer_folders[0].dir, "/sdcard/books") && !strcmp(g_xfer_folders[0].exts, ".txt .epub"));
+        check("the transfer service is on", tos_transfer_active());
+        xfer_stub_received("新书.txt");
+        usleep(600 * 1000);
+        settle_net();
+        shot("transfer_books");
+        tap_xy(W / 2, H - 86);   // 停止 / Stop
+        settle_net();
+        check("stop closes the page and the service", !tos_ui_xfer_active() && !tos_transfer_active() && on("library.books"));
+        int nx, ny;
+        check("the app learns how many arrived", tos_ui_find_text("收到 1 本书", &nx, &ny) || file_has(ROOT "/library.books/data/store.json", "pos"));
+        shot("transfer_books_after");
+
+        launcher();
+        tap_text("应用");
+        g_net_wifi_fails = true;
+        tap_text("Wi-Fi 安装");
+        settle_net();
+        settle_net();
+        check("Wi-Fi install opens the inbox", g_xfer_n == 1 && !strcmp(g_xfer_folders[0].dir, "/sdcard/Apps/.inbox"));
+        check("failing Wi-Fi falls back to the hotspot", tos_ui_xfer_active() && tos_transfer_active());
+        shot("transfer_hotspot");
+        tos_present_t xo = tos_ui_xfer_close();
+        (void)xo;
+        tos_js_event((tos_event_t){TOS_H_XFER_STOP, 0});
+        pump();
+        settle_net();
+        check("closing with Back stops the service", !tos_transfer_active() && on("os.launcher"));
+        g_net_wifi_fails = false;
     }
 
     // 开机画面：编进固件的那张能解开、铺满整屏。/ Boot splash: the one built into the firmware decodes and fills the

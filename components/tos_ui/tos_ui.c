@@ -951,7 +951,7 @@ static void draw_status(void) {
 tos_present_t tos_ui_set_status(const tos_status_t* st) {
     if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_status = *st;
-    if (!s_fb || tread_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (!s_fb || tread_active() || txfer_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     fill(status_rect(), INK_WHITE);
     draw_status();
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = status_rect()};
@@ -1112,7 +1112,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     if (s_page >= s_cur.pages) s_page = s_cur.pages - 1;
     // 键盘开着：页面在下面换了，先不画，关键盘时整屏画。/ Keyboard open: the page underneath changed; it is drawn
     // when the keyboard closes.
-    if (tkbd_active() || tread_active()) {
+    if (tkbd_active() || tread_active() || txfer_active()) {
         s_pending = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
@@ -1134,6 +1134,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
 
 tos_present_t tos_ui_redraw(tos_refresh_t mode) {
     if (tkbd_active()) tkbd_draw();
+    else if (txfer_active()) txfer_draw();
     else if (tread_active()) tread_draw();
     else draw_frame(&s_cur);
     s_pending = (EpdRect){0};
@@ -1185,6 +1186,7 @@ bool tos_ui_find_text(const char* text, int* x, int* y) {
 }
 
 tos_present_t tos_ui_turn(int dir) {
+    if (txfer_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     if (tread_active()) {
         bool settle;
         if (tread_turn(dir, &settle) == TREAD_NONE) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
@@ -1231,6 +1233,12 @@ tos_present_t tos_ui_press(int x, int y) {
     s_pressed = NULL;
     s_pressed_kind = 0;
     s_force_full = false;
+    if (txfer_active()) {
+        s_read_x = x;
+        s_read_y = y;
+        s_pressed_kind = 8;
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
     if (tread_active()) {
         s_read_x = x;
         s_read_y = y;
@@ -1315,6 +1323,28 @@ tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px
 }
 
 bool tos_ui_read_active(void) { return tread_active(); }
+
+tos_present_t tos_ui_xfer_show(const tos_xfer_view_t* v) {
+    s_pressed = NULL;
+    s_pressed_kind = 0;
+    switch (txfer_show(v)) {
+    case TXFER_ALL: return full(TOS_REFRESH_GL16);
+    case TXFER_STATUS: return (tos_present_t){.mode = TOS_REFRESH_DU, .area = txfer_status_rect()};
+    default: return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
+}
+
+tos_present_t tos_ui_xfer_close(void) {
+    if (!txfer_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    txfer_close();
+    if (tread_active()) tread_draw();
+    else draw_frame(&s_cur);
+    s_pending = (EpdRect){0};
+    s_force_full = true;
+    return full(TOS_REFRESH_GL16);
+}
+
+bool tos_ui_xfer_active(void) { return txfer_active(); }
 tos_present_t tos_ui_read_hold(void) {
     if (!tread_active() || s_pressed_kind != 7) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     if (tread_hold() != TREAD_REDRAW) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
@@ -1427,6 +1457,14 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     if (s_pressed_kind == 7) {
         s_pressed_kind = 0;
         return read_release(inside, out);
+    }
+    if (s_pressed_kind == 8) {
+        s_pressed_kind = 0;
+        if (inside && txfer_hit_stop(s_read_x, s_read_y)) {
+            if (out) *out = tos_ui_xfer_close();
+            ev.handler = TOS_H_XFER_STOP;
+        }
+        return ev;
     }
     const bool marked = s_pressed_mark.width > 0;
     if (marked) {
