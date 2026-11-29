@@ -218,7 +218,13 @@ static JSValue s_kbd_fn = JS_UNDEFINED;
 // keyboard options waiting for the main loop to open it.
 static JSValue s_kbd_resolve = JS_UNDEFINED;
 static tos_js_kbd_req_t s_kbd_req;
-static bool s_kbd_req_on;   // 键盘确定后要调的 onSubmit / onSubmit to call on keyboard Go
+static bool s_kbd_req_on;
+// ui.read：Promise 的 resolve、onProgress 回调和等主循环打开的阅读页参数。/ ui.read: the Promise's resolve, the
+// onProgress callback and the reading-page options waiting for the main loop.
+static JSValue s_read_resolve = JS_UNDEFINED;
+static JSValue s_read_progress = JS_UNDEFINED;
+static tos_js_read_req_t s_read_req;
+static bool s_read_req_on;   // 键盘确定后要调的 onSubmit / onSubmit to call on keyboard Go
 
 // 点按回调：一次 render 里的函数，按编号存。/ Tap callbacks: the functions of one render, stored by id.
 #define MAX_HANDLERS 160
@@ -1116,6 +1122,60 @@ static JSValue js_remote_save(JSContext* c, JSValueConst t, int argc, JSValueCon
     return promise_for(c, tos_net_submit(&req), PK_DOWNLOAD, NULL);
 }
 
+static int prop_int_or(JSContext* c, JSValueConst o, const char* key, int def) {
+    JSValue v = JS_GetPropertyStr(c, o, key);
+    int32_t n = def;
+    if (JS_IsNumber(v)) JS_ToInt32(c, &n, v);
+    JS_FreeValue(c, v);
+    return n;
+}
+
+// ui.read({src, chapter, offset, px, onProgress}) → Promise<{chapter, offset, pct, px} | {error}>：整屏打开系统阅读页；
+// src 用 data: 或 books: 路径；读的时候换章或翻几页调一次 onProgress，退出时 Promise 交回最后的位置。
+// Opens the system reading page full screen; src is a data: or books: path; onProgress runs on a chapter change or
+// every few turns, and on exit the Promise gives the last position.
+static JSValue js_read(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (JS_IsFunction(c, s_read_resolve)) return JS_ThrowTypeError(c, "a book is already open");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.read({src})");
+    JSValue sv = JS_GetPropertyStr(c, argv[0], "src");
+    const char* src = JS_IsString(sv) ? JS_ToCString(c, sv) : NULL;
+    JS_FreeValue(c, sv);
+    if (!src) return JS_ThrowTypeError(c, "ui.read needs src");
+    memset(&s_read_req, 0, sizeof(s_read_req));
+    const bool ok = card_path(c, src, s_read_req.path, sizeof(s_read_req.path));
+    JS_FreeCString(c, src);
+    if (!ok) return JS_EXCEPTION;
+    s_read_req.chapter = prop_int_or(c, argv[0], "chapter", 0);
+    s_read_req.offset = prop_int_or(c, argv[0], "offset", 0);
+    s_read_req.px = prop_int_or(c, argv[0], "px", 40);
+    JS_FreeValue(c, s_read_progress);
+    s_read_progress = JS_GetPropertyStr(c, argv[0], "onProgress");
+    JSValue fns[2];
+    JSValue p = JS_NewPromiseCapability(c, fns);
+    if (JS_IsException(p)) return p;
+    s_read_resolve = fns[0];
+    JS_FreeValue(c, fns[1]);
+    s_read_req_on = true;
+    return p;
+}
+
+bool tos_js_take_read(tos_js_read_req_t* out) {
+    if (!s_read_req_on) return false;
+    s_read_req_on = false;
+    *out = s_read_req;
+    return true;
+}
+
+static JSValue read_pos_value(JSContext* c) {
+    const tos_read_pos_t p = tos_ui_read_position();
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "chapter", JS_NewInt32(c, p.chapter));
+    JS_SetPropertyStr(c, o, "offset", JS_NewInt32(c, p.offset));
+    JS_SetPropertyStr(c, o, "pct", JS_NewInt32(c, p.pct));
+    JS_SetPropertyStr(c, o, "px", JS_NewInt32(c, p.px));
+    return o;
+}
+
 // os.host.*：只有桌面能用。/ os.host.*: launcher only.
 static bool is_launcher(void) { return s_catalog_n > 0 && s_app == &s_catalog[0]; }
 
@@ -1448,6 +1508,7 @@ static void install_api(void) {
     JSValue ui = JS_NewObject(s_ctx);
     put_fn(ui, "render", js_render, 2);
     put_fn(ui, "keyboard", js_keyboard, 1);
+    put_fn(ui, "read", js_read, 1);
     JS_SetPropertyStr(s_ctx, g, "ui", ui);
     put_fn(g, "setTimeout", js_set_timeout, 2);
     put_fn(g, "setInterval", js_set_interval, 2);
@@ -1584,8 +1645,10 @@ void tos_js_stop(void) {
     JS_FreeValue(s_ctx, s_on_back);
     JS_FreeValue(s_ctx, s_kbd_fn);
     JS_FreeValue(s_ctx, s_kbd_resolve);
-    s_store = s_on_back = s_kbd_fn = s_kbd_resolve = JS_UNDEFINED;
-    s_kbd_req_on = false;
+    JS_FreeValue(s_ctx, s_read_resolve);
+    JS_FreeValue(s_ctx, s_read_progress);
+    s_store = s_on_back = s_kbd_fn = s_kbd_resolve = s_read_resolve = s_read_progress = JS_UNDEFINED;
+    s_kbd_req_on = s_read_req_on = false;
     if (s_pending) {
         tos_tree_free(s_pending);
         s_pending = NULL;
@@ -1602,6 +1665,39 @@ void tos_js_event(tos_event_t ev) {
     if (!s_ctx) return;
     // 键盘按了确定：把文字交给打开它的输入框的 onSubmit。/ Keyboard Go: hand the text to the onSubmit of the input
     // that opened it.
+    // 阅读页：报进度给 onProgress；退出（或打不开，index 为 1）时兑现 ui.read 的 Promise。/ The reading page: report
+    // progress to onProgress; on exit (or a failed open, index 1) settle the ui.read Promise.
+    if (ev.handler == TOS_H_READ_PROGRESS) {
+        if (JS_IsFunction(s_ctx, s_read_progress)) {
+            JSValue fn = JS_DupValue(s_ctx, s_read_progress);
+            JSValue arg = read_pos_value(s_ctx);
+            call0(fn, 1, &arg);
+            if (s_ctx) {
+                JS_FreeValue(s_ctx, arg);
+                JS_FreeValue(s_ctx, fn);
+            }
+        }
+        return;
+    }
+    if (ev.handler == TOS_H_READ_DONE) {
+        JSValue res = s_read_resolve;
+        s_read_resolve = JS_UNDEFINED;
+        JS_FreeValue(s_ctx, s_read_progress);
+        s_read_progress = JS_UNDEFINED;
+        if (JS_IsFunction(s_ctx, res)) {
+            JSValue arg;
+            if (ev.index == 1) {
+                arg = JS_NewObject(s_ctx);
+                JS_SetPropertyStr(s_ctx, arg, "error", JS_NewString(s_ctx, tos_ui_read_error()));
+            } else {
+                arg = read_pos_value(s_ctx);
+            }
+            call0(res, 1, &arg);
+            if (s_ctx) JS_FreeValue(s_ctx, arg);
+        }
+        if (s_ctx) JS_FreeValue(s_ctx, res);
+        return;
+    }
     if (ev.handler == TOS_H_KBD_CANCEL || (ev.handler == TOS_H_KBD && JS_IsFunction(s_ctx, s_kbd_resolve))) {
         // ui.keyboard 打开的：确定给文字，取消给 null；输入框的取消什么都不做。/ Opened by ui.keyboard: Go gives the text and
         // cancel null; an input's cancel does nothing.

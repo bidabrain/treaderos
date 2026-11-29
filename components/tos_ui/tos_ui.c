@@ -847,7 +847,7 @@ static void draw_status(void) {
 tos_present_t tos_ui_set_status(const tos_status_t* st) {
     if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_status = *st;
-    if (!s_fb) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (!s_fb || tread_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     fill(status_rect(), INK_WHITE);
     draw_status();
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = status_rect()};
@@ -872,6 +872,7 @@ int tui_S(int v) { return S(v); }
 int tui_w(void) { return s_w; }
 int tui_h(void) { return s_h; }
 int tui_header_h(void) { return header_h(); }
+uint8_t* tui_fb(void) { return s_fb; }
 void tui_fill(EpdRect r, uint8_t c) { fill(r, c); }
 void tui_fill_round(EpdRect r, int rad, uint8_t c) { fill_round(r, rad, c); }
 void tui_stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside) { stroke_round(r, rad, t, c, inside); }
@@ -940,6 +941,7 @@ static EpdRect s_pending;   // 按下态擦掉后还没刷的区域 / Cleared pr
 // 键盘刚关、屏上可能还是键盘时为真：下一次提交整屏刷。/ True right after the keyboard closed while the screen may
 // still show it: the next commit refreshes the whole screen.
 static bool s_force_full;
+static int s_read_x, s_read_y;   // 阅读页上按下的位置 / Where the reading page was pressed
 static int s_updates_since_settle;
 
 static tos_present_t full(tos_refresh_t mode) {
@@ -997,7 +999,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     if (s_page >= s_cur.pages) s_page = s_cur.pages - 1;
     // 键盘开着：页面在下面换了，先不画，关键盘时整屏画。/ Keyboard open: the page underneath changed; it is drawn
     // when the keyboard closes.
-    if (tkbd_active()) {
+    if (tkbd_active() || tread_active()) {
         s_pending = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
@@ -1019,6 +1021,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
 
 tos_present_t tos_ui_redraw(tos_refresh_t mode) {
     if (tkbd_active()) tkbd_draw();
+    else if (tread_active()) tread_draw();
     else draw_frame(&s_cur);
     s_pending = (EpdRect){0};
     return full(mode);
@@ -1069,6 +1072,11 @@ bool tos_ui_find_text(const char* text, int* x, int* y) {
 }
 
 tos_present_t tos_ui_turn(int dir) {
+    if (tread_active()) {
+        bool settle;
+        if (tread_turn(dir, &settle) == TREAD_NONE) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+        return full(settle ? TOS_REFRESH_GC16 : TOS_REFRESH_GL16);
+    }
     const int next = s_page + dir;
     if (tkbd_active() || next < 0 || next >= s_cur.pages) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_page = next;
@@ -1110,6 +1118,12 @@ tos_present_t tos_ui_press(int x, int y) {
     s_pressed = NULL;
     s_pressed_kind = 0;
     s_force_full = false;
+    if (tread_active()) {
+        s_read_x = x;
+        s_read_y = y;
+        s_pressed_kind = 7;
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
     if (tkbd_active()) {
         const EpdRect m = tkbd_press(x, y);
         s_pressed_kind = 6;
@@ -1164,6 +1178,63 @@ boxes:
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = s_pressed_mark};
 }
 
+/* ---- 阅读页 / Reading page ---- */
+
+static tos_read_pos_t s_read_pos;
+
+static void read_remember(void) {
+    if (!tread_active()) return;
+    size_t ch, off;
+    int pct, px;
+    tread_position(&ch, &off, &pct, &px);
+    s_read_pos = (tos_read_pos_t){.chapter = (int)ch, .offset = (int)off, .pct = pct, .px = px};
+}
+
+tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px) {
+    s_pressed = NULL;
+    s_pressed_kind = 0;
+    if (!tread_open(path, chapter > 0 ? (size_t)chapter : 0, offset > 0 ? (size_t)offset : 0, px)) {
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
+    read_remember();
+    tread_draw();
+    return full(TOS_REFRESH_GC16);
+}
+
+bool tos_ui_read_active(void) { return tread_active(); }
+const char* tos_ui_read_error(void) { return tread_error(); }
+tos_read_pos_t tos_ui_read_position(void) {
+    read_remember();
+    return s_read_pos;
+}
+bool tos_ui_read_take_report(void) {
+    if (!tread_active() || !tread_take_report()) return false;
+    read_remember();
+    return true;
+}
+
+static tos_event_t read_release(bool inside, tos_present_t* out) {
+    tos_event_t ev = {TOS_H_NONE, 0};
+    tos_present_t p = {.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (inside) {
+        bool settle = false;
+        const tread_result_t r = tread_tap(s_read_x, s_read_y, &settle);
+        if (r == TREAD_REDRAW) {
+            p = full(settle ? TOS_REFRESH_GC16 : TOS_REFRESH_GL16);
+        } else if (r == TREAD_EXIT) {
+            read_remember();
+            tread_close();
+            draw_frame(&s_cur);
+            s_pending = (EpdRect){0};
+            s_force_full = true;
+            p = full(TOS_REFRESH_GL16);
+            ev.handler = TOS_H_READ_DONE;
+        }
+    }
+    if (out) *out = p;
+    return ev;
+}
+
 // 关掉键盘，把下面的页面整屏画回来。/ Close the keyboard and draw the page underneath back in full.
 static tos_present_t kbd_close_redraw(void) {
     tkbd_close();
@@ -1207,6 +1278,7 @@ tos_present_t tos_ui_kbd_open(const char* title, const char* value, const char* 
 bool tos_ui_kbd_key(int c, int* x, int* y) { return tkbd_active() && tkbd_find(c, x, y); }
 void tos_ui_kbd_reset(void) {
     if (tkbd_active()) tkbd_close();
+    if (tread_active()) tread_close();
     s_pressed_kind = 0;
 }
 
@@ -1217,6 +1289,10 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     if (s_pressed_kind == 6) {
         s_pressed_kind = 0;
         return kbd_release(inside, out);
+    }
+    if (s_pressed_kind == 7) {
+        s_pressed_kind = 0;
+        return read_release(inside, out);
     }
     const bool marked = s_pressed_mark.width > 0;
     if (marked) {

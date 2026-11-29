@@ -80,6 +80,9 @@ static void pump(void) {
         if (t) tos_ui_commit(t, how);
         tos_js_kbd_req_t kr;
         if (tos_js_take_kbd(&kr)) tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese);
+        static tos_js_read_req_t rr;
+        if (tos_js_take_read(&rr) && tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px).mode == TOS_REFRESH_NONE)
+            tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         const tos_js_app_t* next = tos_js_take_switch();
         if (!next) return;
         tos_js_start(next);
@@ -148,6 +151,16 @@ static void settle_net(void) {
         tos_js_tick();
         pump();
     }
+}
+
+// 在屏幕上某一点点一下（阅读页用）。/ Tap one point on the screen (for the reading page).
+static tos_event_t tap_xy(int x, int y) {
+    tos_ui_press(x, y);
+    tos_present_t out;
+    const tos_event_t ev = tos_ui_release(true, &out);
+    if (ev.handler != TOS_H_NONE) tos_js_event(ev);
+    pump();
+    return ev;
 }
 
 static bool file_has(const char* path, const char* needle) {
@@ -395,7 +408,7 @@ int main(int argc, char** argv) {
 
     // 番茄书库：书架打开，离线搜索给出能看懂的错误、应用不崩。/ Tomato: the shelf opens and an offline search
     // gives a readable error without crashing the app.
-    put_inbox("tomato.books-0.1.0.tpk");
+    put_inbox("tomato.books-0.2.0.tpk");
     launcher();
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
@@ -410,6 +423,83 @@ int main(int argc, char** argv) {
     settle_net();
     shot("tomato_offline");
     check("an offline update check keeps the app running", on("tomato.books"));
+
+    // 阅读页：三章的 TXT，翻页跨章、往回翻到上一章末页、工具条、目录跳章、字号、退出。
+    // The reading page: a three-chapter TXT; turning across chapters, back to the previous chapter's end, the toolbar,
+    // jumping from the contents, the font size and leaving.
+    {
+        const char* txt = "/tmp/tos-read-test.txt";
+        FILE* f = fopen(txt, "w");
+        for (int ch = 1; ch <= 3; ch++) {
+            fprintf(f, "第%d章 测试章节\n", ch);
+            for (int i = 1; i <= 120; i++) fprintf(f, "这是第%d章的第%d段，用来测试分页、翻页和跨章。\n", ch, i);
+        }
+        fclose(f);
+        const tos_present_t p = tos_ui_read_open(txt, 0, 0, 40);
+        check("reader opens a TXT", p.mode == TOS_REFRESH_GC16 && tos_ui_read_active());
+        shot("reader_page");
+        int turns = 0;
+        while (tos_ui_read_position().chapter == 0 && turns < 300) {
+            tos_ui_turn(1);
+            turns++;
+        }
+        printf("      chapter 1 took %d turns\n", turns);
+        check("turning forward reaches chapter 2", tos_ui_read_position().chapter == 1 && turns > 3);
+        check("progress is reported while reading", tos_ui_read_take_report() || tos_ui_read_position().pct > 0);
+        tos_ui_turn(-1);
+        const tos_read_pos_t back = tos_ui_read_position();
+        check("turning back opens the previous chapter's last page", back.chapter == 0 && back.offset > 0);
+        shot("reader_back");
+        tap_xy(W / 2, H / 2);
+        shot("reader_bar");
+        tap_xy(130, 1150);   // 目录 / Contents
+        shot("reader_toc");
+        tap_xy(200, 317);    // 第三行：第 3 章 / Third row: chapter 3
+        check("contents jump to chapter 3", tos_ui_read_position().chapter == 2 && tos_ui_read_position().offset == 0);
+        tap_xy(W / 2, H / 2);
+        tap_xy(554, 1150);   // 字号 + / Size +
+        check("font size grows", tos_ui_read_position().px == 44);
+        shot("reader_bigger");
+        tap_xy(40, 50);      // 工具条还开着：左上返回 / Toolbar still open: back at the top left
+        check("back leaves the reader", !tos_ui_read_active());
+        const tos_present_t bad = tos_ui_read_open("/tmp/no-such-book.txt", 0, 0, 40);
+        check("a missing book fails with a reason", bad.mode == TOS_REFRESH_NONE && tos_ui_read_error()[0]);
+        remove(txt);
+    }
+
+    // 番茄书库里点书：用 ui.read 打开，翻几页退出，阅读位置存回应用数据。/ Tapping a book in Tomato: ui.read opens it;
+    // after a few turns and leaving, the position is back in the app's data.
+    {
+        mkdir("/sdcard", 0755);
+        mkdir("/sdcard/books", 0755);
+        FILE* f = fopen("/sdcard/books/番茄测试.txt", "w");
+        for (int ch = 1; ch <= 2; ch++) {
+            fprintf(f, "第%d章 开头\n", ch);
+            for (int i = 1; i <= 80; i++) fprintf(f, "番茄测试第%d章第%d段。\n", ch, i);
+        }
+        fclose(f);
+        mkdir(ROOT "/tomato.books/data", 0755);
+        f = fopen(ROOT "/tomato.books/data/store.json", "w");
+        fputs("{\"books\":[{\"bookId\":\"42\",\"title\":\"番茄测试\",\"author\":\"某人\",\"file\":\"番茄测试.txt\","
+              "\"chapters\":2,\"remote\":2,\"seen\":2}]}", f);
+        fclose(f);
+        open_app("tomato.books");
+        shot("tomato_shelf_book");
+        tap_text("番茄测试");
+        check("tapping a downloaded book opens the reader", tos_ui_read_active());
+        for (int i = 0; i < 6; i++) tos_ui_turn(1);
+        if (tos_ui_read_take_report()) {
+            tos_js_event((tos_event_t){TOS_H_READ_PROGRESS, 0});
+            pump();
+        }
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving the reader returns to the shelf", !tos_ui_read_active() && on("tomato.books"));
+        check("the reading position is saved", file_has(ROOT "/tomato.books/data/store.json", "\"pos\""));
+        shot("tomato_after_read");
+        remove("/sdcard/books/番茄测试.txt");
+    }
 
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);

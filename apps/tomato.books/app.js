@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 番茄书库（设备部分）：书架、番茄搜索、加书下载到卡上 books/、检查更新和下载更新。联网的事都在宿主上的
-// server.js 里做；书下载好以后离线照样在书架上。书架存在应用自己的数据里；文件名照 Treader：书名.txt，重名加书号尾号。
+// 番茄书库（设备部分）：书架、番茄搜索、加书下载到卡上 books/、检查更新和下载更新，点书用系统阅读页读
+// （ui.read），阅读位置和字号存在应用数据里。联网的事都在宿主上的 server.js 里做；书下载好以后离线照样能读。
+// 文件名照 Treader：书名.txt，重名加书号尾号。
 // Tomato (device half): the shelf, Tomato search, adding books downloaded to books/ on the card, update checks and
-// update downloads. Networking happens in server.js on the host; downloaded books stay on the shelf offline. The
-// shelf lives in the app's own data; file names follow Treader: <title>.txt, with a book-id suffix on a clash.
+// update downloads; a tapped book opens in the system reading page (ui.read), with the position and font size kept in
+// the app's data. Networking happens in server.js on the host; downloaded books stay readable offline. File names
+// follow Treader: <title>.txt, with a book-id suffix on a clash.
 
-let books = storage.get("books", []);   // [{bookId, title, author, file, chapters, remote, seen}]
+let books = storage.get("books", []);   // [{bookId, title, author, file, chapters, remote, seen, pos}]
 let page = "shelf";                     // shelf | search | book
 let hits = [];
 let query = "";
@@ -16,6 +18,7 @@ let note = "";
 let queue = [];                         // 等下载的书号 / Book ids waiting to download
 let working = false;
 let confirmDelete = false;
+let manage = false;                     // 管理书架：点书进详情页 / Managing: a tap opens the detail page
 
 function save() {
   storage.set("books", books);
@@ -147,13 +150,38 @@ function addBook(h) {
   enqueue([h.bookId]);
 }
 
+/* ---- 阅读 / Reading ---- */
+
+async function openBook(b) {
+  const pos = b.pos || {};
+  const r = await ui.read({
+    src: "books:" + b.file,
+    chapter: pos.chapter || 0,
+    offset: pos.offset || 0,
+    px: storage.get("px", 40),
+    onProgress(p) {
+      b.pos = p;
+      save();
+    },
+  });
+  if (r.error) note = "打不开《" + b.title + "》：" + r.error;
+  else {
+    b.pos = r;
+    storage.set("px", r.px);
+    save();
+    note = "";
+  }
+  draw();
+}
+
 /* ---- 页面 / Pages ---- */
 
 function status(b) {
   if (queue.includes(b.bookId)) return "等待下载";
   if (!b.file) return "还没下载";
   const extra = (b.remote || 0) - (b.chapters || 0);
-  return extra > 0 ? "+" + extra + " 章" : (b.chapters || 0) + " 章";
+  if (extra > 0) return "+" + extra + " 章";
+  return b.pos ? b.pos.pct + "%" : "未读";
 }
 
 function shelfPage() {
@@ -171,15 +199,26 @@ function shelfPage() {
   }
   body.push({ type: "section", text: "书架" });
   if (!books.length) body.push({ type: "text", text: "书架是空的。点右上角“搜索”找书，点一下就下载到卡上的 books 文件夹。" });
+  else if (manage) body.push({ type: "text", text: "点一本书看详情、重新下载或删除。" });
   for (const b of books) {
     body.push({
       type: "row",
       text: b.title,
       sub: b.author,
       value: status(b),
-      chevron: true,
-      onTap() { current = b; confirmDelete = false; page = "book"; note = ""; draw(); },
+      chevron: manage || !b.file,
+      onTap() {
+        if (b.file && !manage) return openBook(b);
+        current = b;
+        confirmDelete = false;
+        page = "book";
+        note = "";
+        draw();
+      },
     });
+  }
+  if (books.length) {
+    body.push({ type: "button", text: manage ? "管理完了" : "管理书架", onTap() { manage = !manage; draw(); } });
   }
   ui.render({
     title: "番茄书库",
@@ -217,11 +256,11 @@ function bookPage() {
     { type: "row", text: "文件", value: b.file ? "books/" + b.file : "—" },
   ];
   if (note) body.push({ type: "text", text: note });
-  body.push({ type: "text", text: b.file ? "阅读器还在做；书已经在卡上的 books 文件夹里，Treader 也能直接读。" : "下载好就会出现在卡上的 books 文件夹里。" });
+  if (b.file) body.push({ type: "button", text: "阅读" + (b.pos ? "（" + b.pos.pct + "%）" : ""), primary: true, onTap() { openBook(b); } });
+  else body.push({ type: "text", text: "下载好就会出现在卡上的 books 文件夹里。" });
   body.push({
     type: "button",
     text: b.file ? "重新下载 / 下载更新" : "下载",
-    primary: !b.file,
     disabled: queue.includes(b.bookId),
     onTap() { enqueue([b.bookId]); page = "shelf"; draw(); },
   });

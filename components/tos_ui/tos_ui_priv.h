@@ -26,6 +26,7 @@ int tui_S(int v);
 int tui_w(void);
 int tui_h(void);
 int tui_header_h(void);
+uint8_t* tui_fb(void);
 void tui_fill(EpdRect r, uint8_t c);
 void tui_fill_round(EpdRect r, int rad, uint8_t c);
 void tui_stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside);
@@ -62,3 +63,19 @@ typedef enum { TKBD_NONE, TKBD_CHANGED, TKBD_RELAYOUT, TKBD_SUBMIT, TKBD_CANCEL 
 tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray);
 const char* tkbd_text(void);
 bool tkbd_find(int c, int* x, int* y);
+
+/* ---- 阅读页（tos_read.c）/ Reading page (tos_read.c) ---- */
+
+typedef enum { TREAD_NONE, TREAD_REDRAW, TREAD_EXIT } tread_result_t;
+bool tread_open(const char* path, size_t chapter, size_t offset, int px);
+bool tread_active(void);
+const char* tread_error(void);
+void tread_close(void);
+void tread_draw(void);
+/// 现在的位置：章、章内字节偏移、全书百分比、字号。/ The position: chapter, byte offset in it, whole-book percent, size.
+void tread_position(size_t* chapter, size_t* offset, int* pct, int* px);
+/// 翻页；*settle 为真时该整屏 GC16。/ Turn a page; *settle asks for a full GC16.
+tread_result_t tread_turn(int dir, bool* settle);
+tread_result_t tread_tap(int x, int y, bool* settle);
+/// 该给应用报进度了（换章或翻了几页）。/ Time to report progress to the app (a new chapter or a few turns).
+bool tread_take_report(void);

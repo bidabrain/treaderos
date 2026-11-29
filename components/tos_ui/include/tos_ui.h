@@ -137,6 +137,8 @@ tos_present_t tos_ui_turn(int dir);
 #define TOS_H_NONE 0
 #define TOS_H_BACK (-1)   ///< 点了返回 / Back tapped
 #define TOS_H_KBD_CANCEL (-4)   ///< 键盘取消了 / Keyboard cancelled
+#define TOS_H_READ_DONE (-5)       ///< 阅读页退出了 / The reading page closed
+#define TOS_H_READ_PROGRESS (-6)   ///< 阅读位置该报给应用了 / The reading position should reach the app
 #define TOS_H_KBD (-3)    ///< 键盘按了确定，文字用 tos_ui_kbd_text 取 / Keyboard Go; read the text with tos_ui_kbd_text
 /// 输入框的事件里 index 为它时，表示键盘刚为这个输入框打开。/ An input event with this index means the keyboard
 /// just opened for it.
@@ -168,12 +170,33 @@ const char* tos_ui_kbd_text(void);
 tos_present_t tos_ui_kbd_cancel(void);
 /// 不经输入框直接打开键盘（ui.keyboard 用）。/ Open the keyboard without an input (for ui.keyboard).
 tos_present_t tos_ui_kbd_open(const char* title, const char* value, const char* placeholder, bool chinese);
-/// 应用退出时：关掉键盘、放掉词库，不画。/ On app exit: close the keyboard and free the lexicon without drawing.
+/// 应用退出时：关掉键盘（放掉词库）和阅读页，不画。/ On app exit: close the keyboard (freeing the lexicon) and the
+/// reading page without drawing.
 void tos_ui_kbd_reset(void);
 /// 测试用：键盘上某个键的中心。c 是字符本身，换行是确定，空格是空格，退格是删除，1 是第一个候选。
 /// / Tests: a key's centre on the keyboard; c is the character itself, newline is Go, space is space, backspace is
 /// delete and 1 is the first candidate.
 bool tos_ui_kbd_key(int c, int* x, int* y);
+
+/// 阅读页（原生组件 reader，书本层在 tos_book）：整屏显示 TXT / EPUB，自己处理翻页、工具条、目录和字号。
+/// 打开失败返回 NONE，原因用 tos_ui_read_error 取。退出时发 TOS_H_READ_DONE。
+/// / The reading page (native component reader; the book layer is tos_book): shows TXT / EPUB full screen and handles
+/// turning, the toolbar, contents and font size itself. NONE on a failed open, with the reason from
+/// tos_ui_read_error. Closing sends TOS_H_READ_DONE.
+typedef struct {
+    int chapter;
+    int offset;   ///< 章内 UTF-8 字节偏移 / UTF-8 byte offset in the chapter
+    int pct;      ///< 全书百分比 / Whole-book percent
+    int px;       ///< 字号 / Font size
+} tos_read_pos_t;
+tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px);
+bool tos_ui_read_active(void);
+const char* tos_ui_read_error(void);
+/// 现在（或最后一次）的阅读位置。/ The current (or last) reading position.
+tos_read_pos_t tos_ui_read_position(void);
+/// 该给应用报进度了：换章或翻了几页。主循环每轮问一次。/ Time to report progress (a new chapter or a few turns); the
+/// main loop asks every round.
+bool tos_ui_read_take_report(void);
 
 /// 调试用：最近一次提交的格子数和页数。/ Debug: boxes and pages of the last commit.
 int tos_ui_box_count(void);

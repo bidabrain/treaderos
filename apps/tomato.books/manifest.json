@@ -1,7 +1,7 @@
 {
   "id": "tomato.books",
   "name": { "zh": "番茄书库", "en": "Tomato" },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "runtime": 1,
   "permissions": ["storage", "remote", "library"],
   "memory": "1M",

@@ -348,7 +348,7 @@ ui.render({
 
 | 组件 | 来源 | JS 用法 |
 | --- | --- | --- |
-| `reader` | Treader 的 `main/book`（TXT/EPUB 分页、排版、翻页刷新、快速档） | `{type:"reader", src:"data:books/x.epub", position, style, onProgress, onToc}` |
+| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开，点左边上一页、其余下一页、中间出工具条（返回、目录、字号），左右键翻页，每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。插图先显示占位，快速翻页档以后再加 |
 | `comic` | Treader 的 CBZ 看图、`zip_reader`、`book_image` | `{type:"comic", src, page, onPage}` |
 | `keyboard` | `tr_kbd` + `pinyin_ime`（已做，`components/tos_ui/tos_kbd.c`） | 由 `input` 积木自动调起：`{type:"input", text:标题, value, placeholder, chinese, onSubmit(text)}`；`chinese:false` 只开英文键盘（网址、密码）。键盘盖住整页，按确定才把文字交给 `onSubmit`，返回取消、不通知应用 |
 | `qr` | 现有二维码生成 | `{type:"qr", text}` |

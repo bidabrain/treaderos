@@ -132,6 +132,12 @@ static void pump(int force) {
     if (t) present(tos_ui_commit(t, force >= 0 ? (tos_commit_t)force : how));
     tos_js_kbd_req_t kr;
     if (tos_js_take_kbd(&kr)) present(tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese));
+    static tos_js_read_req_t rr;
+    if (tos_js_take_read(&rr)) {
+        const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px);
+        if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
+        else present(p);
+    }
     const tos_js_app_t* next = tos_js_take_switch();
     if (next) launch(next, false);
 }
@@ -178,7 +184,9 @@ static void on_key(int k) {
     if (k == 1) {
         present(tos_ui_redraw(TOS_REFRESH_GC16));
     } else if (k == 0) {
-        if (tos_ui_kbd_active()) {
+        if (tos_ui_read_active()) {
+            present(tos_ui_turn(-1));
+        } else if (tos_ui_kbd_active()) {
             present(tos_ui_kbd_cancel());
             tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
             pump(-1);
@@ -366,6 +374,9 @@ void app_main(void) {
 
         tos_js_tick();
         pump(-1);
+        // 阅读页翻了几页或换了章：把位置报给应用。/ The reading page turned a few pages or changed chapter: report the
+        // position to the app.
+        if (tos_ui_read_take_report()) tos_js_event((tos_event_t){TOS_H_READ_PROGRESS, 0});
         // 状态栏每分钟更新一次（联网状态变了也会在这一轮显示）。/ The status bar updates once a minute (network
         // changes show up on that round too).
         if (!down && now - last_status_ms >= 60000) {

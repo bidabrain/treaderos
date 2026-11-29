@@ -66,6 +66,17 @@ typedef struct {
     bool chinese;
 } tos_js_kbd_req_t;
 bool tos_js_take_kbd(tos_js_kbd_req_t* out);
+
+/// ui.read 请求打开阅读页时的参数（path 已经换成卡上路径）；主循环取走后用 tos_ui_read_open 打开。
+/// / Options of a ui.read request (path already mapped to the card); the main loop takes them and opens the reading
+/// page with tos_ui_read_open.
+typedef struct {
+    char path[400];
+    int chapter;
+    int offset;
+    int px;
+} tos_js_read_req_t;
+bool tos_js_take_read(tos_js_read_req_t* out);
 void* tos_js_native_calloc(size_t n);
 void tos_js_native_free(void* p);
 size_t tos_js_native_free_bytes(void);
