@@ -1,0 +1,17 @@
+{
+  "id": "xhs.notes",
+  "name": { "zh": "小红书", "en": "Xiaohongshu" },
+  "version": "0.1.0",
+  "runtime": 1,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["status", "feed", "refresh", "note", "images", "release", "resume"]
+  },
+  "server": {
+    "hosts": ["xhscdn.com", "xiaohongshu.com"]
+  },
+  "settings": [
+    { "key": "creators", "type": "string", "label": "关注的作者：每行一个主页链接（https://www.xiaohongshu.com/user/profile/…，带 xsec_token 更稳）" }
+  ]
+}

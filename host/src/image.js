@@ -22,6 +22,13 @@ export async function grayJpeg(data, { width, height, fit = "inside", quality = 
   return img.jpeg({ quality, progressive: false, chromaSubsampling: "4:4:4" }).toBuffer();
 }
 
+// 图的宽高（按 EXIF 方向转正后）。/ An image's size (after EXIF orientation).
+export async function imageSize(data) {
+  const m = await sharp(Buffer.from(data), { failOn: "none" }).metadata();
+  const turned = (m.orientation || 1) >= 5;
+  return { width: turned ? m.height : m.width, height: turned ? m.width : m.height };
+}
+
 async function grayRows(data, width) {
   const { data: px, info } = await sharp(Buffer.from(data), { failOn: "none" })
     .rotate()

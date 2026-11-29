@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { grayJpeg, StripPager } from "./image.js";
+import { grayJpeg, imageSize, StripPager } from "./image.js";
 import { zipStored } from "./zip.js";
 
 const { id, codeDir, dataDir, hosts, settingHosts, functions } = workerData;
@@ -146,6 +146,7 @@ const ctx = {
   // strips cut into one page per screen in the panel gutters.
   image: {
     gray: (data, opts) => grayJpeg(data, opts),
+    size: (data) => imageSize(data),
     stripPager: (opts) => new StripPager(opts),
   },
   // 打一个不压缩的 ZIP（CBZ 用）：files 是 {名字: 内容} 或 [[名字, 内容]]。/ Pack an uncompressed ZIP (for CBZ):
