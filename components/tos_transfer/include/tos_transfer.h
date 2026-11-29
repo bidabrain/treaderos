@@ -44,7 +44,13 @@ typedef struct {
     char dir[200];     ///< 卡上路径（调用方查过权限）/ Card path (permission checked by the caller)
     char label[32];    ///< 网页上显示的名字 / Name shown on the page
     char exts[64];     ///< 认的扩展名，空格分开，小写带点，如 ".txt .epub" / Accepted extensions, e.g. ".txt .epub"
+    bool convert;      ///< 图片在手机上先缩到屏幕大小、转灰度 JPEG 再传 / Pictures are shrunk to the screen and
+                       ///< turned into gray JPEG on the phone before upload
 } tos_transfer_folder_t;
+
+/// 屏幕的像素大小，网页按它缩图（开机设一次）。/ The screen size in pixels the page shrinks pictures to (set once at
+/// boot).
+void tos_transfer_set_screen(int width, int height);
 
 /// 开服务（内容会复制）。开着再开返回 ESP_ERR_INVALID_STATE。/ Start the service (the folders are copied). Starting
 /// while on returns ESP_ERR_INVALID_STATE.

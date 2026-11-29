@@ -15,6 +15,8 @@ idf_component_register(
         tos_net
         tos_pkg
         tos_ui
+        tos_transfer
+        tos_book
         tos_font
         read_pico
         read_pico_pmu

@@ -2197,6 +2197,15 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
             return JS_ThrowTypeError(c, "folders[%d].exts: extensions like \".txt\"", (int)i);
         }
         snprintf(d->exts, sizeof(d->exts), "%s", list);
+        // 图片默认在手机上先缩小转灰度（convert: false 关掉，传原图）。/ Pictures are shrunk and grayed on the phone by
+        // default (convert: false turns it off and sends originals).
+        {
+            JSValue fo = JS_GetPropertyUint32(c, fl, (uint32_t)i);
+            JSValue cv = JS_GetPropertyStr(c, fo, "convert");
+            d->convert = !(JS_IsBool(cv) && !JS_ToBool(c, cv));
+            JS_FreeValue(c, cv);
+            JS_FreeValue(c, fo);
+        }
         char part[100];
         snprintf(part, sizeof(part), "%s%s（%s）", X.n ? "、" : "", d->label, d->exts);
         if (strlen(desc) + strlen(part) < sizeof(desc)) strcat(desc, part);

@@ -389,6 +389,12 @@ Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level an
 
 键盘：英文布局左下角“ABC / abc”切大小写，数字符号布局左下角“#+= / 123”切第二页符号（`[]{}#%^*+=`、``\|~<>$` ``、引号和下划线），够输入常见的 Wi-Fi 密码。`ui.keyboard({title, value, placeholder, chinese})` 不经输入框直接打开键盘，返回 `Promise<string|null>`，取消得到 `null`。
 
+### 7.14 图片解码和内存 / Picture decoding and memory
+
+解码沿用 Treader 的 `main/book/book_image.c`：普通基线 JPEG 走 JPEGDEC 快速通道（不合格的交给 tjpgd），边解边缩到屏幕大小，只占一两 MB；普通 PNG 一行行流式处理，只占几十 KB；这两种文件不超过 8 MB 就行，分辨率不限。渐进式 JPEG、交错或 16 位 PNG 只能由 stb_image 整张解（JPEG 每像素约 5.5 字节，PNG 约 5 字节），能用的内存是公共 PSRAM 去掉 512 KB 余量，再加上**借用应用区里 JS 堆后面空着的那段**（`book_image_set_borrow`，解完就还）；一般应用（1 MB 堆）时大约能解 80 万像素的渐进式 JPEG。解不开时阅读页写出原因（尺寸、格式、要多少、能用多少），单张图再提示用“Wi-Fi 传图”重新传（上传时会转成小的基准 JPEG）。
+
+Decoding follows Treader's book_image.c: baseline JPEG and plain PNG are scaled while decoding with little memory; progressive JPEG and interlaced or 16-bit PNG decode whole through stb_image, using common PSRAM minus 512 KB plus the borrowed idle part of the app area, given back after the decode. Failures show the reason and suggest re-sending over Wi-Fi.
+
 ### 7.13 文件管理 / Files
 
 `apps/library.files`（`files` 权限）：从 TF 卡根目录开始看文件夹和文件（文件夹在前、自然顺序），书、漫画、图片点开用阅读页看；“选择”以后点一项弹出“取消 / 删除 / 复制”，删除再确认一次（文件夹连里面的一起删）；复制以后到别的文件夹点“粘贴到这里”。复制和删除用 `fs.copy` / `fs.removeTree` 在后台做，页面上显示进度。没有上传。
@@ -401,6 +407,7 @@ Files (`files` permission) browses the card from its root, opens books, comics a
 
 - `path` 和读写文件一样查权限：`books:`（`library`）、`comics:`（`comics`）、`pictures:`（`pictures`）、`data:`（应用自己的）；`inbox:`（`Apps/.inbox`，装应用）和 `fonts:` 只有桌面能用。最多 6 个目录。
 - `exts` 是扩展名数组（如 `[".txt", ".epub"]`），点开头、2～6 个小写字母或数字；网页上只收这些。文件名不许带路径、不以点开头、最多 120 字节；同名覆盖；先写 `.part` 收完再改名；一次只收一个；卡上至少留 8 MB。
+- 图片（`.jpg` / `.jpeg` / `.png`）默认在手机浏览器里先等比缩到设备屏幕大小（小图不放大，屏幕尺寸由设备通过 `/api/info` 告诉网页）、转灰度，存成**基准 JPEG**（目录不收 `.jpg` 才用 PNG）再传：设备解码快，不会因为图太大或是渐进式 JPEG 打不开。目录里写 `convert: false` 就传原图。
 - `network`：默认 `"auto"`，有保存的 Wi-Fi 先连，连不上自动开设备热点（`ReadPico-XXXX`，口令 `readpico`，地址 `http://192.168.4.1`，页面上多一个连热点的码）；`"wifi"` / `"hotspot"` 只用那一种。
 - 传的时候 Wi-Fi 不省电、不按空闲断开，电源键短按不锁屏（锁屏会关 Wi-Fi）；应用退出、切走时传文件一起停。
 - 实现：`components/tos_transfer`（esp_http_server，网页 `upload.html`），联网由 `tos_net_submit_link` 负责（1 连 Wi-Fi 并保持、2 开热点、0 放开），页面在 `components/tos_ui/tos_xfer.c`。

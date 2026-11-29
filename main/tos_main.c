@@ -44,6 +44,8 @@
 #include "tos_net.h"
 #include "tos_pkg.h"
 #include "tos_power.h"
+#include "book_image.h"
+#include "tos_transfer.h"
 #include "tos_ui.h"
 #include "ttf_font.h"
 
@@ -344,6 +346,7 @@ void app_main(void) {
     epd_hl_set_all_white(&s_hl);
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
+    tos_transfer_set_screen(s_w, s_h);
     boot_splash();
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
@@ -381,6 +384,9 @@ void app_main(void) {
     // 拼音词库放进应用区里 JS 堆后面那段，跟着应用一起管。/ The pinyin lexicon goes into the app area after the JS
     // heap and is managed with the app.
     pinyin_ime_set_allocator(tos_js_native_calloc, tos_js_native_free);
+    // 整张解的大图（渐进式 JPEG 等）公共 PSRAM 不够时，借应用区里空着的那段，解完就还。/ Whole-image decodes
+    // (progressive JPEG and the like) borrow the app area's idle part when common PSRAM runs short, and give it back.
+    book_image_set_borrow(tos_js_native_calloc, tos_js_native_free, tos_js_native_free_bytes);
     tos_js_set_catalog(APPS, sizeof(APPS) / sizeof(APPS[0]));
     tos_js_set_data_root("/sdcard/Apps");
     tos_pkg_set_root("/sdcard/Apps");

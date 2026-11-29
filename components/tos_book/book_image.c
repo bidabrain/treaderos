@@ -10,6 +10,7 @@
 #include "book_image.h"
 #include "book_jpegdec.h"
 #include "esp_heap_caps.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "vendor/tjpgd.h"
@@ -30,10 +31,19 @@ static const char* s_perf_path = "";
 #endif
 
 #define IMAGE_HEAP_MIN (4u * 1024u * 1024u)
-#define IMAGE_HEAP_TOP (8u * 1024u * 1024u)
+#define IMAGE_HEAP_TOP (12u * 1024u * 1024u)
+// 公共 PSRAM 给系统（联网、刷屏）留的余量；借得到应用区里空着的那段时可以留少些。/ Margin of common PSRAM kept for
+// the system (networking, presenting); smaller when the app area's idle part can be borrowed.
 #define IMAGE_HEAP_MARGIN (1536u * 1024u)
+#define IMAGE_HEAP_MARGIN_BORROW (512u * 1024u)
 #define IMAGE_INPUT_MAX (8u * 1024u * 1024u)
 #define PSRAM_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#ifdef ESP_PLATFORM
+#include "esp_log.h"
+#define BOOK_IMAGE_WARN(...) ESP_LOGW("book_image", __VA_ARGS__)
+#else
+#define BOOK_IMAGE_WARN(...) ((void)0)
+#endif
 // stb_image 的分配上限：按当时剩余 PSRAM 留 1.5 MB 余量，最少 4 MB、最多 8 MB。/ stb_image allocation cap: free PSRAM
 // minus a 1.5 MB margin, between 4 MB and 8 MB.
 static size_t IMAGE_HEAP_MAX = IMAGE_HEAP_MIN;
@@ -42,32 +52,68 @@ static size_t IMAGE_HEAP_MAX = IMAGE_HEAP_MIN;
 // caller's box and the fill rule.
 static unsigned s_box_w = 648, s_box_h = 1000;
 static bool s_cover;
-typedef union { size_t size; max_align_t align; } allocation_t;
+typedef union { struct { size_t size; bool borrowed; } h; max_align_t align; } allocation_t;
 static size_t allocated;
+
+// 借用的内存池（应用区里 JS 堆后面空着的那段，由系统登记）：公共 PSRAM 不够时从这里拿，解完马上还。
+// The borrowed pool (the idle part of the app area after the JS heap, registered by the system): used when common
+// PSRAM runs short, given back as soon as the decode ends.
+static void* (*s_borrow_alloc)(size_t);
+static void (*s_borrow_free)(void*);
+static size_t (*s_borrow_avail)(void);
+
+void book_image_set_borrow(void* (*alloc)(size_t), void (*release)(void*), size_t (*avail)(void)) {
+    s_borrow_alloc = alloc;
+    s_borrow_free = release;
+    s_borrow_avail = avail;
+}
 
 static void* image_alloc(size_t n) {
     if (n > SIZE_MAX - sizeof(allocation_t) || n + sizeof(allocation_t) > IMAGE_HEAP_MAX - allocated) return NULL;
+    bool borrowed = false;
     allocation_t* p = heap_caps_malloc(sizeof(*p) + n, PSRAM_CAPS);
+    if (!p && s_borrow_alloc) {
+        p = s_borrow_alloc(sizeof(*p) + n);
+        borrowed = p != NULL;
+    }
     if (!p) return NULL;
-    p->size = n; allocated += n + sizeof(*p);
+    p->h.size = n;
+    p->h.borrowed = borrowed;
+    allocated += n + sizeof(*p);
     return p + 1;
 }
 static void image_free(void* ptr) {
     if (!ptr) return;
     allocation_t* p = (allocation_t*)ptr - 1;
-    allocated -= p->size + sizeof(*p);
-    free(p);
+    allocated -= p->h.size + sizeof(*p);
+    if (p->h.borrowed) s_borrow_free(p);
+    else free(p);
 }
 static void* image_realloc(void* ptr, size_t n) {
     if (!ptr) return image_alloc(n);
     allocation_t* old = (allocation_t*)ptr - 1;
-    size_t prior = old->size;
+    size_t prior = old->h.size;
     if (n > SIZE_MAX - sizeof(*old) || n > IMAGE_HEAP_MAX - (allocated - prior)) return NULL;
-    allocation_t* p = heap_caps_realloc(old, sizeof(*old) + n, PSRAM_CAPS);
-    if (!p) return NULL;
-    p->size = n; allocated = allocated - prior + n;
-    return p + 1;
+    // 借来的块不能原地 realloc：新拿一块、拷过去、还掉旧的。/ A borrowed block cannot realloc in place: take a new one,
+    // copy and give the old back.
+    if (!old->h.borrowed) {
+        allocation_t* p = heap_caps_realloc(old, sizeof(*old) + n, PSRAM_CAPS);
+        if (p) {
+            p->h.size = n;
+            allocated = allocated - prior + n;
+            return p + 1;
+        }
+    }
+    void* q = image_alloc(n);
+    if (!q) return NULL;
+    memcpy(q, ptr, prior < n ? prior : n);
+    image_free(ptr);
+    return q;
 }
+
+// 最近一次解不开的原因（给人看）。/ Why the last decode failed (for people).
+static char s_why[120];
+const char* book_image_last_error(void) { return s_why; }
 
 #define STBI_MALLOC(n) image_alloc(n)
 #define STBI_REALLOC(p,n) image_realloc(p,n)
@@ -397,7 +443,11 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
                           uint8_t** pixels, uint16_t* width, uint16_t* height) {
     if (!pixels || !width || !height) return false;
     *pixels = NULL; *width = *height = 0;
-    if (!data || !len || len > IMAGE_INPUT_MAX || allocated) return false;
+    s_why[0] = 0;
+    if (!data || !len || len > IMAGE_INPUT_MAX || allocated) {
+        snprintf(s_why, sizeof(s_why), len > IMAGE_INPUT_MAX ? "文件太大（超过 8 MB）" : "没有图片数据");
+        return false;
+    }
     PERF_PATH("png");
     if (png_decode(data,len,budget,pixels,width,height)) return true;
     // 普通基线 JPEG 先走 JPEGDEC 快速通道；不合格或失败再用 tjpgd 按 MCU 缩小；小型渐进 JPEG 仍可走有界完整解码。
@@ -410,26 +460,48 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     PERF_PATH("stb");
     int w, h, channels;
 #ifdef ESP_PLATFORM
+    // 能用的：公共 PSRAM 去掉余量，加上借得到的应用区空闲段。/ Usable: common PSRAM minus the margin, plus the
+    // borrowable idle part of the app area.
     const size_t free_psram = heap_caps_get_free_size(PSRAM_CAPS);
-    IMAGE_HEAP_MAX = free_psram > IMAGE_HEAP_MIN + IMAGE_HEAP_MARGIN ? free_psram - IMAGE_HEAP_MARGIN : IMAGE_HEAP_MIN;
+    const size_t borrow = s_borrow_avail ? s_borrow_avail() : 0;
+    const size_t margin = borrow ? IMAGE_HEAP_MARGIN_BORROW : IMAGE_HEAP_MARGIN;
+    IMAGE_HEAP_MAX = (free_psram > margin ? free_psram - margin : 0) + borrow;
+    if (IMAGE_HEAP_MAX < IMAGE_HEAP_MIN) IMAGE_HEAP_MAX = IMAGE_HEAP_MIN;
     if (IMAGE_HEAP_MAX > IMAGE_HEAP_TOP) IMAGE_HEAP_MAX = IMAGE_HEAP_TOP;
 #endif
-    // 渐进 JPEG、交错或 16 位 PNG 要整张解：每像素约 5 字节，按上限算能解多大。
-    // Progressive JPEG and interlaced or 16-bit PNG decode whole: about 5 bytes per pixel, so size them to the cap.
-    if (!stbi_info_from_memory(data, (int)len, &w, &h, &channels) ||
-        w <= 0 || h <= 0 || (uint64_t)w * h * 5u > IMAGE_HEAP_MAX) return false;
+    // 渐进 JPEG、交错或 16 位 PNG 要整张解。JPEG 输出只要灰度，但解码时三个分量的系数和像素都得留着（4:2:0 每像素约
+    // 4.5 字节）再加 1 字节输出，约 5.5 字节；PNG 带透明度，约 5 字节。/ Progressive JPEG and interlaced or 16-bit PNG decode
+    // whole. JPEG outputs gray only, but decoding keeps every component's coefficients and samples (about 4.5 bytes per
+    // pixel at 4:2:0) plus one output byte, about 5.5; PNG keeps alpha, about 5.
+    const bool jpeg = len >= 2 && data[0] == 0xff && data[1] == 0xd8;
+    if (!stbi_info_from_memory(data, (int)len, &w, &h, &channels) || w <= 0 || h <= 0) {
+        snprintf(s_why, sizeof(s_why), "认不出的图片格式");
+        return false;
+    }
+    const uint64_t need = (uint64_t)w * h * (jpeg ? 11u : 10u) / 2u;
+    if (need > IMAGE_HEAP_MAX) {
+        snprintf(s_why, sizeof(s_why), "图太大（%d×%d%s），要 %u KB，现在能用 %u KB", w, h, jpeg ? "，渐进式 JPEG" : "",
+                 (unsigned)(need / 1024), (unsigned)(IMAGE_HEAP_MAX / 1024));
+        BOOK_IMAGE_WARN("%s", s_why);
+        return false;
+    }
     unsigned uw, uh;
     book_image_out_size((unsigned)w, (unsigned)h, budget, &uw, &uh);
     const int dw = (int)uw, dh = (int)uh;
     size_t size = (size_t)dw * dh;
     if (size > budget) return false;
-    uint8_t* gray = stbi_load_from_memory(data, (int)len, &w, &h, &channels, 2);
-    if (!gray) return false;
+    const int comps = jpeg ? 1 : 2;
+    uint8_t* gray = stbi_load_from_memory(data, (int)len, &w, &h, &channels, comps);
+    if (!gray) {
+        snprintf(s_why, sizeof(s_why), "解不开（%d×%d）：%s", w, h, stbi_failure_reason() ? stbi_failure_reason() : "内存不够");
+        BOOK_IMAGE_WARN("%s", s_why);
+        return false;
+    }
     uint8_t* out = heap_caps_malloc(size, PSRAM_CAPS);
     if (out) {
         for (int y = 0; y < dh; ++y) for (int x = 0; x < dw; ++x) {
-            size_t at = ((size_t)((int64_t)y * h / dh) * w + (size_t)((int64_t)x * w / dw)) * 2;
-            unsigned alpha = gray[at + 1];
+            size_t at = ((size_t)((int64_t)y * h / dh) * w + (size_t)((int64_t)x * w / dw)) * (size_t)comps;
+            unsigned alpha = comps == 2 ? gray[at + 1] : 255u;
             out[(size_t)y * dw + x] = (uint8_t)((gray[at] * alpha + 255u * (255u - alpha) + 127u) / 255u);
         }
     }

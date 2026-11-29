@@ -25,5 +25,12 @@ bool book_image_decode(const uint8_t* data, size_t len, size_t budget,
 /// the image fits inside box_w x box_h keeping its aspect; with cover true it is the smallest size filling box_w x box_h
 /// (the caller crops the center), falling back to fitting inside the box above max(box area, 648x1000). Neither enlarges
 /// the source: a smaller source comes back at its own size for the caller to enlarge. Otherwise as book_image_decode.
+/// 登记一个可以借用的内存池（应用区里空着的那段）：公共 PSRAM 不够时整张解的图从这里拿，解完就还。
+/// / Register a pool that may be borrowed (the idle part of the app area): whole-image decodes take from it when
+/// common PSRAM runs short and give it back when done.
+void book_image_set_borrow(void* (*alloc)(size_t), void (*release)(void*), size_t (*avail)(void));
+/// 最近一次解不开的原因（给人看，没有失败是空串）。/ Why the last decode failed (for people; empty when it did not).
+const char* book_image_last_error(void);
+
 bool book_image_decode_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h, bool cover,
                            uint8_t** pixels, uint16_t* width, uint16_t* height);

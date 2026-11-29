@@ -29,6 +29,7 @@ void tos_transfer_stop(void) { s_st.on = false; }
 bool tos_transfer_active(void) { return s_st.on; }
 void tos_transfer_status(tos_transfer_status_t* out) { *out = s_st; }
 bool tos_transfer_ext_ok(const char* ext) { return transfer_ext_ok(ext); }
+void tos_transfer_set_screen(int width, int height) { (void)width; (void)height; }
 
 // 测试用：假装收好了一个文件。/ For tests: pretend one file arrived.
 void xfer_stub_received(const char* name) {

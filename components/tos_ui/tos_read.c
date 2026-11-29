@@ -268,7 +268,19 @@ static void comic_draw_page(void) {
     uint8_t* data = comic_page_bytes(&len);
     const bool ok = draw_fit(data, len);
     heap_caps_free(data);
-    if (!ok) tui_text(W / 2, H / 2 - S(20), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
+    if (!ok) {
+        tui_text(W / 2, H / 2 - S(60), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
+        const char* why = book_image_last_error();
+        char buf[160];
+        if (why && why[0])
+            tui_text(W / 2, H / 2, S(22), tui_fit(why, S(22), W - 64, buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, TUI_GRAY,
+                     TUI_WHITE, false);
+        // 共享图片里的单张图：提示用 Wi-Fi 重新传，上传时会自动缩小转好。/ A single picture: suggest re-sending it over
+        // Wi-Fi, which shrinks and converts it on the way.
+        if (!R.zip)
+            tui_text(W / 2, H / 2 + S(44), S(22), "用“Wi-Fi 传图”重新传一次，会自动缩小转好", EPD_DRAW_ALIGN_CENTER,
+                     TUI_GRAY, TUI_WHITE, false);
+    }
 }
 
 bool tread_draw_picture_mem(const uint8_t* data, size_t len) { return data && len && draw_fit(data, len); }

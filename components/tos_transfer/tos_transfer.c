@@ -43,6 +43,14 @@ static tos_transfer_folder_t s_folders[TOS_TRANSFER_MAX_FOLDERS];
 static int s_folder_n;
 static tos_transfer_status_t s_st;
 static volatile bool s_stopping;
+static int s_screen_w = 684, s_screen_h = 1216;
+
+void tos_transfer_set_screen(int width, int height) {
+    if (width > 0 && height > 0) {
+        s_screen_w = width;
+        s_screen_h = height;
+    }
+}
 
 static void set_error(const char* msg) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -118,7 +126,8 @@ static esp_err_t on_info(httpd_req_t* req) {
     httpd_resp_set_type(req, "application/json; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     char num[48];
-    snprintf(num, sizeof(num), "{\"free\":%llu,\"targets\":[", (unsigned long long)card_free());
+    snprintf(num, sizeof(num), "{\"free\":%llu,\"screen\":[%d,%d],\"targets\":[", (unsigned long long)card_free(),
+             s_screen_w, s_screen_h);
     httpd_resp_sendstr_chunk(req, num);
     for (int i = 0; i < s_folder_n; i++) {
         const tos_transfer_folder_t* t = &s_folders[i];
@@ -129,6 +138,7 @@ static esp_err_t on_info(httpd_req_t* req) {
         put_str(req, t->label);
         httpd_resp_sendstr_chunk(req, ",\"exts\":");
         put_str(req, t->exts);
+        httpd_resp_sendstr_chunk(req, t->convert ? ",\"convert\":true" : ",\"convert\":false");
         httpd_resp_sendstr_chunk(req, ",\"files\":[");
         DIR* d = opendir(t->dir);
         struct dirent* e;

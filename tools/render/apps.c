@@ -28,6 +28,7 @@
 #include "ttf_font.h"
 
 #include "tos_transfer.h"
+#include "book_image.h"
 
 extern tos_transfer_folder_t g_xfer_folders[];
 extern int g_xfer_n;
@@ -997,6 +998,17 @@ int main(int argc, char** argv) {
         remove("/sdcard/fm/sub/b.txt");
         rmdir("/sdcard/fm/sub");
         rmdir("/sdcard/fm");
+    }
+
+    // 渐进式 JPEG：内存够的（600×800）整张解开、只要灰度；太大的（1080×1440，电脑上按 4 MB 上限）解不开，原因里写清
+    // 尺寸和“渐进式”。/ Progressive JPEG: one that fits (600x800) decodes whole in gray; a too-large one (1080x1440 against
+    // the 4 MB host cap) is refused with the size and "progressive" in the reason.
+    {
+        check("a small progressive JPEG decodes", tos_ui_draw_picture("tools/render/fixtures/progressive-small.jpg"));
+        shot("progressive_small");
+        check("a large progressive JPEG is refused", !tos_ui_draw_picture("tools/render/fixtures/progressive.jpg"));
+        printf("      reason: %s\n", book_image_last_error());
+        check("the reason names the size", strstr(book_image_last_error(), "1080") && strstr(book_image_last_error(), "渐进式"));
     }
 
     // 开机画面：编进固件的那张能解开、铺满整屏。/ Boot splash: the one built into the firmware decodes and fills the
