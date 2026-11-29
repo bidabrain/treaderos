@@ -23,6 +23,7 @@
 #include "tos_js.h"
 #include "tos_pkg.h"
 #include "tos_ui.h"
+#include "pinyin_ime.h"
 #include "ttf_font.h"
 
 #define W 684
@@ -106,6 +107,30 @@ static void tap(int handler) {
     pump();
 }
 
+// 在键盘上依次按这些键（见 tos_ui_kbd_key）。/ Press these keys on the keyboard in turn (see tos_ui_kbd_key).
+static void type_keys(const char* keys) {
+    for (const char* k = keys; *k; k++) {
+        int x, y;
+        if (!tos_ui_kbd_key(*k, &x, &y)) {
+            printf("CHECK key %d not on the keyboard\n", *k);
+            s_bad++;
+            return;
+        }
+        tos_ui_press(x, y);
+        tos_present_t out;
+        const tos_event_t ev = tos_ui_release(true, &out);
+        if (ev.handler != TOS_H_NONE) tos_js_event(ev);
+        pump();
+    }
+}
+
+static bool file_has(const char* path, const char* needle) {
+    char* s = slurp(path);
+    const bool ok = s && strstr(s, needle);
+    free(s);
+    return ok;
+}
+
 static bool on(const char* id) { return tos_js_current() && !strcmp(tos_js_current()->id, id); }
 
 static void open_app(const char* id) {
@@ -185,6 +210,37 @@ int main(int argc, char** argv) {
     tap(3);   // 勾选第一条 / Check the first item
     shot("todo_from_card");
     check("to-do data stored in Apps/demo.todo/data", exists(ROOT "/demo.todo/data/store.json"));
+
+    // 键盘：点输入框打开；有拼音词库就打“nihao”选第一个候选，再空格上屏“shu”，确定后应用收到文字；没有词库是英文键盘。
+    // Keyboard: tapping the input opens it; with the pinyin lexicon type "nihao", pick the first candidate, commit "shu"
+    // with space, and Go hands the text to the app; without the lexicon it is the English keyboard.
+    tap(1);
+    check("tapping the input opens the keyboard", tos_ui_kbd_active());
+    shot("kbd_open");
+    const bool ime = pinyin_ime_ready();
+    if (ime) {
+        type_keys("nihao");
+        shot("kbd_pinyin");
+        type_keys("\x01");
+        type_keys("shu ");
+        printf("      keyboard text: %s\n", tos_ui_kbd_text());
+        check("pinyin candidates go into the field", !strcmp(tos_ui_kbd_text(), "你好书"));
+    } else {
+        printf("      no lexicon at /sdcard/ime/pinyin-v1.bin: English keyboard only\n");
+        type_keys("abc");
+        check("English keys go into the field", !strcmp(tos_ui_kbd_text(), "abc"));
+    }
+    shot("kbd_typed");
+    type_keys("\n");
+    check("Go closes the keyboard", !tos_ui_kbd_active());
+    check("onSubmit adds the typed item", file_has(ROOT "/demo.todo/data/store.json", ime ? "你好书" : "abc"));
+    check("the lexicon is freed with the keyboard", !pinyin_ime_ready());
+    shot("todo_after_kbd");
+    tap(1);
+    type_keys("xy");
+    tos_ui_kbd_cancel();
+    check("cancel closes without adding", !tos_ui_kbd_active()
+                                              && !file_has(ROOT "/demo.todo/data/store.json", "xy\""));
 
     // 升级：保留上一版，进入试用期。/ Upgrade: previous kept, trial begins.
     char before[24], after[24];

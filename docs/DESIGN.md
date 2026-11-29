@@ -131,6 +131,8 @@ Treader 的状态在三个地方，TreaderOS 对每一处的规矩：
 
 结论：1.5 MB 的默认 JS 堆对普通应用绰绰有余，以后可以降到 1 MB，给原生组件多留空间；死循环 2 秒内被打断、内存用光、未处理的错误都只结束应用、回到桌面。
 
+**应用区（P4b 起）**：开机先换上 TF 卡字体，再从 PSRAM 最大的连续块里一次划出应用区（给系统留 1.5 MB，最多 4.5 MB），之后每个应用都用这一块，不会因为碎片打不开。应用打开时，开头是它的 JS 堆（manifest 的 `memory`，默认 1.5 MB），后面剩下的部分给系统组件当这个应用的“原生区”（`tos_js_native_calloc`）：拼音词库（约 1.1 MB）打开键盘时读进这里，关键盘就放掉；应用退出时整块作废，什么都不用还。所以装多少应用、用不用键盘，系统那份内存都不变。
+
 ---
 
 ## 4. 应用包 / App package
@@ -319,7 +321,7 @@ ui.render({
 3. 按下态由系统在触摸瞬间直接画（不等 JS），JS 处理完再提交新树。
 4. 应用可以提示 `ui.refresh("full")`，但不能直接选波形。
 
-显示大小（正常 / 大 / 特大）、语言、字体由系统统一应用，应用不用管。
+显示大小（正常 / 大 / 特大）、语言、字体由系统统一应用，应用不用管。字体：开机用 Treader 设置里选的 TF 卡字体（只读 Treader 的 NVS），没有就用卡上 `fonts/` 里排第一的 TTF，都没有才用内置子集（缺字）。
 
 ---
 
@@ -331,7 +333,7 @@ ui.render({
 | --- | --- | --- |
 | `reader` | Treader 的 `main/book`（TXT/EPUB 分页、排版、翻页刷新、快速档） | `{type:"reader", src:"data:books/x.epub", position, style, onProgress, onToc}` |
 | `comic` | Treader 的 CBZ 看图、`zip_reader`、`book_image` | `{type:"comic", src, page, onPage}` |
-| `keyboard` | `tr_kbd` + `pinyin_ime` | 由 `input` 积木自动调起 |
+| `keyboard` | `tr_kbd` + `pinyin_ime`（已做，`components/tos_ui/tos_kbd.c`） | 由 `input` 积木自动调起：`{type:"input", text:标题, value, placeholder, chinese, onSubmit(text)}`；`chinese:false` 只开英文键盘（网址、密码）。键盘盖住整页，按确定才把文字交给 `onSubmit`，返回取消、不通知应用 |
 | `qr` | 现有二维码生成 | `{type:"qr", text}` |
 
 原生组件显示时接管整屏和翻页按键，系统照旧处理锁屏和中键。

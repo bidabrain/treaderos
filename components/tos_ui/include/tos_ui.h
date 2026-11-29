@@ -53,6 +53,7 @@ typedef enum {
 #define TOS_F_PRIMARY 0x04   ///< 按钮：实心 / Button: filled
 #define TOS_F_DISABLED 0x08  ///< 变灰不响应 / Grayed and inert
 #define TOS_F_CHEVRON 0x10   ///< 行：右边“›” / Row: trailing chevron
+#define TOS_F_LATIN 0x20     ///< 输入框：只用英文键盘，不开拼音 / Input: English keyboard only, no pinyin
 
 typedef struct tos_node tos_node_t;
 struct tos_node {
@@ -135,6 +136,10 @@ tos_present_t tos_ui_turn(int dir);
 /// 触摸结果。/ Touch result.
 #define TOS_H_NONE 0
 #define TOS_H_BACK (-1)   ///< 点了返回 / Back tapped
+#define TOS_H_KBD (-3)    ///< 键盘按了确定，文字用 tos_ui_kbd_text 取 / Keyboard Go; read the text with tos_ui_kbd_text
+/// 输入框的事件里 index 为它时，表示键盘刚为这个输入框打开。/ An input event with this index means the keyboard
+/// just opened for it.
+#define TOS_EV_INPUT_OPEN 1
 #define TOS_H_PAGE (-2)   ///< 点了翻页（渲染层已经翻好，out 里是要刷的区域）/ Pager tapped (already turned)
 
 typedef struct {
@@ -150,6 +155,21 @@ tos_present_t tos_ui_press(int x, int y);
 /// / Finger up; inside false (slid off) cancels. Returns the event; out is what to present (cancelled press or page
 /// turn). After handling, the app usually commits a new tree, which also clears the pressed state.
 tos_event_t tos_ui_release(bool inside, tos_present_t* out);
+
+/// 系统键盘：点输入框时渲染层自己打开，盖住整页；按确定发 TOS_H_KBD，返回箭头或 tos_ui_kbd_cancel 取消。
+/// / System keyboard: the renderer opens it itself when an input is tapped, covering the page; Go sends TOS_H_KBD,
+/// and the back arrow or tos_ui_kbd_cancel cancels.
+bool tos_ui_kbd_active(void);
+/// 键盘最后的文字（关了以后到下次打开之前都在）。/ The keyboard's last text (kept after closing until the next open).
+const char* tos_ui_kbd_text(void);
+/// 取消键盘、整屏画回页面。/ Cancel the keyboard and draw the page back in full.
+tos_present_t tos_ui_kbd_cancel(void);
+/// 应用退出时：关掉键盘、放掉词库，不画。/ On app exit: close the keyboard and free the lexicon without drawing.
+void tos_ui_kbd_reset(void);
+/// 测试用：键盘上某个键的中心。c 是字符本身，换行是确定，空格是空格，退格是删除，1 是第一个候选。
+/// / Tests: a key's centre on the keyboard; c is the character itself, newline is Go, space is space, backspace is
+/// delete and 1 is the first candidate.
+bool tos_ui_kbd_key(int c, int* x, int* y);
 
 /// 调试用：最近一次提交的格子数和页数。/ Debug: boxes and pages of the last commit.
 int tos_ui_box_count(void);

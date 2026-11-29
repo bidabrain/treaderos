@@ -4,6 +4,7 @@ idf_component_register(
         "tos_power.c"
         "display.c"
         "app_touch.c"
+        "tos_fonts.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES
         "apps/launcher.js"
@@ -25,4 +26,6 @@ idf_component_register(
         esp_timer
         esp_driver_gpio
         heap
+        nvs_flash
+        pinyin_ime
 )

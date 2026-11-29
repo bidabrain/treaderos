@@ -5,6 +5,8 @@
 # 再用设备同一份包管理和 JS 运行时测应用的安装和运行（包要先用 tools/render/make_test_tpks.py 造到 build/tpk-test）。
 #   python tools/render/make_test_tpks.py
 #   docker run --rm -v "$PWD:/w" -w /w gcc:14 bash tools/render/run.sh
+# 要测拼音：再挂上词库 -v "<Treader 仓库>/sdcard/ime:/sdcard/ime:ro"，没有就只测英文键盘。
+# For pinyin, also mount the lexicon with -v "<Treader repo>/sdcard/ime:/sdcard/ime:ro"; otherwise only English is tested.
 # Run from the repository root: draw the three sizes with the device's renderer and demo code into build/render/ and
 # check the refresh modes; then test installing and running apps with the device's package manager and JS runtime
 # (build the packages into build/tpk-test with tools/render/make_test_tpks.py first), inside a gcc container as shown.
@@ -12,10 +14,11 @@ set -euo pipefail
 OUT=${OUT:-build/render}
 OBJ=build/render-obj
 mkdir -p "$OUT" "$OBJ"
-INC="-Itools/render/stubs -Icomponents/epdiy/src -Icomponents/epdiy/include -Icomponents/tos_ui/include -Icomponents/tos_font/include -Icomponents/tos_font -Imain/demo"
+INC="-Icomponents/pinyin_ime/include -Itools/render/stubs -Icomponents/epdiy/src -Icomponents/epdiy/include -Icomponents/tos_ui/include -Icomponents/tos_font/include -Icomponents/tos_font -Imain/demo"
 CFLAGS="-std=gnu11 -O1 -g -w -fno-pie -no-pie"
 (cd components/tos_font/assets && ld -r -b binary -o "../../../$OBJ/builtin_ttf.o" builtin.ttf)
-gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_font/ttf_font.c \
+gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_ui/tos_kbd.c \
+    components/pinyin_ime/pinyin_ime.c components/tos_font/ttf_font.c \
     main/demo/tos_demo.c "$OBJ/builtin_ttf.o" -lz -lm -o "$OBJ/render"
 "$OBJ/render" "$OUT"
 
@@ -23,7 +26,8 @@ gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos
 gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -Icomponents/quickjs/include \
     -Icomponents/tos_pkg/include -Icomponents/tos_pkg -Icomponents/tos_json/include -Icomponents/tos_net/include \
     tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
-    components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c \
+    components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_kbd.c \
+    components/pinyin_ime/pinyin_ime.c \
     components/tos_json/tos_json.c tools/render/net_stub.c \
     components/tos_font/ttf_font.c components/quickjs/quickjs-amalgam.c \
     "$OBJ/builtin_ttf.o" -lz -lm -lpthread -o "$OBJ/apps"

@@ -23,6 +23,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "ttf_font.h"
+#include "tos_ui_priv.h"
 
 static const char* TAG = "tos_ui";
 
@@ -865,6 +866,28 @@ static void draw_frame(const frame_t* f) {
         if (f->boxes.v[i].page == DIALOG_PAGE) draw_box(f, &f->boxes.v[i]);
 }
 
+/* ---- 给键盘用的绘制工具 / Drawing helpers for the keyboard ---- */
+
+int tui_S(int v) { return S(v); }
+int tui_w(void) { return s_w; }
+int tui_h(void) { return s_h; }
+int tui_header_h(void) { return header_h(); }
+void tui_fill(EpdRect r, uint8_t c) { fill(r, c); }
+void tui_fill_round(EpdRect r, int rad, uint8_t c) { fill_round(r, rad, c); }
+void tui_stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside) { stroke_round(r, rad, t, c, inside); }
+void tui_text(int x, int y_top, int px, const char* s, enum EpdFontFlags align, uint8_t fg, uint8_t bg, bool bw) {
+    text_at(x, y_top, px, s, align, fg, bg, bw);
+}
+const char* tui_fit(const char* s, int px, int max_w, char* out, size_t cap) {
+    const char* r = fit(s, px, max_w, out, cap);
+    if (r != out) snprintf(out, cap, "%s", r);
+    return out;
+}
+void tui_bold(bool on) { bold(on); }
+void tui_chevron(int cx, int cy, int size, int dir, int t, uint8_t c) { chevron(cx, cy, size, dir, t, c); }
+void tui_draw_status(void) { draw_status(); }
+EpdRect tui_back_rect(void) { return (EpdRect){MARGIN - S(8), S(40), S(64), S(64)}; }
+
 /* ---- 差异 / Diff ---- */
 
 static uint32_t header_hash(const frame_t* f) {
@@ -914,6 +937,9 @@ static void dirty_add(dirty_t* d, EpdRect r, bool bw) {
 }
 
 static EpdRect s_pending;   // 按下态擦掉后还没刷的区域 / Cleared pressed state not yet presented
+// 键盘刚关、屏上可能还是键盘时为真：下一次提交整屏刷。/ True right after the keyboard closed while the screen may
+// still show it: the next commit refreshes the whole screen.
+static bool s_force_full;
 static int s_updates_since_settle;
 
 static tos_present_t full(tos_refresh_t mode) {
@@ -969,12 +995,20 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     for (int i = 0; i < s_cur.boxes.n; i++) s_cur.boxes.v[i].hash = box_hash(&s_cur.boxes.v[i]);
     if (how != TOS_COMMIT_UPDATE) s_page = 0;
     if (s_page >= s_cur.pages) s_page = s_cur.pages - 1;
+    // 键盘开着：页面在下面换了，先不画，关键盘时整屏画。/ Keyboard open: the page underneath changed; it is drawn
+    // when the keyboard closes.
+    if (tkbd_active()) {
+        s_pending = (EpdRect){0};
+        return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    }
     draw_frame(&s_cur);
     tos_present_t p;
     if (how == TOS_COMMIT_ENTER) p = full(TOS_REFRESH_GC16);
+    else if (s_force_full) p = full(TOS_REFRESH_GL16);
     else if (how == TOS_COMMIT_NAV) p = full(TOS_REFRESH_GL16);
     else p = diff();
     s_pending = (EpdRect){0};
+    s_force_full = false;
     ESP_LOGI(TAG, "commit %s: %d boxes, page %d/%d -> %s %dx%d+%d+%d",
              how == TOS_COMMIT_ENTER ? "enter" : how == TOS_COMMIT_NAV ? "nav" : "update", s_cur.boxes.n, s_page + 1,
              s_cur.pages, p.mode == TOS_REFRESH_DU ? "DU" : p.mode == TOS_REFRESH_GL16 ? "GL16" :
@@ -984,7 +1018,8 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
 }
 
 tos_present_t tos_ui_redraw(tos_refresh_t mode) {
-    draw_frame(&s_cur);
+    if (tkbd_active()) tkbd_draw();
+    else draw_frame(&s_cur);
     s_pending = (EpdRect){0};
     return full(mode);
 }
@@ -1015,7 +1050,7 @@ bool tos_ui_find(int handler, int index, int* x, int* y) {
 
 tos_present_t tos_ui_turn(int dir) {
     const int next = s_page + dir;
-    if (next < 0 || next >= s_cur.pages) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (tkbd_active() || next < 0 || next >= s_cur.pages) return (tos_present_t){TOS_REFRESH_NONE, {0}};
     s_page = next;
     draw_frame(&s_cur);
     s_pending = (EpdRect){0};
@@ -1054,6 +1089,12 @@ static bool s_mark_bar;
 tos_present_t tos_ui_press(int x, int y) {
     s_pressed = NULL;
     s_pressed_kind = 0;
+    s_force_full = false;
+    if (tkbd_active()) {
+        const EpdRect m = tkbd_press(x, y);
+        s_pressed_kind = 6;
+        return (tos_present_t){m.width > 0 ? TOS_REFRESH_DU : TOS_REFRESH_NONE, m};
+    }
     EpdRect target = {0};
     bool bar = false;
     // 有确认框时只有它的按钮能点。/ With a dialog up, only its buttons take taps.
@@ -1103,10 +1144,50 @@ boxes:
     return (tos_present_t){TOS_REFRESH_DU, s_pressed_mark};
 }
 
+// 关掉键盘，把下面的页面整屏画回来。/ Close the keyboard and draw the page underneath back in full.
+static tos_present_t kbd_close_redraw(void) {
+    tkbd_close();
+    draw_frame(&s_cur);
+    s_pending = (EpdRect){0};
+    s_force_full = true;
+    return full(TOS_REFRESH_GL16);
+}
+
+static tos_event_t kbd_release(bool inside, tos_present_t* out) {
+    tos_event_t ev = {TOS_H_NONE, 0};
+    EpdRect area;
+    bool gray;
+    const tkbd_result_t r = tkbd_release(inside, &area, &gray);
+    tos_present_t p = {area.width > 0 ? (gray ? TOS_REFRESH_GL16 : TOS_REFRESH_DU) : TOS_REFRESH_NONE, area};
+    if (r == TKBD_SUBMIT || r == TKBD_CANCEL) {
+        p = kbd_close_redraw();
+        if (r == TKBD_SUBMIT) ev.handler = TOS_H_KBD;
+    }
+    if (out) *out = p;
+    return ev;
+}
+
+bool tos_ui_kbd_active(void) { return tkbd_active(); }
+const char* tos_ui_kbd_text(void) { return tkbd_text(); }
+tos_present_t tos_ui_kbd_cancel(void) {
+    if (!tkbd_active()) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    s_pressed_kind = 0;
+    return kbd_close_redraw();
+}
+bool tos_ui_kbd_key(int c, int* x, int* y) { return tkbd_active() && tkbd_find(c, x, y); }
+void tos_ui_kbd_reset(void) {
+    if (tkbd_active()) tkbd_close();
+    s_pressed_kind = 0;
+}
+
 tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     tos_event_t ev = {TOS_H_NONE, 0};
     if (out) *out = (tos_present_t){TOS_REFRESH_NONE, {0}};
     if (!s_pressed_kind) return ev;
+    if (s_pressed_kind == 6) {
+        s_pressed_kind = 0;
+        return kbd_release(inside, out);
+    }
     const bool marked = s_pressed_mark.width > 0;
     if (marked) {
         draw_mark(s_pressed_mark, s_mark_bar, false);
@@ -1127,6 +1208,16 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
         ev.handler = b->node->on_tap;
         ev.index = b->role == BX_TAB ? b->index : 0;
         if (out) *out = clear;
+        // 输入框：直接打开键盘，并告诉应用一声好记下 onSubmit。/ Input: open the keyboard right away and tell the app
+        // so it keeps the onSubmit.
+        if (b->node->kind == TOS_INPUT) {
+            const tkbd_open_t o = {.title = b->node->text, .value = b->node->value, .placeholder = b->node->sub,
+                                   .chinese = !(b->node->flags & TOS_F_LATIN)};
+            tkbd_open(&o);
+            tkbd_draw();
+            ev.index = TOS_EV_INPUT_OPEN;
+            if (out) *out = full(TOS_REFRESH_GL16);
+        }
         break;
     case 2:
         ev.handler = TOS_H_BACK;

@@ -1,20 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 待办：列表、勾选、分段筛选、存储。还没有键盘，新的一条用编号命名。
-// To-do: a list, check marks, a segmented filter and storage. No keyboard yet, so new items are numbered.
+// 待办：输入框（系统键盘，含拼音）、列表、勾选、分段筛选、存储。
+// To-do: an input box (system keyboard with pinyin), a list, check marks, a segmented filter and storage.
 
 let items = storage.get("items", [
   { text: "看完第三章", done: false },
   { text: "同步书库", done: true },
   { text: "整理漫画", done: false },
 ]);
-let seq = storage.get("seq", items.length);
 let filter = 0;
 const FILTERS = ["全部", "未完成", "已完成"];
 
 function save() {
   storage.set("items", items);
-  storage.set("seq", seq);
 }
 
 function shown() {
@@ -26,8 +24,20 @@ function draw() {
   ui.render({
     title: "待办",
     back: true,
-    actions: [{ text: "新增", onTap() { seq++; items.push({ text: "新的待办 " + seq, done: false }); save(); draw(); } }],
     body: [
+      {
+        type: "input",
+        text: "新的待办",
+        placeholder: "点这里写一条新的待办",
+        onSubmit(text) {
+          text = text.trim();
+          if (text) {
+            items.push({ text, done: false });
+            save();
+          }
+          draw();
+        },
+      },
       { type: "tabs", items: FILTERS, value: filter, onChange(i) { filter = i; draw(); } },
       { type: "section", text: "还有 " + left + " 条没完成" },
       ...shown().map((it) => ({

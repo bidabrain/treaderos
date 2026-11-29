@@ -34,6 +34,8 @@
 #include "read_pico_init.h"
 #include "read_pico_pmu.h"
 #include "read_pico_sd.h"
+#include "tos_fonts.h"
+#include "pinyin_ime.h"
 #include "app_touch.h"
 #include <time.h>
 
@@ -173,7 +175,8 @@ static void on_key(int k) {
     if (k == 1) {
         present(tos_ui_redraw(TOS_REFRESH_GC16));
     } else if (k == 0) {
-        if (tos_ui_page() > 0) present(tos_ui_turn(-1));
+        if (tos_ui_kbd_active()) present(tos_ui_kbd_cancel());
+        else if (tos_ui_page() > 0) present(tos_ui_turn(-1));
         else {
             tos_js_event((tos_event_t){TOS_H_BACK, 0});
             pump(-1);
@@ -262,6 +265,10 @@ void app_main(void) {
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
+    // 换上卡上的完整字体（要等 NVS 初始化好、卡挂上），在划应用区之前，字体表的内存算在系统那份里。
+    // Switch to the full card font (needs NVS initialized and the card mounted), before carving the app area so the
+    // font tables count against the system share.
+    if (card_ready()) tos_fonts_open_card();
     {
         const tos_status_t st = read_status();
         tos_ui_set_status(&st);
@@ -281,6 +288,9 @@ void app_main(void) {
     // 刷屏期间由采样任务替主循环读触摸，点的下一下不丢。/ While presenting, the sampling task reads touch for the loop
     // so the next tap is not lost.
     if (hw.touch_ready) app_touch_start(hw.touch);
+    // 拼音词库放进应用区里 JS 堆后面那段，跟着应用一起管。/ The pinyin lexicon goes into the app area after the JS
+    // heap and is managed with the app.
+    pinyin_ime_set_allocator(tos_js_native_calloc, tos_js_native_free);
     tos_js_set_catalog(APPS, sizeof(APPS) / sizeof(APPS[0]));
     tos_js_set_data_root("/sdcard/Apps");
     tos_pkg_set_root("/sdcard/Apps");

@@ -48,6 +48,14 @@ void tos_js_refresh_apps(void);
 /// allocated per launch.
 bool tos_js_reserve_area(size_t bytes);
 size_t tos_js_area_size(void);
+/// 应用区里 JS 堆后面那段，给系统组件（拼音词库等）用：分配的内存清零，当前应用退出时整段作废，用的组件要在
+/// 那之前放掉（tos_js_stop 会先调 tos_ui_kbd_reset）。没有剩余时返回 NULL。
+/// / The part of the app area after the JS heap, for system components (the pinyin lexicon and so on): allocations
+/// are zeroed and the whole part is void once the current app exits, so users free it before then (tos_js_stop calls
+/// tos_ui_kbd_reset first). NULL when nothing is left.
+void* tos_js_native_calloc(size_t n);
+void tos_js_native_free(void* p);
+size_t tos_js_native_free_bytes(void);
 /// 单次进入 JS 的时间上限。/ Time limit for one entry into JS.
 #define TOS_JS_SLICE_MS 2000
 

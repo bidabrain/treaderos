@@ -77,10 +77,29 @@ bool tos_js_reserve_area(size_t bytes) {
 }
 size_t tos_js_area_size(void) { return s_arena_size; }
 
+// 应用区里 JS 堆后面剩下的那段：给系统组件（拼音词库等）用，跟 JS 堆一起在每个应用开始时重新登记。
+// The rest of the app area after the JS heap: for system components (the pinyin lexicon and so on), registered afresh
+// with the JS heap at each app's start.
+static multi_heap_handle_t s_native;
+
+void* tos_js_native_calloc(size_t n) {
+    void* p = s_native ? multi_heap_malloc(s_native, n ? n : 1) : NULL;
+    if (p) memset(p, 0, n);
+    return p;
+}
+void tos_js_native_free(void* p) {
+    if (p && s_native) multi_heap_free(s_native, p);
+}
+size_t tos_js_native_free_bytes(void) { return s_native ? multi_heap_free_size(s_native) : 0; }
+
 static bool heap_open(size_t bytes) {
+    s_native = NULL;
     if (s_arena) {
         if (bytes > s_arena_size) bytes = s_arena_size;
+        bytes = (bytes + 15) & ~(size_t)15;
         s_block = s_arena;
+        if (s_arena_size > bytes + 64 * 1024)
+            s_native = multi_heap_register((uint8_t*)s_arena + bytes, s_arena_size - bytes);
     } else {
         s_block = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!s_block) return false;
@@ -95,6 +114,7 @@ static bool heap_open(size_t bytes) {
     return true;
 }
 static void heap_close(void) {
+    s_native = NULL;
     if (s_block != s_arena) heap_caps_free(s_block);
     s_block = NULL;
     s_heap = NULL;
@@ -155,6 +175,10 @@ static bool heap_open(size_t bytes) {
     return true;
 }
 static void heap_close(void) { s_heap_size = 0; }
+// 电脑上系统组件直接用 calloc。/ On the host, system components use calloc directly.
+void* tos_js_native_calloc(size_t n) { return calloc(n ? n : 1, 1); }
+void tos_js_native_free(void* p) { free(p); }
+size_t tos_js_native_free_bytes(void) { return s_arena_size > s_heap_size ? s_arena_size - s_heap_size : 0; }
 static size_t heap_used(void) { return s_used; }
 static size_t heap_peak(void) { return s_peak; }
 #endif
@@ -188,10 +212,11 @@ static bool s_first_render;
 static JSValue s_store;      // storage 的内容 / storage contents
 static tos_sys_t s_system;   // 等主循环执行的系统动作 / System action waiting for the main loop
 static JSValue s_on_back;    // app.onBack
+static JSValue s_kbd_fn = JS_UNDEFINED;   // 键盘确定后要调的 onSubmit / onSubmit to call on keyboard Go
 
 // 点按回调：一次 render 里的函数，按编号存。/ Tap callbacks: the functions of one render, stored by id.
 #define MAX_HANDLERS 160
-typedef enum { HK_TAP, HK_INDEX, HK_TOGGLE } hkind_t;
+typedef enum { HK_TAP, HK_INDEX, HK_TOGGLE, HK_INPUT } hkind_t;
 typedef struct {
     JSValue fn;
     hkind_t kind;
@@ -446,7 +471,13 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
     case TOS_INPUT:
         n->value = prop_str(b, o, "value");
         n->sub = prop_str(b, o, "placeholder");
-        n->on_tap = prop_fn(o, "onTap", HK_TAP, 0);
+        // chinese: false 只开英文键盘（网址、密码）。/ chinese: false opens the English keyboard only (URLs, passwords).
+        {
+            JSValue c = JS_GetPropertyStr(s_ctx, o, "chinese");
+            if (JS_IsBool(c) && !JS_ToBool(s_ctx, c)) n->flags |= TOS_F_LATIN;
+            JS_FreeValue(s_ctx, c);
+        }
+        n->on_tap = prop_fn(o, "onSubmit", HK_INPUT, 0);
         break;
     case TOS_SPACER: n->num = prop_int(o, "height", 16); break;
     case TOS_GRID: {
@@ -1211,6 +1242,8 @@ bool tos_js_start(const tos_js_app_t* app) {
 
 void tos_js_stop(void) {
     if (!s_rt) return;
+    // 键盘和词库在应用区里，先关掉。/ The keyboard and lexicon live in the app area; close them first.
+    tos_ui_kbd_reset();
     pending_clear();
     heap_caps_free(s_manifest);
     s_manifest = NULL;
@@ -1223,7 +1256,8 @@ void tos_js_stop(void) {
     handlers_free(s_next_handlers, &s_next_handler_n);
     JS_FreeValue(s_ctx, s_store);
     JS_FreeValue(s_ctx, s_on_back);
-    s_store = s_on_back = JS_UNDEFINED;
+    JS_FreeValue(s_ctx, s_kbd_fn);
+    s_store = s_on_back = s_kbd_fn = JS_UNDEFINED;
     if (s_pending) {
         tos_tree_free(s_pending);
         s_pending = NULL;
@@ -1238,6 +1272,19 @@ void tos_js_stop(void) {
 
 void tos_js_event(tos_event_t ev) {
     if (!s_ctx) return;
+    // 键盘按了确定：把文字交给打开它的输入框的 onSubmit。/ Keyboard Go: hand the text to the onSubmit of the input
+    // that opened it.
+    if (ev.handler == TOS_H_KBD) {
+        JSValue fn = s_kbd_fn;
+        s_kbd_fn = JS_UNDEFINED;
+        if (JS_IsFunction(s_ctx, fn)) {
+            JSValue arg = JS_NewString(s_ctx, tos_ui_kbd_text());
+            call0(fn, 1, &arg);
+            if (s_ctx) JS_FreeValue(s_ctx, arg);
+        }
+        if (s_ctx) JS_FreeValue(s_ctx, fn);
+        return;
+    }
     if (ev.handler == TOS_H_BACK) {
         if (JS_IsFunction(s_ctx, s_on_back)) call0(s_on_back, 0, NULL);
         else if (s_catalog_n > 0 && s_app != &s_catalog[0]) {
@@ -1249,6 +1296,15 @@ void tos_js_event(tos_event_t ev) {
     if (ev.handler <= 0 || ev.handler > s_handler_n) return;
     // 先复制一份：回调里可能 render，换掉回调表。/ Copy first: the callback may render and replace the table.
     handler_t h = s_handlers[ev.handler - 1];
+    // 输入框刚打开键盘：先记下 onSubmit（之后页面重画会换掉回调表）。/ An input just opened the keyboard: keep its
+    // onSubmit now (later renders replace the handler table).
+    if (h.kind == HK_INPUT) {
+        if (ev.index == TOS_EV_INPUT_OPEN) {
+            JS_FreeValue(s_ctx, s_kbd_fn);
+            s_kbd_fn = JS_DupValue(s_ctx, h.fn);
+        }
+        return;
+    }
     JSValue fn = JS_DupValue(s_ctx, h.fn);
     JSValue arg;
     int argc = 0;
