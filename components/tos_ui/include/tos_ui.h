@@ -47,6 +47,10 @@ typedef enum {
                     ///< / Dialog: a page child with text as title, value as message and BUTTON children; while
                     ///< shown, only it takes taps
     TOS_QR,         ///< 二维码：value 是内容，num 是边长（按 100% 计）/ QR code: value is the content, num the side at 100%
+    TOS_APPS,       ///< 桌面图标网格，子节点是 APP / Launcher icon grid; children are APPs
+    TOS_APP,        ///< 图标：text 名字，value 图标（内置图形名或图片路径），sub 角标 / Icon: text name, value icon, sub badge
+    TOS_DOCK,       ///< 底栏：页面的子节点，子节点是 BUTTON（value 图标），每页都在 / Dock: a page child with BUTTON
+                    ///< children (value is the icon), on every page
 } tos_kind_t;
 
 #define TOS_F_BACK 0x01      ///< 页面：左上角返回 / Page: back arrow

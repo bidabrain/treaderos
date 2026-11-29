@@ -303,6 +303,8 @@ ui.render({
 | `list` | `rows`，按页显示，KEY1 / KEY3 和左右滑翻页 |
 | `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold` |
 | `grid` | 封面网格，`cells`（`image`、`text`、`badge`） |
+| `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |
+| 页面的 `dock` | 底栏胶囊，`[{text, icon, onTap}]` 最多 4 个，每页都在；有底栏时翻页条在底栏上方 |
 | `text` | 正文，支持段落、粗体、灰字；长文按页显示 |
 | `image` | `src`（包内资源 / 远程资源 / 缓存键）、`fit` |
 | `button` / `toggle` / `progress` | 常规控件 |
@@ -376,7 +378,7 @@ separate from the Tomato, WeRead and WEBTOON apps.
 
 ### 7.4 系统设置 / System settings
 
-桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、Wi-Fi、显示大小（正常 / 大 / 特大）、锁屏壁纸、版本、字体、拼音词库、重启和关机。宿主地址、显示大小和壁纸写进卡上 `TreaderOS/config.json`，不写 NVS。
+桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、显示大小（正常 / 大 / 特大）、桌面排列、锁屏壁纸、版本、字体、拼音词库、重启和关机。宿主地址、显示大小和壁纸写进卡上 `TreaderOS/config.json`，不写 NVS。
 
 **锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。
 Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level and one folder down); a tap offers a full-screen preview and "set as wallpaper", or "no wallpaper". Locking draws it filling the screen like a comic page, falling back to TreaderOS when unset, missing or undecodable. Launcher-only JS: `os.wallpaper.get()` and `os.wallpaper.set(name)` with `name` relative to `pictures/`, `""` for none.
@@ -384,6 +386,14 @@ Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level an
 **Wi-Fi 照 Treader 的做法存多个**：列表加密放在卡上 `TreaderOS/wifi.bin`（`read_pico_wifi_vault`，AES-256-GCM），钥匙是 NVS `tos/wkey` 里的 32 字节随机数，单拿卡或单看 NVS 都拿不到密码。联网时按顺序试：TreaderOS 保存的（最近连上的在前）、`config.json` 里手写的、Treader 当前的网络（`rp_wifi/credentials`，只读）、Treader 卡上保存的（`treader/wifi/known.bin`，用 Treader 的 `rp_wifi/card_key` 只读）。保存了不止一个时先扫描，只连在范围里的，最多试 3 个。Wi-Fi 页可以搜索附近的网络、点一下输密码保存（`ui.keyboard`）、忘记自己保存的。JS 接口：`os.wifi.known()`、`os.wifi.scan()`、`os.wifi.save(ssid, password)`、`os.wifi.forget(ssid)`，密码只进不出。
 
 键盘：英文布局左下角“ABC / abc”切大小写，数字符号布局左下角“#+= / 123”切第二页符号（`[]{}#%^*+=`、``\|~<>$` ``、引号和下划线），够输入常见的 Wi-Fi 密码。`ui.keyboard({title, value, placeholder, chinese})` 不经输入框直接打开键盘，返回 `Promise<string|null>`，取消得到 `null`。
+
+### 7.11 桌面和图标 / Launcher and icons
+
+桌面照 Firefox OS 的大图标样式：应用排成一行 4 个的圆形图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑、按屏下键）翻页。底栏是一条胶囊横栏，三个带图标的按钮：左边 Wi-Fi（保存和搜索网络，已经从设置里分出来）、中间应用管理（卸载、重新检查收件箱）、右边设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。
+
+图标风格照 Firefox OS / webOS：圆形图块（上浅下深的灰，抖动成 16 级灰，下方一圈淡阴影），中间一个白色扁平图形。manifest 的 `icon` 可以是内置图形名（`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`），或照官方图标做的 `weread`（摊开的书，中灰底）、`weibo`（眼睛和信号弧，浅底深图）、`xhs`（“小红书”字标，官方图标本身就是字）、`x`（黑底）；也可以是包里的图片路径（如 `assets/icon.png`，裁成圆）；都没有就是通用的 `app` 图形，图块上不写字。画好的图块按图标和边长缓存在 PSRAM。底栏按钮只画深色图形。
+
+The launcher follows Firefox OS: round icons four per row with names below, paged with the pager above the dock (or swipes and keys). The dock is a capsule with three icon buttons: Wi-Fi (moved out of Settings), app management and Settings. The order is changed in Settings › desktop order and kept in the launcher's data; new apps follow by name. Icons follow Firefox OS / webOS: a round shaded tile with a flat white pictogram; a manifest `icon` is a built-in pictogram name (WeRead, Weibo, Xiaohongshu and X follow their official icons) or a package picture, falling back to a generic app pictogram, never text.
 
 ## 8. 原生组件 / Native components
 

@@ -121,15 +121,21 @@ void tos_ui_set_scale(int pct) { s_scale = pct < 100 ? 100 : pct > 150 ? 150 : p
 int tos_ui_scale(void) { return s_scale; }
 static int S(int v) { return (v * s_scale + 50) / 100; }
 
-static int header_h(void) { return S(132); }
+// 有底栏的页面：底栏贴底，翻页条在底栏上方；没有标题、返回和按钮的页面（桌面）标题栏只留状态栏的高度。
+// Pages with a dock keep it at the bottom with the pager above it; a page with no title, back or actions (the
+// launcher) keeps only the status bar's height for its header.
+static bool s_dock, s_bare;
+static int dock_h(void) { return S(124); }
+static EpdRect dock_rect(void) { return (EpdRect){MARGIN, s_h - S(20) - dock_h(), s_w - 2 * MARGIN, dock_h()}; }
+static int header_h(void) { return s_bare ? S(56) : S(132); }
 static int pager_h(void) { return S(88); }
 static int body_top(void) { return header_h() + S(8); }
-static int body_bottom(void) { return s_h - pager_h() - S(8); }
+static int body_bottom(void) { return (s_dock ? dock_rect().y : s_h) - pager_h() - S(8); }
 static int content_w(void) { return s_w - 2 * MARGIN; }
 
 /* ---- 格子 / Boxes ---- */
 
-typedef enum { BX_HEADER, BX_BLOCK, BX_SWITCH, BX_TAB, BX_CELL, BX_PAGER, BX_DIALOG } box_role_t;
+typedef enum { BX_HEADER, BX_BLOCK, BX_SWITCH, BX_TAB, BX_CELL, BX_PAGER, BX_DIALOG, BX_APP, BX_DOCK } box_role_t;
 
 typedef struct {
     const tos_node_t* node;
@@ -411,6 +417,23 @@ static void layout_grid(cursor_t* c, const tos_node_t* n) {
     if (col) c->y += cell_h + gap;
 }
 
+// 桌面图标网格：一行 4 个，图标在上、名字在下，排不下翻到下一页。/ Launcher icon grid: four per row, icon above
+// and name below, continuing on the next page.
+static int app_icon(void) { return S(120); }
+static void layout_apps(cursor_t* c, const tos_node_t* n) {
+    const int cols = 4, w = content_w() / cols, cell_h = app_icon() + S(72);
+    int col = 0;
+    for (const tos_node_t* k = n->child; k; k = k->next) {
+        if (col == 0) need(c, cell_h);
+        place(c, k, BX_APP, (EpdRect){MARGIN + col * w, c->y, w, cell_h});
+        if (++col == cols) {
+            col = 0;
+            c->y += cell_h + S(12);
+        }
+    }
+    if (col) c->y += cell_h + S(12);
+}
+
 static void layout_text(cursor_t* c, const tos_node_t* n) {
     frame_t* f = c->f;
     if (f->text_n >= MAX_TEXTS) return;
@@ -448,6 +471,8 @@ static void layout_block(cursor_t* c, const tos_node_t* n) {
     case TOS_DIALOG: return;
     case TOS_STACK: layout_stack(c, n); return;
     case TOS_GRID: layout_grid(c, n); return;
+    case TOS_APPS: layout_apps(c, n); return;
+    case TOS_DOCK: return;
     case TOS_TEXT: layout_text(c, n); return;
     default: break;
     }
@@ -513,6 +538,27 @@ static void layout_dialog(frame_t* f, const tos_node_t* d) {
     }
 }
 
+// 底栏的按钮在所有页上都有（page = DOCK_PAGE），在胶囊里平分。/ Dock buttons exist on every page (page = DOCK_PAGE)
+// and share the capsule evenly.
+#define DOCK_PAGE (-2)
+
+static void layout_dock(frame_t* f, const tos_node_t* d) {
+    int count = 0;
+    for (const tos_node_t* k = d->child; k; k = k->next) count += k->kind == TOS_BUTTON;
+    if (!count) return;
+    const EpdRect r = dock_rect();
+    const int pad = S(16), w = (r.width - 2 * pad) / count;
+    int i = 0;
+    for (const tos_node_t* k = d->child; k; k = k->next) {
+        if (k->kind != TOS_BUTTON) continue;
+        box_t* b = box_push(&f->boxes);
+        if (!b) return;
+        *b = (box_t){.node = k, .role = BX_DOCK, .page = DOCK_PAGE,
+                     .r = {r.x + pad + i * w, r.y + S(8), w, r.height - S(16)}};
+        i++;
+    }
+}
+
 static bool has_dialog(const frame_t* f) {
     for (int i = 0; i < f->boxes.n; i++)
         if (f->boxes.v[i].role == BX_DIALOG) return true;
@@ -520,10 +566,25 @@ static bool has_dialog(const frame_t* f) {
 }
 
 // 这个格子现在在屏幕上吗：当前页的，或确认框的。/ Is this box on screen now: on the current page, or the dialog's.
-static bool on_screen(const box_t* b) { return b->page == s_page || b->page == DIALOG_PAGE; }
+static bool on_screen(const box_t* b) { return b->page == s_page || b->page == DIALOG_PAGE || b->page == DOCK_PAGE; }
+
+// 能不能点：有确认框时只有它的，否则当前页的和底栏的。/ Tappable now: only the dialog's while one is up, else the
+// current page's and the dock's.
+static bool tappable(const box_t* b, bool modal) {
+    return modal ? b->page == DIALOG_PAGE : b->page == s_page || b->page == DOCK_PAGE;
+}
 
 static void layout(frame_t* f) {
     const tos_node_t* page = f->tree ? f->tree->root : NULL;
+    s_dock = s_bare = false;
+    if (page) {
+        int actions = 0;
+        for (const tos_node_t* n = page->child; n; n = n->next) {
+            s_dock |= n->kind == TOS_DOCK;
+            actions += n->kind == TOS_ACTION;
+        }
+        s_bare = s_dock && !(page->text && page->text[0]) && !(page->flags & TOS_F_BACK) && !actions;
+    }
     cursor_t c = {.f = f, .page = 0, .y = body_top()};
     if (!page) {
         f->pages = 1;
@@ -531,6 +592,8 @@ static void layout(frame_t* f) {
     }
     for (const tos_node_t* n = page->child; n; n = n->next) layout_block(&c, n);
     f->pages = c.page + 1;
+    for (const tos_node_t* n = page->child; n; n = n->next)
+        if (n->kind == TOS_DOCK) layout_dock(f, n);
     for (const tos_node_t* n = page->child; n; n = n->next)
         if (n->kind == TOS_DIALOG) layout_dialog(f, n);
 }
@@ -676,6 +739,26 @@ static void draw_box(const frame_t* f, const box_t* b) {
         }
         return;
     }
+    case BX_APP: {
+        const int d = app_icon(), x0 = r.x + (r.width - d) / 2;
+        ticon_tile(x0, r.y, d, n->value, n->text);
+        if (n->sub) {
+            const int bw = ttf_text_width_px(S(20), n->sub) + S(18);
+            const EpdRect badge = {x0 + d - bw + S(6), r.y + S(2), bw, S(32)};
+            fill_round(badge, S(16), INK_BLACK);
+            text_at(badge.x + bw / 2, badge.y + S(5), S(20), n->sub, EPD_DRAW_ALIGN_CENTER, INK_WHITE, INK_BLACK, true);
+        }
+        text_at(r.x + r.width / 2, r.y + d + S(10), S(24), fit(n->text, S(24), r.width - S(8), buf, sizeof(buf)),
+                EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE, false);
+        return;
+    }
+    case BX_DOCK: {
+        const int g = S(50), cy = r.y + S(12) + g / 2;
+        ticon_glyph(r.x + r.width / 2, cy, g, n->value, INK_BLACK);
+        text_at(r.x + r.width / 2, cy + g / 2 + S(8), S(22), fit(n->text, S(22), r.width - S(8), buf, sizeof(buf)),
+                EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT, true);
+        return;
+    }
     case BX_CELL: {
         const int img_h = r.width * 4 / 3;
         const EpdRect img = {r.x, r.y, r.width, img_h};
@@ -814,10 +897,11 @@ static void draw_header(const tos_node_t* page) {
     }
 }
 
-// 翻页条：“‹  2 / 5  ›”。/ Pager: "‹  2 / 5  ›".
-static EpdRect pager_rect(void) { return (EpdRect){0, s_h - pager_h(), s_w, pager_h()}; }
-static EpdRect pager_prev(void) { return (EpdRect){MARGIN, s_h - pager_h() + S(12), S(120), S(64)}; }
-static EpdRect pager_next(void) { return (EpdRect){s_w - MARGIN - S(120), s_h - pager_h() + S(12), S(120), S(64)}; }
+// 翻页条：“‹  2 / 5  ›”，有底栏时在底栏上方。/ Pager: "‹  2 / 5  ›", above the dock when there is one.
+static int pager_y(void) { return (s_dock ? dock_rect().y - S(8) : s_h) - pager_h(); }
+static EpdRect pager_rect(void) { return (EpdRect){0, pager_y(), s_w, pager_h()}; }
+static EpdRect pager_prev(void) { return (EpdRect){MARGIN, pager_y() + S(12), S(120), S(64)}; }
+static EpdRect pager_next(void) { return (EpdRect){s_w - MARGIN - S(120), pager_y() + S(12), S(120), S(64)}; }
 
 static void draw_pager(const frame_t* f) {
     if (f->pages <= 1) return;
@@ -881,6 +965,15 @@ static void draw_frame(const frame_t* f) {
     for (int i = 0; i < f->boxes.n; i++)
         if (f->boxes.v[i].page == s_page) draw_box(f, &f->boxes.v[i]);
     draw_pager(f);
+    // 底栏：浅灰胶囊加黑描边，按钮是图形加名字。/ Dock: a light gray capsule with a black outline; buttons are a
+    // pictogram and a name.
+    if (s_dock) {
+        const EpdRect d = dock_rect();
+        fill_round(d, d.height / 2, INK_LIGHT);
+        stroke_round(d, d.height / 2, S(2), INK_BLACK, INK_LIGHT);
+        for (int i = 0; i < f->boxes.n; i++)
+            if (f->boxes.v[i].page == DOCK_PAGE) draw_box(f, &f->boxes.v[i]);
+    }
     for (int i = 0; i < f->boxes.n; i++)
         if (f->boxes.v[i].page == DIALOG_PAGE) draw_box(f, &f->boxes.v[i]);
 }
@@ -1054,7 +1147,7 @@ bool tos_ui_find(int handler, int index, int* x, int* y) {
     const bool modal = has_dialog(&s_cur);
     for (int i = 0; i < s_cur.boxes.n; i++) {
         const box_t* b = &s_cur.boxes.v[i];
-        if ((modal ? b->page != DIALOG_PAGE : b->page != s_page) || b->node->on_tap != handler) continue;
+        if (!tappable(b, modal) || b->node->on_tap != handler) continue;
         if (b->role == BX_TAB && b->index != index) continue;
         if (b->node->kind == TOS_TOGGLE && b->role == BX_BLOCK) continue;
         *x = b->r.x + b->r.width / 2;
@@ -1074,7 +1167,7 @@ bool tos_ui_find_text(const char* text, int* x, int* y) {
     const bool modal = has_dialog(&s_cur);
     for (int i = 0; i < s_cur.boxes.n; i++) {
         const box_t* b = &s_cur.boxes.v[i];
-        if ((modal ? b->page != DIALOG_PAGE : b->page != s_page) || !b->node->on_tap) continue;
+        if (!tappable(b, modal) || !b->node->on_tap) continue;
         const char* t = b->role == BX_TAB && b->index < b->node->item_n ? b->node->items[b->index] : b->node->text;
         if (!t || strcmp(t, text)) continue;
         *x = b->r.x + b->r.width / 2;
@@ -1176,7 +1269,7 @@ tos_present_t tos_ui_press(int x, int y) {
 boxes:
     for (int i = 0; !s_pressed_kind && i < s_cur.boxes.n; i++) {
         const box_t* b = &s_cur.boxes.v[i];
-        if ((modal ? b->page != DIALOG_PAGE : b->page != s_page) || !b->node->on_tap || (b->node->flags & TOS_F_DISABLED) || !hit(b->r, x, y)) continue;
+        if (!tappable(b, modal) || !b->node->on_tap || (b->node->flags & TOS_F_DISABLED) || !hit(b->r, x, y)) continue;
         if (b->node->kind == TOS_TOGGLE && b->role == BX_BLOCK) continue;   // 只认开关本身 / Only the switch itself
         s_pressed = b;
         s_pressed_kind = 1;
@@ -1186,7 +1279,7 @@ boxes:
     if (!s_pressed_kind) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新。/ Switches, segments and check rows change
     // look right away, so skip the separate pressed-state refresh.
-    if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB
+    if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB || s_pressed->role == BX_DOCK
                       || (s_pressed->node->kind == TOS_ROW && (s_pressed->node->flags & TOS_F_CHECK)))) {
         s_pressed_mark = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};

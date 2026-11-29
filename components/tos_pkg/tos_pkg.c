@@ -444,6 +444,7 @@ static bool load_app(const char* id, tos_pkg_app_t* a) {
     if (!jget_name(m, a->name, sizeof(a->name))) snprintf(a->name, sizeof(a->name), "%s", id);
     tos_json_get_str(m, "version", a->version, sizeof(a->version));
     a->heap_kb = jget_heap_kb(m);
+    tos_json_get_str(m, "icon", a->icon, sizeof(a->icon));
     heap_caps_free(m);
     snprintf(p, sizeof(p), "%s/trial", code_dir);
     struct stat st;

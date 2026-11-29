@@ -332,7 +332,7 @@ int main(int argc, char** argv) {
     // 管理页：点卸载先弹确认框，取消不卸，确定才卸。/ Manage page: uninstall asks first; cancel keeps the app,
     // confirm removes it.
     launcher();
-    tap(2);   // 管理（第二个标题按钮，第一个是宿主）/ Manage (second header button; the first is Host)
+    tap_text("应用");   // 底栏中间：应用管理 / The dock's middle button: app management
     tap(1);   // 第一行（按名字排序）/ First row (sorted by name)
     shot("launcher_confirm");
     int ids[2], found = 0, x, y;
@@ -371,7 +371,9 @@ int main(int argc, char** argv) {
     shot("launcher_settings_large");
     tap_text("正常");
     check("display size back to 100%", tos_ui_scale() == 100);
-    tap_text("网络");
+    launcher();
+    tap_text("Wi-Fi");   // 底栏左边：Wi-Fi / The dock's left button: Wi-Fi
+    shot("launcher_wifi");
     tap_text("搜索附近的网络");
     settle_net();
     shot("launcher_wifi_scan");
@@ -408,7 +410,7 @@ int main(int argc, char** argv) {
 
     // 番茄书库：书架打开，离线搜索给出能看懂的错误、应用不崩。/ Tomato: the shelf opens and an offline search
     // gives a readable error without crashing the app.
-    put_inbox("tomato.books-0.2.0.tpk");
+    put_inbox("tomato.books-0.2.1.tpk");
     launcher();
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
@@ -531,7 +533,7 @@ int main(int argc, char** argv) {
         while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
         if (in) fclose(in);
         if (out) fclose(out);
-        put_inbox("webtoon.comics-0.1.0.tpk");
+        put_inbox("webtoon.comics-0.1.1.tpk");
         launcher();
         open_app("webtoon.comics");
         check("webtoon opens", on("webtoon.comics"));
@@ -559,7 +561,7 @@ int main(int argc, char** argv) {
     // 微信读书：没登录时的书架页；离线点扫码登录给出能看懂的错误。二维码积木单独画一张。/ WeRead: the shelf page
     // before sign-in; signing in offline gives a readable error. The QR block is drawn on its own as well.
     {
-        put_inbox("weread.books-0.1.0.tpk");
+        put_inbox("weread.books-0.1.1.tpk");
         launcher();
         open_app("weread.books");
         check("weread opens", on("weread.books"));
@@ -749,6 +751,36 @@ int main(int argc, char** argv) {
         check("no wallpaper clears it", !st.wallpaper[0]);
         remove("/sdcard/pictures/测试/comic-test-1.png");
         rmdir("/sdcard/pictures/测试");
+    }
+
+    // 桌面：大图标网格和底栏；设置 › 桌面排列把一个应用往前挪，桌面跟着变。/ Launcher: the icon grid and the dock;
+    // Settings › desktop order moves an app forward and the launcher follows.
+    {
+        launcher();
+        shot("launcher_home");
+        int ax, ay, bx, by;
+        check("the dock has Wi-Fi, apps and settings",
+              tos_ui_find_text("Wi-Fi", &ax, &ay) && tos_ui_find_text("应用", &bx, &by) && ax < bx && ay > H * 3 / 4);
+        check("icons show on the launcher", tos_ui_find_text("书架", &ax, &ay) && tos_ui_find_text("漫画", &bx, &by));
+        const bool books_first = ay < by || (ay == by && ax < bx);
+        tap_text("设置");
+        tap_text("桌面排列");
+        shot("launcher_order");
+        // 排列页按页显示：翻到那一行所在的页。/ The order page is paged: turn to the row's page.
+        for (int i = 0; i < 4 && !tos_ui_find_text(books_first ? "漫画" : "书架", &ax, &ay); i++) tos_ui_turn(1);
+        tap_text(books_first ? "漫画" : "书架");
+        check("moving opens a dialog", tos_ui_find_text("往前", &ax, &ay));
+        for (int i = 0; i < 12; i++) tap_text("往前");
+        shot("launcher_order_moving");
+        tap_text("好了");
+        check("the order is saved", file_has(ROOT "/os.launcher/data/store.json", "\"order\""));
+        launcher();
+        int cx, cy, dx, dy;
+        tos_ui_find_text("书架", &cx, &cy);
+        tos_ui_find_text("漫画", &dx, &dy);
+        const bool books_first_now = cy < dy || (cy == dy && cx < dx);
+        check("the launcher follows the new order", books_first_now != books_first);
+        shot("launcher_home_reordered");
     }
 
     // 卸载（保留数据）。/ Uninstall, keeping data.

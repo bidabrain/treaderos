@@ -404,13 +404,14 @@ static tos_kind_t kind_of(const char* t) {
         {"section", TOS_SECTION}, {"tabs", TOS_TABS},       {"row", TOS_ROW},         {"text", TOS_TEXT},
         {"button", TOS_BUTTON},   {"toggle", TOS_TOGGLE},   {"progress", TOS_PROGRESS}, {"input", TOS_INPUT},
         {"grid", TOS_GRID},       {"stack", TOS_STACK},     {"divider", TOS_DIVIDER}, {"spacer", TOS_SPACER},
-        {"qr", TOS_QR},
+        {"qr", TOS_QR},           {"apps", TOS_APPS},
     };
     for (size_t i = 0; t && i < sizeof(K) / sizeof(K[0]); i++)
         if (!strcmp(t, K[i].name)) return K[i].kind;
     return 0;
 }
 
+static bool is_launcher(void);
 static void build_block(build_t* b, tos_node_t* parent, JSValueConst o);
 
 static void build_list(build_t* b, tos_node_t* parent, JSValueConst arr) {
@@ -522,6 +523,28 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
         JS_FreeValue(s_ctx, items);
         break;
     }
+    // 桌面图标网格：{type:"apps", items:[{text, icon, badge, onTap}]}；icon 是内置图形名，图片路径只认 os.apps() 给的
+    // （只有桌面能用）。/ Launcher icon grid; icon is a built-in pictogram name, and picture paths (from os.apps()) are
+    // honoured for the launcher only.
+    case TOS_APPS: {
+        JSValue items = JS_GetPropertyStr(s_ctx, o, "items");
+        int64_t count = 0;
+        if (JS_IsArray(items)) JS_GetLength(s_ctx, items, &count);
+        for (int64_t i = 0; i < count && !b->failed; i++) {
+            JSValue it = JS_GetPropertyUint32(s_ctx, items, (uint32_t)i);
+            tos_node_t* a = tos_add(b->t, n, TOS_APP, NULL);
+            if (a) {
+                a->text = prop_str(b, it, "text");
+                a->value = prop_str(b, it, "icon");
+                if (a->value && a->value[0] == '/' && !is_launcher()) a->value = NULL;
+                a->sub = prop_str(b, it, "badge");
+                a->on_tap = prop_fn(it, "onTap", HK_TAP, 0);
+            }
+            JS_FreeValue(s_ctx, it);
+        }
+        JS_FreeValue(s_ctx, items);
+        break;
+    }
     default: break;
     }
 }
@@ -585,6 +608,25 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
         }
     }
     JS_FreeValue(c, dlg);
+    // 底栏：dock: [{text, icon, onTap}]，最多 4 个，每页都在。/ Dock: dock: [{text, icon, onTap}], at most 4, on every
+    // page.
+    JSValue dock = JS_GetPropertyStr(c, page, "dock");
+    if (JS_IsArray(dock)) {
+        tos_node_t* dn = tos_add(b.t, root, TOS_DOCK, NULL);
+        int64_t n = 0;
+        JS_GetLength(c, dock, &n);
+        for (int64_t i = 0; dn && i < n && i < 4; i++) {
+            JSValue it = JS_GetPropertyUint32(c, dock, (uint32_t)i);
+            tos_node_t* bn = tos_add(b.t, dn, TOS_BUTTON, NULL);
+            if (bn) {
+                bn->text = prop_str(&b, it, "text");
+                bn->value = prop_str(&b, it, "icon");
+                bn->on_tap = prop_fn(it, "onTap", HK_TAP, 0);
+            }
+            JS_FreeValue(c, it);
+        }
+    }
+    JS_FreeValue(c, dock);
     if (b.failed) {
         tos_tree_free(b.t);
         handlers_free(s_next_handlers, &s_next_handler_n);
@@ -755,6 +797,16 @@ static JSValue js_apps(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
         put_str(c, o, "name", s_pkgs[i].name);
         put_str(c, o, "version", s_pkgs[i].version);
         put_str(c, o, "hash", s_pkgs[i].hash);
+        // 图标：内置图形名原样给；包里的图片换成卡上路径（文件在才给）。/ Icon: a built-in name as is; a package
+        // picture as its card path (only when the file is there).
+        const char* ic = s_pkgs[i].icon;
+        if (ic[0] && !strchr(ic, '/') && !strchr(ic, '.')) put_str(c, o, "icon", ic);
+        else if (ic[0] && !strstr(ic, "..") && ic[0] != '/') {
+            char p[300];
+            struct stat st;
+            snprintf(p, sizeof(p), "%s/%s", s_pkgs[i].dir, ic);
+            if (stat(p, &st) == 0 && !S_ISDIR(st.st_mode)) put_str(c, o, "icon", p);
+        }
         JS_SetPropertyStr(c, o, "trial", JS_NewBool(c, s_pkgs[i].trial));
         JS_SetPropertyStr(c, o, "rolledBack", JS_NewBool(c, s_pkgs[i].rolled_back));
         JS_SetPropertyUint32(c, arr, k++, o);

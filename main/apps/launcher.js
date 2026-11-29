@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 桌面：打开时先装 TF 卡 Apps/.inbox 里的新包，再列出所有应用；“管理”里卸载应用；“设置”里填宿主地址、配对和同步、
-// 管理保存的 Wi-Fi、改显示大小、选锁屏壁纸（卡上共享图片 pictures/ 里的）、看系统信息、重启和关机。设置存在卡上
-// TreaderOS/config.json，Wi-Fi 加密存在 TreaderOS/wifi.bin。
-// Launcher: on opening it installs new packages from Apps/.inbox on the TF card, then lists every app; "Manage"
-// uninstalls apps; "Settings" sets the host address, pairs and syncs, manages saved Wi-Fi, changes the display size,
-// picks the lock wallpaper from the shared pictures/ on the card, shows system info, restarts and powers off. Settings
-// live on the card in TreaderOS/config.json and Wi-Fi encrypted in TreaderOS/wifi.bin.
+// 桌面：打开时先装 TF 卡 Apps/.inbox 里的新包，再把应用排成大图标网格（顺序在“设置 › 桌面排列”里改）；底栏是
+// Wi-Fi、应用管理（卸载）和设置三个按钮。“设置”里填宿主地址、配对和同步、改显示大小、排桌面、选锁屏壁纸（卡上共享
+// 图片 pictures/ 里的）、看系统信息、重启和关机。设置存在卡上 TreaderOS/config.json，Wi-Fi 加密存在
+// TreaderOS/wifi.bin，桌面排列存在桌面自己的数据里。
+// Launcher: on opening it installs new packages from Apps/.inbox on the TF card, then lays the apps out as a
+// large-icon grid (ordered in Settings › desktop order); the dock holds Wi-Fi, app management (uninstall) and
+// Settings. "Settings" sets the host address, pairs and syncs, changes the display size, orders the desktop, picks
+// the lock wallpaper from the shared pictures/ on the card, shows system info, restarts and powers off. Settings live
+// on the card in TreaderOS/config.json, Wi-Fi encrypted in TreaderOS/wifi.bin and the order in the launcher's data.
 
 let results = os.install();
-let page = "home";          // home | manage | settings | wifi | wallpaper
+let page = "home";          // home | manage | settings | wifi | wallpaper | order
 let confirming = null;      // 等确认要卸载的应用 / App waiting for uninstall confirmation
 let forgetting = null;      // 等确认要忘记的 Wi-Fi / Wi-Fi waiting for forget confirmation
 let pairing = null;         // {code, pairId} 配对中 / Pairing in progress
@@ -19,6 +21,7 @@ let note = "";              // 上一次操作的结果 / Outcome of the last ac
 let nearby = null;          // 扫描到的网络 / Scanned networks
 let scanning = false;
 let picking = null;         // 壁纸页上点了的那张 / Picture tapped on the wallpaper page
+let moving = null;          // 桌面排列里正在挪的应用 / App being moved on the order page
 
 const SCALES = [100, 115, 130];
 const SCALE_NAMES = ["正常", "大", "特大"];
@@ -36,34 +39,87 @@ function go(p) {
   draw();
 }
 
+// 桌面：Firefox OS 式的大图标网格，一页排不下翻页（底栏上方的翻页条、左右滑或屏下键）；底栏胶囊三个按钮：Wi-Fi、
+// 应用管理、设置。刚装的应用用确认框报一下。/ Launcher: a Firefox OS style large-icon grid paged when it does not fit
+// (the pager above the dock, swipes or the keys); the dock capsule has three buttons: Wi-Fi, app management and
+// Settings. Fresh installs are reported in a dialog.
 function homePage() {
-  const apps = os.apps();
+  const apps = orderedApps();
   const body = [];
-  if (results.length) {
-    body.push({ type: "section", text: "刚才安装" });
-    for (const r of results) {
-      body.push({
-        type: "row",
-        text: r.ok ? (r.id + " " + r.version) : r.file,
-        sub: r.ok ? "安装好了" : "没装上：" + r.error,
-      });
-    }
-  }
-  body.push({ type: "section", text: "应用" });
   if (!apps.length) {
     body.push({ type: "text", text: "还没有应用。在“设置”里配对宿主后从宿主同步，或者把 .tpk 包放进 TF 卡的 Apps/.inbox 文件夹，再回到桌面就会自动安装。" });
   }
-  for (const a of apps) {
-    body.push({ type: "row", text: a.name, sub: a.id, value: badge(a), chevron: true, onTap: () => os.open(a.id) });
-  }
-  ui.render({
-    title: "TreaderOS",
-    actions: [
-      { text: "设置", onTap() { os.host.reload(); go("settings"); } },
-      { text: "管理", onTap() { go("manage"); } },
-    ],
-    body,
+  body.push({
+    type: "apps",
+    items: apps.map((a) => ({
+      text: a.name,
+      icon: a.icon,
+      badge: a.rolledBack ? "旧版" : a.trial ? "新" : undefined,
+      onTap: () => os.open(a.id),
+    })),
   });
+  const dialog = results.length && {
+    title: "刚才安装",
+    text: results.map((r) => (r.ok ? r.id + " " + r.version + " 装好了" : r.file + " 没装上：" + r.error)).join("\n"),
+    buttons: [{ text: "知道了", primary: true, onTap() { results = []; draw(); } }],
+  };
+  ui.render({ title: "", body, dock: DOCK, dialog });
+}
+
+const DOCK = [
+  { text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } },
+  { text: "应用", icon: "apps", onTap() { go("manage"); } },
+  { text: "设置", icon: "gear", onTap() { os.host.reload(); go("settings"); } },
+];
+
+/* ---- 桌面排列 / Launcher order ---- */
+
+// 排列存在桌面自己的数据里：id 的顺序；没排过的（新装的）按名字接在后面。/ The order lives in the launcher's own
+// data as a list of ids; apps not in it (new installs) follow by name.
+function orderedApps() {
+  const apps = os.apps().filter((a) => a.id !== "os.launcher");
+  const order = storage.get("order", []);
+  const rank = (a) => {
+    const i = order.indexOf(a.id);
+    return i < 0 ? order.length : i;
+  };
+  return apps.sort((a, b) => rank(a) - rank(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+function moveApp(id, dir) {
+  const ids = orderedApps().map((a) => a.id);
+  const i = ids.indexOf(id), j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  ids.splice(i, 1);
+  ids.splice(j, 0, id);
+  storage.set("order", ids);
+}
+
+function orderPage() {
+  const apps = orderedApps();
+  const body = [{ type: "text", text: "桌面上按这个顺序排，一页 20 个。点一个应用往前或往后挪。" }];
+  apps.forEach((a, i) => {
+    body.push({
+      type: "row",
+      text: a.name,
+      sub: "第 " + (i + 1) + " 个 · 桌面第 " + (Math.floor(i / 20) + 1) + " 页",
+      value: moving === a.id ? "移动中" : "",
+      onTap() { moving = a.id; draw(); },
+    });
+  });
+  body.push({ type: "button", text: "恢复按名字排", onTap() { storage.set("order", []); note = ""; draw(); } });
+  const cur = moving && apps.find((a) => a.id === moving);
+  const at = cur ? apps.indexOf(cur) : -1;
+  const dialog = cur && {
+    title: "移动“" + cur.name + "”",
+    text: "现在是第 " + (at + 1) + " 个，共 " + apps.length + " 个。",
+    buttons: [
+      { text: "往前", onTap() { moveApp(cur.id, -1); draw(); } },
+      { text: "往后", onTap() { moveApp(cur.id, 1); draw(); } },
+      { text: "好了", primary: true, onTap() { moving = null; draw(); } },
+    ],
+  };
+  ui.render({ title: "桌面排列", back: true, body, dialog });
 }
 
 function managePage() {
@@ -199,16 +255,6 @@ function settingsPage() {
     });
   }
 
-  body.push({ type: "section", text: "Wi-Fi" });
-  body.push({
-    type: "row",
-    text: "网络",
-    sub: st.error && !st.online ? st.error : undefined,
-    value: st.online ? st.ssid + " 已连接" : st.hasWifi ? st.ssid : "没有保存",
-    chevron: true,
-    onTap() { go("wifi"); },
-  });
-
   body.push({ type: "section", text: "显示大小" });
   body.push({
     type: "tabs",
@@ -216,6 +262,9 @@ function settingsPage() {
     value: Math.max(0, SCALES.indexOf(os.display.scale())),
     onChange(i) { os.display.setScale(SCALES[i]); draw(); },
   });
+
+  body.push({ type: "section", text: "桌面" });
+  body.push({ type: "row", text: "桌面排列", value: orderedApps().length + " 个应用", chevron: true, onTap() { go("order"); } });
 
   body.push({ type: "section", text: "锁屏" });
   const wp = os.wallpaper.get();
@@ -392,6 +441,7 @@ function draw() {
   else if (page === "settings") settingsPage();
   else if (page === "wifi") wifiPage();
   else if (page === "wallpaper") wallpaperPage();
+  else if (page === "order") orderPage();
   else homePage();
 }
 
@@ -399,8 +449,9 @@ app.onBack(() => {
   if (confirming) confirming = null;
   else if (forgetting) forgetting = null;
   else if (picking) picking = null;
+  else if (moving) moving = null;
   else if (pairing) stopPairing();
-  else if (page === "wifi" || page === "wallpaper") page = "settings";
+  else if (page === "wallpaper" || page === "order") page = "settings";
   else if (page !== "home") page = "home";
   note = "";
   draw();

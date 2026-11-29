@@ -1,0 +1,409 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：图标，风格照 Firefox OS / webOS：桌面应用是圆形图块（上浅下深的灰、下方一圈淡阴影），中间一个白色扁平
+ * 图形；底栏按钮只画深色图形。图形是内置的一套（书、漫画、Wi-Fi、齿轮……），由圆、圆弧、粗线段、圆角矩形拼成，
+ * 2×2 超采样抗锯齿；微信读书、微博、小红书、X 照各自官方图标的样子和底色深浅。应用包可以带自己的 PNG / JPEG
+ * （裁成圆），都没有就是通用的应用图形，图块上不写字。画好的图块按“图标 + 边长”缓存在 PSRAM 里，换页、局部刷新
+ * 不用重算。
+ *
+ * English: Icons in the Firefox OS / webOS style: launcher apps are round tiles (gray, lighter at the top, with a
+ * faint shadow below) carrying a flat white pictogram; dock buttons draw the pictogram alone in a dark tone. The
+ * pictograms are a built-in set (book, comic, Wi-Fi, gear…) composed of discs, arcs, thick segments and rounded
+ * rectangles with 2×2 supersampling; WeRead, Weibo, Xiaohongshu and X follow their official icons in shape and
+ * tone. A package may bring its own PNG / JPEG (cropped round); with neither the tile shows a generic app pictogram,
+ * never text. Drawn tiles are cached in PSRAM by icon and size, so page turns and partial refreshes do not recompute
+ * them.
+ *
+ * 冻结：只画进帧缓冲，不碰文件以外的东西；图标名只认内置表，其它当文件路径或通用图形。
+ * Frozen: draws into the framebuffer only; an icon name is looked up in the built-in table, anything else is a file
+ * path or the generic pictogram.
+ */
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "book_image.h"
+#include "esp_heap_caps.h"
+#include "tos_ui_priv.h"
+
+/* ---- 图形 / Pictograms ---- */
+
+typedef enum { P_DISC, P_RING, P_SEG, P_RECT, P_OVAL, P_QUAD } prim_kind_t;
+
+// 图形坐标在 [-1, 1] 的方框里，y 向下。op 是颜色：0 擦回底色，1 主色，2 副色，按顺序算。
+// Pictogram coordinates lie in the [-1, 1] box with y down. op is the ink: 0 back to the tile, 1 main, 2 second,
+// applied in order.
+typedef struct {
+    prim_kind_t k;
+    int op;
+    float a, b, c, d, e, f, g, h;   // 圆：心 a,b 半径 c；弧：心 a,b 半径 c 宽 d 角度 e..f；线段：a,b → c,d 宽 e；
+                                    // 矩形：a,b,c,d 圆角 e；椭圆：心 a,b 半轴 c,d；四边形：顺时针四个点 a..h
+                                    // Disc: centre a,b radius c; arc: centre a,b radius c width d, angles e..f;
+                                    // segment: a,b → c,d width e; rect: a,b,c,d with corner e; oval: centre a,b
+                                    // semi-axes c,d; quad: four clockwise points a..h
+} prim_t;
+
+#define DISC(x, y, r) {P_DISC, 1, x, y, r, 0, 0, 0, 0, 0}
+#define HOLE(x, y, r) {P_DISC, 0, x, y, r, 0, 0, 0, 0, 0}
+#define ARC(x, y, r, w, a0, a1) {P_RING, 1, x, y, r, w, a0, a1, 0, 0}
+#define SEG(x0, y0, x1, y1, w) {P_SEG, 1, x0, y0, x1, y1, w, 0, 0, 0}
+#define CUT(x0, y0, x1, y1, w) {P_SEG, 0, x0, y0, x1, y1, w, 0, 0, 0}
+#define RECT(x0, y0, x1, y1, r) {P_RECT, 1, x0, y0, x1, y1, r, 0, 0, 0}
+#define CLEAR(x0, y0, x1, y1, r) {P_RECT, 0, x0, y0, x1, y1, r, 0, 0, 0}
+#define OVAL(op, x, y, rx, ry) {P_OVAL, op, x, y, rx, ry, 0, 0, 0, 0}
+#define QUAD(op, x0, y0, x1, y1, x2, y2, x3, y3) {P_QUAD, op, x0, y0, x1, y1, x2, y2, x3, y3}
+#define ARC2(x, y, r, w, a0, a1) {P_RING, 2, x, y, r, w, a0, a1, 0, 0}
+
+static const prim_t G_BOOK[] = {
+    RECT(-0.86f, -0.62f, -0.06f, 0.70f, 0.08f), RECT(0.06f, -0.62f, 0.86f, 0.70f, 0.08f),
+    CUT(-0.68f, -0.30f, -0.24f, -0.30f, 0.09f), CUT(-0.68f, 0.00f, -0.24f, 0.00f, 0.09f),
+    CUT(-0.68f, 0.30f, -0.34f, 0.30f, 0.09f),   CUT(0.24f, -0.30f, 0.68f, -0.30f, 0.09f),
+    CUT(0.24f, 0.00f, 0.68f, 0.00f, 0.09f),     CUT(0.24f, 0.30f, 0.58f, 0.30f, 0.09f),
+};
+static const prim_t G_COMIC[] = {
+    RECT(-0.82f, -0.80f, 0.82f, 0.80f, 0.12f), CLEAR(-0.66f, -0.64f, -0.06f, -0.06f, 0.04f),
+    CLEAR(0.06f, -0.64f, 0.66f, -0.06f, 0.04f), CLEAR(-0.66f, 0.06f, 0.66f, 0.64f, 0.04f),
+    DISC(-0.36f, -0.35f, 0.14f), SEG(0.20f, 0.36f, 0.48f, 0.36f, 0.10f), SEG(-0.48f, 0.36f, 0.04f, 0.36f, 0.10f),
+};
+static const prim_t G_SCROLL[] = {
+    RECT(-0.50f, -0.90f, 0.50f, 0.90f, 0.10f), CLEAR(-0.36f, -0.76f, 0.36f, -0.30f, 0.03f),
+    CLEAR(-0.36f, -0.18f, 0.36f, 0.22f, 0.03f), CLEAR(-0.36f, 0.34f, 0.36f, 0.76f, 0.03f),
+};
+static const prim_t G_PICTURE[] = {
+    RECT(-0.86f, -0.66f, 0.86f, 0.66f, 0.10f), CLEAR(-0.70f, -0.50f, 0.70f, 0.50f, 0.04f),
+    SEG(-0.58f, 0.40f, -0.18f, -0.12f, 0.22f), SEG(-0.18f, -0.12f, 0.12f, 0.30f, 0.22f),
+    SEG(0.04f, 0.40f, 0.30f, 0.06f, 0.22f), SEG(0.30f, 0.06f, 0.58f, 0.40f, 0.22f),
+    SEG(-0.58f, 0.40f, 0.58f, 0.40f, 0.16f), DISC(0.38f, -0.24f, 0.13f),
+};
+static const prim_t G_WIFI[] = {
+    DISC(0.00f, 0.62f, 0.14f),
+    ARC(0.00f, 0.62f, 0.40f, 0.16f, 225, 315),
+    ARC(0.00f, 0.62f, 0.72f, 0.16f, 225, 315),
+    ARC(0.00f, 0.62f, 1.04f, 0.16f, 225, 315),
+};
+static const prim_t G_GEAR[] = {
+    DISC(0.00f, 0.00f, 0.60f),
+    SEG(0.00f, -0.55f, 0.00f, -0.86f, 0.30f), SEG(0.00f, 0.55f, 0.00f, 0.86f, 0.30f),
+    SEG(-0.55f, 0.00f, -0.86f, 0.00f, 0.30f), SEG(0.55f, 0.00f, 0.86f, 0.00f, 0.30f),
+    SEG(0.39f, 0.39f, 0.61f, 0.61f, 0.30f),   SEG(-0.39f, 0.39f, -0.61f, 0.61f, 0.30f),
+    SEG(0.39f, -0.39f, 0.61f, -0.61f, 0.30f), SEG(-0.39f, -0.39f, -0.61f, -0.61f, 0.30f),
+    HOLE(0.00f, 0.00f, 0.26f),
+};
+static const prim_t G_APPS[] = {
+    RECT(-0.80f, -0.80f, -0.10f, -0.10f, 0.16f), RECT(0.10f, -0.80f, 0.80f, -0.10f, 0.16f),
+    RECT(-0.80f, 0.10f, -0.10f, 0.80f, 0.16f),   RECT(0.10f, 0.10f, 0.80f, 0.80f, 0.16f),
+};
+static const prim_t G_CHECK[] = {
+    SEG(-0.58f, 0.04f, -0.16f, 0.46f, 0.24f),
+    SEG(-0.16f, 0.46f, 0.62f, -0.44f, 0.24f),
+};
+static const prim_t G_PLUS[] = {
+    SEG(0.00f, -0.62f, 0.00f, 0.62f, 0.26f),
+    SEG(-0.62f, 0.00f, 0.62f, 0.00f, 0.26f),
+};
+static const prim_t G_BUBBLE[] = {
+    RECT(-0.86f, -0.66f, 0.86f, 0.42f, 0.38f), SEG(-0.34f, 0.30f, -0.60f, 0.80f, 0.24f),
+    HOLE(-0.42f, -0.12f, 0.11f), HOLE(0.00f, -0.12f, 0.11f), HOLE(0.42f, -0.12f, 0.11f),
+};
+static const prim_t G_HEART[] = {
+    DISC(-0.36f, -0.22f, 0.40f), DISC(0.36f, -0.22f, 0.40f),
+    SEG(-0.52f, 0.02f, 0.00f, 0.56f, 0.44f), SEG(0.52f, 0.02f, 0.00f, 0.56f, 0.44f),
+    SEG(-0.30f, 0.02f, 0.30f, 0.02f, 0.50f),
+};
+static const prim_t G_X[] = {
+    SEG(-0.56f, -0.62f, 0.56f, 0.62f, 0.22f),
+    SEG(0.56f, -0.62f, -0.56f, 0.62f, 0.12f),
+};
+static const prim_t G_TOMATO[] = {
+    DISC(0.00f, 0.14f, 0.66f), CUT(-0.30f, -0.36f, 0.30f, -0.36f, 0.12f),
+    SEG(0.00f, -0.44f, 0.00f, -0.86f, 0.14f), SEG(0.00f, -0.52f, -0.40f, -0.70f, 0.14f),
+    SEG(0.00f, -0.52f, 0.40f, -0.70f, 0.14f),
+};
+static const prim_t G_QUOTE[] = {
+    DISC(-0.36f, -0.16f, 0.28f), SEG(-0.16f, -0.02f, -0.50f, 0.56f, 0.18f),
+    DISC(0.40f, -0.16f, 0.28f),  SEG(0.60f, -0.02f, 0.26f, 0.56f, 0.18f),
+};
+static const prim_t G_DOWNLOAD[] = {
+    SEG(0.00f, -0.78f, 0.00f, 0.30f, 0.22f), SEG(-0.42f, -0.08f, 0.00f, 0.34f, 0.22f),
+    SEG(0.42f, -0.08f, 0.00f, 0.34f, 0.22f), SEG(-0.74f, 0.70f, 0.74f, 0.70f, 0.20f),
+};
+
+// 微信读书：照官方图标，一本摊开的书，两页从书脊向外翘。/ WeRead, after the official icon: an open book whose two
+// pages lift away from the spine.
+static const prim_t G_WEREAD[] = {
+    QUAD(1, -0.08f, -0.42f, -0.08f, 0.66f, -0.86f, 0.40f, -0.86f, -0.66f),
+    QUAD(1, 0.08f, -0.42f, 0.86f, -0.66f, 0.86f, 0.40f, 0.08f, 0.66f),
+    CUT(-0.70f, -0.30f, -0.26f, -0.16f, 0.08f), CUT(-0.70f, -0.04f, -0.26f, 0.10f, 0.08f),
+    CUT(0.26f, -0.16f, 0.70f, -0.30f, 0.08f),   CUT(0.26f, 0.10f, 0.70f, -0.04f, 0.08f),
+};
+// 微博：照官方图标，一只眼睛（大椭圆、深色眼白、亮的瞳孔）和右上角两道信号弧。/ Weibo, after the official icon:
+// an eye (a large oval, a dark eye and a bright pupil) with two signal arcs at the top right.
+static const prim_t G_WEIBO[] = {
+    OVAL(1, -0.12f, 0.20f, 0.74f, 0.52f),  OVAL(0, -0.20f, 0.26f, 0.42f, 0.28f),
+    OVAL(1, -0.18f, 0.26f, 0.15f, 0.13f),  ARC2(0.38f, -0.34f, 0.26f, 0.14f, 270, 360),
+    ARC2(0.38f, -0.34f, 0.52f, 0.14f, 270, 360),
+};
+// 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
+static const prim_t G_APP[] = {
+    RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
+    DISC(0.00f, 0.00f, 0.20f),
+};
+// 小红书：官方图标就是“小红书”三个字，用粗体字画，不是图形。/ Xiaohongshu: the official icon is its wordmark, drawn
+// in bold type rather than as a pictogram.
+static const prim_t G_NONE[] = {DISC(0, 0, 0)};
+
+// 图块底色：上、下两端的灰（深色图块配白图形，浅色图块配深图形），对应各自官方图标的深浅。
+// Tile tone: grays at the top and bottom (dark tiles carry white pictograms, light tiles dark ones), matching the
+// lightness of each official icon.
+typedef struct {
+    uint8_t top, bottom, ink, ink2;
+    const char* word;   // 用字代替图形（只给官方图标就是字的） / A wordmark instead of a pictogram (only where the
+                        // official icon is one)
+} tone_t;
+
+#define DARK {0x60, 0x2C, 0xFF, 0xC0, NULL}
+#define G(name, arr) {name, arr, sizeof(arr) / sizeof(arr[0]), DARK}
+#define GT(name, arr, ...) {name, arr, sizeof(arr) / sizeof(arr[0]), {__VA_ARGS__}}
+static const struct {
+    const char* name;
+    const prim_t* p;
+    int n;
+    tone_t tone;
+} GLYPHS[] = {
+    G("book", G_BOOK),       G("comic", G_COMIC),   G("scroll", G_SCROLL), G("picture", G_PICTURE),
+    G("wifi", G_WIFI),       G("gear", G_GEAR),     G("apps", G_APPS),     G("check", G_CHECK),
+    G("plus", G_PLUS),       G("bubble", G_BUBBLE), G("heart", G_HEART),   G("tomato", G_TOMATO),
+    G("quote", G_QUOTE),     G("download", G_DOWNLOAD), G("app", G_APP),
+    GT("x", G_X, 0x30, 0x08, 0xFF, 0xFF, NULL),
+    GT("weread", G_WEREAD, 0x9A, 0x6A, 0xFF, 0xFF, NULL),
+    GT("weibo", G_WEIBO, 0xFA, 0xE4, 0x30, 0x80, NULL),
+    GT("xhs", G_NONE, 0x58, 0x30, 0xFF, 0xFF, "小红书"),
+};
+
+static int glyph_find(const char* name) {
+    for (size_t i = 0; name && i < sizeof(GLYPHS) / sizeof(GLYPHS[0]); i++)
+        if (!strcmp(name, GLYPHS[i].name)) return (int)i;
+    return -1;
+}
+
+bool ticon_known(const char* name) { return glyph_find(name) >= 0; }
+
+static bool prim_hit(const prim_t* p, float x, float y) {
+    switch (p->k) {
+    case P_DISC: {
+        const float dx = x - p->a, dy = y - p->b;
+        return dx * dx + dy * dy <= p->c * p->c;
+    }
+    case P_RING: {
+        const float dx = x - p->a, dy = y - p->b, r = sqrtf(dx * dx + dy * dy);
+        if (fabsf(r - p->c) > p->d / 2) return false;
+        float ang = atan2f(dy, dx) * 57.29578f;
+        if (ang < 0) ang += 360.0f;
+        return ang >= p->e && ang <= p->f;
+    }
+    case P_SEG: {
+        const float vx = p->c - p->a, vy = p->d - p->b, wx = x - p->a, wy = y - p->b;
+        const float len2 = vx * vx + vy * vy;
+        float t = len2 > 0 ? (wx * vx + wy * vy) / len2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const float dx = wx - t * vx, dy = wy - t * vy;
+        return dx * dx + dy * dy <= p->e * p->e / 4;
+    }
+    case P_OVAL: {
+        const float dx = (x - p->a) / p->c, dy = (y - p->b) / p->d;
+        return dx * dx + dy * dy <= 1.0f;
+    }
+    case P_QUAD: {
+        const float px[4] = {p->a, p->c, p->e, p->g}, py[4] = {p->b, p->d, p->f, p->h};
+        for (int i = 0; i < 4; i++) {
+            const int j = (i + 1) & 3;
+            if ((px[j] - px[i]) * (y - py[i]) - (py[j] - py[i]) * (x - px[i]) < 0) return false;
+        }
+        return true;
+    }
+    case P_RECT: {
+        if (x < p->a || x > p->c || y < p->b || y > p->d) return false;
+        const float r = p->e;
+        const float cx = x < p->a + r ? p->a + r : x > p->c - r ? p->c - r : x;
+        const float cy = y < p->b + r ? p->b + r : y > p->d - r ? p->d - r : y;
+        const float dx = x - cx, dy = y - cy;
+        return dx * dx + dy * dy <= r * r;
+    }
+    }
+    return false;
+}
+
+// 这一点的颜色：0 底色，1 主色，2 副色。/ The ink at this point: 0 tile, 1 main, 2 second.
+static int glyph_ink(int g, float x, float y) {
+    int in = 0;
+    for (int i = 0; i < GLYPHS[g].n; i++)
+        if (prim_hit(&GLYPHS[g].p[i], x, y)) in = GLYPHS[g].p[i].op;
+    return in;
+}
+static bool glyph_hit(int g, float x, float y) { return glyph_ink(g, x, y) != 0; }
+
+/* ---- 图块缓存 / Tile cache ---- */
+
+#define CACHE_N 24
+
+typedef struct {
+    char key[200];
+    int size;
+    uint8_t* px;   // size × size 灰度，白底上画好 / size × size gray, drawn over white
+    uint32_t used;
+} tile_t;
+
+static tile_t s_cache[CACHE_N];
+static uint32_t s_tick;
+
+static tile_t* cache_get(const char* key, int size) {
+    for (int i = 0; i < CACHE_N; i++)
+        if (s_cache[i].px && s_cache[i].size == size && !strcmp(s_cache[i].key, key)) {
+            s_cache[i].used = ++s_tick;
+            return &s_cache[i];
+        }
+    return NULL;
+}
+
+static tile_t* cache_new(const char* key, int size) {
+    tile_t* t = &s_cache[0];
+    for (int i = 0; i < CACHE_N; i++) {
+        if (!s_cache[i].px) {
+            t = &s_cache[i];
+            break;
+        }
+        if (s_cache[i].used < t->used) t = &s_cache[i];
+    }
+    heap_caps_free(t->px);
+    t->px = heap_caps_malloc((size_t)size * size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!t->px) return NULL;
+    snprintf(t->key, sizeof(t->key), "%s", key);
+    t->size = size;
+    t->used = ++s_tick;
+    return t;
+}
+
+/* ---- 画图块 / Drawing tiles ---- */
+
+#define SHADE 0xD8         // 阴影 / Shadow
+#define RIM 0x40           // 浅色图块的描边 / Outline of light tiles
+
+// 在 size×size 里算一个图块：圆的图块、往下错开的阴影、图形或图片。/ Compute one tile in size×size: the round tile,
+// its shadow shifted down, and the pictogram or picture.
+static void render_tile(uint8_t* out, int size, int glyph, const uint8_t* img, int iw, int ih) {
+    const float c = size / 2.0f, rt = size * 0.45f, sh = size * 0.035f, gs = size * 0.27f;
+    const float cy = c - sh;
+    const tone_t tone = GLYPHS[glyph].tone;
+    const bool light = tone.top > 0xC0;
+    const float rim = size * 0.025f;
+    for (int y = 0; y < size; y++) {
+        const int grad = tone.top + (tone.bottom - tone.top) * y / size;
+        for (int x = 0; x < size; x++) {
+            int sum = 0;
+            for (int s = 0; s < 4; s++) {
+                const float px = x + 0.25f + 0.5f * (s & 1), py = y + 0.25f + 0.5f * (s >> 1);
+                const float dx = px - c, dy = py - cy, dsy = py - (cy + 2 * sh);
+                int v = 0xFF;
+                const float d2 = dx * dx + dy * dy;
+                if (d2 <= rt * rt) {
+                    if (img) {
+                        const int ix = (int)((px - (c - rt)) * iw / (2 * rt)), iy = (int)((py - (cy - rt)) * ih / (2 * rt));
+                        v = img[(iy < 0 ? 0 : iy >= ih ? ih - 1 : iy) * iw + (ix < 0 ? 0 : ix >= iw ? iw - 1 : ix)];
+                    } else {
+                        const int ink = glyph_ink(glyph, dx / gs, dy / gs);
+                        v = ink == 1 ? tone.ink : ink == 2 ? tone.ink2 : grad;
+                        // 边上一圈：浅色图块描深边，深色图块上半圈提亮（Firefox OS 的高光）。/ The edge: light tiles get
+                        // a dark outline, dark tiles a lighter upper rim (the Firefox OS highlight).
+                        if (!ink && d2 >= (rt - rim) * (rt - rim)) v = light ? RIM : dy < 0 ? grad + 0x28 : grad;
+                    }
+                } else if (dx * dx + dsy * dsy <= rt * rt) {
+                    v = SHADE;
+                }
+                sum += v;
+            }
+            // 4×4 有序抖动，16 级灰下渐变不出条纹。/ 4×4 ordered dither so the gradient shows no bands in 16 grays.
+            static const int8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+            int v = sum / 4;
+            if (v > 0x10 && v < 0xF0) v += BAYER[y & 3][x & 3] - 8;
+            out[y * size + x] = (uint8_t)(v < 0 ? 0 : v > 0xFF ? 0xFF : v);
+        }
+    }
+}
+
+static void blit(const uint8_t* px, int size, int x0, int y0) {
+    uint8_t* fb = tui_fb();
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) epd_draw_pixel(x0 + x, y0 + y, px[y * size + x], fb);
+}
+
+// 图片图标：解成正方形（短边铺满）。/ Picture icon: decoded into a square (the short side fills it).
+static uint8_t* load_square(const char* path, int size, int* w, int* h) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t* data = n > 0 && n <= 512 * 1024 ? heap_caps_malloc((size_t)n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    const bool ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    uint8_t* px = NULL;
+    uint16_t pw = 0, ph = 0;
+    if (ok) book_image_decode_fit(data, (size_t)n, (unsigned)size, (unsigned)size, false, &px, &pw, &ph);
+    heap_caps_free(data);
+    if (!px || !pw || !ph) {
+        free(px);
+        return NULL;
+    }
+    *w = pw;
+    *h = ph;
+    return px;
+}
+
+void ticon_tile(int x0, int y0, int size, const char* icon, const char* name) {
+    (void)name;
+    if (size <= 0) return;
+    const bool file = icon && icon[0] == '/';
+    int glyph = glyph_find(icon);
+    if (glyph < 0) glyph = glyph_find("app");
+    char key[200];
+    snprintf(key, sizeof(key), "%s", file ? icon : GLYPHS[glyph].name);
+    tile_t* t = cache_get(key, size);
+    if (!t) {
+        int iw = 0, ih = 0;
+        uint8_t* img = file ? load_square(icon, size, &iw, &ih) : NULL;
+        t = cache_new(key, size);
+        if (t) render_tile(t->px, size, glyph, img, iw, ih);   // 图片坏了就是通用图形 / A bad picture: generic app
+        free(img);
+    }
+    if (t) blit(t->px, size, x0, y0);
+    // 官方图标就是字的（小红书）：在图块上用粗体写。/ Official icons that are wordmarks (Xiaohongshu): bold type on the
+    // tile.
+    const char* word = file ? NULL : GLYPHS[glyph].tone.word;
+    if (word) {
+        const int px = size * 25 / 100;
+        tui_bold(true);
+        tui_text(x0 + size / 2, y0 + size / 2 - (int)(size * 0.035f) - px * 6 / 10, px, word, EPD_DRAW_ALIGN_CENTER,
+                 GLYPHS[glyph].tone.ink, 0x00, true);
+        tui_bold(false);
+    }
+}
+
+void ticon_glyph(int cx, int cy, int size, const char* icon, uint8_t ink) {
+    const int g = glyph_find(icon);
+    if (g < 0 || size <= 0) return;
+    uint8_t* fb = tui_fb();
+    const float half = size / 2.0f;
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            int hits = 0;
+            for (int s = 0; s < 4; s++) {
+                const float px = (x + 0.25f + 0.5f * (s & 1) - half) / half, py = (y + 0.25f + 0.5f * (s >> 1) - half) / half;
+                hits += glyph_hit(g, px, py);
+            }
+            if (hits) epd_draw_pixel(cx - size / 2 + x, cy - size / 2 + y, (uint8_t)(0xFF - (0xFF - ink) * hits / 4), fb);
+        }
+}

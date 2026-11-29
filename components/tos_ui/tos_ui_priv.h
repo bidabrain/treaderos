@@ -38,6 +38,14 @@ void tui_draw_status(void);
 /// 返回箭头的位置（键盘页和普通页一样）。/ Where the back arrow sits (same on the keyboard page as on pages).
 EpdRect tui_back_rect(void);
 
+/// 图标（tos_icons.c）：圆形应用图块，左上角在 x0,y0、边长 size；icon 是内置图形名或图片路径（/ 开头），都不是就写
+/// name 的第一个字。/ Icons (tos_icons.c): a round app tile at x0,y0 with side size; icon is a built-in pictogram name
+/// or a picture path (starting with /), otherwise the first character of name is shown.
+void ticon_tile(int x0, int y0, int size, const char* icon, const char* name);
+/// 只画图形（底栏按钮），中心 cx,cy，边长 size，颜色 ink。/ The pictogram alone (dock buttons), centred at cx,cy.
+void ticon_glyph(int cx, int cy, int size, const char* icon, uint8_t ink);
+bool ticon_known(const char* name);
+
 /* ---- 键盘（tos_kbd.c）/ Keyboard (tos_kbd.c) ---- */
 
 typedef struct {

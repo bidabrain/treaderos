@@ -43,6 +43,7 @@ typedef struct {
     char hash[17];       ///< 当前版本哈希前 16 位 / First 16 hex of the current version's hash
     char dir[192];       ///< 当前版本的代码目录 / Code folder of the current version
     int heap_kb;         ///< manifest 申请的 JS 堆，0 用默认 / JS heap asked for in the manifest, 0 for the default
+    char icon[64];       ///< manifest 的 icon：内置图形名或包里的图片路径 / Manifest icon: built-in name or package path
     bool trial;          ///< 新版本还在试用期 / New version still on trial
     bool rolled_back;    ///< 刚刚自动退回过上一版 / Just rolled back automatically
 } tos_pkg_app_t;

@@ -2,6 +2,7 @@
   "id": "library.books",
   "name": { "zh": "书架", "en": "Books" },
   "version": "1.0.0",
+  "icon": "book",
   "runtime": 1,
   "permissions": ["storage", "library"],
   "memory": "1M"

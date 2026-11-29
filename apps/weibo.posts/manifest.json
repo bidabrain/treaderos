@@ -2,6 +2,7 @@
   "id": "weibo.posts",
   "name": { "zh": "微博", "en": "Weibo" },
   "version": "0.1.1",
+  "icon": "weibo",
   "runtime": 1,
   "permissions": ["storage", "remote", "pictures"],
   "memory": "1M",
