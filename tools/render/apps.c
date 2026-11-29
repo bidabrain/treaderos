@@ -519,6 +519,43 @@ int main(int argc, char** argv) {
         remove("/sdcard/books/番茄测试.txt");
     }
 
+    // WEBTOON：我的漫画打开，发现离线时给出能看懂的错误、应用不崩；卡上已有的话能列出来。/ WEBTOON: my comics
+    // opens, discovery offline gives a readable error without crashing, and episodes on the card are listed.
+    {
+        mkdir("/sdcard/comics", 0755);
+        mkdir("/sdcard/comics/测试漫画", 0755);
+        FILE* in = fopen("build/tpk-test/comic-test.cbz", "rb");
+        FILE* out = fopen("/sdcard/comics/测试漫画/第0001话 开始.cbz", "wb");
+        char buf[4096];
+        size_t n;
+        while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+        if (in) fclose(in);
+        if (out) fclose(out);
+        put_inbox("webtoon.comics-0.1.0.tpk");
+        launcher();
+        open_app("webtoon.comics");
+        check("webtoon opens", on("webtoon.comics"));
+        shot("webtoon_mine");
+        tap_text("测试漫画");
+        shot("webtoon_series");
+        tap_text("第0001话 开始");
+        check("an episode on the card opens in the reader", tos_ui_read_active());
+        tos_ui_turn(1);
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("the comic page reached is saved", file_has(ROOT "/webtoon.comics/data/store.json", "#done") ||
+                                                    file_has(ROOT "/webtoon.comics/data/store.json", "\"read\""));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("发现");
+        settle_net();
+        shot("webtoon_store_offline");
+        check("discovery offline keeps the app running", on("webtoon.comics"));
+        remove("/sdcard/comics/测试漫画/第0001话 开始.cbz");
+        rmdir("/sdcard/comics/测试漫画");
+    }
+
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);
     tos_js_refresh_apps();

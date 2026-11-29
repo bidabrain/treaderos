@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Treader contributors
 # SPDX-License-Identifier: Apache-2.0
-# TreaderOS 应用宿主镜像：只用 Node 自带模块，没有 npm 依赖。以 root 启动后由 docker-entrypoint.sh 改好数据目录的
-# 属主，再降成 PUID:PGID 运行。
-# TreaderOS app host image: Node built-ins only, no npm dependencies. It starts as root; docker-entrypoint.sh fixes
-# the data directory's owner and then runs as PUID:PGID.
+# TreaderOS 应用宿主镜像：只有一个 npm 依赖 sharp（给应用做图片处理，自带 libvips 预编译包）。以 root 启动后由
+# docker-entrypoint.sh 改好数据目录的属主，再降成 PUID:PGID 运行。
+# TreaderOS app host image: one npm dependency, sharp (image processing for apps, with prebuilt libvips). It starts as
+# root; docker-entrypoint.sh fixes the data directory's owner and then runs as PUID:PGID.
 FROM node:22-slim
 LABEL org.opencontainers.image.source="https://github.com/bidabrain/treaderos"
 
@@ -14,7 +14,8 @@ ENV NODE_ENV=production \
     PGID=1000
 
 WORKDIR /app
-COPY package.json ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
 COPY panel ./panel
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

@@ -89,10 +89,14 @@ Put `server.js` in the package; exported functions listed in `manifest.remote.fu
 | `ctx` | 说明 / Meaning |
 | --- | --- |
 | `ctx.settings()` / `ctx.secret(key)` | 面板里填的设置 / settings from the panel |
-| `ctx.fetch(url, opts)` | 只能访问 manifest `server.hosts` 里的域名，以及 `server.settingHosts` 列出的设置项里填的网址的主机（用户自己的服务器）/ only hosts in `server.hosts`, plus the hosts of URLs held by the settings named in `server.settingHosts` (the user's own servers) |
+| `ctx.fetch(url, opts)` | 重定向自动跟（每一跳都查主机）；只能访问 manifest `server.hosts` 里的域名，以及 `server.settingHosts` 列出的设置项里填的网址的主机（用户自己的服务器）/ only hosts in `server.hosts`, plus the hosts of URLs held by the settings named in `server.settingHosts` (the user's own servers) |
 | `ctx.kv.get/set/delete/keys` | 本应用的键值存储 / the app's key-value store |
 | `ctx.files.read/write/list/remove` | 本应用的文件 / the app's files |
 | `ctx.blob.put(data, type)` / `ctx.blob.remove(ref)` | 存二进制，返回设备下载用的引用（设备用 `remote.save` 存到卡上）；不用了就删 / store binary data, returning the device reference (devices save it to the card with `remote.save`); remove it when no longer needed |
+| `ctx.image.gray(data, {width, height, fit, quality})` | 转灰度 JPEG（sharp）/ to a gray JPEG (sharp) |
+| `ctx.image.stripPager({width, height, quality})` | 竖长条漫画按分镜空白切成一屏一页：`feed(图)`、`finish()` 得到每页 JPEG / cut tall comic strips into one page per screen in the gutters: `feed(image)`, `finish()` gives each page as a JPEG |
+| `ctx.zip(files)` | 打不压缩的 ZIP（CBZ）/ pack an uncompressed ZIP (CBZ) |
+| `ctx.background(key, fn)` / `ctx.isRunning(key)` | 调用返回后接着跑的后台任务（同一个 key 同时一个），跑的时候 worker 不会因为空闲被关掉 / a background task that keeps running after the call returns (one per key); the worker is not closed for idleness meanwhile |
 | `ctx.device` | 调用的设备：id、名字、语言、显示大小 / calling device |
 | `ctx.log(...)` / `ctx.warn(...)` | 写到面板的日志 / to the panel log |
 

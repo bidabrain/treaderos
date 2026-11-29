@@ -334,6 +334,10 @@ ui.render({
 
 `apps/tomato.books`：设备上是书架、搜索、下载到 `books/`、检查更新和下载更新；宿主上的 `server.js` 调 Tomato-Novel-Downloader 的接口（`/api/search`、`/api/jobs`、`/api/library`、`/download/…`、`/api/updates`，带 `x-tomato-password`），书的 TXT 存成 blob 交给设备，旧的一版删掉。下载器地址和密码是宿主面板里的应用设置（`manifest.server.settingHosts` 放行设置里填的主机），不进设备。下载器可以用宿主 compose 的 `tomato` 选项一起起，也可以填已有的（比如 Treader 那套）。阅读器组件做好之前，书架点书只显示信息，书在卡上 `books/` 里，Treader 也能读。
 
+### 7.7 WEBTOON / WEBTOON
+
+`apps/webtoon.comics`：我的漫画（订阅和卡上 `comics/<作品名>/` 里的话）、发现（排行、星期、完结、类型、搜索）、作品详情和三种订阅起点（最新一话、第一话、只等以后），检查更新一次最多下 10 话。宿主的 `server.js` 照 Treader webtoon 服务器的 `source.py` / `convert.py`：只读公开免费的话，同时最多 2 个请求、列表缓存 30 分钟、原图之间随机等 0.4～1.2 秒；一话在后台（`ctx.background`）转成整屏 684×1216 的灰度 CBZ（`ctx.image.stripPager` 在分镜空白处切），设备轮询 `episode`，存到卡上后调 `release` 让宿主删掉。看漫画用阅读页（`.cbz` 一屏一张图），看到第几页存在应用数据。语言是宿主面板里的应用设置。插件来源（Mihon、E-Hentai）不搬。
+
 ### 7.4 系统设置 / System settings
 
 桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、Wi-Fi、显示大小（正常 / 大 / 特大）、版本、字体、拼音词库、重启和关机。宿主地址和显示大小写进卡上 `TreaderOS/config.json`，不写 NVS。

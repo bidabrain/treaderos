@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 管 server.js 的 worker：按“应用@版本”懒启动，空闲 10 分钟关掉；一次调用最多 60 秒，超时就杀掉 worker。
-// Manages the server.js workers: started lazily per "app@version", closed after 10 idle minutes; one call may take at
-// most 60 seconds, after which the worker is killed.
+// 管 server.js 的 worker：按“应用@版本”懒启动，空闲 10 分钟关掉（有后台任务在跑的不关）；一次调用最多 60 秒，超时就
+// 杀掉 worker。
+// Manages the server.js workers: started lazily per "app@version", closed after 10 idle minutes (never while a
+// background task runs); one call may take at most 60 seconds, after which the worker is killed.
 
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
@@ -40,9 +41,13 @@ export class Runner {
       },
       resourceLimits: { maxOldGenerationSizeMb: Number(process.env.APP_HEAP_MB || 256) },
     });
-    const entry = { w, pending: new Map(), last: Date.now() };
+    const entry = { w, pending: new Map(), last: Date.now(), busy: 0 };
     w.on("message", (m) => {
       if (m.type === "log") this.logs.add(id, m.level, m.msg);
+      else if (m.type === "busy") {
+        entry.busy = Math.max(0, entry.busy + m.delta);
+        entry.last = Date.now();
+      }
       else if (m.type === "result") {
         const p = entry.pending.get(m.callId);
         if (!p) return;
@@ -105,7 +110,7 @@ export class Runner {
   reap() {
     const now = Date.now();
     for (const [k, e] of this.workers) {
-      if (!e.pending.size && now - e.last > IDLE_MS) {
+      if (!e.pending.size && !e.busy && now - e.last > IDLE_MS) {
         this.workers.delete(k);
         e.w.terminate();
       }

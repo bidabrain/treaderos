@@ -11,5 +11,8 @@
   "scripts": {
     "start": "node src/main.js",
     "test": "node --test --test-timeout=30000 --test-force-exit test/*.test.js"
+  },
+  "dependencies": {
+    "sharp": "0.33.5"
   }
 }

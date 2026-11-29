@@ -11,6 +11,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { grayJpeg, StripPager } from "./image.js";
+import { zipStored } from "./zip.js";
 
 const { id, codeDir, dataDir, hosts, settingHosts, functions } = workerData;
 let settings = workerData.settings;
@@ -62,6 +64,7 @@ function kvSave() {
 }
 
 const filesDir = join(dataDir, "files");
+const running = new Set();
 const blobsDir = join(dataDir, "blobs");
 
 const ctx = {
@@ -69,12 +72,21 @@ const ctx = {
   secret: (key) => settings[key],
   log: (...a) => log("info", a),
   warn: (...a) => log("warn", a),
-  async fetch(url, opts) {
-    const u = new URL(url);
-    if (!["http:", "https:"].includes(u.protocol) || !allowedHost(u.hostname)) {
-      throw new Error(`fetch blocked: ${u.hostname} is not in manifest.server.hosts`);
+  // 只许访问声明过的主机；重定向自己跟（最多 5 次），每一跳都再查一遍主机。/ Only declared hosts; redirects are
+  // followed here (at most five), checking the host again at every hop.
+  async fetch(url, opts = {}) {
+    for (let hop = 0; ; hop++) {
+      const u = new URL(url);
+      if (!["http:", "https:"].includes(u.protocol) || !allowedHost(u.hostname)) {
+        throw new Error(`fetch blocked: ${u.hostname} is not in manifest.server.hosts`);
+      }
+      const r = await fetch(url, { ...opts, redirect: "manual" });
+      const loc = r.headers.get("location");
+      if (![301, 302, 303, 307, 308].includes(r.status) || !loc || opts.redirect === "manual") return r;
+      if (hop >= 5) throw new Error("too many redirects");
+      url = new URL(loc, url).href;
+      if (r.status === 303) opts = { ...opts, method: "GET", body: undefined };
     }
-    return fetch(url, { ...opts, redirect: "manual" });
   },
   kv: {
     get: async (key) => kvLoad()[key],
@@ -119,11 +131,34 @@ const ctx = {
       return true;
     },
   },
+  // 图片处理（sharp）：转灰度 JPEG；竖长条按分镜空白切成一屏一页。/ Image processing (sharp): gray JPEGs; tall
+  // strips cut into one page per screen in the panel gutters.
   image: {
-    async toGray() {
-      throw new Error("ctx.image is not available yet");
-    },
+    gray: (data, opts) => grayJpeg(data, opts),
+    stripPager: (opts) => new StripPager(opts),
   },
+  // 打一个不压缩的 ZIP（CBZ 用）：files 是 {名字: 内容} 或 [[名字, 内容]]。/ Pack an uncompressed ZIP (for CBZ):
+  // files is {name: content} or [[name, content]].
+  zip: (files) => zipStored(Array.isArray(files) ? files : Object.entries(files)),
+  // 后台任务：调用返回后接着跑（比如转一话漫画要几分钟），在跑的时候 worker 不会因为空闲被关掉。同一个 key 同时只跑
+  // 一个，返回是否新开了。/ A background task that keeps running after the call returns (say a comic episode taking
+  // minutes); the worker is not closed for idleness while it runs. One task per key at a time; returns whether a new
+  // one started.
+  background(key, fn) {
+    key = String(key);
+    if (running.has(key)) return false;
+    running.add(key);
+    parentPort.postMessage({ type: "busy", delta: 1 });
+    Promise.resolve()
+      .then(fn)
+      .catch((e) => log("error", [`background ${key}: ${e?.stack || e}`]))
+      .finally(() => {
+        running.delete(key);
+        parentPort.postMessage({ type: "busy", delta: -1 });
+      });
+    return true;
+  },
+  isRunning: (key) => running.has(String(key)),
   browser: {
     async open() {
       throw new Error("ctx.browser is not available yet");

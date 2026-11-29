@@ -31,6 +31,10 @@ jobs:
         with:
           node-version: 22
 
+      - name: install
+        working-directory: host
+        run: npm ci
+
       - name: test
         working-directory: host
         timeout-minutes: 3
