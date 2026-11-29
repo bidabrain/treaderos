@@ -444,7 +444,22 @@ static tos_kind_t kind_of(const char* t) {
 }
 
 static bool is_launcher(void);
+static bool card_path(JSContext* c, const char* in, char* out, size_t cap);
 static void build_block(build_t* b, tos_node_t* parent, JSValueConst o);
+
+// 积木里的图片路径（data: / books: / comics: / pictures:）换成卡上路径；没权限或路径不对就当没有，不抛错。
+// A picture path in a block (data: / books: / comics: / pictures:) mapped to the card; without permission or with a
+// bad path it is simply left out, without throwing.
+static const char* prop_card_path(build_t* b, JSValueConst o, const char* name) {
+    const char* in = prop_str(b, o, name);
+    if (!in) return NULL;
+    char out[400];
+    if (!card_path(s_ctx, in, out, sizeof(out))) {
+        JS_FreeValue(s_ctx, JS_GetException(s_ctx));
+        return NULL;
+    }
+    return tos_str(b->t, out);
+}
 
 static void build_list(build_t* b, tos_node_t* parent, JSValueConst arr) {
     if (!JS_IsArray(arr)) return;
@@ -542,6 +557,7 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
             if (cell) {
                 cell->text = prop_str(b, c, "text");
                 cell->sub = prop_str(b, c, "badge");
+                cell->value = prop_card_path(b, c, "image");
                 cell->on_tap = prop_fn(c, "onTap", HK_TAP, 0);
             }
             JS_FreeValue(s_ctx, c);
@@ -1864,6 +1880,16 @@ void tos_js_event(tos_event_t ev) {
     // that opened it.
     // 阅读页：报进度给 onProgress；退出（或打不开，index 为 1）时兑现 ui.read 的 Promise。/ The reading page: report
     // progress to onProgress; on exit (or a failed open, index 1) settle the ui.read Promise.
+    // 看图时长按设壁纸：系统自己存（只认 pictures/ 里的），不经过应用。/ Long-press wallpaper while viewing: the system
+    // saves it itself (pictures/ only), not the app.
+    if (ev.handler == TOS_H_READ_WALLPAPER) {
+        char p[400];
+        if (tos_ui_read_picture(p, sizeof(p)) && !strncmp(p, "/sdcard/pictures/", 17)) {
+            const tos_net_config_t cfg = {.wallpaper = p + 17};
+            ESP_LOGI(TAG, "wallpaper %s: %s", p + 17, tos_net_configure(&cfg) == ESP_OK ? "saved" : "not saved");
+        }
+        return;
+    }
     if (ev.handler == TOS_H_READ_PROGRESS) {
         if (JS_IsFunction(s_ctx, s_read_progress)) {
             JSValue fn = JS_DupValue(s_ctx, s_read_progress);

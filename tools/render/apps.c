@@ -817,6 +817,62 @@ int main(int argc, char** argv) {
         check("a reinstalled app is not back in recents until opened", !tos_ui_find_text("计数器", &rx, &ry));
     }
 
+    // 图库：相册和缩略图；点一张整屏看、左右翻同一相册；按住一张问要不要设成锁屏壁纸，点“设为壁纸”系统存好。
+    // Gallery: albums and thumbnails; a tap views full screen, turning through the album; holding one asks about the
+    // lock wallpaper and "设为壁纸" makes the system save it.
+    {
+        mkdir("/sdcard/pictures", 0755);
+        mkdir("/sdcard/pictures/图库测试", 0755);
+        for (int i = 1; i <= 3; i++) {
+            char from[128], to[128];
+            snprintf(from, sizeof(from), "build/tpk-test/pics/pic-%d.png", i);
+            snprintf(to, sizeof(to), "/sdcard/pictures/图库测试/pic-%d.png", i);
+            FILE* in = fopen(from, "rb");
+            FILE* out = fopen(to, "wb");
+            char buf[4096];
+            size_t n;
+            while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+            if (in) fclose(in);
+            if (out) fclose(out);
+        }
+        put_inbox("library.pictures-1.0.0.tpk");
+        launcher();
+        tap_text("知道了");
+        open_app("library.pictures");
+        check("gallery opens", on("library.pictures"));
+        shot("gallery_albums");
+        tap_text("图库测试");
+        shot("gallery_album");
+        tap_text("pic-2");
+        check("a picture opens full screen", tos_ui_read_active() && tos_ui_read_position().offset == 1);
+        tos_ui_turn(1);
+        check("turning goes to the next picture in the album", tos_ui_read_position().offset == 2);
+        tos_ui_press(W / 2, H / 3);
+        tos_present_t hp = tos_ui_read_hold();
+        shot("gallery_hold");
+        check("holding a picture asks about the wallpaper", hp.mode != TOS_REFRESH_NONE);
+        tos_present_t o;
+        tos_ui_release(true, &o);
+        check("the held press turns no page", tos_ui_read_position().offset == 2);
+        tap_xy(485, 1108);
+        tos_net_status_t st;
+        tos_net_status(&st);
+        check("set as wallpaper saves it", !strcmp(st.wallpaper, "图库测试/pic-3.png"));
+        shot("gallery_wallpaper_set");
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving the picture returns to the album", !tos_ui_read_active() && on("library.pictures"));
+        const tos_net_config_t clear = {.wallpaper = ""};
+        tos_net_configure(&clear);
+        for (int i = 1; i <= 3; i++) {
+            char to[128];
+            snprintf(to, sizeof(to), "/sdcard/pictures/图库测试/pic-%d.png", i);
+            remove(to);
+        }
+        rmdir("/sdcard/pictures/图库测试");
+    }
+
     // 开机画面：编进固件的那张能解开、铺满整屏。/ Boot splash: the one built into the firmware decodes and fills the
     // screen.
     {

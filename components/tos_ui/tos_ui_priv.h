@@ -45,6 +45,9 @@ void ticon_tile(int x0, int y0, int size, const char* icon, const char* name);
 /// 只画图形（底栏按钮），中心 cx,cy，边长 size，颜色 ink。/ The pictogram alone (dock buttons), centred at cx,cy.
 void ticon_glyph(int cx, int cy, int size, const char* icon, uint8_t ink);
 bool ticon_known(const char* name);
+/// 网格格子里的图片缩略图（装进 r，居中），解不开返回 false。/ A picture thumbnail fitted into r and centred; false
+/// when it cannot be decoded.
+bool ticon_thumb(EpdRect r, const char* path);
 
 /* ---- 键盘（tos_kbd.c）/ Keyboard (tos_kbd.c) ---- */
 
@@ -74,7 +77,7 @@ bool tkbd_find(int c, int* x, int* y);
 
 /* ---- 阅读页（tos_read.c）/ Reading page (tos_read.c) ---- */
 
-typedef enum { TREAD_NONE, TREAD_REDRAW, TREAD_EXIT } tread_result_t;
+typedef enum { TREAD_NONE, TREAD_REDRAW, TREAD_EXIT, TREAD_WALLPAPER } tread_result_t;
 bool tread_open(const char* path, size_t chapter, size_t offset, int px, const char* save_dir);
 /// 把一张 JPEG / PNG 文件铺满整屏画进 fb；解不开返回 false。/ Draw a JPEG / PNG file filling the screen into the fb;
 /// false when it cannot be decoded.
@@ -92,3 +95,7 @@ tread_result_t tread_turn(int dir, bool* settle);
 tread_result_t tread_tap(int x, int y, bool* settle);
 /// 该给应用报进度了（换章或翻了几页）。/ Time to report progress to the app (a new chapter or a few turns).
 bool tread_take_report(void);
+/// 长按：pictures/ 里的图片弹出“设为锁屏壁纸？”。/ Long press: a picture in pictures/ raises "设为锁屏壁纸？".
+tread_result_t tread_hold(void);
+/// 当前图片的卡上路径（能设成壁纸时）。/ The current picture's card path (when it can become the wallpaper).
+bool tread_picture_path(char* out, size_t cap);

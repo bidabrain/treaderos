@@ -424,6 +424,13 @@ void app_main(void) {
             }
         }
 
+        // 看图时按住不动 0.6 秒：pictures/ 里的图片问要不要设成锁屏壁纸。/ Holding still for 0.6 s on a picture:
+        // offer to make a picture in pictures/ the lock wallpaper.
+        if (down && !on_key_strip && !key_held && tos_ui_read_active() && now - key_down_ms >= 600 &&
+            abs(lx - x0) <= TAP_SLOP && abs(ly - y0) <= TAP_SLOP) {
+            key_held = true;
+            present(tos_ui_read_hold());
+        }
         if (down && on_key_strip && key_down == 1 && !key_held && now - key_down_ms >= HOME_HOLD_MS) {
             key_held = true;
             present(tos_ui_redraw(TOS_REFRESH_GC16));

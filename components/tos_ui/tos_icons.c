@@ -392,6 +392,67 @@ void ticon_tile(int x0, int y0, int size, const char* icon, const char* name) {
     }
 }
 
+/* ---- 缩略图 / Thumbnails ---- */
+
+// 网格里的图片缩略图：解成装进格子的大小居中画，按“路径 + 大小”缓存最近的几张（一页网格），翻回来不用再解。
+// Picture thumbnails in grids: decoded to fit the cell and centred, the last few (one grid page) cached by path and
+// size so turning back does not decode again.
+#define THUMB_N 12
+
+typedef struct {
+    char path[200];
+    int w, h, cw, ch;
+    uint8_t* px;
+    uint32_t used;
+} thumb_t;
+
+static thumb_t s_thumbs[THUMB_N];
+
+bool ticon_thumb(EpdRect r, const char* path) {
+    if (!path || r.width <= 0 || r.height <= 0) return false;
+    thumb_t* t = NULL;
+    for (int i = 0; i < THUMB_N; i++)
+        if (s_thumbs[i].px && s_thumbs[i].cw == r.width && s_thumbs[i].ch == r.height && !strcmp(s_thumbs[i].path, path)) {
+            t = &s_thumbs[i];
+            break;
+        }
+    if (!t) {
+        FILE* f = fopen(path, "rb");
+        if (!f) return false;
+        fseek(f, 0, SEEK_END);
+        const long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint8_t* data = n > 0 && n <= 8 * 1024 * 1024 ? heap_caps_malloc((size_t)n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+        const bool ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
+        fclose(f);
+        uint8_t* px = NULL;
+        uint16_t w = 0, h = 0;
+        if (ok) book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, false, &px, &w, &h);
+        heap_caps_free(data);
+        if (!px || !w || !h) {
+            free(px);
+            return false;
+        }
+        t = &s_thumbs[0];
+        for (int i = 0; i < THUMB_N; i++) {
+            if (!s_thumbs[i].px) {
+                t = &s_thumbs[i];
+                break;
+            }
+            if (s_thumbs[i].used < t->used) t = &s_thumbs[i];
+        }
+        free(t->px);
+        *t = (thumb_t){.w = w, .h = h, .cw = r.width, .ch = r.height, .px = px};
+        snprintf(t->path, sizeof(t->path), "%s", path);
+    }
+    t->used = ++s_tick;
+    uint8_t* fb = tui_fb();
+    const int x0 = r.x + (r.width - t->w) / 2, y0 = r.y + (r.height - t->h) / 2;
+    for (int y = 0; y < t->h; y++)
+        for (int x = 0; x < t->w; x++) epd_draw_pixel(x0 + x, y0 + y, t->px[y * t->w + x], fb);
+    return true;
+}
+
 void ticon_glyph(int cx, int cy, int size, const char* icon, uint8_t ink) {
     const int g = glyph_find(icon);
     if (g < 0 || size <= 0) return;

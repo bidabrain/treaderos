@@ -64,3 +64,9 @@ def gray_png(w, h, stripe):
 
 
 write("comic-test.cbz", {"10.png": gray_png(120, 200, 40), "2.png": gray_png(120, 200, 20), "1.png": gray_png(120, 200, 10)})
+
+# 图库测试用的图片：三张不同条纹的灰度 PNG。/ Pictures for the gallery test: three gray PNGs with different stripes.
+(OUT / "pics").mkdir(parents=True, exist_ok=True)
+for i, stripe in enumerate((12, 30, 60), 1):
+    (OUT / "pics" / f"pic-{i}.png").write_bytes(gray_png(300, 400, stripe))
+print(f"{OUT / 'pics'}")

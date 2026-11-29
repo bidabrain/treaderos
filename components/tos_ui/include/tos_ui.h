@@ -39,7 +39,8 @@ typedef enum {
     TOS_PROGRESS,   ///< 进度：text 标签，num 百分比 / Progress: text label, num percent
     TOS_INPUT,      ///< 输入框：value 内容，sub 占位 / Input: value content, sub placeholder
     TOS_GRID,       ///< 封面网格，子节点是 CELL / Cover grid; children are CELLs
-    TOS_CELL,       ///< 网格单元：text 标题，sub 角标 / Grid cell: text title, sub badge
+    TOS_CELL,       ///< 网格单元：text 标题，sub 角标，value 图片的卡上路径 / Grid cell: text title, sub badge,
+                    ///< value the picture's card path
     TOS_STACK,      ///< 横排：子节点等宽 / Horizontal stack: children share the width
     TOS_DIVIDER,    ///< 分隔线 / Divider
     TOS_SPACER,     ///< 空白：num 是高度（按 100% 计）/ Gap: num is the height at 100%
@@ -144,6 +145,8 @@ tos_present_t tos_ui_turn(int dir);
 #define TOS_H_KBD_CANCEL (-4)   ///< 键盘取消了 / Keyboard cancelled
 #define TOS_H_READ_DONE (-5)       ///< 阅读页退出了 / The reading page closed
 #define TOS_H_READ_PROGRESS (-6)   ///< 阅读位置该报给应用了 / The reading position should reach the app
+#define TOS_H_READ_WALLPAPER (-7)  ///< 看图时长按选了“设为壁纸”，路径用 tos_ui_read_picture 取 / A long press chose
+                                   ///< "设为壁纸"; read the path with tos_ui_read_picture
 #define TOS_H_KBD (-3)    ///< 键盘按了确定，文字用 tos_ui_kbd_text 取 / Keyboard Go; read the text with tos_ui_kbd_text
 /// 输入框的事件里 index 为它时，表示键盘刚为这个输入框打开。/ An input event with this index means the keyboard
 /// just opened for it.
@@ -202,6 +205,12 @@ bool tos_ui_read_active(void);
 /// 直接关掉阅读页（按 Home）；位置用 tos_ui_read_position 取，调用方再发 TOS_H_READ_DONE。/ Close the reading page
 /// directly (Home); the position stays readable with tos_ui_read_position and the caller sends TOS_H_READ_DONE.
 void tos_ui_read_close(void);
+/// 看图时按住不动够久了调一次：pictures/ 里的图片弹出“设为锁屏壁纸？”，这一按松手不再翻页。
+/// / Call once a press on a picture has been held long enough: a picture in pictures/ raises "设为锁屏壁纸？" and the
+/// release turns no page.
+tos_present_t tos_ui_read_hold(void);
+/// 当前图片的卡上路径（能设成壁纸时）。/ The current picture's card path (when it can become the wallpaper).
+bool tos_ui_read_picture(char* out, size_t cap);
 const char* tos_ui_read_error(void);
 /// 现在（或最后一次）的阅读位置。/ The current (or last) reading position.
 tos_read_pos_t tos_ui_read_position(void);

@@ -34,6 +34,7 @@
 
 #include <ctype.h>
 #include <strings.h>
+#include <dirent.h>
 #include <sys/stat.h>
 
 #include "book_image.h"
@@ -56,7 +57,7 @@ static const char* TAG = "tos_read";
 #define TOC_ROWS 12
 #define SETTLE_EVERY 10   // 翻这么多页整屏 GC16 一次清残影 / A full GC16 every this many turns to clear ghosting
 
-typedef enum { V_PAGE, V_BAR, V_TOC } view_t;
+typedef enum { V_PAGE, V_BAR, V_TOC, V_WALL } view_t;
 
 static struct {
     bool on;
@@ -75,7 +76,9 @@ static struct {
     zip_reader_t* zip;
     int* pics;             // 图片在包里的下标，按名字排好 / Image entry indexes, sorted by name
     int npics;
-    char pic_path[400];    // 单张图片的路径（不是漫画包）/ Path of a single picture (not a comic package)
+    char pic_path[400];    // 单张图片或图片文件夹的路径（不是漫画包）/ A single picture or a picture folder (not a package)
+    char** files;          // 文件夹里的图片名，自然顺序 / Picture names in the folder, in natural order
+    bool set_wall;         // 刚设成了壁纸，这一页画个提示 / Just set as the wallpaper; this page shows a note
     char save_dir[200];    // 存图目录，空就不显示“存图” / Save folder; empty hides "存图"
     bool saved;            // 这一页已经存过 / This page has been saved
 } R;
@@ -180,6 +183,9 @@ static bool comic_open(const char* path, size_t page) {
 }
 
 static void comic_free(void) {
+    for (int i = 0; R.files && i < R.npics; i++) free(R.files[i]);
+    heap_caps_free(R.files);
+    R.files = NULL;
     if (R.zip) zip_close(R.zip);
     R.zip = NULL;
     heap_caps_free(R.pics);
@@ -231,8 +237,18 @@ static uint8_t* read_file(const char* path, size_t* len) {
     return data;
 }
 
+// 当前这张图片的卡上路径（图片模式）。/ The current picture's card path (picture mode).
+static void current_picture(char* out, size_t cap) {
+    if (R.files) snprintf(out, cap, "%s/%s", R.pic_path, R.files[R.page]);
+    else snprintf(out, cap, "%s", R.pic_path);
+}
+
 static uint8_t* comic_page_bytes(size_t* len) {
-    if (!R.zip) return read_file(R.pic_path, len);
+    if (!R.zip) {
+        char p[700];
+        current_picture(p, sizeof(p));
+        return read_file(p, len);
+    }
     const int idx = R.pics[R.page];
     *len = zip_entry_size(R.zip, idx);
     uint8_t* data = *len && *len <= 8 * 1024 * 1024 ? heap_caps_malloc(*len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
@@ -263,7 +279,11 @@ bool tread_draw_picture(const char* path) {
 
 // 单张 JPEG / PNG 当一页的漫画看（设置里预览壁纸用）。/ A single JPEG / PNG viewed as a one-page comic (wallpaper
 // preview in Settings).
-static bool picture_open(const char* path) {
+static int name_cmp(const void* a, const void* b) { return natural_cmp(*(char* const*)a, *(char* const*)b); }
+
+// 单张图片，或者一个文件夹里的全部 JPEG / PNG（自然顺序，从第 page 张开始，左右翻）。
+// A single picture, or every JPEG / PNG in a folder (natural order, starting at picture page, turned left and right).
+static bool picture_open(const char* path, size_t page) {
     struct stat st;
     if (stat(path, &st) != 0) {
         snprintf(R.error, sizeof(R.error), "找不到这张图");
@@ -274,6 +294,29 @@ static bool picture_open(const char* path) {
     R.npics = 1;
     const char* base = strrchr(path, '/');
     snprintf(R.title, sizeof(R.title), "%s", base ? base + 1 : path);
+    if (!S_ISDIR(st.st_mode)) return true;
+    DIR* d = opendir(path);
+    int cap = 0;
+    R.npics = 0;
+    struct dirent* e;
+    while (d && (e = readdir(d)) && R.npics < 2000) {
+        if (!is_pic(e->d_name)) continue;
+        if (R.npics == cap) {
+            cap = cap ? cap * 2 : 64;
+            char** v = heap_caps_realloc(R.files, sizeof(char*) * (size_t)cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!v) break;
+            R.files = v;
+        }
+        R.files[R.npics] = strdup(e->d_name);
+        if (R.files[R.npics]) R.npics++;
+    }
+    if (d) closedir(d);
+    if (!R.npics) {
+        snprintf(R.error, sizeof(R.error), "这个文件夹里没有图片");
+        return false;
+    }
+    qsort(R.files, (size_t)R.npics, sizeof(char*), name_cmp);
+    R.page = page < (size_t)R.npics ? page : 0;
     return true;
 }
 
@@ -331,8 +374,13 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
         ESP_LOGI(TAG, "open comic %s: %d pages, page %u", path, R.npics, (unsigned)R.page + 1);
         return true;
     }
-    if (dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"))) {
-        if (!picture_open(path)) return false;
+    struct stat st;
+    const bool dir = stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    if (dir || (dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png")))) {
+        if (!picture_open(path, offset)) {
+            comic_free();
+            return false;
+        }
         R.on = true;
         return true;
     }
@@ -493,6 +541,39 @@ static void draw_toc(void) {
     tui_text(W / 2, py + S(40), S(28), pager, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
 }
 
+// 长按图片：底部弹出“设为锁屏壁纸？”，取消 / 设为壁纸。/ Long-pressing a picture raises "设为锁屏壁纸？" at the
+// bottom with cancel and set.
+static EpdRect wall_panel(void) { return (EpdRect){32, H - S(260), W - 64, S(220)}; }
+static EpdRect wall_btn(int i) {
+    const EpdRect p = wall_panel();
+    const int gap = S(16), w = (p.width - S(64) - gap) / 2;
+    return (EpdRect){p.x + S(32) + i * (w + gap), p.y + p.height - S(32) - S(72), w, S(72)};
+}
+
+static void draw_wall(void) {
+    const EpdRect p = wall_panel();
+    tui_fill_round((EpdRect){p.x - S(4), p.y - S(4), p.width + S(8), p.height + S(8)}, S(26), TUI_WHITE);
+    tui_stroke_round(p, S(22), S(3), TUI_BLACK, TUI_WHITE);
+    tui_bold(true);
+    tui_text(p.x + S(32), p.y + S(32), S(34), "设为锁屏壁纸？", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_bold(false);
+    static const char* const LABELS[2] = {"取消", "设为壁纸"};
+    for (int i = 0; i < 2; i++) {
+        const EpdRect r = wall_btn(i);
+        if (i) tui_fill_round(r, r.height / 2, TUI_BLACK);
+        else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), LABELS[i], EPD_DRAW_ALIGN_CENTER,
+                 i ? TUI_WHITE : TUI_BLACK, i ? TUI_BLACK : TUI_WHITE, true);
+    }
+}
+
+static void draw_note(const char* s) {
+    const int px = S(26), w = ttf_text_width_px(px, s) + S(48);
+    const EpdRect r = {(W - w) / 2, H - S(120), w, S(60)};
+    tui_fill_round(r, r.height / 2, TUI_BLACK);
+    tui_text(W / 2, r.y + (r.height - px) / 2 - S(2), px, s, EPD_DRAW_ALIGN_CENTER, TUI_WHITE, TUI_BLACK, true);
+}
+
 void tread_draw(void) {
     if (R.view == V_TOC) {
         draw_toc();
@@ -505,6 +586,30 @@ void tread_draw(void) {
     }
     draw_footer();
     if (R.view == V_BAR) draw_bar();
+    if (R.view == V_WALL) draw_wall();
+    else if (R.set_wall) draw_note("已设为锁屏壁纸");
+}
+
+// 只有共享图片 pictures/ 里的单张图（不是漫画包里的页）能设成壁纸。/ Only a single picture in the shared pictures/
+// (not a page inside a comic package) can become the wallpaper.
+static bool wallpaper_ok(void) {
+    if (!R.on || !R.comic || R.zip) return false;
+    char p[700];
+    current_picture(p, sizeof(p));
+    return !strncmp(p, "/sdcard/pictures/", 17);
+}
+
+tread_result_t tread_hold(void) {
+    if (R.view != V_PAGE || !wallpaper_ok()) return TREAD_NONE;
+    R.view = V_WALL;
+    tread_draw();
+    return TREAD_REDRAW;
+}
+
+bool tread_picture_path(char* out, size_t cap) {
+    if (!wallpaper_ok()) return false;
+    current_picture(out, cap);
+    return true;
 }
 
 /* ---- 翻页和触摸 / Turning and touch ---- */
@@ -517,6 +622,7 @@ static bool turn(int dir) {
         if (next < 0 || next >= R.npics) return false;
         R.page = (size_t)next;
         R.saved = false;
+        R.set_wall = false;
         R.moved = true;
         return true;
     }
@@ -570,6 +676,14 @@ static void set_px(int px) {
 
 tread_result_t tread_tap(int x, int y, bool* settle) {
     *settle = false;
+    if (R.view == V_WALL) {
+        // 点“设为壁纸”交给系统去存；点别处都算取消。/ "设为壁纸" goes to the system to save; anywhere else cancels.
+        const bool set = in_rect(wall_btn(1), x, y);
+        R.view = V_PAGE;
+        R.set_wall = set;
+        tread_draw();
+        return set ? TREAD_WALLPAPER : TREAD_REDRAW;
+    }
     if (R.view == V_TOC) {
         if (y < S(110)) {
             if (x < W / 3) {

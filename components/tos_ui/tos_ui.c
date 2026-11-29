@@ -763,6 +763,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
         const int img_h = r.width * 4 / 3;
         const EpdRect img = {r.x, r.y, r.width, img_h};
         fill_round(img, S(10), INK_LIGHT);
+        if (n->value) ticon_thumb(img, n->value);
         if (n->sub) {
             const int bw = ttf_text_width_px(S(22), n->sub) + S(20);
             const EpdRect badge = {img.x + img.width - bw - S(8), img.y + S(8), bw, S(36)};
@@ -1314,6 +1315,14 @@ tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px
 }
 
 bool tos_ui_read_active(void) { return tread_active(); }
+tos_present_t tos_ui_read_hold(void) {
+    if (!tread_active() || s_pressed_kind != 7) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (tread_hold() != TREAD_REDRAW) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    s_pressed_kind = 0;   // 这一按已经用掉，松手不再翻页 / This press is used; the release turns no page
+    return full(TOS_REFRESH_GL16);
+}
+bool tos_ui_read_picture(char* out, size_t cap) { return tread_picture_path(out, cap); }
+
 void tos_ui_read_close(void) {
     if (!tread_active()) return;
     read_remember();
@@ -1340,6 +1349,9 @@ static tos_event_t read_release(bool inside, tos_present_t* out) {
         const tread_result_t r = tread_tap(s_read_x, s_read_y, &settle);
         if (r == TREAD_REDRAW) {
             p = full(settle ? TOS_REFRESH_GC16 : TOS_REFRESH_GL16);
+        } else if (r == TREAD_WALLPAPER) {
+            p = full(TOS_REFRESH_GL16);
+            ev.handler = TOS_H_READ_WALLPAPER;
         } else if (r == TREAD_EXIT) {
             read_remember();
             tread_close();

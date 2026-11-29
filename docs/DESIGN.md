@@ -302,7 +302,7 @@ ui.render({
 | `tabs` / `choice` | 分段选择，`items`、`value`、`onChange` |
 | `list` | `rows`，按页显示，左右滑和翻页条翻页 |
 | `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold` |
-| `grid` | 封面网格，`cells`（`image`、`text`、`badge`） |
+| `grid` | 封面网格，`cells`（`image` 卡上图片路径、`text`、`badge`），缩略图缓存最近 12 张 |
 | `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |
 | 页面的 `dock` | 底栏胶囊，`[{text, icon, onTap}]` 最多 4 个，每页都在；有底栏时翻页条在底栏上方 |
 | `text` | 正文，支持段落、粗体、灰字；长文按页显示 |
@@ -367,6 +367,8 @@ Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`b
 - 书架：列出卡上 `books/` 里所有 TXT 和 EPUB（番茄、微信读书下载的和用电脑拷进去的都算）。最上面“继续阅读”是最近读的那本；列表可按最近读的或书名排，能搜书名（系统键盘），每本显示读到的百分比、“读完”或“未读”；“删书”点一本先弹确认，确认才删文件。阅读位置按文件名存在 `data:` 里，书从卡上没了就把它的位置一起丢掉。
 - 漫画：列出卡上 `comics/` 里的系列（一个文件夹一个系列，里面每话一个 CBZ）和直接放在根上的单本 CBZ。话按自然顺序排（数字按大小比，第 2 话在第 10 话前面）。每话记看到第几页和有没有看完；系列页最上面“接着看”打开最近看的那一话，那一话看完了就接下一话。只读，不删文件。
 - 两个都用 `ui.read` 打开系统阅读页；和番茄书库、微信读书、WEBTOON 各自的进度互不相通（各存各的应用数据）。
+- 图库（`apps/library.pictures`）：看共享图片 `pictures/`。首页是相册（每个子文件夹一个，直接放在 `pictures/` 里的算“其它”），带封面缩略图和张数；点进去是缩略图网格；点一张用阅读页整屏看，左右翻同一相册（`ui.read` 的 `src` 给文件夹，`offset` 是第几张）；按住一张 0.6 秒，阅读页自己弹出“设为锁屏壁纸？”，点“设为壁纸”由系统存进 `config.json`（只认 `pictures/` 里的单张图，漫画包里的页不行），应用不经手。
+- Gallery (`apps/library.pictures`) browses `pictures/` by album with thumbnails, views pictures full screen turning through the album, and a 0.6 s hold on a picture makes the reading page offer the lock wallpaper, saved by the system itself (pictures/ files only).
 
 Books and Comics run on the device only, with no `server.js` and no host, and ship in the card template's
 `sdcard/Apps/.inbox/`. Books lists every TXT and EPUB in `books/` with a Continue row, recent or title order, title

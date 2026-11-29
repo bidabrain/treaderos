@@ -8,13 +8,13 @@ insert it and power on.
 ```
 TF 卡根目录/
 ├── Apps/
-│   └── .inbox/       自带应用（书架、漫画）和示例应用（待办、计数器）；开机回到桌面时自动安装，装好后从这里移走
+│   └── .inbox/       自带应用（书架、漫画、图库）和示例应用（待办、计数器）；开机回到桌面时自动安装，装好后从这里移走
 ├── fonts/            中文字体 ChillDuanSansVF.ttf（建议放，否则用内置字体，很多字缺）
 ├── pictures/         共享图片：小红书、微博、X 看图时“存图”存到这里（各一个文件夹），设置里的锁屏壁纸从这里选；也可以用电脑拷 JPEG、PNG 进来
 └── ime/              拼音词库 pinyin-v1.bin（键盘打中文要它，没有只能打英文）
 ```
 
-- `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。书架（`library.books`）列出卡上 `books/` 里的 TXT、EPUB，漫画（`library.comics`）列出 `comics/` 里的系列和 CBZ，都不用宿主；示例应用可以不要，删掉 `.tpk` 就行。
+- `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。书架（`library.books`）列出卡上 `books/` 里的 TXT、EPUB，漫画（`library.comics`）列出 `comics/` 里的系列和 CBZ，图库（`library.pictures`）看 `pictures/` 里的图、按住设锁屏壁纸，都不用宿主；示例应用可以不要，删掉 `.tpk` 就行。
 - `books/`、`comics/`、`pictures/` 是共享目录：哪个应用都能用（要对应权限），卸载应用也不删。`books/`、`comics/` 第一次下载时自动建，`pictures/` 模板里带了空文件夹。
 - 设备运行时自己会生成这些，不用复制：
   - `TreaderOS/config.json`：设置页里填的宿主地址、显示大小和锁屏壁纸；
@@ -25,7 +25,8 @@ TF 卡根目录/
 
 - `Apps/.inbox/` is the inbox: to install an app later, copy its `.tpk` here and return to the launcher. Installed
   apps live in `Apps/<app id>/` (code and data). Books (`library.books`) lists the TXT and EPUB files in `books/` and
-  Comics (`library.comics`) the series and CBZ files in `comics/`, both without a host; the samples are optional;
+  Comics (`library.comics`) the series and CBZ files in `comics/` and Gallery (`library.pictures`) shows `pictures/`
+  and sets the lock wallpaper on a long press, all without a host; the samples are optional;
   delete their `.tpk` files if unwanted.
 - `books/`, `comics/` and `pictures/` are shared folders any app may use (with the permission) and uninstalling keeps
   them. `pictures/` holds images saved with "存图" in Xiaohongshu, Weibo and X (one folder each) and is where Settings
@@ -43,11 +44,12 @@ TF 卡根目录/
 
 - `fonts/ChillDuanSansVF.ttf`：寒蝉端黑体，SIL Open Font License 1.1，见 `fonts/OFL.txt`。/ SIL OFL 1.1, see `fonts/OFL.txt`.
 - `ime/pinyin-v1.bin`：由 jieba 0.42.1 和 pypinyin 0.55.0（都是 MIT）生成，见 `ime/NOTICE.txt` 和 `ime/licenses/`；和 Treader 用的是同一份。/ Generated from jieba 0.42.1 and pypinyin 0.55.0 (both MIT); see `ime/NOTICE.txt` and `ime/licenses/`; the same file Treader uses.
-- `Apps/.inbox/*.tpk`：本仓库 `apps/` 里的书架、漫画和示例应用，改了以后重新打包 / Books, Comics and the sample apps from `apps/`; repack after changing them:
+- `Apps/.inbox/*.tpk`：本仓库 `apps/` 里的书架、漫画、图库和示例应用，改了以后重新打包 / Books, Comics, Gallery and the sample apps from `apps/`; repack after changing them:
 
 ```
 python tools/tpk.py pack apps/demo.todo -o sdcard/Apps/.inbox
 python tools/tpk.py pack apps/demo.counter -o sdcard/Apps/.inbox
 python tools/tpk.py pack apps/library.books -o sdcard/Apps/.inbox
 python tools/tpk.py pack apps/library.comics -o sdcard/Apps/.inbox
+python tools/tpk.py pack apps/library.pictures -o sdcard/Apps/.inbox
 ```

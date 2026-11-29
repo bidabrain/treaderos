@@ -1,0 +1,9 @@
+{
+  "id": "library.pictures",
+  "name": { "zh": "图库", "en": "Gallery" },
+  "version": "1.0.0",
+  "icon": "picture",
+  "runtime": 1,
+  "permissions": ["storage", "pictures"],
+  "memory": "1M"
+}
