@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <sys/stat.h>
 
 #include "esp_heap_caps.h"
@@ -977,6 +978,144 @@ static JSValue js_remote_call(JSContext* c, JSValueConst t, int argc, JSValueCon
     return promise_for(c, job, PK_CALL, cache);
 }
 
+/* ---- 卡上文件 / Card files ---- */
+
+// manifest.permissions 里有没有这一项。/ Whether manifest.permissions lists this one.
+static bool has_perm(const char* name) {
+    const char* perms = s_manifest ? tos_json_find(s_manifest, "permissions") : NULL;
+    if (!perms || *perms != '[') return false;
+    char want[40];
+    snprintf(want, sizeof(want), "\"%s\"", name);
+    const char* end = strchr(perms, ']');
+    const char* hit = strstr(perms, want);
+    return hit && (!end || hit < end);
+}
+
+// 应用给的路径换成卡上路径：“data:”是应用自己的数据目录，“books:”是卡上书库（要 library 权限）。
+// 不许 ..、反斜杠和空段。/ Map an app path to a card path: "data:" is the app's own data folder and "books:" the card
+// library (needs the library permission). No "..", backslashes or empty segments.
+static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
+    const char* rest;
+    char base[200];
+    if (!strncmp(in, "data:", 5)) {
+        rest = in + 5;
+        data_dir(base, sizeof(base));
+    } else if (!strncmp(in, "books:", 6)) {
+        if (!has_perm("library")) {
+            JS_ThrowTypeError(c, "books: needs the library permission");
+            return false;
+        }
+        rest = in + 6;
+        snprintf(base, sizeof(base), "/sdcard/books");
+    } else {
+        JS_ThrowTypeError(c, "path must start with data: or books:");
+        return false;
+    }
+    while (*rest == '/') rest++;
+    if (strchr(rest, '\\') || strstr(rest, "//") || strlen(rest) > 160) {
+        JS_ThrowTypeError(c, "bad path");
+        return false;
+    }
+    for (const char* p = rest; *p;) {
+        const char* seg_end = strchr(p, '/');
+        const size_t n = seg_end ? (size_t)(seg_end - p) : strlen(p);
+        if ((n == 1 && p[0] == '.') || (n == 2 && p[0] == '.' && p[1] == '.')) {
+            JS_ThrowTypeError(c, "bad path");
+            return false;
+        }
+        p += n + (seg_end ? 1 : 0);
+    }
+    snprintf(out, cap, "%s%s%s", base, *rest ? "/" : "", rest);
+    return true;
+}
+
+// fs.list(dir) → [{name, size, dir}]，没有这个目录给空数组。/ An empty array when the folder does not exist.
+static JSValue js_fs_list(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!in) return JS_EXCEPTION;
+    char path[400];
+    const bool ok = card_path(c, in, path, sizeof(path));
+    JS_FreeCString(c, in);
+    if (!ok) return JS_EXCEPTION;
+    JSValue arr = JS_NewArray(c);
+    DIR* d = opendir(path);
+    uint32_t i = 0;
+    struct dirent* e;
+    while (d && (e = readdir(d)) && i < 2000) {
+        if (e->d_name[0] == '.') continue;
+        char full[700];
+        snprintf(full, sizeof(full), "%s/%s", path, e->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0) continue;
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "name", JS_NewString(c, e->d_name));
+        JS_SetPropertyStr(c, o, "size", JS_NewFloat64(c, (double)st.st_size));
+        JS_SetPropertyStr(c, o, "dir", JS_NewBool(c, S_ISDIR(st.st_mode)));
+        JS_SetPropertyUint32(c, arr, i++, o);
+    }
+    if (d) closedir(d);
+    return arr;
+}
+
+// fs.stat(path) → {size, dir} 或 null。/ {size, dir} or null.
+static JSValue js_fs_stat(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!in) return JS_EXCEPTION;
+    char path[400];
+    const bool ok = card_path(c, in, path, sizeof(path));
+    JS_FreeCString(c, in);
+    if (!ok) return JS_EXCEPTION;
+    struct stat st;
+    if (stat(path, &st) != 0) return JS_NULL;
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "size", JS_NewFloat64(c, (double)st.st_size));
+    JS_SetPropertyStr(c, o, "dir", JS_NewBool(c, S_ISDIR(st.st_mode)));
+    return o;
+}
+
+// fs.remove(path) → 是否删掉（只删文件）。/ Whether it was removed (files only).
+static JSValue js_fs_remove(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!in) return JS_EXCEPTION;
+    char path[400];
+    const bool ok = card_path(c, in, path, sizeof(path));
+    JS_FreeCString(c, in);
+    if (!ok) return JS_EXCEPTION;
+    struct stat st;
+    return JS_NewBool(c, stat(path, &st) == 0 && !S_ISDIR(st.st_mode) && remove(path) == 0);
+}
+
+// remote.save(ref, dest) → Promise<true>：把 server.js 存的 blob 下载到卡上（先写 .part 再改名）。
+// remote.save(ref, dest) → Promise<true>: download a blob stored by server.js to the card (.part first, then
+// renamed).
+static JSValue js_remote_save(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const tos_pkg_app_t* pkg = pkg_of(s_app);
+    if (!pkg) return JS_ThrowTypeError(c, "remote.save is only for installed apps");
+    char sha[72] = "";
+    if (argc > 0 && JS_IsObject(argv[0])) {
+        JSValue v = JS_GetPropertyStr(c, argv[0], "$blob");
+        const char* s = JS_IsString(v) ? JS_ToCString(c, v) : NULL;
+        if (s) {
+            snprintf(sha, sizeof(sha), "%s", s);
+            JS_FreeCString(c, s);
+        }
+        JS_FreeValue(c, v);
+    }
+    bool hex = strlen(sha) == 64;
+    for (int i = 0; hex && sha[i]; i++) hex = (sha[i] >= '0' && sha[i] <= '9') || (sha[i] >= 'a' && sha[i] <= 'f');
+    if (!hex) return JS_ThrowTypeError(c, "remote.save needs a blob reference from server.js");
+    const char* in = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
+    if (!in) return JS_EXCEPTION;
+    char dest[400];
+    const bool ok = card_path(c, in, dest, sizeof(dest));
+    JS_FreeCString(c, in);
+    if (!ok) return JS_EXCEPTION;
+    char path[200];
+    snprintf(path, sizeof(path), "/v1/apps/%s/blob/%s", pkg->id, sha);
+    const tos_net_req_t req = {.path = path, .save_to = dest, .app_hash = pkg->hash};
+    return promise_for(c, tos_net_submit(&req), PK_DOWNLOAD, NULL);
+}
+
 // os.host.*：只有桌面能用。/ os.host.*: launcher only.
 static bool is_launcher(void) { return s_catalog_n > 0 && s_app == &s_catalog[0]; }
 
@@ -1349,6 +1488,12 @@ static void install_api(void) {
     JS_SetPropertyStr(s_ctx, g, "os", os);
     JSValue remote = JS_NewObject(s_ctx);
     put_fn(remote, "call", js_remote_call, 2);
+    put_fn(remote, "save", js_remote_save, 2);
+    JSValue fs = JS_NewObject(s_ctx);
+    put_fn(fs, "list", js_fs_list, 1);
+    put_fn(fs, "stat", js_fs_stat, 1);
+    put_fn(fs, "remove", js_fs_remove, 1);
+    JS_SetPropertyStr(s_ctx, g, "fs", fs);
     JS_SetPropertyStr(s_ctx, g, "remote", remote);
     JSValue app = JS_NewObject(s_ctx);
     JS_SetPropertyStr(s_ctx, app, "id", JS_NewString(s_ctx, s_app->id));

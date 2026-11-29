@@ -1,9 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Treader contributors
 # SPDX-License-Identifier: Apache-2.0
 # TreaderOS 应用宿主：一个端口给设备和管理面板用，数据全在 ./data。
-# 外网访问可选 cloudflared：COMPOSE_PROFILES=tunnel 并填 TUNNEL_TOKEN。
-# TreaderOS app host: one port for devices and the panel, all data in ./data. Optional cloudflared for outside access:
-# COMPOSE_PROFILES=tunnel plus TUNNEL_TOKEN.
+# 可选（在 .env 的 COMPOSE_PROFILES 里打开，多个用逗号隔开）：
+#   tunnel  外网访问用的 cloudflared，要填 TUNNEL_TOKEN；
+#   tomato  番茄小说下载器（官方 Tomato-Novel-Downloader 镜像），给“番茄书库”应用用。
+# TreaderOS app host: one port for devices and the panel, all data in ./data. Optional, enabled in COMPOSE_PROFILES in
+# .env (comma separated):
+#   tunnel  cloudflared for outside access, needs TUNNEL_TOKEN;
+#   tomato  the Tomato novel downloader (the official Tomato-Novel-Downloader image) for the Tomato app.
 
 services:
   host:
@@ -24,6 +28,30 @@ services:
       - "${HOST_PORT:-8090}:8090"
     volumes:
       - ./data:/data
+
+  # 番茄下载器：只在 compose 内部网络里给宿主用，不对外开端口；“番茄书库”应用的设置里默认就填
+  # http://tomato-downloader:18423。容器名和 Treader 那套错开，两套可以同时开。
+  # The Tomato downloader: only for the host inside the compose network, no published port; the Tomato app's settings
+  # default to http://tomato-downloader:18423. The container name differs from Treader's set, so both can run.
+  tomato-downloader:
+    # 官方镜像，固定版本号，验证过再升级（和 Treader 那套一样）。/ The official image, pinned; upgrade only after
+    # checking (same as Treader's set).
+    image: zhongbai233/tomato-novel-downloader-webui:${DOWNLOADER_VERSION:-v2.4.18-musl}
+    container_name: treaderos-tomato
+    profiles: ["tomato"]
+    restart: unless-stopped
+    # 书存在 /data/books（宿主机 data/tomato/books）。/ Books go to /data/books (data/tomato/books on the NAS).
+    working_dir: /data/books
+    command: ["--server", "--data-dir", "/data"]
+    environment:
+      TOMATO_WEB_ADDR: 0.0.0.0:18423
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ./data/tomato:/data
+    # 想直接打开下载器自己的网页，去掉下面两行的注释（它没有密码，只在局域网里开）。/ To open the downloader's own
+    # web page, uncomment the next two lines (it has no password; keep it on the LAN).
+    # ports:
+    #   - "18423:18423"
 
   cloudflared:
     image: cloudflare/cloudflared:latest

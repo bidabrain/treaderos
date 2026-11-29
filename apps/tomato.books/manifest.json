@@ -1,0 +1,19 @@
+{
+  "id": "tomato.books",
+  "name": { "zh": "番茄书库", "en": "Tomato" },
+  "version": "0.1.0",
+  "runtime": 1,
+  "permissions": ["storage", "remote", "library"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["search", "prepare", "status", "updates"]
+  },
+  "server": {
+    "hosts": [],
+    "settingHosts": ["server"]
+  },
+  "settings": [
+    { "key": "server", "type": "string", "label": "番茄下载器地址（同一个 compose 里起的就填 http://tomato-downloader:18423）", "default": "http://tomato-downloader:18423" },
+    { "key": "password", "type": "secret", "label": "番茄下载器密码（连 Treader 那套的 hub 时填，直连下载器留空）" }
+  ]
+}

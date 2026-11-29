@@ -393,6 +393,24 @@ int main(int argc, char** argv) {
     shot("hello_offline");
     check("remote.call offline keeps the app running", on("demo.hello"));
 
+    // 番茄书库：书架打开，离线搜索给出能看懂的错误、应用不崩。/ Tomato: the shelf opens and an offline search
+    // gives a readable error without crashing the app.
+    put_inbox("tomato.books-0.1.0.tpk");
+    launcher();
+    open_app("tomato.books");
+    check("tomato shelf opens", on("tomato.books"));
+    shot("tomato_shelf");
+    tap_text("搜索");
+    check("tomato search asks with the keyboard", tos_ui_kbd_active());
+    tos_ui_kbd_cancel();
+    tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
+    pump();
+    check("cancelling the search keeps the shelf", on("tomato.books") && !tos_ui_kbd_active());
+    tap_text("检查更新");
+    settle_net();
+    shot("tomato_offline");
+    check("an offline update check keeps the app running", on("tomato.books"));
+
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);
     tos_js_refresh_apps();

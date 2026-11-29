@@ -1,0 +1,153 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 番茄书库的宿主部分：调 Tomato-Novel-Downloader 的接口（搜索、建下载任务、找生成的 TXT、检查更新），书的文本存成
+// blob 交给设备下载。地址和密码在宿主面板的应用设置里，不进设备。做法照 Treader 的 tomato_sync.c。
+// The host half of Tomato: calls the Tomato-Novel-Downloader API (search, download jobs, finding the built TXT, update
+// checks) and stores the book text as a blob for the device to fetch. The address and password are app settings on the
+// host panel and never reach the device. Follows Treader's tomato_sync.c.
+
+const POLL_MS = 1500;
+const SCAN_WAIT_MS = 40000;
+
+function fail(message) {
+  return Object.assign(new Error(message), { code: 502 });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function base(ctx) {
+  const url = String(ctx.settings().server || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(url)) throw fail("先在宿主面板的应用设置里填番茄下载器地址");
+  return url;
+}
+
+async function request(ctx, method, path, body) {
+  const headers = {};
+  const password = ctx.secret("password");
+  if (password) headers["x-tomato-password"] = password;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  let r;
+  try {
+    r = await ctx.fetch(base(ctx) + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (e) {
+    if (e.code) throw e;
+    throw fail("连不上番茄下载器：" + (e.cause?.code || e.message));
+  }
+  if (r.status === 401 || r.status === 403) throw fail("番茄下载器密码不对");
+  if (r.status === 429) throw fail("番茄下载器忙，稍后再试");
+  if (!r.ok) throw fail(`番茄下载器出错（${r.status}）`);
+  return r;
+}
+
+const api = async (ctx, method, path, body) => (await request(ctx, method, path, body)).json();
+
+// 搜索：书号、书名、作者、分类、章数、字数、是否完结、简介。/ Search: id, title, author, category, chapters, words,
+// finished, blurb.
+export async function search(ctx, { q }) {
+  q = String(q || "").trim();
+  if (!q) return { items: [] };
+  const root = await api(ctx, "GET", "/api/search?q=" + encodeURIComponent(q));
+  const items = [];
+  for (const it of root.items || []) {
+    const raw = it.raw || {};
+    const bookId = String(it.book_id || "");
+    const title = String(raw.book_name || "");
+    if (!bookId || !title) continue;
+    items.push({
+      bookId,
+      title,
+      author: String(it.author || raw.author || ""),
+      category: String(raw.category || ""),
+      chapters: Number(raw.serial_count) || 0,
+      words: Number(raw.word_number) || 0,
+      finished: String(raw.update_status) === "0",
+      abstract: String(raw.abstract || "").slice(0, 300),
+    });
+    if (items.length >= 20) break;
+  }
+  return { items };
+}
+
+// 建下载任务（新书和更新都一样，下载器会补齐新章节）。/ Start a download job (new books and updates alike; the
+// downloader fills in new chapters).
+export async function prepare(ctx, { bookId }) {
+  if (!/^\d{1,32}$/.test(String(bookId))) throw fail("书号不对");
+  const r = await api(ctx, "POST", "/api/jobs", { book_id: String(bookId) });
+  if (typeof r.id !== "number") throw fail("番茄下载器没有给任务号");
+  return { job: r.id };
+}
+
+// 在下载器的书库里按书名找 TXT 的相对路径（可能在书名子目录里）。/ Find the TXT's relative path by title in the
+// downloader's library (possibly inside a title folder).
+async function findTxt(ctx, title) {
+  const name = encodeURIComponent(title);
+  const deadline = Date.now() + SCAN_WAIT_MS;
+  for (let attempt = 0; Date.now() < deadline; attempt++) {
+    if (attempt) await sleep(POLL_MS);
+    const root = await api(ctx, "GET", `/api/library?name=${name}&start=${attempt ? "false" : "true"}`);
+    if (root.running) continue;
+    const items = root.items || [];
+    const file = items.find((it) => it.kind === "file" && it.ext === "txt");
+    if (file) return file.rel_path;
+    const dir = items.find((it) => it.kind === "dir");
+    if (!dir) return null;
+    const inner = await api(ctx, "GET", `/api/library?path=${encodeURIComponent(dir.rel_path)}&name=${name}`);
+    const f2 = (inner.items || []).find((it) => it.kind === "file" && it.ext === "txt");
+    return f2 ? f2.rel_path : null;
+  }
+  throw fail("下载器扫描书库太久了，稍后再试");
+}
+
+// 查任务：没完成给进度；完成了把 TXT 取来存成 blob（同一本书的旧 blob 删掉）。/ Check a job: progress while
+// running; when done, fetch the TXT into a blob (the book's previous blob is removed).
+export async function status(ctx, { job, bookId }) {
+  const root = await api(ctx, "GET", "/api/jobs?id=" + Number(job));
+  const item = (root.items || [])[0];
+  if (!item) throw fail("下载任务不见了");
+  const title = String(item.title || "");
+  const chapters = Number(item.progress?.chapter_total) || 0;
+  // 下载器会问格式和书名，按 Treader 的回答：TXT、用默认书名。/ The downloader asks for a format and a book name;
+  // answer as Treader does: TXT and the default name.
+  if (item.format_options != null) await api(ctx, "POST", `/api/jobs/${Number(job)}/format`, { value: "txt" });
+  if (item.book_name_options != null) await api(ctx, "POST", `/api/jobs/${Number(job)}/book_name`, { value: null });
+  if (item.state === "failed") return { state: "failed", title };
+  if (item.state !== "done") {
+    return {
+      state: item.state || "queued",
+      title,
+      chapters,
+      saved: Number(item.progress?.chapter_saved ?? item.progress?.saved ?? 0) || 0,
+    };
+  }
+  const rel = await findTxt(ctx, title);
+  if (!rel) throw fail("下载器说完成了，但书库里找不到这本书的 TXT");
+  const path = "/download/" + rel.split("/").map(encodeURIComponent).join("/");
+  const text = Buffer.from(await (await request(ctx, "GET", path)).arrayBuffer());
+  const blob = await ctx.blob.put(text, "text/plain; charset=utf-8");
+  const blobs = (await ctx.kv.get("blobs")) || {};
+  const old = blobs[bookId];
+  if (old && old !== blob.$blob) await ctx.blob.remove(old);
+  blobs[bookId] = blob.$blob;
+  await ctx.kv.set("blobs", blobs);
+  return { state: "done", title, chapters, blob };
+}
+
+// 检查更新：让下载器扫一遍它书库里的书，返回每本的章节总数。/ Check for updates: have the downloader scan its
+// library and return each book's chapter total.
+export async function updates(ctx) {
+  let root = await api(ctx, "GET", "/api/updates?start=true");
+  const deadline = Date.now() + SCAN_WAIT_MS;
+  while (root.running && Date.now() < deadline) {
+    await sleep(POLL_MS);
+    root = await api(ctx, "GET", "/api/updates?start=false");
+  }
+  if (root.running) return { running: true, totals: {} };
+  const totals = {};
+  for (const list of [root.updates || [], root.no_updates || []]) {
+    for (const row of list) {
+      const total = Math.max(Number(row.remote_total) || 0, Number(row.local_total) || 0);
+      if (row.book_id && total > 0) totals[String(row.book_id)] = total;
+    }
+  }
+  return { running: false, totals };
+}

@@ -34,6 +34,7 @@ export class Runner {
         codeDir: this.store.versionDir(id, short),
         dataDir: this.store.dataDir(id),
         hosts: Array.isArray(v.manifest.server?.hosts) ? v.manifest.server.hosts : [],
+        settingHosts: Array.isArray(v.manifest.server?.settingHosts) ? v.manifest.server.settingHosts : [],
         functions: v.manifest.remote?.functions || [],
         settings: this.settings.values(id, v.manifest),
       },

@@ -210,3 +210,72 @@ test("unpair revokes the token; uninstall keeps data unless asked", async () => 
   assert.equal((await panel("DELETE", "/panel/api/apps/demo.hello")).status, 200);
   assert.ok(readdirSync(join(dataDir, "appdata")).includes("demo.hello"), "data kept");
 });
+
+test("tomato.books talks to a Tomato downloader set in the app settings", async () => {
+  // 假的下载器：一本书、一个任务，第二次查任务时完成。/ A fake downloader: one book and one job, done on the second
+  // check.
+  const { createServer } = await import("node:http");
+  let checks = 0;
+  const seen = [];
+  const fake = createServer((req, res) => {
+    seen.push(req.method + " " + req.url + " " + (req.headers["x-tomato-password"] || "-"));
+    const u = new URL(req.url, "http://x");
+    const send = (o) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(o)); };
+    if (u.pathname === "/api/search") return send({ items: [{ book_id: "7001", author: "作者甲", raw: { book_name: "测试之书", serial_count: 12, update_status: "0", category: "都市" } }] });
+    if (u.pathname === "/api/jobs" && req.method === "POST") return send({ id: 5 });
+    if (u.pathname === "/api/jobs") {
+      checks++;
+      return send({ items: [{ state: checks > 1 ? "done" : "running", title: "测试之书", progress: { chapter_total: 12 }, format_options: checks === 1 ? ["txt", "epub"] : null }] });
+    }
+    if (u.pathname === "/api/jobs/5/format") return send({ ok: true });
+    if (u.pathname === "/api/library") return send({ running: false, items: [{ kind: "file", ext: "txt", rel_path: "测试之书/测试之书.txt" }] });
+    if (u.pathname.startsWith("/download/")) return res.end("第一章\n正文");
+    if (u.pathname === "/api/updates") return send({ running: false, updates: [{ book_id: "7001", remote_total: 15, local_total: 12 }], no_updates: [] });
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((r) => fake.listen(0, "127.0.0.1", r));
+  // 前面的测试解除了配对：重新配一次。/ An earlier test unpaired the device: pair again.
+  const start = await (await fetch(base + "/v1/pair/start", { method: "POST", body: JSON.stringify({ name: "Pico" }) })).json();
+  await panel("POST", `/panel/api/pairs/${start.pairId}/approve`);
+  token = (await (await fetch(base + "/v1/pair/poll", { method: "POST", body: JSON.stringify({ pairId: start.pairId }) })).json()).token;
+  try {
+    const up = await panel("POST", "/panel/api/apps", tpk(appFiles(join(REPO, "apps", "tomato.books"))), true);
+    assert.equal(up.status, 200, JSON.stringify(up.body));
+    const call = async (fn, args) => {
+      const cat = (await (await dev("GET", "/v1/catalog")).json()).apps.find((a) => a.id === "tomato.books");
+      const r = await dev("POST", `/v1/apps/tomato.books/call/${fn}`, { args }, { "x-app-hash": cat.short });
+      return { status: r.status, body: await r.json() };
+    };
+    // 地址没填对时给人能看懂的错。/ A readable error before the address is set right.
+    await panel("PUT", "/panel/api/apps/tomato.books/settings", { server: "" });
+    let r = await call("search", { q: "测试" });
+    assert.equal(r.status, 502);
+    assert.match(r.body.error, /番茄下载器地址/);
+    await panel("PUT", "/panel/api/apps/tomato.books/settings", {
+      server: `http://127.0.0.1:${fake.address().port}`,
+      password: "pw1",
+    });
+    r = await call("search", { q: "测试" });
+    assert.equal(r.body.result.items[0].title, "测试之书");
+    assert.equal(r.body.result.items[0].finished, true);
+    const job = (await call("prepare", { bookId: "7001" })).body.result.job;
+    assert.equal(job, 5);
+    r = await call("status", { job, bookId: "7001" });
+    assert.equal(r.body.result.state, "running");
+    r = await call("status", { job, bookId: "7001" });
+    assert.equal(r.body.result.state, "done");
+    const blob = await dev("GET", `/v1/apps/tomato.books/blob/${r.body.result.blob.$blob}`);
+    assert.equal(await blob.text(), "第一章\n正文");
+    r = await call("updates", {});
+    assert.equal(r.body.result.totals["7001"], 15);
+    assert.ok(seen.every((s) => s.endsWith(" pw1")), "every request carries the password");
+    assert.ok(seen.some((s) => s.startsWith("POST /api/jobs/5/format")), "format question answered");
+    // manifest 里没写、设置里也没有的主机还是不让访问。/ Hosts in neither the manifest nor the settings stay blocked.
+    await panel("PUT", "/panel/api/apps/tomato.books/settings", { server: "http://example.invalid:1" });
+    r = await call("search", { q: "x" });
+    assert.equal(r.status, 502);
+  } finally {
+    fake.close();
+  }
+});

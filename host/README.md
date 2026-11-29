@@ -37,6 +37,21 @@ The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`
 
 Create a tunnel in Cloudflare Zero Trust with a public hostname pointing to `http://host:8090`, put its token in `TUNNEL_TOKEN`, enable `COMPOSE_PROFILES=tunnel` and run `docker compose up -d`.
 
+## 番茄下载器（可选）/ Tomato downloader (optional)
+
+“番茄书库”应用（`apps/tomato.books`）要一个 [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader)。两种用法：
+
+- **跟宿主一起起**：`.env` 里写 `COMPOSE_PROFILES=tomato`（要外网就写 `tunnel,tomato`），再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。
+- **用已有的**：比如 Treader 那套番茄服务器，就不用开 `tomato`。在面板“应用 › 番茄书库 › 设置”里把地址改成它的地址（连 Treader 的 hub 就再填 hub 的密码）。这样 Treader、安卓 App 和 TreaderOS 共用一个书库。
+
+The Tomato app (`apps/tomato.books`) needs a Tomato-Novel-Downloader. Either start one with the host:
+`COMPOSE_PROFILES=tomato` in `.env` (`tunnel,tomato` with outside access), then `docker compose up -d`, which also
+pulls the official image; it stays inside the compose network with no published port and keeps books in
+`data/tomato/books`, and the app's default address `http://tomato-downloader:18423` needs no change. Or use one you
+already run, such as Treader's Tomato server: leave `tomato` off and set its address (plus the hub password for
+Treader's hub) under Apps › Tomato › Settings in the panel, so Treader, the Android app and TreaderOS share one
+library.
+
 ## 面板能做什么 / What the panel does
 
 - **应用**：上传 `.tpk` 安装或升级（同一个 id 的新版本就是升级，保留最近 3 个版本）；回退、停用、卸载（可选保留数据）；按 manifest 的 `settings` 声明填设置（`secret` 类型只存在宿主、不发给设备）；看每个应用的日志。
@@ -55,6 +70,7 @@ data/
   apps/<id>/versions/<短哈希>/     解开的包 / unpacked package
   apps/<id>/versions/<短哈希>.tpk  原始包 / original package
   appdata/<id>/                   应用在服务器上的数据（kv.json、files/、blobs/）/ app data on the server
+  tomato/                         番茄下载器的数据和书（打开 tomato 才有）/ the Tomato downloader's data and books (with tomato on)
   settings/<id>.json              应用设置（含密钥）/ app settings (with secrets)
   devices.json                    已配对设备（只存令牌哈希）/ paired devices (token hashes only)
   keys/host-ed25519.pem           宿主签名私钥 / host signing key
@@ -73,10 +89,10 @@ Put `server.js` in the package; exported functions listed in `manifest.remote.fu
 | `ctx` | 说明 / Meaning |
 | --- | --- |
 | `ctx.settings()` / `ctx.secret(key)` | 面板里填的设置 / settings from the panel |
-| `ctx.fetch(url, opts)` | 只能访问 manifest `server.hosts` 里的域名 / only hosts listed in `server.hosts` |
+| `ctx.fetch(url, opts)` | 只能访问 manifest `server.hosts` 里的域名，以及 `server.settingHosts` 列出的设置项里填的网址的主机（用户自己的服务器）/ only hosts in `server.hosts`, plus the hosts of URLs held by the settings named in `server.settingHosts` (the user's own servers) |
 | `ctx.kv.get/set/delete/keys` | 本应用的键值存储 / the app's key-value store |
 | `ctx.files.read/write/list/remove` | 本应用的文件 / the app's files |
-| `ctx.blob.put(data, type)` | 存二进制，返回设备下载用的引用 / store binary data, returning the device reference |
+| `ctx.blob.put(data, type)` / `ctx.blob.remove(ref)` | 存二进制，返回设备下载用的引用（设备用 `remote.save` 存到卡上）；不用了就删 / store binary data, returning the device reference (devices save it to the card with `remote.save`); remove it when no longer needed |
 | `ctx.device` | 调用的设备：id、名字、语言、显示大小 / calling device |
 | `ctx.log(...)` / `ctx.warn(...)` | 写到面板的日志 / to the panel log |
 

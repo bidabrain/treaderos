@@ -325,6 +325,15 @@ ui.render({
 
 ---
 
+### 7.5 卡上文件 / Card files
+
+应用读写卡上文件只用两种路径前缀：`data:`（自己的 `Apps/<id>/data/`）和 `books:`（卡上书库 `books/`，要 manifest 声明 `library` 权限）；不许 `..`。
+`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
+
+### 7.6 番茄书库 / Tomato
+
+`apps/tomato.books`：设备上是书架、搜索、下载到 `books/`、检查更新和下载更新；宿主上的 `server.js` 调 Tomato-Novel-Downloader 的接口（`/api/search`、`/api/jobs`、`/api/library`、`/download/…`、`/api/updates`，带 `x-tomato-password`），书的 TXT 存成 blob 交给设备，旧的一版删掉。下载器地址和密码是宿主面板里的应用设置（`manifest.server.settingHosts` 放行设置里填的主机），不进设备。下载器可以用宿主 compose 的 `tomato` 选项一起起，也可以填已有的（比如 Treader 那套）。阅读器组件做好之前，书架点书只显示信息，书在卡上 `books/` 里，Treader 也能读。
+
 ### 7.4 系统设置 / System settings
 
 桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、Wi-Fi、显示大小（正常 / 大 / 特大）、版本、字体、拼音词库、重启和关机。宿主地址和显示大小写进卡上 `TreaderOS/config.json`，不写 NVS。
@@ -394,7 +403,7 @@ manifest 声明了 `sync` 时，系统在后台联网时段（和固件更新检
 | （默认） | `ui`、`app`、`timer`、`i18n`、读本包 `assets/` |
 | `storage` | `storage.*`：只能读写 `Apps/<id>/data/` |
 | `remote` | `remote.*`：只能访问配对服务器上本包的函数和资源 |
-| `library` | 只读书库清单和阅读进度（书库类应用用） |
+| `library` | 读写卡上的书库 `books/`（`books:` 路径，书库类应用用） |
 | `buzzer` | 蜂鸣器 |
 | `sensors` | 加速度计事件 |
 | `notify` | 在锁屏 / 桌面显示角标和一行通知 |

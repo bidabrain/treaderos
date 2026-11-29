@@ -12,13 +12,29 @@ import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 
-const { id, codeDir, dataDir, hosts, functions } = workerData;
+const { id, codeDir, dataDir, hosts, settingHosts, functions } = workerData;
 let settings = workerData.settings;
 
 const log = (level, args) =>
   parentPort.postMessage({ type: "log", level, msg: args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ") });
 
+// manifest.server.settingHosts 列出的设置项（填的是网址，比如用户自己的服务器地址）也放行它的主机名。
+// The settings named in manifest.server.settingHosts (holding URLs such as the user's own server) allow their host
+// names too.
+function settingHostnames() {
+  const out = [];
+  for (const key of settingHosts || []) {
+    try {
+      out.push(new URL(String(settings[key] || "")).hostname);
+    } catch {
+      // 没填或填错：不放行。/ Unset or malformed: nothing allowed.
+    }
+  }
+  return out;
+}
+
 function allowedHost(hostname) {
+  if (settingHostnames().includes(hostname)) return true;
   return (hosts || []).some((h) => hostname === h || hostname.endsWith("." + h));
 }
 
@@ -93,6 +109,14 @@ const ctx = {
       if (!existsSync(file)) writeAtomic(file, buf);
       writeFileSync(file + ".type", String(type));
       return { $blob: sha, size: buf.length, type: String(type) };
+    },
+    // 删掉不再用的 blob（比如书更新后旧的那一版）。/ Remove a blob no longer used (say the old copy after a book update).
+    async remove(ref) {
+      const sha = typeof ref === "string" ? ref : ref?.$blob;
+      if (!/^[0-9a-f]{64}$/.test(String(sha))) return false;
+      rmSync(join(blobsDir, sha), { force: true });
+      rmSync(join(blobsDir, sha + ".type"), { force: true });
+      return true;
     },
   },
   image: {
