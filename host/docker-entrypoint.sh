@@ -19,4 +19,16 @@ if [ "$(id -u)" = "0" ]; then
   fi
 fi
 
+# 以普通用户启动（compose 里有 user:）又写不进数据目录：说清楚怎么改，而不是一屏 Node 报错。
+# Started as a regular user (user: in compose) without write access to the data directory: say how to fix it
+# instead of dumping a Node stack trace.
+if ! touch "$DATA_DIR/.write-test" 2>/dev/null; then
+  echo "TreaderOS host: cannot write to $DATA_DIR as uid $(id -u)." >&2
+  echo "  Fix: remove the 'user:' line from docker-compose.yml so the container can fix ownership itself," >&2
+  echo "  or run on the NAS: chown -R $(id -u):$(id -g) <your data folder>" >&2
+  echo "  修复：删掉 docker-compose.yml 里的 user: 一行让容器自己改属主，或在 NAS 上执行 chown -R $(id -u):$(id -g) 数据文件夹" >&2
+  exit 1
+fi
+rm -f "$DATA_DIR/.write-test"
+
 exec node src/main.js
