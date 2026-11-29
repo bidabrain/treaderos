@@ -1757,7 +1757,7 @@ static struct {
     int n, at;
     FILE *in, *out;
     uint64_t bytes;
-    char part[480], name[128];
+    char part[480], name[256];
     JSValue resolve, reject, progress;
     int64_t last_report;
 } F;
@@ -1905,12 +1905,13 @@ static void fj_tick(void) {
 static void unique_name(const char* dir, const char* base, char* out, size_t cap) {
     char path[480];
     struct stat st;
-    snprintf(out, cap, "%s", base);
+    snprintf(out, cap, "%.250s", base);
     snprintf(path, sizeof(path), "%.220s/%.255s", dir, out);
     const char* dot = strrchr(base, '.');
-    const size_t stem = dot && dot != base ? (size_t)(dot - base) : strlen(base);
+    size_t stem = dot && dot != base ? (size_t)(dot - base) : strlen(base);
+    if (stem > 220) stem = 220;
     for (int i = 2; stat(path, &st) == 0 && i < 1000; i++) {
-        snprintf(out, cap, "%.*s (%d)%s", (int)stem, base, i, base + stem);
+        snprintf(out, cap, "%.*s (%d)%.16s", (int)stem, base, i, base + stem);
         snprintf(path, sizeof(path), "%.220s/%.255s", dir, out);
     }
 }
