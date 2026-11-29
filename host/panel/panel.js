@@ -327,6 +327,11 @@ $("log-refresh").addEventListener("click", loadLogs);
 function start() {
   $("login").hidden = true;
   $("app").hidden = false;
+  // 标题旁显示宿主版本（/healthz 不用登录）。/ Show the host version beside the title (/healthz needs no login).
+  fetch("/healthz")
+    .then((r) => r.json())
+    .then((h) => { $("version").textContent = "v" + h.version; })
+    .catch(() => {});
   refresh();
 }
 

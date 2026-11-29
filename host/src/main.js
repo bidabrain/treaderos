@@ -21,7 +21,7 @@ import { Runner } from "./runner.js";
 import { Settings } from "./settings.js";
 import { Store } from "./store.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
