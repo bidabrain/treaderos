@@ -5,9 +5,9 @@
 A new firmware for Read Pico: the system provides hardware, rendering and a JS runtime, and every feature is a JS app.
 One app package lives on both the server and the device; offline, the installed version keeps running.
 
-还在开发中，设计和进度见 [docs/DESIGN.md](docs/DESIGN.md)。
+还在开发中，设计和进度见 [docs/DESIGN.md](docs/DESIGN.md)；想做应用看 [docs/APP_GUIDE.md](docs/APP_GUIDE.md)（应用开发指南：界面积木、设备和宿主接口、卡上和宿主上的目录规范、打包安装）。
 
-In development; see [docs/DESIGN.md](docs/DESIGN.md) for the design and progress.
+In development; see [docs/DESIGN.md](docs/DESIGN.md) for the design and progress, and [docs/APP_GUIDE.md](docs/APP_GUIDE.md) to build apps (UI blocks, device and host APIs, card and host folder rules, packaging).
 
 ## TF 卡 / TF card
 

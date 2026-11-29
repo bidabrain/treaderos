@@ -1,5 +1,7 @@
 # TreaderOS 设计文档 / Design
 
+> 做应用的人先看 [APP_GUIDE.md](APP_GUIDE.md)（应用开发指南）；这里是系统设计和取舍。/ App developers start with [APP_GUIDE.md](APP_GUIDE.md); this file is the system design.
+
 状态：草案 v0.1（2026-11-29），等确认后进入原型。
 Status: draft v0.1, prototype starts after sign-off.
 
