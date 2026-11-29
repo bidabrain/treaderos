@@ -467,6 +467,24 @@ int main(int argc, char** argv) {
         remove(txt);
     }
 
+    // 看漫画：CBZ 一屏一张，按名字自然顺序（1、2、10），翻到最后一页再往后不动，工具条显示页码。
+    // Comics: one CBZ image per screen in natural name order (1, 2, 10); turning past the last page does nothing; the
+    // toolbar shows the page number.
+    {
+        const tos_present_t p = tos_ui_read_open("build/tpk-test/comic-test.cbz", 0, 0, 40);
+        check("a CBZ opens in the reader", p.mode == TOS_REFRESH_GC16 && tos_ui_read_active());
+        shot("comic_page1");
+        tos_ui_turn(1);
+        tos_ui_turn(1);
+        check("comic turns to page 3", tos_ui_read_position().offset == 2 && tos_ui_read_position().pct == 100);
+        check("no turning past the last page", tos_ui_turn(1).mode == TOS_REFRESH_NONE);
+        shot("comic_page3");
+        tap_xy(W / 2, H / 2);
+        shot("comic_bar");
+        tap_xy(40, 50);
+        check("back leaves the comic", !tos_ui_read_active());
+    }
+
     // 番茄书库里点书：用 ui.read 打开，翻几页退出，阅读位置存回应用数据。/ Tapping a book in Tomato: ui.read opens it;
     // after a few turns and leaving, the position is back in the app's data.
     {

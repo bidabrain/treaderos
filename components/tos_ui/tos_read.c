@@ -12,6 +12,12 @@
  * chapter's first page opens the previous chapter's last. Each chapter is paginated up to the shown page first and the
  * rest a little at each turn. Inline images show placeholders for now.
  *
+ * 打开 .cbz 时是看漫画：一屏一张图，图按文件名的自然顺序排；每次只解当前这一页，铺满整屏（等比，小图放大），翻页和
+ * 工具条同看书，位置是第几页。
+ * Opening a .cbz shows a comic: one image per screen, images in natural file-name order; only the current page is
+ * decoded, filling the screen (aspect kept, small images enlarged); turning and the toolbar work as for books and the
+ * position is the page number.
+ *
  * 冻结：不碰应用的数据，阅读位置只通过事件交给打开它的应用。
  * Frozen: never touches the app's data; the reading position reaches the opening app only through events.
  */
@@ -20,9 +26,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <ctype.h>
+#include <strings.h>
+
+#include "book_image.h"
 #include "book_layout.h"
 #include "book_source.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "zip_reader.h"
 #include "tos_ui_priv.h"
 #include "ttf_font.h"
 
@@ -51,6 +63,11 @@ static struct {
     char error[96];
     bool moved;            // 翻页以来位置变了，下次报进度 / Position moved since the last report
     int since_report;
+    // 漫画 / Comic
+    bool comic;
+    zip_reader_t* zip;
+    int* pics;             // 图片在包里的下标，按名字排好 / Image entry indexes, sorted by name
+    int npics;
 } R;
 
 static int footer_h(void) { return S(56); }
@@ -89,8 +106,121 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
     return true;
 }
 
+/* ---- 漫画 / Comic ---- */
+
+// 文件名自然排序：数字按数值比。/ Natural file-name order: digits compare by value.
+static int natural_cmp(const char* a, const char* b) {
+    while (*a && *b) {
+        if (isdigit((unsigned char)*a) && isdigit((unsigned char)*b)) {
+            while (*a == '0' && isdigit((unsigned char)a[1])) a++;
+            while (*b == '0' && isdigit((unsigned char)b[1])) b++;
+            size_t na = 0, nb = 0;
+            while (isdigit((unsigned char)a[na])) na++;
+            while (isdigit((unsigned char)b[nb])) nb++;
+            if (na != nb) return na < nb ? -1 : 1;
+            const int c = strncmp(a, b, na);
+            if (c) return c;
+            a += na;
+            b += nb;
+            continue;
+        }
+        const int ca = tolower((unsigned char)*a), cb = tolower((unsigned char)*b);
+        if (ca != cb) return ca < cb ? -1 : 1;
+        a++;
+        b++;
+    }
+    return *a ? 1 : *b ? -1 : 0;
+}
+
+static const zip_reader_t* s_sort_zip;
+static int pic_cmp(const void* x, const void* y) {
+    return natural_cmp(zip_entry_name(s_sort_zip, *(const int*)x), zip_entry_name(s_sort_zip, *(const int*)y));
+}
+
+static bool is_pic(const char* name) {
+    const char* base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    if (!base[0] || base[0] == '.' || !strncmp(name, "__MACOSX", 8)) return false;
+    const char* dot = strrchr(base, '.');
+    return dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"));
+}
+
+static bool comic_open(const char* path, size_t page) {
+    if (zip_open(path, &R.zip) != ESP_OK) {
+        snprintf(R.error, sizeof(R.error), "打不开这个漫画包");
+        return false;
+    }
+    const size_t n = zip_entry_count(R.zip);
+    R.pics = heap_caps_calloc(n ? n : 1, sizeof(int), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    for (size_t i = 0; R.pics && i < n; i++)
+        if (is_pic(zip_entry_name(R.zip, (int)i))) R.pics[R.npics++] = (int)i;
+    if (!R.npics) {
+        snprintf(R.error, sizeof(R.error), "漫画包里没有图片");
+        return false;
+    }
+    s_sort_zip = R.zip;
+    qsort(R.pics, (size_t)R.npics, sizeof(int), pic_cmp);
+    R.comic = true;
+    R.page = page < (size_t)R.npics ? page : 0;
+    const char* base = strrchr(path, '/');
+    snprintf(R.title, sizeof(R.title), "%s", base ? base + 1 : path);
+    char* dot = strrchr(R.title, '.');
+    if (dot) *dot = 0;
+    return true;
+}
+
+static void comic_free(void) {
+    if (R.zip) zip_close(R.zip);
+    R.zip = NULL;
+    heap_caps_free(R.pics);
+    R.pics = NULL;
+    R.npics = 0;
+}
+
+// 解当前页并铺满整屏（等比、居中，小图用最近邻放大）。/ Decode the current page and fill the screen (aspect kept,
+// centered, small images enlarged with nearest neighbour).
+static void comic_draw_page(void) {
+    tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
+    const int idx = R.pics[R.page];
+    const size_t len = zip_entry_size(R.zip, idx);
+    uint8_t* data = len && len <= 8 * 1024 * 1024 ? heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    uint8_t* px = NULL;
+    uint16_t w = 0, h = 0;
+    const bool ok = data && zip_extract(R.zip, idx, data, len) == ESP_OK &&
+                    book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h);
+    heap_caps_free(data);
+    if (!ok || !w || !h) {
+        tui_text(W / 2, H / 2 - S(20), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
+        free(px);
+        return;
+    }
+    // 放大到刚好装进整屏。/ Scale up to just fit the screen.
+    int dw = W, dh = (int)((int64_t)h * W / w);
+    if (dh > H) {
+        dh = H;
+        dw = (int)((int64_t)w * H / h);
+    }
+    const int x0 = (W - dw) / 2, y0 = (H - dh) / 2;
+    uint8_t* fb = tui_fb();
+    for (int y = 0; y < dh; y++) {
+        const uint8_t* row = px + (size_t)((int64_t)y * h / dh) * w;
+        for (int x = 0; x < dw; x++) epd_draw_pixel(x0 + x, y0 + y, row[(int64_t)x * w / dw], fb);
+    }
+    free(px);
+}
+
 bool tread_open(const char* path, size_t chapter, size_t offset, int px) {
     memset(&R, 0, sizeof(R));
+    const char* dot = strrchr(path, '.');
+    if (dot && (!strcasecmp(dot, ".cbz") || !strcasecmp(dot, ".zip"))) {
+        if (!comic_open(path, offset)) {
+            comic_free();
+            return false;
+        }
+        R.on = true;
+        ESP_LOGI(TAG, "open comic %s: %d pages, page %u", path, R.npics, (unsigned)R.page + 1);
+        return true;
+    }
     R.px = px >= PX_MIN && px <= PX_MAX ? px : 40;
     // 排版样式照 Treader 的默认：行距 150%、小段距、首行缩进、忽略空行。/ Treader's default style: 150% line height,
     // small paragraph gap, first-line indent, blank lines skipped.
@@ -121,6 +251,13 @@ bool tread_active(void) { return R.on; }
 const char* tread_error(void) { return R.error; }
 
 void tread_position(size_t* chapter, size_t* offset, int* pct, int* px) {
+    if (R.comic) {
+        *chapter = 0;
+        *offset = R.page;
+        *pct = R.npics > 1 ? (int)(R.page * 100 / (size_t)(R.npics - 1)) : 100;
+        *px = R.px;
+        return;
+    }
     *chapter = R.chapter;
     *offset = book_layout_page_start_offset(R.page);
     const uint32_t total = book_total_bytes();
@@ -133,6 +270,10 @@ void tread_position(size_t* chapter, size_t* offset, int* pct, int* px) {
 void tread_close(void) {
     if (!R.on) return;
     R.on = false;
+    if (R.comic) {
+        comic_free();
+        return;
+    }
     free_text();
     book_close();
 }
@@ -140,6 +281,7 @@ void tread_close(void) {
 /* ---- 绘制 / Drawing ---- */
 
 static void draw_footer(void) {
+    if (R.comic) return;
     const int y = H - footer_h();
     tui_fill((EpdRect){0, y, W, footer_h()}, TUI_WHITE);
     size_t ch, off;
@@ -179,6 +321,12 @@ static void draw_bar(void) {
     tui_bold(false);
     tui_fill(b, TUI_WHITE);
     tui_fill((EpdRect){0, b.y, W, 2}, TUI_BLACK);
+    if (R.comic) {
+        char label[32];
+        snprintf(label, sizeof(label), "%u / %d", (unsigned)R.page + 1, R.npics);
+        tui_text(W / 2, b.y + (b.height - S(32)) / 2, S(32), label, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
+        return;
+    }
     static const char* const LABELS[3] = {"目录", "字号 −", "字号 +"};
     for (int i = 0; i < 3; i++) {
         const EpdRect r = btn(i);
@@ -224,8 +372,11 @@ void tread_draw(void) {
         draw_toc();
         return;
     }
-    tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
-    book_layout_draw_page(tui_fb(), R.page, body_rect(), R.px);
+    if (R.comic) comic_draw_page();
+    else {
+        tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
+        book_layout_draw_page(tui_fb(), R.page, body_rect(), R.px);
+    }
     draw_footer();
     if (R.view == V_BAR) draw_bar();
 }
@@ -235,6 +386,13 @@ void tread_draw(void) {
 // 翻一页：章内往前往后，到头进上一章 / 下一章。返回是否动了。/ Turn one page, crossing into the previous or next
 // chapter at the ends. Returns whether it moved.
 static bool turn(int dir) {
+    if (R.comic) {
+        const int next = (int)R.page + dir;
+        if (next < 0 || next >= R.npics) return false;
+        R.page = (size_t)next;
+        R.moved = true;
+        return true;
+    }
     if (dir > 0) {
         if (!book_layout_complete() && R.page + 1 >= book_layout_page_count()) book_layout_extend(2);
         if (R.page + 1 < book_layout_page_count()) {
@@ -317,6 +475,7 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
             return TREAD_NONE;
         }
         if (in_rect(bar_bottom(), x, y)) {
+            if (R.comic) return TREAD_NONE;
             if (in_rect(btn(0), x, y)) {
                 R.view = V_TOC;
                 R.toc_first = (int)(R.chapter / TOC_ROWS) * TOC_ROWS;

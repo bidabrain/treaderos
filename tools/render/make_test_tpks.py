@@ -49,3 +49,18 @@ write("bad-path.tpk", {"manifest.json": manifest("demo.path", "1.0.0"), "app.js"
 write("bad-runtime.tpk", {"manifest.json": json.dumps({"id": "demo.future", "runtime": 9}).encode(), "app.js": ok_js})
 (OUT / "bad-notzip.tpk").write_bytes(b"this is not a zip file")
 print(f"{OUT / 'bad-notzip.tpk'}")
+
+
+# 看漫画测试用的 CBZ：三张灰度 PNG（每张写着不同的条纹），名字故意乱序考自然排序。
+# A CBZ for the comic viewer test: three gray PNGs (different stripes each), named out of order to test natural sorting.
+def gray_png(w, h, stripe):
+    import struct
+    import zlib
+    rows = b"".join(b"\x00" + bytes((0 if (x // stripe) % 2 else 255) for x in range(w)) for _ in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+write("comic-test.cbz", {"10.png": gray_png(120, 200, 40), "2.png": gray_png(120, 200, 20), "1.png": gray_png(120, 200, 10)})

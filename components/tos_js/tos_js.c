@@ -997,9 +997,10 @@ static bool has_perm(const char* name) {
     return hit && (!end || hit < end);
 }
 
-// 应用给的路径换成卡上路径：“data:”是应用自己的数据目录，“books:”是卡上书库（要 library 权限）。
-// 不许 ..、反斜杠和空段。/ Map an app path to a card path: "data:" is the app's own data folder and "books:" the card
-// library (needs the library permission). No "..", backslashes or empty segments.
+// 应用给的路径换成卡上路径：“data:”是应用自己的数据目录，“books:”是卡上书库（要 library 权限），“comics:”是卡上
+// 漫画（要 comics 权限）。不许 ..、反斜杠和空段。/ Map an app path to a card path: "data:" is the app's own data
+// folder, "books:" the card library (needs the library permission) and "comics:" the card comics (needs the comics
+// permission). No "..", backslashes or empty segments.
 static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
     const char* rest;
     char base[200];
@@ -1013,8 +1014,15 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
         }
         rest = in + 6;
         snprintf(base, sizeof(base), "/sdcard/books");
+    } else if (!strncmp(in, "comics:", 7)) {
+        if (!has_perm("comics")) {
+            JS_ThrowTypeError(c, "comics: needs the comics permission");
+            return false;
+        }
+        rest = in + 7;
+        snprintf(base, sizeof(base), "/sdcard/comics");
     } else {
-        JS_ThrowTypeError(c, "path must start with data: or books:");
+        JS_ThrowTypeError(c, "path must start with data:, books: or comics:");
         return false;
     }
     while (*rest == '/') rest++;
