@@ -102,6 +102,15 @@ test("xiaohongshu: follow round, recommendations, details, images, pause and lim
   assert.equal([...unzip(f.blobs.get(im.blob.$blob)).keys()].length, 2);
   await xhs.release(f.ctx, { id: N1 });
   assert.equal(f.blobs.size, 0);
+  // 设备没取走的图包 6 小时后删掉。/ A pack the device never collected is deleted after 6 hours.
+  await xhs.images(f.ctx, { id: N1 });
+  await Promise.all(f.tasks);
+  assert.equal(f.blobs.size, 1);
+  const ready = await f.ctx.kv.get("ready");
+  ready[N1].t = Date.now() - 7 * 3600 * 1000;
+  await f.ctx.kv.set("ready", ready);
+  assert.equal((await xhs.images(f.ctx, { id: "nope" })).state === "done", false);
+  assert.equal(f.blobs.size, 0, "an uncollected pack expires");
 
   // 登录掉了：暂停，请人处理，之后的刷新都不动；继续以后恢复。/ Signed out: pause, ask for a person, and refreshes
   // stay off until resumed.

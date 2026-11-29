@@ -141,8 +141,17 @@ async function showImages(b) {
       await remote.save(r.blob, file);
       await remote.call("release", { id: b.id });
       cached = [b.id, ...cached.filter((x) => x !== b.id)];
-      for (const old of cached.slice(30)) fs.remove("data:cache/" + old + ".cbz");
-      cached = cached.slice(0, 30);
+      // 卡上最多留 30 条、合计不超过 48 MB 的图包，旧的先删：每条帖子一个文件，不会越用越大、也不会一堆小文件。
+      // Keep at most 30 packs and 48 MB on the card, oldest out first: one file per post, so it neither keeps growing
+      // nor turns into many small files.
+      let total = 0;
+      cached = cached.filter((id, i) => {
+        const st = fs.stat("data:cache/" + id + ".cbz");
+        total += st ? st.size : 0;
+        const keep = st && i < 30 && (i === 0 || total <= 48 * 1024 * 1024);
+        if (!keep) fs.remove("data:cache/" + id + ".cbz");
+        return keep;
+      });
       save();
     } catch (e) {
       busy = "";

@@ -245,7 +245,7 @@ async function imagesOf(ctx, id) {
   const { cbz, pages } = await packImages(ctx, images);
   const blob = await ctx.blob.put(cbz, "application/vnd.comicbook+zip");
   const ready = (await ctx.kv.get("ready")) || {};
-  ready[id] = { blob, pages };
+  ready[id] = { blob, pages, t: Date.now() };
   await ctx.kv.set("ready", ready);
 }
 
@@ -330,7 +330,23 @@ export async function note(ctx, { id } = {}) {
   return { pending: true };
 }
 
+// 打好的图包设备 6 小时内没取走（下载失败、设备离线）就删掉，宿主不会越存越多。/ Image packs the device has not
+// collected within 6 hours (failed download, device offline) are deleted, so the host does not keep growing.
+const READY_TTL = 6 * 3600 * 1000;
+async function sweepReady(ctx) {
+  const ready = (await ctx.kv.get("ready")) || {};
+  let changed = false;
+  for (const [k, v] of Object.entries(ready)) {
+    if (v.t && Date.now() - v.t < READY_TTL) continue;
+    await ctx.blob.remove(v.blob).catch(() => {});
+    delete ready[k];
+    changed = true;
+  }
+  if (changed) await ctx.kv.set("ready", ready);
+}
+
 export async function images(ctx, { id } = {}) {
+  await sweepReady(ctx);
   const ready = ((await ctx.kv.get("ready")) || {})[id];
   if (ready) return { state: "done", blob: ready.blob, pages: ready.pages };
   const err = await takeError(ctx, "img:" + id);
