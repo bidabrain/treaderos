@@ -27,6 +27,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "quickjs.h"
+#include "tos_json.h"
+#include "tos_net.h"
 #include "tos_pkg.h"
 
 #ifdef ESP_PLATFORM
@@ -60,12 +62,32 @@ static void h_free(void* o, void* p) {
 static void* h_realloc(void* o, void* p, size_t n) { return multi_heap_realloc(s_heap, p, n); }
 static size_t h_usable(const void* p) { return p ? multi_heap_get_allocated_size(s_heap, (void*)p) : 0; }
 
+// 应用区：开机划出的一整块，每个应用的 JS 堆都在它开头重新登记，退出时什么都不用还，也就不会碎。
+// The app area: one block carved at boot; each app's JS heap is registered afresh at its start, so nothing is freed on
+// exit and nothing fragments.
+static void* s_arena;
+static size_t s_arena_size;
+
+bool tos_js_reserve_area(size_t bytes) {
+    if (s_arena) return true;
+    s_arena = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_arena) return false;
+    s_arena_size = bytes;
+    return true;
+}
+size_t tos_js_area_size(void) { return s_arena_size; }
+
 static bool heap_open(size_t bytes) {
-    s_block = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_block) return false;
+    if (s_arena) {
+        if (bytes > s_arena_size) bytes = s_arena_size;
+        s_block = s_arena;
+    } else {
+        s_block = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_block) return false;
+    }
     s_heap = multi_heap_register(s_block, bytes);
     if (!s_heap) {
-        heap_caps_free(s_block);
+        if (s_block != s_arena) heap_caps_free(s_block);
         s_block = NULL;
         return false;
     }
@@ -73,7 +95,7 @@ static bool heap_open(size_t bytes) {
     return true;
 }
 static void heap_close(void) {
-    heap_caps_free(s_block);
+    if (s_block != s_arena) heap_caps_free(s_block);
     s_block = NULL;
     s_heap = NULL;
     s_heap_size = 0;
@@ -120,7 +142,14 @@ static void* h_realloc(void* o, void* p, size_t n) {
     return q;
 }
 static size_t h_usable(const void* p) { return p ? malloc_usable_size((void*)p) : 0; }
+static size_t s_arena_size;
+bool tos_js_reserve_area(size_t bytes) {
+    s_arena_size = bytes;
+    return true;
+}
+size_t tos_js_area_size(void) { return s_arena_size; }
 static bool heap_open(size_t bytes) {
+    if (s_arena_size && bytes > s_arena_size) bytes = s_arena_size;
     s_heap_size = bytes;
     s_used = s_peak = 0;
     return true;
@@ -790,6 +819,292 @@ static void put_fn(JSValueConst obj, const char* name, JSCFunction* fn, int argc
     JS_SetPropertyStr(s_ctx, obj, name, JS_NewCFunction(s_ctx, fn, name, argc));
 }
 
+
+/* ---- 联网（异步，Promise）/ Networking (async, Promises) ---- */
+
+// 发出去还没回来的请求：回来时按编号找到对应的 Promise。/ Requests in flight; results find their Promise by id.
+typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL } pkind_t;
+#define MAX_PENDING 8
+typedef struct {
+    int job;
+    pkind_t kind;
+    JSValue resolve, reject;
+    char cache[200];   // remote.call 的缓存文件（不缓存则空）/ remote.call cache file (empty when not cached)
+} pending_t;
+static pending_t s_pending_calls[MAX_PENDING];
+static char* s_manifest;   // 当前应用的 manifest（判断哪些函数能缓存）/ Current app's manifest (which calls cache)
+
+static JSValue promise_for(JSContext* c, int job, pkind_t kind, const char* cache) {
+    if (!job) return JS_ThrowInternalError(c, "network queue is full");
+    for (int i = 0; i < MAX_PENDING; i++) {
+        pending_t* q = &s_pending_calls[i];
+        if (q->job) continue;
+        JSValue fns[2];
+        JSValue promise = JS_NewPromiseCapability(c, fns);
+        if (JS_IsException(promise)) return promise;
+        *q = (pending_t){.job = job, .kind = kind, .resolve = fns[0], .reject = fns[1]};
+        snprintf(q->cache, sizeof(q->cache), "%s", cache ? cache : "");
+        return promise;
+    }
+    return JS_ThrowInternalError(c, "too many requests in flight");
+}
+
+static void pending_clear(void) {
+    for (int i = 0; i < MAX_PENDING; i++) {
+        pending_t* q = &s_pending_calls[i];
+        if (!q->job) continue;
+        if (s_ctx) {
+            JS_FreeValue(s_ctx, q->resolve);
+            JS_FreeValue(s_ctx, q->reject);
+        }
+        *q = (pending_t){0};
+    }
+}
+
+static const tos_pkg_app_t* pkg_of(const tos_js_app_t* a);
+
+static JSValue error_value(JSContext* c, const char* msg) {
+    JSValue e = JS_NewError(c);
+    JS_SetPropertyStr(c, e, "message", JS_NewString(c, msg));
+    return e;
+}
+
+static char* read_text(const char* path, size_t max) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return NULL;
+    char* buf = heap_caps_malloc(max + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const size_t n = buf ? fread(buf, 1, max, f) : 0;
+    fclose(f);
+    if (buf) buf[n] = 0;
+    return buf;
+}
+
+static void write_text(const char* path, const char* data, size_t len) {
+    char dir[220];
+    snprintf(dir, sizeof(dir), "%s", path);
+    char* slash = strrchr(dir, '/');
+    if (slash) {
+        *slash = 0;
+        mkdirs(dir);
+    }
+    char tmp[230];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE* f = fopen(tmp, "wb");
+    if (!f) return;
+    const bool ok = fwrite(data, 1, len, f) == len;
+    if (fclose(f) == 0 && ok) {
+        remove(path);
+        rename(tmp, path);
+    } else {
+        remove(tmp);
+    }
+}
+
+// remote.call(fn, args)：调本应用 server.js 里的函数；manifest 的 remote.cache 里列了的函数，成功结果存起来，
+// 连不上时拿缓存（结果上带 $cachedAt）。/ remote.call(fn, args): call a function of this app's server.js; for
+// functions listed in manifest remote.cache, successful results are stored and served when the host is unreachable
+// (with $cachedAt on the result).
+static JSValue js_remote_call(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const tos_pkg_app_t* pkg = pkg_of(s_app);
+    if (!pkg) return JS_ThrowTypeError(c, "remote.call is only for installed apps");
+    const char* fn = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!fn) return JS_EXCEPTION;
+    bool ok_name = fn[0] && strlen(fn) < 64;
+    for (const char* q = fn; *q && ok_name; q++)
+        ok_name = (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '_';
+    if (!ok_name) {
+        JS_FreeCString(c, fn);
+        return JS_ThrowTypeError(c, "bad function name");
+    }
+    JSValue wrap = JS_NewObject(c);
+    JS_SetPropertyStr(c, wrap, "args", argc > 1 ? JS_DupValue(c, argv[1]) : JS_NewObject(c));
+    JSValue json = JS_JSONStringify(c, wrap, JS_UNDEFINED, JS_UNDEFINED);
+    JS_FreeValue(c, wrap);
+    const char* body = JS_IsException(json) ? NULL : JS_ToCString(c, json);
+    JS_FreeValue(c, json);
+    if (!body) {
+        JS_FreeCString(c, fn);
+        return JS_EXCEPTION;
+    }
+    char path[160], cache[200] = "";
+    snprintf(path, sizeof(path), "/v1/apps/%s/call/%s", pkg->id, fn);
+    const char* cache_list = s_manifest ? tos_json_find(tos_json_find(s_manifest, "remote"), "cache") : NULL;
+    if (cache_list && *cache_list == '{' && tos_json_find(cache_list, fn)) {
+        uint32_t h = 2166136261u;
+        for (const char* q = body; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
+        snprintf(cache, sizeof(cache), "%s/%s/cache/call/%s-%08x.json", s_data_root, pkg->id, fn, (unsigned)h);
+    }
+    const tos_net_req_t req = {.path = path, .body = body, .app_hash = pkg->hash};
+    const int job = tos_net_submit(&req);
+    JS_FreeCString(c, body);
+    JS_FreeCString(c, fn);
+    return promise_for(c, job, PK_CALL, cache);
+}
+
+// os.host.*：只有桌面能用。/ os.host.*: launcher only.
+static bool is_launcher(void) { return s_catalog_n > 0 && s_app == &s_catalog[0]; }
+
+static JSValue js_host_status(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "hasWifi", JS_NewBool(c, st.has_wifi));
+    JS_SetPropertyStr(c, o, "wifiFromTreader", JS_NewBool(c, st.wifi_from_treader));
+    JS_SetPropertyStr(c, o, "ssid", JS_NewString(c, st.ssid));
+    JS_SetPropertyStr(c, o, "hasHost", JS_NewBool(c, st.has_host));
+    JS_SetPropertyStr(c, o, "host", JS_NewString(c, st.host));
+    JS_SetPropertyStr(c, o, "paired", JS_NewBool(c, st.paired));
+    JS_SetPropertyStr(c, o, "online", JS_NewBool(c, st.online));
+    JS_SetPropertyStr(c, o, "error", JS_NewString(c, st.last_error));
+    return o;
+}
+
+static JSValue js_host_reload(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    tos_net_reload();
+    return JS_UNDEFINED;
+}
+
+// os.host.request(path, body?) → Promise<{status, body}>（body 是解析好的 JSON）。/ → Promise<{status, body}> with the
+// body parsed as JSON.
+static JSValue js_host_request(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* path = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!path) return JS_EXCEPTION;
+    const char* body = NULL;
+    JSValue json = JS_UNDEFINED;
+    if (argc > 1 && !JS_IsUndefined(argv[1])) {
+        json = JS_JSONStringify(c, argv[1], JS_UNDEFINED, JS_UNDEFINED);
+        body = JS_IsException(json) ? NULL : JS_ToCString(c, json);
+    }
+    const bool poll = !strcmp(path, "/v1/pair/poll");
+    const tos_net_req_t req = {.path = path, .body = body};
+    const int job = path[0] == '/' ? tos_net_submit(&req) : 0;
+    if (body) JS_FreeCString(c, body);
+    JS_FreeValue(c, json);
+    JS_FreeCString(c, path);
+    return promise_for(c, job, poll ? PK_PAIR_POLL : PK_HOST, NULL);
+}
+
+// os.host.download(id, short) → Promise<bool>：把宿主上的包下到 Apps/.inbox，之后 os.install() 装。
+// → Promise<bool>: fetch the package from the host into Apps/.inbox for os.install() to install.
+static JSValue js_host_download(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* id = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    const char* sh = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
+    int job = 0;
+    if (id && sh && strlen(id) < 65 && strlen(sh) == 16 && !strchr(id, '/') && !strchr(sh, '/')) {
+        char path[160], dest[220];
+        snprintf(path, sizeof(path), "/v1/apps/%s/pkg/%s.tpk", id, sh);
+        snprintf(dest, sizeof(dest), "%s/.inbox/%s-%s.tpk", s_data_root, id, sh);
+        const tos_net_req_t req = {.path = path, .save_to = dest};
+        job = tos_net_submit(&req);
+    }
+    if (id) JS_FreeCString(c, id);
+    if (sh) JS_FreeCString(c, sh);
+    return promise_for(c, job, PK_DOWNLOAD, NULL);
+}
+
+static JSValue js_host_unpair(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    return JS_NewBool(c, tos_net_set_token(NULL) == ESP_OK);
+}
+
+// 结果回来：按种类变成 JS 值，再兑现 Promise。/ A result came back: turn it into a JS value per kind and settle the
+// Promise.
+static void settle(pending_t* q, tos_net_result_t* r) {
+    JSContext* c = s_ctx;
+    bool ok = false;
+    JSValue v = JS_UNDEFINED;
+    if (q->kind == PK_CALL) {
+        if (r->err == ESP_OK && r->status == 200 && r->body) {
+            JSValue parsed = JS_ParseJSON(c, r->body, r->len, "remote");
+            if (!JS_IsException(parsed)) {
+                v = JS_GetPropertyStr(c, parsed, "result");
+                ok = true;
+                if (q->cache[0]) write_text(q->cache, r->body, r->len);
+            } else {
+                JS_FreeValue(c, JS_GetException(c));
+                v = error_value(c, "宿主的回复看不懂");
+            }
+            JS_FreeValue(c, parsed);
+        } else if (r->err != ESP_OK && q->cache[0]) {
+            // 连不上：有缓存就用缓存。/ Unreachable: fall back to the cache.
+            char* cached = read_text(q->cache, 256 * 1024);
+            JSValue parsed = cached ? JS_ParseJSON(c, cached, strlen(cached), "cache") : JS_UNDEFINED;
+            heap_caps_free(cached);
+            if (JS_IsObject(parsed)) {
+                v = JS_GetPropertyStr(c, parsed, "result");
+                struct stat st;
+                if (JS_IsObject(v) && stat(q->cache, &st) == 0)
+                    JS_SetPropertyStr(c, v, "$cachedAt", JS_NewFloat64(c, (double)st.st_mtime * 1000.0));
+                ok = true;
+            } else {
+                if (JS_IsException(parsed)) JS_FreeValue(c, JS_GetException(c));
+                v = error_value(c, r->error[0] ? r->error : "连不上宿主");
+            }
+            JS_FreeValue(c, parsed);
+        } else {
+            char msg[120];
+            if (r->err != ESP_OK) snprintf(msg, sizeof(msg), "%s", r->error[0] ? r->error : "连不上宿主");
+            else if (r->status == 409) snprintf(msg, sizeof(msg), "应用需要更新");
+            else if (r->status == 401) snprintf(msg, sizeof(msg), "设备还没有配对");
+            else snprintf(msg, sizeof(msg), "宿主出错（%d）", r->status);
+            v = error_value(c, msg);
+        }
+    } else if (q->kind == PK_DOWNLOAD) {
+        ok = r->err == ESP_OK && r->status == 200;
+        v = ok ? JS_NewBool(c, true) : error_value(c, r->error[0] ? r->error : "下载失败");
+    } else {
+        if (r->err == ESP_OK) {
+            // 配对批准：令牌只在 C 里存，不交给 JS。/ Pairing approved: the token is kept in C, never handed to JS.
+            if (q->kind == PK_PAIR_POLL && r->status == 200 && r->body) {
+                char token[96] = "";
+                if (tos_json_get_str(r->body, "token", token, sizeof(token)) && token[0]) tos_net_set_token(token);
+                memset(token, 0, sizeof(token));
+                memset(r->body, 0, r->len);
+                v = JS_NewObject(c);
+                JS_SetPropertyStr(c, v, "status", JS_NewInt32(c, 200));
+                JSValue b = JS_NewObject(c);
+                JS_SetPropertyStr(c, b, "status", JS_NewString(c, "approved"));
+                JS_SetPropertyStr(c, v, "body", b);
+            } else {
+                v = JS_NewObject(c);
+                JS_SetPropertyStr(c, v, "status", JS_NewInt32(c, r->status));
+                JSValue b = r->body && r->len ? JS_ParseJSON(c, r->body, r->len, "host") : JS_NULL;
+                if (JS_IsException(b)) {
+                    JS_FreeValue(c, JS_GetException(c));
+                    b = JS_NULL;
+                }
+                JS_SetPropertyStr(c, v, "body", b);
+            }
+            ok = true;
+        } else {
+            v = error_value(c, r->error[0] ? r->error : "连不上宿主");
+        }
+    }
+    JSValue fn = ok ? q->resolve : q->reject;
+    enter();
+    JSValue ret = JS_Call(c, fn, JS_UNDEFINED, 1, (JSValueConst*)&v);
+    JS_FreeValue(c, v);
+    JS_FreeValue(c, q->resolve);
+    JS_FreeValue(c, q->reject);
+    *q = (pending_t){0};
+    leave(ret);
+}
+
+static void net_tick(void) {
+    tos_net_result_t r;
+    while (tos_net_take(&r)) {
+        pending_t* q = NULL;
+        for (int i = 0; i < MAX_PENDING; i++)
+            if (s_pending_calls[i].job == r.job) q = &s_pending_calls[i];
+        // 应用已经换了：结果没人要了。/ The app changed meanwhile: nobody wants the result.
+        if (q && s_ctx) settle(q, &r);
+        tos_net_free(&r);
+    }
+}
+
 static void install_api(void) {
     JSValue g = JS_GetGlobalObject(s_ctx);
     JSValue ui = JS_NewObject(s_ctx);
@@ -812,7 +1127,17 @@ static void install_api(void) {
     put_fn(os, "uninstall", js_uninstall, 2);
     put_fn(os, "restart", js_restart, 0);
     put_fn(os, "powerOff", js_power_off, 0);
+    JSValue host = JS_NewObject(s_ctx);
+    put_fn(host, "status", js_host_status, 0);
+    put_fn(host, "reload", js_host_reload, 0);
+    put_fn(host, "request", js_host_request, 2);
+    put_fn(host, "download", js_host_download, 2);
+    put_fn(host, "unpair", js_host_unpair, 0);
+    JS_SetPropertyStr(s_ctx, os, "host", host);
     JS_SetPropertyStr(s_ctx, g, "os", os);
+    JSValue remote = JS_NewObject(s_ctx);
+    put_fn(remote, "call", js_remote_call, 2);
+    JS_SetPropertyStr(s_ctx, g, "remote", remote);
     JSValue app = JS_NewObject(s_ctx);
     JS_SetPropertyStr(s_ctx, app, "id", JS_NewString(s_ctx, s_app->id));
     put_fn(app, "exit", js_exit, 0);
@@ -830,7 +1155,6 @@ bool tos_js_start(const tos_js_app_t* app) {
     tos_js_stop();
     const int64_t t0 = now_ms();
     size_t bytes = app->heap ? app->heap : TOS_JS_HEAP_DEFAULT;
-    if (bytes > TOS_JS_HEAP_MAX) bytes = TOS_JS_HEAP_MAX;
     if (!heap_open(bytes)) {
         ESP_LOGE(TAG, "%s: cannot reserve %u KB for the JS heap", app->id, (unsigned)(bytes / 1024));
         return false;
@@ -868,7 +1192,12 @@ bool tos_js_start(const tos_js_app_t* app) {
         tos_js_stop();
         return false;
     }
-    if (pkg_of(app)) tos_pkg_started(app->id);
+    if (pkg_of(app)) {
+        tos_pkg_started(app->id);
+        char mp[240];
+        snprintf(mp, sizeof(mp), "%s/manifest.json", app->dir);
+        s_manifest = read_text(mp, 16 * 1024);
+    }
     s_started_ms = now_ms();
     s_confirmed = !pkg_of(app);
     enter();
@@ -882,6 +1211,9 @@ bool tos_js_start(const tos_js_app_t* app) {
 
 void tos_js_stop(void) {
     if (!s_rt) return;
+    pending_clear();
+    heap_caps_free(s_manifest);
+    s_manifest = NULL;
     ESP_LOGI(TAG, "%s stopped: peak %u KB of %u KB", s_app ? s_app->id : "?", (unsigned)(heap_peak() / 1024),
              (unsigned)(s_heap_size / 1024));
     for (int i = 0; i < MAX_TIMERS; i++)
@@ -937,6 +1269,12 @@ void tos_js_event(tos_event_t ev) {
 }
 
 void tos_js_tick(void) {
+    if (!s_ctx) {
+        tos_net_result_t r;
+        while (tos_net_take(&r)) tos_net_free(&r);
+        return;
+    }
+    net_tick();
     if (!s_ctx) return;
     const int64_t now = now_ms();
     // 新版本稳定跑过 10 秒就算通过试用。/ A new version that runs 10 seconds passes its trial.

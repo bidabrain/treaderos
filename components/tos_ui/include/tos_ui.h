@@ -112,6 +112,18 @@ int tos_ui_scale(void);
 /// / Hand over a new tree (owned from now on; the old one is freed), lay out, draw into the framebuffer and return
 /// what to present.
 tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how);
+/// 每页顶部的状态栏：左边时间（空串不显示），右边电量（-1 不显示）和联网标记。/ Status bar at the top of every
+/// page: time on the left (empty to hide), battery on the right (-1 to hide) and a network mark.
+typedef struct {
+    int battery;        ///< 0..100，-1 没有 / 0..100, -1 for none
+    bool charging;
+    char clock[8];      ///< "HH:MM"，没对时就空 / "HH:MM", empty until the time is set
+    char net[24];       ///< 联网时写网络名，空表示没连 / Network name while online, empty when offline
+} tos_status_t;
+/// 更新状态栏；有变化就画进帧缓冲并返回要刷的那一条（DU）。/ Update the status bar; on a change it is drawn into the
+/// framebuffer and the strip to present (DU) is returned.
+tos_present_t tos_ui_set_status(const tos_status_t* status);
+
 /// 整屏重画当前页（中键长按、唤醒后）。/ Redraw the whole current page (middle-key hold, after waking).
 tos_present_t tos_ui_redraw(tos_refresh_t mode);
 

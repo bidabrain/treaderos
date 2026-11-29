@@ -1,0 +1,495 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：联网服务实现（见 tos_net.h）。一个后台任务处理请求队列：需要时连 Wi-Fi，用 esp_http_client 发 HTTP(S)，
+ * 结果放进完成队列；空闲 30 秒关 Wi-Fi。连接参数照 Treader：中国信道、WPA2/WPA3、联网时关掉 Wi-Fi 省电。
+ *
+ * English: Networking service (see tos_net.h). One background task drains the request queue: it joins Wi-Fi when
+ * needed, sends HTTP(S) with esp_http_client and puts results on the done queue; Wi-Fi drops after 30 idle seconds.
+ * Connection settings follow Treader: Chinese channel plan, WPA2/WPA3, Wi-Fi power save off while online.
+ *
+ * 冻结：密码和令牌不进日志；只写 NVS 的 tos 命名空间。/ Frozen: passwords and tokens never reach the log; only NVS
+ * namespace tos is written.
+ */
+#include "tos_net.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "esp_crt_bundle.h"
+#include "esp_event.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "tos_json.h"
+
+static const char* TAG = "tos_net";
+
+#define PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define IDLE_OFF_MS 30000
+#define CONNECT_MS 15000
+#define HTTP_TIMEOUT_MS 20000
+#define BODY_DEFAULT_MAX (256 * 1024)
+#define QUEUE_LEN 8
+#define BIT_IP BIT0
+#define BIT_FAIL BIT1
+
+/* ---- 配置 / Config ---- */
+
+static SemaphoreHandle_t s_lock;
+static char s_ssid[33], s_pass[65], s_host[160], s_token[96];
+static bool s_has_wifi, s_from_treader, s_online;
+static char s_error[96];
+static void (*s_activity)(bool);
+
+static void set_error(const char* e) {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(s_error, sizeof(s_error), "%s", e ? e : "");
+    xSemaphoreGive(s_lock);
+}
+
+static char* load_file(const char* path, size_t max) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return NULL;
+    char* buf = heap_caps_malloc(max + 1, PSRAM);
+    size_t n = buf ? fread(buf, 1, max, f) : 0;
+    fclose(f);
+    if (buf) buf[n] = 0;
+    return buf;
+}
+
+// Treader 存的 Wi-Fi：rp_wifi/credentials，一个 99 字节的块（版本 1、网络名、密码）。只读。
+// Treader's saved Wi-Fi: rp_wifi/credentials, a 99-byte blob (version 1, SSID, password). Read only.
+static bool load_treader_wifi(char ssid[33], char pass[65]) {
+    struct {
+        uint8_t version;
+        char ssid[33];
+        char password[65];
+    } c = {0};
+    nvs_handle_t h;
+    if (nvs_open("rp_wifi", NVS_READONLY, &h) != ESP_OK) return false;
+    size_t n = sizeof(c);
+    const esp_err_t err = nvs_get_blob(h, "credentials", &c, &n);
+    nvs_close(h);
+    const bool ok = err == ESP_OK && n == sizeof(c) && c.version == 1 && memchr(c.ssid, 0, sizeof(c.ssid))
+                    && memchr(c.password, 0, sizeof(c.password)) && c.ssid[0];
+    if (ok) {
+        memcpy(ssid, c.ssid, 33);
+        memcpy(pass, c.password, 65);
+    }
+    memset(&c, 0, sizeof(c));
+    return ok;
+}
+
+void tos_net_reload(void) {
+    if (!s_lock) return;
+    char ssid[33] = "", pass[65] = "", host[160] = "", token[96] = "";
+    bool has_wifi = false, from_treader = false;
+    char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
+    if (cfg) {
+        tos_json_get_str(cfg, "host", host, sizeof(host));
+        const char* wifi = tos_json_find(cfg, "wifi");
+        if (wifi && *wifi == '{' && tos_json_get_str(wifi, "ssid", ssid, sizeof(ssid)) && ssid[0]) {
+            tos_json_get_str(wifi, "password", pass, sizeof(pass));
+            has_wifi = true;
+        }
+        memset(cfg, 0, strlen(cfg));
+        heap_caps_free(cfg);
+    }
+    if (!has_wifi && load_treader_wifi(ssid, pass)) has_wifi = from_treader = true;
+    // 地址末尾的 / 去掉，路径都以 / 开头。/ Drop a trailing / from the address; paths start with one.
+    size_t hl = strlen(host);
+    while (hl && host[hl - 1] == '/') host[--hl] = 0;
+    nvs_handle_t h;
+    if (nvs_open("tos", NVS_READONLY, &h) == ESP_OK) {
+        size_t n = sizeof(token);
+        if (nvs_get_str(h, "token", token, &n) != ESP_OK) token[0] = 0;
+        // 令牌只对配对时的宿主有效；换了地址就当没配对。/ A token is valid only for the host it was paired with; a
+        // different address counts as unpaired.
+        char paired_host[160] = "";
+        n = sizeof(paired_host);
+        if (nvs_get_str(h, "host", paired_host, &n) != ESP_OK || strcmp(paired_host, host)) token[0] = 0;
+        nvs_close(h);
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(s_ssid, ssid, sizeof(s_ssid));
+    memcpy(s_pass, pass, sizeof(s_pass));
+    memcpy(s_host, host, sizeof(s_host));
+    memcpy(s_token, token, sizeof(s_token));
+    s_has_wifi = has_wifi;
+    s_from_treader = from_treader;
+    xSemaphoreGive(s_lock);
+    memset(pass, 0, sizeof(pass));
+    memset(token, 0, sizeof(token));
+    ESP_LOGI(TAG, "config: wifi %s (%s), host %s, %s", has_wifi ? ssid : "none",
+             from_treader ? "from Treader" : "config.json", host[0] ? host : "not set", s_token[0] ? "paired" : "not paired");
+}
+
+void tos_net_status(tos_net_status_t* out) {
+    memset(out, 0, sizeof(*out));
+    // 服务还没起来（开机早期）：当作什么都没有。/ Service not started yet (early boot): report nothing.
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    out->has_wifi = s_has_wifi;
+    out->wifi_from_treader = s_from_treader;
+    memcpy(out->ssid, s_ssid, sizeof(out->ssid));
+    out->has_host = s_host[0] != 0;
+    memcpy(out->host, s_host, sizeof(out->host));
+    out->paired = s_token[0] != 0;
+    out->online = s_online;
+    memcpy(out->last_error, s_error, sizeof(out->last_error));
+    xSemaphoreGive(s_lock);
+}
+
+esp_err_t tos_net_set_token(const char* token) {
+    if (!s_lock) return ESP_ERR_INVALID_STATE;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("tos", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    char host[160];
+    memcpy(host, s_host, sizeof(host));
+    xSemaphoreGive(s_lock);
+    if (token && token[0]) {
+        err = nvs_set_str(h, "token", token);
+        if (err == ESP_OK) err = nvs_set_str(h, "host", host);
+    } else {
+        nvs_erase_key(h, "token");
+        nvs_erase_key(h, "host");
+    }
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err == ESP_OK) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        snprintf(s_token, sizeof(s_token), "%s", token ? token : "");
+        xSemaphoreGive(s_lock);
+    }
+    return err;
+}
+
+/* ---- Wi-Fi ---- */
+
+static EventGroupHandle_t s_bits;
+static esp_netif_t* s_netif;
+static bool s_wifi_inited, s_wifi_started;
+
+static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) xEventGroupSetBits(s_bits, BIT_FAIL);
+    if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) xEventGroupSetBits(s_bits, BIT_IP);
+}
+
+static void wifi_down(void) {
+    if (s_wifi_started) {
+        esp_wifi_disconnect();
+        esp_wifi_stop();
+        s_wifi_started = false;
+    }
+    if (s_online) {
+        s_online = false;
+        ESP_LOGI(TAG, "wifi off");
+        if (s_activity) s_activity(false);
+    }
+}
+
+static esp_err_t wifi_up(void) {
+    if (s_online) return ESP_OK;
+    char ssid[33], pass[65];
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool has = s_has_wifi;
+    memcpy(ssid, s_ssid, sizeof(ssid));
+    memcpy(pass, s_pass, sizeof(pass));
+    xSemaphoreGive(s_lock);
+    if (!has) {
+        set_error("没有可用的 Wi-Fi");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!s_wifi_inited) {
+        wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+        esp_err_t err = esp_wifi_init(&init);
+        if (err != ESP_OK) return err;
+        esp_wifi_set_storage(WIFI_STORAGE_RAM);
+        esp_wifi_set_country_code("CN", true);
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        s_wifi_inited = true;
+    }
+    wifi_config_t wc = {0};
+    memcpy(wc.sta.ssid, ssid, strnlen(ssid, sizeof(wc.sta.ssid)));
+    memcpy(wc.sta.password, pass, strnlen(pass, sizeof(wc.sta.password)));
+    memset(pass, 0, sizeof(pass));
+    wc.sta.threshold.authmode = wc.sta.password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    wc.sta.pmf_cfg.capable = true;
+    wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wc);
+    memset(&wc, 0, sizeof(wc));
+    if (err != ESP_OK) return err;
+    if (s_activity) s_activity(true);
+    xEventGroupClearBits(s_bits, BIT_IP | BIT_FAIL);
+    err = esp_wifi_start();
+    if (err == ESP_OK) {
+        s_wifi_started = true;
+        err = esp_wifi_connect();
+    }
+    EventBits_t bits = 0;
+    if (err == ESP_OK)
+        bits = xEventGroupWaitBits(s_bits, BIT_IP | BIT_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(CONNECT_MS));
+    if (!(bits & BIT_IP)) {
+        set_error(bits & BIT_FAIL ? "连不上 Wi-Fi（密码不对或信号太弱）" : "连上了 Wi-Fi 但没拿到地址");
+        ESP_LOGW(TAG, "wifi connect failed (%s)", bits & BIT_FAIL ? "rejected" : "timeout");
+        esp_wifi_disconnect();
+        esp_wifi_stop();
+        s_wifi_started = false;
+        if (s_activity) s_activity(false);
+        return ESP_FAIL;
+    }
+    // 联网时关掉 Wi-Fi 省电（同 Treader：省电会把下载拖到很慢）。/ Power save off while online (as in Treader:
+    // it drags downloads down a lot).
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    s_online = true;
+    ESP_LOGI(TAG, "wifi up: %s", ssid);
+    return ESP_OK;
+}
+
+/* ---- HTTP ---- */
+
+typedef struct {
+    int job;
+    char method[8];
+    char* path;
+    char* body;
+    char app_hash[24];
+    char inm[40];
+    char* save_to;
+    size_t max_body;
+} job_t;
+
+static QueueHandle_t s_jobs, s_done;
+static int s_seq;
+
+static char* dup_psram(const char* s) {
+    if (!s) return NULL;
+    const size_t n = strlen(s) + 1;
+    char* p = heap_caps_malloc(n, PSRAM);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
+static void job_free(job_t* j) {
+    heap_caps_free(j->path);
+    if (j->body) {
+        memset(j->body, 0, strlen(j->body));
+        heap_caps_free(j->body);
+    }
+    heap_caps_free(j->save_to);
+}
+
+static void mkdirs_for(const char* file) {
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s", file);
+    for (char* p = tmp + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        mkdir(tmp, 0755);
+        *p = '/';
+    }
+}
+
+static void run(job_t* j, tos_net_result_t* r) {
+    memset(r, 0, sizeof(*r));
+    r->job = j->job;
+    char url[400], auth[112];
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(url, sizeof(url), "%s%s", s_host, j->path);
+    snprintf(auth, sizeof(auth), "Bearer %s", s_token);
+    const bool has_host = s_host[0] != 0, has_token = s_token[0] != 0;
+    xSemaphoreGive(s_lock);
+    if (!has_host) {
+        r->err = ESP_ERR_INVALID_STATE;
+        snprintf(r->error, sizeof(r->error), "没有填宿主地址");
+        return;
+    }
+    if ((r->err = wifi_up()) != ESP_OK) {
+        tos_net_status_t st;
+        tos_net_status(&st);
+        snprintf(r->error, sizeof(r->error), "%s", st.last_error);
+        return;
+    }
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .method = j->body ? HTTP_METHOD_POST : HTTP_METHOD_GET,
+        .timeout_ms = HTTP_TIMEOUT_MS,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .buffer_size = 4096,
+        .buffer_size_tx = 1536,
+        .disable_auto_redirect = true,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    memset(url, 0, sizeof(url));
+    if (!c) {
+        r->err = ESP_ERR_NO_MEM;
+        snprintf(r->error, sizeof(r->error), "内存不足");
+        return;
+    }
+    if (has_token) esp_http_client_set_header(c, "Authorization", auth);
+    memset(auth, 0, sizeof(auth));
+    if (j->app_hash[0]) esp_http_client_set_header(c, "X-App-Hash", j->app_hash);
+    if (j->inm[0]) esp_http_client_set_header(c, "If-None-Match", j->inm);
+    esp_http_client_set_header(c, "X-Device-Lang", "zh");
+    const int body_len = j->body ? (int)strlen(j->body) : 0;
+    if (j->body) esp_http_client_set_header(c, "Content-Type", "application/json");
+    esp_err_t err = esp_http_client_open(c, body_len);
+    if (err == ESP_OK && body_len && esp_http_client_write(c, j->body, body_len) != body_len) err = ESP_FAIL;
+    if (err == ESP_OK && esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+    if (err != ESP_OK) {
+        r->err = err;
+        snprintf(r->error, sizeof(r->error), "连不上宿主");
+        ESP_LOGW(TAG, "%s %s: %s", j->method, j->path, esp_err_to_name(err));
+        esp_http_client_cleanup(c);
+        return;
+    }
+    r->status = esp_http_client_get_status_code(c);
+    char* hv = NULL;
+    if (esp_http_client_get_header(c, "X-Tos-Hash", &hv) == ESP_OK && hv) snprintf(r->hash, sizeof(r->hash), "%s", hv);
+
+    FILE* out = NULL;
+    char tmp[260] = "";
+    if (j->save_to && r->status == 200) {
+        snprintf(tmp, sizeof(tmp), "%s.part", j->save_to);
+        mkdirs_for(tmp);
+        out = fopen(tmp, "wb");
+        if (!out) {
+            r->err = ESP_FAIL;
+            snprintf(r->error, sizeof(r->error), "写不进 TF 卡");
+            esp_http_client_cleanup(c);
+            return;
+        }
+    }
+    const size_t max = j->max_body ? j->max_body : BODY_DEFAULT_MAX;
+    char* buf = heap_caps_malloc(out ? 8192 : max + 1, PSRAM);
+    size_t len = 0;
+    bool too_big = false;
+    if (buf) {
+        for (;;) {
+            const int cap = out ? 8192 : (int)(max - len);
+            if (cap <= 0) {
+                too_big = true;
+                break;
+            }
+            const int n = esp_http_client_read(c, out ? buf : buf + len, cap);
+            if (n < 0) {
+                r->err = ESP_FAIL;
+                break;
+            }
+            if (n == 0) break;
+            if (out) {
+                if (fwrite(buf, 1, n, out) != (size_t)n) {
+                    r->err = ESP_FAIL;
+                    break;
+                }
+            }
+            len += n;
+        }
+    } else {
+        r->err = ESP_ERR_NO_MEM;
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (out) {
+        const bool ok = fclose(out) == 0 && r->err == ESP_OK;
+        heap_caps_free(buf);
+        buf = NULL;
+        if (ok) {
+            remove(j->save_to);
+            if (rename(tmp, j->save_to) != 0) r->err = ESP_FAIL;
+        } else {
+            remove(tmp);
+        }
+    } else if (buf) {
+        buf[len] = 0;
+        r->body = buf;
+    }
+    r->len = len;
+    if (too_big) {
+        r->err = ESP_ERR_INVALID_SIZE;
+        snprintf(r->error, sizeof(r->error), "回复太大");
+    } else if (r->err != ESP_OK) {
+        snprintf(r->error, sizeof(r->error), "传到一半断了");
+    }
+    ESP_LOGI(TAG, "%s %s -> %d, %u bytes", j->method, j->path, r->status, (unsigned)len);
+}
+
+static void task(void* arg) {
+    job_t j;
+    for (;;) {
+        if (xQueueReceive(s_jobs, &j, s_online ? pdMS_TO_TICKS(IDLE_OFF_MS) : portMAX_DELAY) != pdTRUE) {
+            wifi_down();
+            continue;
+        }
+        tos_net_result_t r;
+        run(&j, &r);
+        job_free(&j);
+        if (xQueueSend(s_done, &r, pdMS_TO_TICKS(5000)) != pdTRUE) tos_net_free(&r);
+    }
+}
+
+esp_err_t tos_net_start(void (*activity)(bool online)) {
+    if (s_jobs) return ESP_OK;
+    s_activity = activity;
+    s_lock = xSemaphoreCreateMutex();
+    s_bits = xEventGroupCreate();
+    // 只读也要先初始化 NVS；分区有问题就算了，绝不擦。/ NVS must be initialised even to read; if the partition is in a
+    // bad state, give up — never erase it.
+    const esp_err_t nv = nvs_flash_init();
+    if (nv != ESP_OK) ESP_LOGW(TAG, "nvs not usable (%s); Treader Wi-Fi and pairing unavailable", esp_err_to_name(nv));
+    tos_net_reload();
+    // 出错只是不能联网，不能让整机重启。/ A failure only means no networking; it must never reboot the device.
+    const esp_err_t ni = esp_netif_init();
+    if (ni != ESP_OK) return ni;
+    const esp_err_t loop = esp_event_loop_create_default();
+    if (loop != ESP_OK && loop != ESP_ERR_INVALID_STATE) return loop;
+    s_netif = esp_netif_create_default_wifi_sta();
+    esp_event_handler_instance_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_event, NULL, NULL);
+    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, NULL);
+    s_jobs = xQueueCreate(QUEUE_LEN, sizeof(job_t));
+    s_done = xQueueCreate(QUEUE_LEN, sizeof(tos_net_result_t));
+    // TLS 握手要比较大的栈，放片内内存。/ The TLS handshake needs a sizable stack, in internal RAM.
+    if (xTaskCreate(task, "tos_net", 10240, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    return ESP_OK;
+}
+
+int tos_net_submit(const tos_net_req_t* req) {
+    if (!s_jobs || !req || !req->path) return 0;
+    job_t j = {0};
+    j.job = ++s_seq;
+    snprintf(j.method, sizeof(j.method), "%s", req->body ? "POST" : "GET");
+    j.path = dup_psram(req->path);
+    j.body = dup_psram(req->body);
+    j.save_to = dup_psram(req->save_to);
+    if (req->app_hash) snprintf(j.app_hash, sizeof(j.app_hash), "%s", req->app_hash);
+    if (req->if_none_match) snprintf(j.inm, sizeof(j.inm), "%s", req->if_none_match);
+    j.max_body = req->max_body;
+    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+        job_free(&j);
+        return 0;
+    }
+    return j.job;
+}
+
+bool tos_net_take(tos_net_result_t* out) { return s_done && xQueueReceive(s_done, out, 0) == pdTRUE; }
+
+void tos_net_free(tos_net_result_t* r) {
+    heap_caps_free(r->body);
+    r->body = NULL;
+}

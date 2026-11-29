@@ -24,6 +24,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "sha256.h"
+#include "tos_json.h"
 #include "zip_reader.h"
 
 // 路径都有长度上限（id ≤ 64、哈希 16、根目录 ≤ 127）；万一被截断只会找不到文件、按失败处理，所以不把截断警告当错误。
@@ -135,115 +136,21 @@ static void* load(const char* path, size_t max, size_t* len) {
 
 /* ---- manifest：只读顶层几个字段 / manifest: a few top-level fields only ---- */
 
-static const char* ws(const char* p) {
-    while (*p && isspace((unsigned char)*p)) p++;
-    return p;
-}
-
-// 读一个 JSON 字符串到 out（UTF-8，支持常见转义和 \uXXXX 基本平面）；返回字符串之后的位置。/ Read a JSON string into
-// out (UTF-8, common escapes and BMP \uXXXX); returns the position after it.
-static const char* jstr(const char* p, char* out, size_t cap) {
-    size_t n = 0;
-    if (*p != '"') return NULL;
-    for (p++; *p && *p != '"'; p++) {
-        char c = *p;
-        if (c == '\\') {
-            p++;
-            c = *p == 'n' ? '\n' : *p == 't' ? '\t' : *p == 'r' ? '\r' : *p == 'b' ? '\b' : *p == 'f' ? '\f' : *p;
-            if (*p == 'u') {
-                unsigned cp = 0;
-                for (int i = 0; i < 4; i++) {
-                    p++;
-                    cp = cp * 16 + (isdigit((unsigned char)*p) ? *p - '0' : (tolower((unsigned char)*p) - 'a' + 10));
-                }
-                char u[3];
-                int k = 0;
-                if (cp < 0x80) u[k++] = (char)cp;
-                else if (cp < 0x800) {
-                    u[k++] = (char)(0xC0 | cp >> 6);
-                    u[k++] = (char)(0x80 | (cp & 0x3F));
-                } else {
-                    u[k++] = (char)(0xE0 | cp >> 12);
-                    u[k++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                    u[k++] = (char)(0x80 | (cp & 0x3F));
-                }
-                for (int i = 0; i < k && n + 1 < cap; i++) out[n++] = u[i];
-                continue;
-            }
-        }
-        if (n + 1 < cap) out[n++] = c;
-    }
-    if (cap) out[n] = 0;
-    return *p == '"' ? p + 1 : NULL;
-}
-
-static const char* jskip(const char* p) {
-    p = ws(p);
-    if (*p == '"') {
-        char dummy[1];
-        return jstr(p, dummy, 0);
-    }
-    if (*p == '{' || *p == '[') {
-        int depth = 0;
-        for (; *p; p++) {
-            if (*p == '"') {
-                char dummy[1];
-                p = jstr(p, dummy, 0);
-                if (!p) return NULL;
-                p--;
-            } else if (*p == '{' || *p == '[') depth++;
-            else if (*p == '}' || *p == ']') {
-                if (--depth == 0) return p + 1;
-            }
-        }
-        return NULL;
-    }
-    while (*p && *p != ',' && *p != '}' && *p != ']') p++;
-    return p;
-}
-
-// 在对象 obj（指向 '{'）里找顶层键，返回值的位置。/ Find a top-level key in obj (at '{'); returns the value position.
-static const char* jfind(const char* obj, const char* key) {
-    const char* p = ws(obj);
-    if (*p != '{') return NULL;
-    p++;
-    for (;;) {
-        p = ws(p);
-        if (*p == '}' || !*p) return NULL;
-        char k[64];
-        p = jstr(p, k, sizeof(k));
-        if (!p) return NULL;
-        p = ws(p);
-        if (*p != ':') return NULL;
-        p = ws(p + 1);
-        if (!strcmp(k, key)) return p;
-        p = jskip(p);
-        if (!p) return NULL;
-        p = ws(p);
-        if (*p == ',') p++;
-    }
-}
-
-static bool jget_str(const char* obj, const char* key, char* out, size_t cap) {
-    const char* v = jfind(obj, key);
-    return v && *v == '"' && jstr(v, out, cap);
-}
-
 // 名字可以是字符串，也可以是 {"zh": …, "en": …}（先取中文）。/ The name is a string or {"zh": …, "en": …} (Chinese
 // first).
 static bool jget_name(const char* obj, char* out, size_t cap) {
-    const char* v = jfind(obj, "name");
+    const char* v = tos_json_find(obj, "name");
     if (!v) return false;
-    if (*v == '"') return jstr(v, out, cap) != NULL;
-    return *v == '{' && (jget_str(v, "zh", out, cap) || jget_str(v, "en", out, cap));
+    if (*v == '"') return tos_json_read_str(v, out, cap) != NULL;
+    return *v == '{' && (tos_json_get_str(v, "zh", out, cap) || tos_json_get_str(v, "en", out, cap));
 }
 
 // "1.5M"、"768K" 或数字（字节）→ KB。/ "1.5M", "768K" or a number of bytes, to KB.
 static int jget_heap_kb(const char* obj) {
-    const char* v = jfind(obj, "memory");
+    const char* v = tos_json_find(obj, "memory");
     if (!v) return 0;
     char s[24] = {0};
-    if (*v == '"') jstr(v, s, sizeof(s));
+    if (*v == '"') tos_json_read_str(v, s, sizeof(s));
     else snprintf(s, sizeof(s), "%.20s", v);
     char* end;
     const double num = strtod(s, &end);
@@ -332,12 +239,12 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         goto done;
     }
     char runtime[16] = "";
-    if (!jget_str(manifest, "id", r->id, sizeof(r->id)) || !valid_id(r->id)) {
+    if (!tos_json_get_str(manifest, "id", r->id, sizeof(r->id)) || !valid_id(r->id)) {
         fail(r, "manifest 里的 id 不对（只能用小写字母、数字和 . _ -，3 到 64 个字符）");
         goto done;
     }
-    jget_str(manifest, "version", r->version, sizeof(r->version));
-    const char* rv = jfind(manifest, "runtime");
+    tos_json_get_str(manifest, "version", r->version, sizeof(r->version));
+    const char* rv = tos_json_find(manifest, "runtime");
     if (rv) snprintf(runtime, sizeof(runtime), "%.15s", rv);
     if (atoi(runtime) > TOS_RUNTIME_VERSION) {
         fail(r, "需要更新的系统才能运行");
@@ -520,7 +427,7 @@ static bool load_app(const char* id, tos_pkg_app_t* a) {
     if (!m) return false;
     snprintf(a->id, sizeof(a->id), "%s", id);
     if (!jget_name(m, a->name, sizeof(a->name))) snprintf(a->name, sizeof(a->name), "%s", id);
-    jget_str(m, "version", a->version, sizeof(a->version));
+    tos_json_get_str(m, "version", a->version, sizeof(a->version));
     a->heap_kb = jget_heap_kb(m);
     heap_caps_free(m);
     snprintf(p, sizeof(p), "%s/trial", code_dir);

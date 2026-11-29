@@ -21,9 +21,10 @@ gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos
 
 # 应用：设备同一份包管理、QuickJS 和 tos_js。/ Apps with the device's own package manager, QuickJS and tos_js.
 gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -Icomponents/quickjs/include \
-    -Icomponents/tos_pkg/include -Icomponents/tos_pkg \
+    -Icomponents/tos_pkg/include -Icomponents/tos_pkg -Icomponents/tos_json/include -Icomponents/tos_net/include \
     tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
     components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c \
+    components/tos_json/tos_json.c tools/render/net_stub.c \
     components/tos_font/ttf_font.c components/quickjs/quickjs-amalgam.c \
     "$OBJ/builtin_ttf.o" -lz -lm -lpthread -o "$OBJ/apps"
 "$OBJ/apps" "$OUT"

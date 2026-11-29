@@ -237,7 +237,7 @@ int main(int argc, char** argv) {
     // 管理页：点卸载先弹确认框，取消不卸，确定才卸。/ Manage page: uninstall asks first; cancel keeps the app,
     // confirm removes it.
     launcher();
-    tap(1);   // 管理 / Manage
+    tap(2);   // 管理（第二个标题按钮，第一个是宿主）/ Manage (second header button; the first is Host)
     tap(1);   // 第一行（按名字排序）/ First row (sorted by name)
     shot("launcher_confirm");
     int ids[2], found = 0, x, y;
@@ -253,6 +253,20 @@ int main(int argc, char** argv) {
         if (tos_ui_find(id, 0, &x, &y)) ids[found++] = id;
     if (found == 2) tap(ids[1]);   // 卸载 / Uninstall
     check("confirm uninstalls the app", !tos_js_find("demo.crashy"));
+
+    // 宿主页：离线时也能打开；remote.call 离线没有缓存就报错，应用不会崩。/ Host page opens offline; remote.call
+    // offline without a cache rejects and the app does not crash.
+    launcher();
+    tap(1);   // 宿主 / Host
+    shot("launcher_host");
+    check("host page opens", on("os.launcher"));
+    put_inbox("demo.hello-1.0.0.tpk");
+    launcher();
+    open_app("demo.hello");
+    tos_js_tick();
+    pump();
+    shot("hello_offline");
+    check("remote.call offline keeps the app running", on("demo.hello"));
 
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);

@@ -35,7 +35,10 @@
 #include "read_pico_pmu.h"
 #include "read_pico_sd.h"
 #include "app_touch.h"
+#include <time.h>
+
 #include "tos_js.h"
+#include "tos_net.h"
 #include "tos_pkg.h"
 #include "tos_power.h"
 #include "tos_ui.h"
@@ -89,6 +92,34 @@ static void present(tos_present_t p) {
 }
 
 static void launch(const tos_js_app_t* app, bool boot);
+
+// 状态栏：电量、充电、时间（对过时才显示）、联网时的网络名。/ Status bar: battery, charging, time (once set) and the
+// network name while online.
+static bool s_pmu_ok;
+
+static tos_status_t read_status(void) {
+    tos_status_t st = {.battery = -1};
+    if (s_pmu_ok && read_pico_pmu_refresh() == ESP_OK) {
+        const pmu_snapshot_t* p = read_pico_pmu_get();
+        st.battery = (p->soc_permille + 5) / 10;
+        if (st.battery > 100) st.battery = 100;
+        st.charging = p->charge_state == PMU_CHARGE_CHARGING;
+    }
+    const time_t now = time(NULL);
+    if (now > 1735689600) {
+        struct tm tm;
+        localtime_r(&now, &tm);
+        snprintf(st.clock, sizeof(st.clock), "%02d:%02d", tm.tm_hour, tm.tm_min);
+    }
+    tos_net_status_t ns;
+    tos_net_status(&ns);
+    if (ns.online) snprintf(st.net, sizeof(st.net), "%.20s", ns.ssid);
+    return st;
+}
+
+// 联网时 TLS 和 Wi-Fi 的缓冲在 PSRAM 里和刷屏抢带宽，刷屏多留余量（同 Treader）。/ While online, TLS and Wi-Fi
+// buffers in PSRAM compete with presenting, so give the refresh more margin (as in Treader).
+static void on_net(bool online) { display_set_bulk_io(online); }
 
 // 取走应用交出的树并推屏；有切换请求就换应用。force >= 0 时用它当提交方式。/ Take the app's tree and present it;
 // switch apps on request. force >= 0 overrides the commit kind.
@@ -192,6 +223,10 @@ static void lock_and_sleep(void) {
     epd_poweron();
     epd_clear();
     epd_hl_set_all_white(&s_hl);
+    {
+        const tos_status_t st = read_status();
+        tos_ui_set_status(&st);
+    }
     present(tos_ui_redraw(TOS_REFRESH_GC16));
     app_touch_flush();
     app_touch_resume();
@@ -212,6 +247,7 @@ void app_main(void) {
     if (!vcom_ok) ESP_LOGW(TAG, "panel VCOM unset, keeping board default");
     tos_power_bind(hw.touch, hw.sensor);
 
+    s_pmu_ok = hw.pmu_ready;
     s_hl = hw.hl;
     s_fb = hw.framebuffer;
     s_w = epd_rotated_display_width();
@@ -223,6 +259,25 @@ void app_main(void) {
     epd_hl_set_all_white(&s_hl);
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
+    // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
+    // the task only, no connection); the status bar reads its state.
+    if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
+    {
+        const tos_status_t st = read_status();
+        tos_ui_set_status(&st);
+    }
+    // 应用区：开机就划出来，之后每个应用都用它，不会因为碎片打不开。给系统（联网、图片、字体）留 1.5 MB，最多 4.5 MB。
+    // App area: carved at boot and used by every app from then on, so fragmentation never blocks a launch. Leaves
+    // 1.5 MB for the system (networking, images, fonts), at most 4.5 MB.
+    {
+        const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        size_t area = largest > 1536 * 1024 ? largest - 1536 * 1024 : 0;
+        if (area > 4608 * 1024) area = 4608 * 1024;
+        area &= ~(size_t)0xFFF;
+        const bool ok = area >= 1024 * 1024 && tos_js_reserve_area(area);
+        ESP_LOGI(TAG, "app area %s: %u KB (PSRAM largest block was %u KB)", ok ? "reserved" : "NOT reserved",
+                 (unsigned)(area / 1024), (unsigned)(largest / 1024));
+    }
     // 刷屏期间由采样任务替主循环读触摸，点的下一下不丢。/ While presenting, the sampling task reads touch for the loop
     // so the next tap is not lost.
     if (hw.touch_ready) app_touch_start(hw.touch);
@@ -239,6 +294,7 @@ void app_main(void) {
 
     bool down = false, on_key_strip = false;
     int x0 = 0, y0 = 0, lx = 0, ly = 0;
+    int64_t last_status_ms = esp_timer_get_time() / 1000;
     int64_t last_pmu_ms = 0, ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
     for (;;) {
         const int64_t now = esp_timer_get_time() / 1000;
@@ -286,6 +342,13 @@ void app_main(void) {
 
         tos_js_tick();
         pump(-1);
+        // 状态栏每分钟更新一次（联网状态变了也会在这一轮显示）。/ The status bar updates once a minute (network
+        // changes show up on that round too).
+        if (!down && now - last_status_ms >= 60000) {
+            last_status_ms = now;
+            const tos_status_t st = read_status();
+            present(tos_ui_set_status(&st));
+        }
         do_system(tos_js_take_system());
 
         if (hw.pmu_ready && now - last_pmu_ms >= PMU_POLL_MS) {

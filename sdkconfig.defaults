@@ -89,3 +89,7 @@ CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
 CONFIG_LWIP_TCP_SACK_OUT=y
 
 # USB 传书：TinyUSB U 盘。/ USB transfer: TinyUSB mass storage.
+# TreaderOS 不让 Wi-Fi 和射频校准往 NVS 写，只写自己的 tos 命名空间。
+# TreaderOS keeps Wi-Fi and PHY calibration out of NVS; it writes only its own tos namespace.
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n

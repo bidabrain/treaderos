@@ -1,0 +1,85 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：TreaderOS 联网服务。只在后台任务里联网：有请求才起 Wi-Fi，空闲 30 秒就关；请求排队一个个做，结果由主循环取。
+ * Wi-Fi 先用 TF 卡 TreaderOS/config.json 里写的，没有就只读 Treader 存在 NVS 的那一个（不改它）。
+ * 宿主地址写在同一个 config.json；配对拿到的令牌存在 NVS 的 tos 命名空间。
+ *
+ * English: TreaderOS networking. Networking happens only on a background task: Wi-Fi comes up on demand and goes down
+ * after 30 idle seconds; requests queue and run one at a time, and the main loop collects results. Wi-Fi comes from
+ * TreaderOS/config.json on the TF card, else from the network Treader saved in NVS (read-only). The host address
+ * lives in the same config.json; the pairing token is kept in NVS namespace tos.
+ *
+ * 冻结：不写 Treader 的 NVS 命名空间，只写 tos；不碰界面。
+ * Frozen: never writes Treader's NVS namespaces, only tos; no UI.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// 系统配置文件（TF 卡）。/ System config file on the TF card.
+#define TOS_NET_CONFIG_PATH "/sdcard/TreaderOS/config.json"
+
+/// 起联网服务（不连网）。activity 在 Wi-Fi 开关时回调（主程序用它调整刷屏）。/ Start the service without connecting;
+/// activity is called when Wi-Fi goes up or down (the main program adjusts presenting).
+esp_err_t tos_net_start(void (*activity)(bool online));
+
+/// 重新读配置（宿主地址、Wi-Fi）。/ Re-read the config (host address, Wi-Fi).
+void tos_net_reload(void);
+
+typedef struct {
+    bool has_wifi;          ///< 有能用的 Wi-Fi / A usable Wi-Fi network
+    bool wifi_from_treader; ///< Wi-Fi 来自 Treader 保存的 / Wi-Fi taken from Treader's saved network
+    char ssid[33];
+    bool has_host;          ///< 填了宿主地址 / A host address is set
+    char host[160];
+    bool paired;            ///< 有令牌 / Holds a token
+    bool online;            ///< Wi-Fi 现在连着 / Wi-Fi is up right now
+    char last_error[96];    ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
+} tos_net_status_t;
+void tos_net_status(tos_net_status_t* out);
+
+/// 存 / 清配对令牌（NVS tos 命名空间）。/ Store or clear the pairing token (NVS namespace tos).
+esp_err_t tos_net_set_token(const char* token);
+
+/// 一个请求。path 是宿主上的路径（/v1/...）；body 为 NULL 时用 GET。save_to 非空时把响应体写进这个文件。
+/// / One request. path is a host path (/v1/...); a NULL body means GET. With save_to, the body goes to that file.
+typedef struct {
+    const char* method;
+    const char* path;
+    const char* body;
+    const char* app_hash;   ///< X-App-Hash
+    const char* if_none_match;
+    const char* save_to;
+    size_t max_body;        ///< 内存里最多收多少字节（0 用 256 KB）/ Most bytes kept in memory (0 for 256 KB)
+} tos_net_req_t;
+
+typedef struct {
+    int job;
+    esp_err_t err;          ///< ESP_OK 表示拿到了 HTTP 响应 / ESP_OK means an HTTP response arrived
+    int status;             ///< HTTP 状态码 / HTTP status
+    char* body;             ///< 响应体（PSRAM，以 0 结尾，调用方 tos_net_free）/ Body (PSRAM, NUL-terminated; caller frees)
+    size_t len;
+    char hash[72];          ///< X-Tos-Hash
+    char error[96];         ///< 失败原因（给人看）/ Why it failed (for people)
+} tos_net_result_t;
+
+/// 排一个请求，返回编号（失败返回 0）。字符串都会复制。/ Queue a request and return its id (0 on failure). Strings
+/// are copied.
+int tos_net_submit(const tos_net_req_t* req);
+/// 取一个完成的结果；没有返回 false。/ Take one finished result; false when none.
+bool tos_net_take(tos_net_result_t* out);
+void tos_net_free(tos_net_result_t* r);
+
+#ifdef __cplusplus
+}
+#endif

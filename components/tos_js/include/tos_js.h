@@ -42,7 +42,12 @@ typedef struct {
 void tos_js_refresh_apps(void);
 
 #define TOS_JS_HEAP_DEFAULT (1536 * 1024)
-#define TOS_JS_HEAP_MAX (2560 * 1024)
+/// 开机划出固定的应用区（PSRAM 里一整块），之后每个应用的 JS 堆都放在里面，不再临时申请；应用申请的 JS 堆最多到
+/// 应用区大小。不调用时退回每次临时申请。/ Reserve the fixed app area at boot (one PSRAM block); every app's JS heap
+/// lives in it from then on, never allocated ad hoc, and an app may ask for up to its size. Without it, heaps are
+/// allocated per launch.
+bool tos_js_reserve_area(size_t bytes);
+size_t tos_js_area_size(void);
 /// 单次进入 JS 的时间上限。/ Time limit for one entry into JS.
 #define TOS_JS_SLICE_MS 2000
 

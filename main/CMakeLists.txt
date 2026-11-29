@@ -9,6 +9,7 @@ idf_component_register(
         "apps/launcher.js"
     REQUIRES
         tos_js
+        tos_net
         tos_pkg
         tos_ui
         tos_font

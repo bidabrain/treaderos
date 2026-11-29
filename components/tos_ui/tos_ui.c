@@ -812,8 +812,49 @@ static void draw_pager(const frame_t* f) {
     text_at(s_w / 2, pv.y + (pv.height - S(30)) / 2, S(28), label, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE, true);
 }
 
+/* ---- 状态栏 / Status bar ---- */
+
+// 页面最上面一条：左边时间，右边电量图标和百分比，中间偏右是联网时的网络名。只用黑白，所以可以 DU 单独刷。
+// The top strip: time on the left, battery icon and percentage on the right, and the network name while online. Black
+// and white only, so it can be refreshed on its own with DU.
+static tos_status_t s_status = {.battery = -1};
+
+static EpdRect status_rect(void) { return (EpdRect){0, 0, s_w, S(40)}; }
+
+static void draw_status(void) {
+    const int y = S(6), h = S(28), px = S(22);
+    int right = s_w - MARGIN;
+    if (s_status.battery >= 0) {
+        const int bw = S(36), bh = S(18), bx = right - bw - S(4), by = y + (h - bh) / 2;
+        const int t = S(2) < 2 ? 2 : S(2);
+        fill((EpdRect){bx, by, bw, bh}, INK_BLACK);
+        fill((EpdRect){bx + t, by + t, bw - 2 * t, bh - 2 * t}, INK_WHITE);
+        fill((EpdRect){bx + bw, by + bh / 3, S(4), bh - 2 * (bh / 3)}, INK_BLACK);
+        const int pct = s_status.battery > 100 ? 100 : s_status.battery;
+        fill((EpdRect){bx + 2 * t, by + 2 * t, (bw - 4 * t) * pct / 100, bh - 4 * t}, INK_BLACK);
+        char label[24];
+        snprintf(label, sizeof(label), "%s%d%%", s_status.charging ? "+" : "", pct);
+        text_at(bx - S(8), y + (h - px) / 2 - S(2), px, label, EPD_DRAW_ALIGN_RIGHT, INK_BLACK, INK_WHITE, true);
+        right = bx - S(8) - ttf_text_width_px(px, label) - S(20);
+    }
+    if (s_status.net[0]) text_at(right, y + (h - px) / 2 - S(2), px, s_status.net, EPD_DRAW_ALIGN_RIGHT, INK_BLACK,
+                                 INK_WHITE, true);
+    if (s_status.clock[0]) text_at(MARGIN, y + (h - px) / 2 - S(2), px, s_status.clock, EPD_DRAW_ALIGN_LEFT,
+                                   INK_BLACK, INK_WHITE, true);
+}
+
+tos_present_t tos_ui_set_status(const tos_status_t* st) {
+    if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    s_status = *st;
+    if (!s_fb) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    fill(status_rect(), INK_WHITE);
+    draw_status();
+    return (tos_present_t){TOS_REFRESH_DU, status_rect()};
+}
+
 static void draw_frame(const frame_t* f) {
     fill((EpdRect){0, 0, s_w, s_h}, INK_WHITE);
+    draw_status();
     const tos_node_t* page = f->tree ? f->tree->root : NULL;
     header_layout(page);
     draw_header(page);
