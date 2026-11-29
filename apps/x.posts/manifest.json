@@ -1,0 +1,14 @@
+{
+  "id": "x.posts",
+  "name": { "zh": "X", "en": "X" },
+  "version": "0.1.0",
+  "runtime": 1,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["status", "feed", "refresh", "note", "images", "release", "resume"]
+  },
+  "server": {
+    "hosts": ["twimg.com"]
+  }
+}

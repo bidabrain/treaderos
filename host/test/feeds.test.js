@@ -117,3 +117,107 @@ test("xiaohongshu: follow round, recommendations, details, images, pause and lim
   assert.equal((await xhs.status(f.ctx)).paused, "");
   assert.equal(f.human(), null);
 });
+
+test("weibo: visitor cookie from the browser, follow and hot rounds, long text, comments, captcha pause", async () => {
+  const wb = await import("../../apps/weibo.posts/server.js");
+  wb.__setTimeScale(0);
+  const calls = [];
+  let captcha = false;
+  const mblog = (id, text, extra = {}) => ({ id, text, user: { screen_name: "博主" }, created_at: "Mon Jan 01 10:00:00 +0800 2024", attitudes_count: 5, comments_count: 2, reposts_count: 1, pics: [{ large: { url: "https://wx1.sinaimg.cn/large/a.jpg" } }], ...extra });
+  const f = fakeCtx(() => ({}), { uids: "https://m.weibo.cn/u/1234567 7654321" });
+  f.ctx.browser.use = async (fn) => fn({ goto: async () => {} }, { cookies: async () => [{ name: "SUB", value: "s1" }, { name: "XSRF-TOKEN", value: "x1" }] });
+  f.ctx.fetch = async (url, opts = {}) => {
+    const u = new URL(url);
+    if (u.hostname.endsWith("sinaimg.cn")) return new Response(await sharp({ create: { width: 200, height: 300, channels: 3, background: "#777" } }).jpeg().toBuffer());
+    calls.push(u.pathname + u.search + " " + (opts.headers.cookie || ""));
+    if (captcha) return Response.json({ ok: 0, url: "https://m.weibo.cn/captcha?x=1" });
+    const cid = u.searchParams.get("containerid") || "";
+    if (cid.startsWith("2304131234567")) return Response.json({ ok: 1, data: { cards: [{ mblog: mblog("5000000001", "第一条<br/>第二行", { isLongText: true }) }, { mblog: mblog("5000000002", "视频", { page_info: { type: "video" } }) }] } });
+    if (cid.startsWith("2304137654321")) return Response.json({ ok: 1, data: { cards: [{ card_group: [{ mblog: mblog("5000000003", "第三条") }] }] } });
+    if (cid.startsWith("102803")) return Response.json({ ok: 1, data: { cards: [{ mblog: mblog("5000000009", "热门一") }] } });
+    if (u.pathname === "/statuses/extend") return Response.json({ ok: 1, data: { longTextContent: "第一条的全文&amp;更多" } });
+    if (u.pathname === "/api/comments/show") return Response.json({ ok: 1, data: { data: [{ user: { screen_name: "网友" }, text: "说得好", like_count: 3 }] } });
+    return Response.json({ ok: 0 });
+  };
+  assert.equal((await wb.refresh(f.ctx, { seg: "follow" })).started, true);
+  await Promise.all(f.tasks);
+  const feed = await wb.feed(f.ctx, { seg: "follow" });
+  assert.deepEqual(feed.posts.map((p) => p.id).sort(), ["5000000001", "5000000003"], "video skipped");
+  assert.ok(calls[0].endsWith("SUB=s1; XSRF-TOKEN=x1"), "visitor cookie from the browser");
+  assert.equal((await wb.refresh(f.ctx, { seg: "follow" })).started, false, "rounds at least 30 minutes apart");
+  await wb.refresh(f.ctx, { seg: "hot" });
+  await Promise.all(f.tasks);
+  assert.equal((await wb.feed(f.ctx, { seg: "hot" })).posts[0].title, "热门一");
+  assert.equal((await wb.note(f.ctx, { id: "5000000001" })).pending, true);
+  await Promise.all(f.tasks);
+  const d = (await wb.note(f.ctx, { id: "5000000001" })).post;
+  assert.equal(d.text, "第一条的全文&更多");
+  assert.equal(d.comments[0].user, "网友");
+  await wb.images(f.ctx, { id: "5000000001" });
+  await Promise.all(f.tasks);
+  assert.equal((await wb.images(f.ctx, { id: "5000000001" })).pages, 1);
+  captcha = true;
+  await wb.note(f.ctx, { id: "5000000003" });
+  await Promise.all(f.tasks);
+  await assert.rejects(wb.note(f.ctx, { id: "5000000003" }), /验证码/);
+  assert.equal(f.human().loginUrl, "https://m.weibo.cn/captcha?x=1");
+  await wb.resume(f.ctx);
+  assert.equal((await wb.status(f.ctx)).paused, "");
+});
+
+test("x: timeline from captured GraphQL, ads dropped, retweets, replies, pauses and the sleep window", async () => {
+  const x = await import("../../apps/x.posts/server.js");
+  x.__setTimeScale(0);
+  x.__configure({ sleepStart: 0, sleepEnd: 0 });
+  const user = (name, screen) => ({ core: { user_results: { result: { core: { name, screen_name: screen } } } } });
+  const tweet = (id, text, extra = {}) => ({ __typename: "Tweet", rest_id: id, ...user("作者" + id, "u" + id), legacy: { full_text: text, created_at: "Mon Jan 01 10:00:00 +0000 2024", favorite_count: 7, reply_count: 1, retweet_count: 2, quote_count: 1, display_text_range: [0, [...text].length], extended_entities: { media: [{ type: "photo", media_url_https: "https://pbs.twimg.com/media/a.jpg", original_info: { width: 100, height: 100 } }] }, ...extra } });
+  const entry = (eid, t, extra = {}) => ({ entryId: eid, content: { itemContent: { itemType: "TimelineTweet", ...extra, tweet_results: { result: t } } } });
+  const timeline = { data: { home: { home_timeline_urt: { instructions: [{ entries: [
+    entry("tweet-1", tweet("1001", "普通帖子")),
+    entry("promoted-tweet-2", tweet("1002", "广告")),
+    entry("tweet-3", tweet("1003", "也是广告"), { promotedMetadata: {} }),
+    entry("tweet-4", { __typename: "TweetWithVisibilityResults", tweet: tweet("1004", "RT", { retweeted_status_result: { result: tweet("1005", "原帖内容") } }) }),
+    { entryId: "cursor-bottom-1", content: {} },
+  ] }] } } } };
+  const detail = { data: { threaded_conversation_with_injections_v2: { instructions: [{ entries: [
+    { entryId: "conversationthread-9", content: { items: [{ item: { itemContent: { tweet_results: { result: tweet("2001", "一条回复") } } } }] } },
+  ] }] } } };
+  let path = "/home";
+  const f = fakeCtx(() => ({}), {});
+  f.ctx.browser.use = async (fn) => {
+    const handlers = [];
+    const page = {
+      on: (ev, h) => handlers.push(h),
+      async goto(url) {
+        if (url === "about:blank" || path !== "/home") return;
+        const isDetail = new URL(url).pathname.startsWith("/i/status/");
+        const name = isDetail ? "TweetDetail" : "HomeLatestTimeline";
+        for (const h of handlers) await h({ url: () => "https://x.com/i/api/graphql/abc/" + name + "?v=1", status: () => 200, json: async () => (isDetail ? detail : timeline) });
+      },
+      url: () => "https://x.com" + path,
+      locator: () => ({ first: () => ({ waitFor: async () => {} }), nth: () => ({ getAttribute: async () => "false", click: async () => {} }) }),
+      mouse: { move: async () => {}, wheel: async () => {} },
+    };
+    return fn(page);
+  };
+  f.ctx.fetch = async () => new Response(await sharp({ create: { width: 100, height: 100, channels: 3, background: "#555" } }).jpeg().toBuffer());
+  assert.equal((await x.refresh(f.ctx, { seg: "following" })).started, true);
+  await Promise.all(f.tasks);
+  const feed = await x.feed(f.ctx, { seg: "following" });
+  assert.deepEqual(feed.posts.map((p) => p.id), ["1001", "1005"], "ads dropped, retweet keeps the original");
+  assert.match(feed.posts[1].title, /原帖内容/);
+  assert.equal((await x.refresh(f.ctx, { seg: "following" })).started, false, "at least 60 minutes apart");
+  assert.equal((await x.note(f.ctx, { id: "1001" })).pending, true);
+  await Promise.all(f.tasks);
+  assert.equal((await x.note(f.ctx, { id: "1001" })).post.comments[0].text, "一条回复");
+  // 掉登录：暂停，请人走登录模式。/ Signed out: pause and ask for login mode.
+  path = "/i/flow/login";
+  assert.equal((await x.refresh(f.ctx, { seg: "foryou" })).started, true);
+  await Promise.all(f.tasks);
+  assert.match((await x.status(f.ctx)).paused, /没登录/);
+  assert.equal(f.human().loginUrl, "https://x.com/i/flow/login");
+  await x.resume(f.ctx);
+  // 睡眠时段不刷。/ No refreshing inside the sleep window.
+  x.__configure({ sleepStart: 0, sleepEnd: 24 });
+  assert.match((await x.refresh(f.ctx, { seg: "foryou" })).message, /不刷/);
+});

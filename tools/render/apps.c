@@ -577,6 +577,29 @@ int main(int argc, char** argv) {
         shot("qr_block");
     }
 
+    // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
+    // offline refresh gives a readable message without crashing.
+    {
+        const char* feeds[][2] = {{"xhs.notes-0.1.0.tpk", "xhs.notes"}, {"weibo.posts-0.1.0.tpk", "weibo.posts"},
+                                  {"x.posts-0.1.0.tpk", "x.posts"}};
+        for (int i = 0; i < 3; i++) {
+            put_inbox(feeds[i][0]);
+            launcher();
+            open_app(feeds[i][1]);
+            settle_net();
+            char what[96];
+            snprintf(what, sizeof(what), "%s opens", feeds[i][1]);
+            check(what, on(feeds[i][1]));
+            tap_text("刷新");
+            settle_net();
+            snprintf(what, sizeof(what), "%s offline refresh keeps it running", feeds[i][1]);
+            check(what, on(feeds[i][1]));
+            char name[64];
+            snprintf(name, sizeof(name), "feed_%s", feeds[i][1]);
+            shot(name);
+        }
+    }
+
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);
     tos_js_refresh_apps();

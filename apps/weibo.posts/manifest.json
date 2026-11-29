@@ -1,0 +1,17 @@
+{
+  "id": "weibo.posts",
+  "name": { "zh": "微博", "en": "Weibo" },
+  "version": "0.1.0",
+  "runtime": 1,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["status", "feed", "refresh", "note", "images", "release", "resume"]
+  },
+  "server": {
+    "hosts": ["weibo.cn", "sinaimg.cn"]
+  },
+  "settings": [
+    { "key": "uids", "type": "string", "label": "关注的人：uid 或主页链接（m.weibo.cn/u/… 或 weibo.com/u/…），空格或换行隔开" }
+  ]
+}
