@@ -845,12 +845,12 @@ static void draw_status(void) {
 }
 
 tos_present_t tos_ui_set_status(const tos_status_t* st) {
-    if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_status = *st;
-    if (!s_fb) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (!s_fb) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     fill(status_rect(), INK_WHITE);
     draw_status();
-    return (tos_present_t){TOS_REFRESH_DU, status_rect()};
+    return (tos_present_t){.mode = TOS_REFRESH_DU, .area = status_rect()};
 }
 
 static void draw_frame(const frame_t* f) {
@@ -943,15 +943,15 @@ static bool s_force_full;
 static int s_updates_since_settle;
 
 static tos_present_t full(tos_refresh_t mode) {
-    return (tos_present_t){mode, (EpdRect){0, 0, s_w, s_h}};
+    return (tos_present_t){.mode = mode, .area = (EpdRect){0, 0, s_w, s_h}};
 }
 
 static tos_present_t plan(dirty_t d) {
-    if (d.count == 0 || d.area.width <= 0) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (d.count == 0 || d.area.width <= 0) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     const long a = (long)d.area.width * d.area.height, screen = (long)s_w * s_h;
-    if (!d.gray && a * 4 <= screen) return (tos_present_t){TOS_REFRESH_DU, d.area};
+    if (!d.gray && a * 4 <= screen) return (tos_present_t){.mode = TOS_REFRESH_DU, .area = d.area};
     if (a * 10 >= screen * 6) return full(TOS_REFRESH_GL16);
-    return (tos_present_t){TOS_REFRESH_GL16, d.area};
+    return (tos_present_t){.mode = TOS_REFRESH_GL16, .area = d.area};
 }
 
 static tos_present_t diff(void) {
@@ -999,7 +999,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     // when the keyboard closes.
     if (tkbd_active()) {
         s_pending = (EpdRect){0};
-        return (tos_present_t){TOS_REFRESH_NONE, {0}};
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     draw_frame(&s_cur);
     tos_present_t p;
@@ -1050,13 +1050,13 @@ bool tos_ui_find(int handler, int index, int* x, int* y) {
 
 tos_present_t tos_ui_turn(int dir) {
     const int next = s_page + dir;
-    if (tkbd_active() || next < 0 || next >= s_cur.pages) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (tkbd_active() || next < 0 || next >= s_cur.pages) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_page = next;
     draw_frame(&s_cur);
     s_pending = (EpdRect){0};
     const EpdRect body = {0, header_h(), s_w, s_h - header_h()};
     ESP_LOGI(TAG, "turn to page %d/%d", s_page + 1, s_cur.pages);
-    return (tos_present_t){TOS_REFRESH_GL16, body};
+    return (tos_present_t){.mode = TOS_REFRESH_GL16, .area = body};
 }
 
 static bool hit(EpdRect r, int x, int y) {
@@ -1093,7 +1093,7 @@ tos_present_t tos_ui_press(int x, int y) {
     if (tkbd_active()) {
         const EpdRect m = tkbd_press(x, y);
         s_pressed_kind = 6;
-        return (tos_present_t){m.width > 0 ? TOS_REFRESH_DU : TOS_REFRESH_NONE, m};
+        return (tos_present_t){.mode = m.width > 0 ? TOS_REFRESH_DU : TOS_REFRESH_NONE, .area = m};
     }
     EpdRect target = {0};
     bool bar = false;
@@ -1130,18 +1130,18 @@ boxes:
         target = b->r;
         bar = b->node->kind == TOS_ROW;
     }
-    if (!s_pressed_kind) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (!s_pressed_kind) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新。/ Switches, segments and check rows change
     // look right away, so skip the separate pressed-state refresh.
     if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB
                       || (s_pressed->node->kind == TOS_ROW && (s_pressed->node->flags & TOS_F_CHECK)))) {
         s_pressed_mark = (EpdRect){0};
-        return (tos_present_t){TOS_REFRESH_NONE, {0}};
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     s_mark_bar = bar;
     s_pressed_mark = press_mark(target, bar);
     draw_mark(s_pressed_mark, bar, true);
-    return (tos_present_t){TOS_REFRESH_DU, s_pressed_mark};
+    return (tos_present_t){.mode = TOS_REFRESH_DU, .area = s_pressed_mark};
 }
 
 // 关掉键盘，把下面的页面整屏画回来。/ Close the keyboard and draw the page underneath back in full.
@@ -1155,10 +1155,10 @@ static tos_present_t kbd_close_redraw(void) {
 
 static tos_event_t kbd_release(bool inside, tos_present_t* out) {
     tos_event_t ev = {TOS_H_NONE, 0};
-    EpdRect area;
+    EpdRect area, area2;
     bool gray;
-    const tkbd_result_t r = tkbd_release(inside, &area, &gray);
-    tos_present_t p = {area.width > 0 ? (gray ? TOS_REFRESH_GL16 : TOS_REFRESH_DU) : TOS_REFRESH_NONE, area};
+    const tkbd_result_t r = tkbd_release(inside, &area, &area2, &gray);
+    tos_present_t p = {area.width > 0 ? (gray ? TOS_REFRESH_GL16 : TOS_REFRESH_DU) : TOS_REFRESH_NONE, area, area2};
     if (r == TKBD_SUBMIT || r == TKBD_CANCEL) {
         p = kbd_close_redraw();
         if (r == TKBD_SUBMIT) ev.handler = TOS_H_KBD;
@@ -1170,7 +1170,7 @@ static tos_event_t kbd_release(bool inside, tos_present_t* out) {
 bool tos_ui_kbd_active(void) { return tkbd_active(); }
 const char* tos_ui_kbd_text(void) { return tkbd_text(); }
 tos_present_t tos_ui_kbd_cancel(void) {
-    if (!tkbd_active()) return (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (!tkbd_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_pressed_kind = 0;
     return kbd_close_redraw();
 }
@@ -1182,7 +1182,7 @@ void tos_ui_kbd_reset(void) {
 
 tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     tos_event_t ev = {TOS_H_NONE, 0};
-    if (out) *out = (tos_present_t){TOS_REFRESH_NONE, {0}};
+    if (out) *out = (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     if (!s_pressed_kind) return ev;
     if (s_pressed_kind == 6) {
         s_pressed_kind = 0;
@@ -1193,7 +1193,7 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
         draw_mark(s_pressed_mark, s_mark_bar, false);
         s_pending = union_rect(s_pending, s_pressed_mark);
     }
-    const tos_present_t clear = {marked ? TOS_REFRESH_DU : TOS_REFRESH_NONE, s_pressed_mark};
+    const tos_present_t clear = {.mode = marked ? TOS_REFRESH_DU : TOS_REFRESH_NONE, .area = s_pressed_mark};
     const int kind = s_pressed_kind;
     const box_t* b = s_pressed;
     s_pressed_kind = 0;

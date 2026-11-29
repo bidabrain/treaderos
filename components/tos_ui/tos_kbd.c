@@ -45,8 +45,8 @@ static struct {
     // 按下的东西：键编号，或候选、返回。/ What is pressed: a key id, a candidate or back.
     int pressed;
     int press_x, press_y;
-    EpdRect mark;
 } K;
+static int s_field_h;   // 输入框上次画的高度 / Height the field was last drawn at
 
 enum {
     // 功能键编号从 256 起，不和字符键（ASCII）撞上。/ Function key ids start at 256, clear of character keys.
@@ -275,6 +275,7 @@ static void text_b(int x, int y, int px, const char* s, enum EpdFontFlags align,
 // last lines when it overflows; a cursor follows the end.
 static void draw_field(void) {
     const EpdRect f = field_rect();
+    tui_fill((EpdRect){0, f.y - S(4), W, f.height + S(8)}, TUI_WHITE);
     const int pad = S(20), max_w = f.width - 2 * pad - S(8);
     const int max_lines = (f.height - 2 * pad) / FIELD_LH;
     int starts[32], n = 0;
@@ -298,6 +299,7 @@ static void draw_field(void) {
     const int shown = n - first;
     const int h = shown * FIELD_LH + 2 * pad;
     const EpdRect box = {f.x, f.y, f.width, h < S(96) ? S(96) : h};
+    s_field_h = box.height;
     tui_stroke_round(box, S(14), S(2), TUI_BLACK, TUI_WHITE);
     if (!len && K.placeholder[0]) {
         char fitbuf[128];
@@ -320,9 +322,16 @@ static void draw_field(void) {
     tui_fill((EpdRect){cx + S(2), cy + S(6), S(3), FIELD_LH - S(12)}, TUI_BLACK);
 }
 
-static void draw_keys(void) {
+// 候选条：键盘顶线、编码串、候选和下面的细线。打拼音时只有这一条变。/ The candidate strip: the keyboard's top line,
+// the composition, the candidates and the hairline below. While typing pinyin only this strip changes.
+static EpdRect strip_rect(void) {
     const int top = kbd_top();
-    tui_fill((EpdRect){0, top, W, H - top}, TUI_WHITE);
+    return (EpdRect){0, top, W, CAND_Y + CAND_H + S(12) - top};
+}
+
+static void draw_strip(void) {
+    const int top = kbd_top();
+    tui_fill(strip_rect(), TUI_WHITE);
     tui_fill((EpdRect){0, top, W, 1}, TUI_LINE);
     if (composing()) {
         text_b(TUI_MARGIN, COMP_Y, S(30), K.comp, EPD_DRAW_ALIGN_LEFT, true);
@@ -350,7 +359,12 @@ static void draw_keys(void) {
                  EPD_DRAW_ALIGN_LEFT, TUI_GRAY, TUI_WHITE, false);
     }
     tui_fill((EpdRect){TUI_MARGIN, CAND_Y + CAND_H + S(10), W - 2 * TUI_MARGIN, 1}, TUI_LINE);
+}
 
+// 按键：只在换布局时重画。/ The keys: redrawn only when the layout changes.
+static void draw_keys(void) {
+    const EpdRect st = strip_rect();
+    tui_fill((EpdRect){0, st.y + st.height, W, H - st.y - st.height}, TUI_WHITE);
     key_t_ keys[48];
     const int n = layout(keys);
     char buf[4];
@@ -393,6 +407,7 @@ void tkbd_draw(void) {
              TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
     draw_field();
+    draw_strip();
     draw_keys();
 }
 
@@ -422,38 +437,19 @@ static int nearest_key(int x, int y, EpdRect* out) {
     return keys[best].id;
 }
 
-static void draw_mark(EpdRect m, uint8_t c) {
-    const int t = S(3);
-    tui_fill((EpdRect){m.x, m.y, m.width, t}, c);
-    tui_fill((EpdRect){m.x, m.y + m.height - t, m.width, t}, c);
-    tui_fill((EpdRect){m.x, m.y, t, m.height}, c);
-    tui_fill((EpdRect){m.x + m.width - t, m.y, t, m.height}, c);
-}
-
+// 按下不画按下态：每个键只刷一次屏，变化本身就是反馈。/ No pressed state: each key costs one refresh, and the change
+// itself is the feedback.
 EpdRect tkbd_press(int x, int y) {
     K.pressed = P_NONE;
-    K.mark = (EpdRect){0};
     K.press_x = x;
     K.press_y = y;
-    if (in_rect(tui_back_rect(), x, y)) {
-        K.pressed = P_BACKARROW;
-        return K.mark;
-    }
-    if (y < kbd_top()) return K.mark;
-    if (y >= CAND_Y && y < CAND_Y + CAND_H) {
+    if (in_rect(tui_back_rect(), x, y)) K.pressed = P_BACKARROW;
+    else if (y >= CAND_Y && y < CAND_Y + CAND_H) {
         if (composing() && K.cand_count) K.pressed = P_CAND;
-        return K.mark;
+    } else if (y >= kbd_top()) {
+        K.pressed = nearest_key(x, y, NULL);
     }
-    EpdRect r;
-    const int id = nearest_key(x, y, &r);
-    if (id == P_NONE) return K.mark;
-    K.pressed = id;
-    // 按下框画在键外的白缝里，DU 能画也能擦。/ The pressed outline sits in the white gap around the key, so DU can
-    // draw and clear it.
-    const int g = S(3);
-    K.mark = (EpdRect){r.x - g, r.y - g, r.width + 2 * g, r.height + 2 * g};
-    draw_mark(K.mark, TUI_BLACK);
-    return K.mark;
+    return (EpdRect){0};
 }
 
 static void handle_key(int id) {
@@ -514,24 +510,22 @@ static void handle_key(int id) {
     }
 }
 
-tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray) {
-    *area = (EpdRect){0};
+tkbd_result_t tkbd_release(bool inside, EpdRect* area, EpdRect* area2, bool* gray) {
+    *area = *area2 = (EpdRect){0};
     *gray = false;
     const int pressed = K.pressed;
-    const EpdRect mark = K.mark;
     K.pressed = P_NONE;
-    K.mark = (EpdRect){0};
-    if (mark.width > 0) draw_mark(mark, TUI_WHITE);
-    if (!inside || pressed == P_NONE) {
-        *area = mark;
-        return TKBD_NONE;
-    }
+    if (!inside || pressed == P_NONE) return TKBD_NONE;
     if (pressed == P_BACKARROW) return TKBD_CANCEL;
     if (pressed == K_GO) {
         commit_comp();
         return TKBD_SUBMIT;
     }
     const mode_t_ before = K.mode;
+    char text0[TEXT_MAX], comp0[sizeof(K.comp)];
+    memcpy(text0, K.text, sizeof(text0));
+    memcpy(comp0, K.comp, sizeof(comp0));
+    const int first0 = K.cand_first, count0 = K.cand_count, field_h0 = s_field_h;
     if (pressed == P_CAND) {
         int xs[CANDS], ws[CANDS];
         bool more = false;
@@ -546,14 +540,32 @@ tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray) {
     } else {
         handle_key(pressed);
     }
-    tkbd_draw();
-    // 换了布局整块键盘用 GL16；只是文字和候选变了就 DU（只驱动变了的像素）。/ A new layout redraws the keyboard with
-    // GL16; when only the text and candidates changed, DU drives just the changed pixels.
-    const int top = tui_header_h();
-    *area = (EpdRect){0, top, W, H - top};
+    // 只重画、只刷变了的部分：输入框一块、候选条一条，两块分开刷（刷新时间跟行数成正比）；换了布局才重画按键，用 GL16。
+    // Redraw and present only what changed: the field and the candidate strip go separately (refresh time grows with
+    // the rows); the keys are redrawn, with GL16, only for a new layout.
+    const bool field = strcmp(text0, K.text) != 0;
+    const bool strip = strcmp(comp0, K.comp) || first0 != K.cand_first || count0 != K.cand_count;
+    EpdRect field_area = {0};
+    if (field) {
+        draw_field();
+        const EpdRect f = field_rect();
+        const int h = field_h0 > s_field_h ? field_h0 : s_field_h;
+        field_area = (EpdRect){0, f.y - S(4), W, h + S(8)};
+    }
     if (K.mode != before) {
+        draw_strip();
+        draw_keys();
+        *area = (EpdRect){0, kbd_top(), W, H - kbd_top()};
+        *area2 = field_area;
         *gray = true;
         return TKBD_RELAYOUT;
+    }
+    if (strip) {
+        draw_strip();
+        *area = strip_rect();
+        *area2 = field_area;
+    } else {
+        *area = field_area;
     }
     return TKBD_CHANGED;
 }
