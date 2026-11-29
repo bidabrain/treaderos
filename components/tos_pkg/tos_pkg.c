@@ -180,6 +180,21 @@ static bool safe_path(const char* name) {
     return true;
 }
 
+// 设备要的文件：manifest.json、app.js、signature 和 lib/、assets/、i18n/ 下的；其余（server.js、它引用的模块、
+// Python 脚本和依赖表）只在宿主上跑，不解到卡上。哈希仍按整个包算，和宿主一致。
+// Files the device needs: manifest.json, app.js, signature and anything under lib/, assets/ and i18n/; the rest
+// (server.js, the modules it imports, Python scripts and requirements) runs on the host only and is not unpacked to the
+// card. The hash still covers the whole package, matching the host.
+static bool device_file(const char* name) {
+    static const char* const files[] = {"manifest.json", "app.js", "signature"};
+    static const char* const dirs[] = {"lib/", "assets/", "i18n/"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+        if (!strcmp(name, files[i])) return true;
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+        if (!strncmp(name, dirs[i], strlen(dirs[i]))) return true;
+    return false;
+}
+
 /* ---- 安装 / Install ---- */
 
 static int cmp_names(const void* a, const void* b) {
@@ -321,7 +336,7 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
     mkdirs(part);
     for (int i = 0; i < count; i++) {
         const char* name = zip_entry_name(z, i);
-        if (!name || name[strlen(name) - 1] == '/') continue;
+        if (!name || name[strlen(name) - 1] == '/' || !device_file(name)) continue;
         const size_t sz = zip_entry_size(z, i);
         char out[400];
         snprintf(out, sizeof(out), "%s/%s", part, name);

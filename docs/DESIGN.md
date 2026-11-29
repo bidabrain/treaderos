@@ -151,6 +151,9 @@ com.example.todo/              ← 包 id，反向域名，小写
 
 发布时打成一个 zip（扩展名 `.tpk`），包的身份是 **内容哈希**：对包内所有文件按路径排序后计算的 SHA-256。`server.js` 也计入哈希，所以设备和服务器只要哈希相同，前后端就一定是同一版。
 
+设备和宿主拿到的是同一个包，但设备安装时只解自己要的文件：`manifest.json`、`app.js`、`signature` 和 `lib/`、`assets/`、`i18n/` 下的；`server.js`、它引用的模块（放在包根或别的目录）、Python 脚本和 `requirements.txt` 只在宿主上，不上卡。哈希照样按整个包算。
+Device and host get the same package, but the device unpacks only its own files: `manifest.json`, `app.js`, `signature` and anything under `lib/`, `assets/` and `i18n/`. `server.js`, the modules it imports (at the package root or elsewhere), Python scripts and `requirements.txt` stay on the host and never reach the card. The hash still covers the whole package.
+
 ### 4.2 manifest.json
 
 ```json

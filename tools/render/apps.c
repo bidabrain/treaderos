@@ -563,6 +563,17 @@ int main(int argc, char** argv) {
         launcher();
         open_app("weread.books");
         check("weread opens", on("weread.books"));
+        // 只解设备要的文件：宿主端的 server.js 和它引用的 protocol.js 不上卡。/ Only the device's files are unpacked:
+        // the host's server.js and the protocol.js it imports stay off the card.
+        char cur[24], dir[160], p[200];
+        current_of("weread.books", cur, sizeof(cur));
+        snprintf(dir, sizeof(dir), ROOT "/weread.books/code/%s", cur);
+        snprintf(p, sizeof(p), "%s/app.js", dir);
+        const bool has_app = exists(p);
+        snprintf(p, sizeof(p), "%s/server.js", dir);
+        const bool has_server = exists(p);
+        snprintf(p, sizeof(p), "%s/protocol.js", dir);
+        check("host-only files are not unpacked", cur[0] && has_app && !has_server && !exists(p));
         shot("weread_shelf");
         tap_text("扫码登录");
         settle_net();

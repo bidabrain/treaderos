@@ -4,14 +4,16 @@
  *
  * 中文：TF 卡上的应用包管理。每个应用一个文件夹 <根>/<id>/：code/<哈希前 16 位>/ 是解开的包（只读），
  * code/current、code/previous 记当前和上一个版本，code/trial 表示新版本还在试用期；data/ 是应用自己的数据。
- * 包放进 <根>/.inbox/ 就会被安装：校验格式和 manifest、算内容哈希、解到新目录，全部成功才切换 current。
+ * 包放进 <根>/.inbox/ 就会被安装：校验格式和 manifest、算内容哈希、解到新目录，全部成功才切换 current。只解设备要的
+ * 文件（manifest.json、app.js、signature 和 lib/、assets/、i18n/ 下的），server.js 等宿主端文件不上卡。
  * 新版本试用期内连续两次在 10 秒内崩溃，自动退回 previous。
  *
  * English: App packages on the TF card. One folder per app, <root>/<id>/: code/<first 16 hash hex>/ is the unpacked
  * package (read-only), code/current and code/previous name the current and previous versions, code/trial marks a new
  * version still on trial, and data/ holds the app's own data. A package dropped into <root>/.inbox/ gets installed:
  * format and manifest are checked, the content hash computed and the files unpacked into a new folder, and current
- * switches only when all of that succeeds. A new version that crashes within 10 seconds twice during its trial rolls
+ * switches only when all of that succeeds. Only the device's files are unpacked (manifest.json, app.js, signature and
+ * anything under lib/, assets/ and i18n/); server.js and other host files stay off the card. A new version that crashes within 10 seconds twice during its trial rolls
  * back to previous.
  *
  * 内容哈希：按路径（字节序）排序的每个文件依次喂入“路径、0x00、8 字节小端长度、内容”，取 SHA-256；signature 文件不算。
