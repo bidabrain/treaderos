@@ -8,12 +8,12 @@ insert it and power on.
 ```
 TF 卡根目录/
 ├── Apps/
-│   └── .inbox/       示例应用（待办、计数器）；开机回到桌面时自动安装，装好后从这里移走
+│   └── .inbox/       自带应用（书架、漫画）和示例应用（待办、计数器）；开机回到桌面时自动安装，装好后从这里移走
 ├── fonts/            中文字体 ChillDuanSansVF.ttf（建议放，否则用内置字体，很多字缺）
 └── ime/              拼音词库 pinyin-v1.bin（键盘打中文要它，没有只能打英文）
 ```
 
-- `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。示例应用可以不要，删掉 `.tpk` 就行。
+- `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。书架（`library.books`）列出卡上 `books/` 里的 TXT、EPUB，漫画（`library.comics`）列出 `comics/` 里的系列和 CBZ，都不用宿主；示例应用可以不要，删掉 `.tpk` 就行。
 - 设备运行时自己会生成这些，不用复制：
   - `TreaderOS/config.json`：设置页里填的宿主地址和显示大小；
   - `TreaderOS/wifi.bin`：Wi-Fi 页保存的网络，加密存放，钥匙在这台设备里，换设备读不出来；
@@ -22,7 +22,9 @@ TF 卡根目录/
 - 和 Treader 共用一张卡也可以：Treader 的 `books/`、`fonts/`、`ime/` 等照样留着，TreaderOS 只多出 `Apps/` 和 `TreaderOS/`；Treader 保存的 Wi-Fi 会被只读拿来用。
 
 - `Apps/.inbox/` is the inbox: to install an app later, copy its `.tpk` here and return to the launcher. Installed
-  apps live in `Apps/<app id>/` (code and data). The samples are optional; delete their `.tpk` files if unwanted.
+  apps live in `Apps/<app id>/` (code and data). Books (`library.books`) lists the TXT and EPUB files in `books/` and
+  Comics (`library.comics`) the series and CBZ files in `comics/`, both without a host; the samples are optional;
+  delete their `.tpk` files if unwanted.
 - The device creates these itself, so do not copy them: `TreaderOS/config.json` (host address and display size from
   Settings), `TreaderOS/wifi.bin` (networks saved on the Wi-Fi page, encrypted under a key held by this device) and
   `Apps/<app id>/`.
@@ -36,9 +38,11 @@ TF 卡根目录/
 
 - `fonts/ChillDuanSansVF.ttf`：寒蝉端黑体，SIL Open Font License 1.1，见 `fonts/OFL.txt`。/ SIL OFL 1.1, see `fonts/OFL.txt`.
 - `ime/pinyin-v1.bin`：由 jieba 0.42.1 和 pypinyin 0.55.0（都是 MIT）生成，见 `ime/NOTICE.txt` 和 `ime/licenses/`；和 Treader 用的是同一份。/ Generated from jieba 0.42.1 and pypinyin 0.55.0 (both MIT); see `ime/NOTICE.txt` and `ime/licenses/`; the same file Treader uses.
-- `Apps/.inbox/*.tpk`：本仓库 `apps/` 里的示例应用，改了以后重新打包 / the sample apps from `apps/`; repack after changing them:
+- `Apps/.inbox/*.tpk`：本仓库 `apps/` 里的书架、漫画和示例应用，改了以后重新打包 / Books, Comics and the sample apps from `apps/`; repack after changing them:
 
 ```
 python tools/tpk.py pack apps/demo.todo -o sdcard/Apps/.inbox
 python tools/tpk.py pack apps/demo.counter -o sdcard/Apps/.inbox
+python tools/tpk.py pack apps/library.books -o sdcard/Apps/.inbox
+python tools/tpk.py pack apps/library.comics -o sdcard/Apps/.inbox
 ```

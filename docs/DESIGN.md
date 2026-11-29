@@ -327,12 +327,12 @@ ui.render({
 
 ### 7.5 卡上文件 / Card files
 
-应用读写卡上文件只用两种路径前缀：`data:`（自己的 `Apps/<id>/data/`）和 `books:`（卡上书库 `books/`，要 manifest 声明 `library` 权限）；不许 `..`。
+应用读写卡上文件只用三种路径前缀：`data:`（自己的 `Apps/<id>/data/`）、`books:`（卡上书库 `books/`，要 manifest 声明 `library` 权限）和 `comics:`（卡上漫画 `comics/`，要 `comics` 权限）；不许 `..`。
 `fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
 
 ### 7.6 番茄书库 / Tomato
 
-`apps/tomato.books`：设备上是书架、搜索、下载到 `books/`、检查更新和下载更新；宿主上的 `server.js` 调 Tomato-Novel-Downloader 的接口（`/api/search`、`/api/jobs`、`/api/library`、`/download/…`、`/api/updates`，带 `x-tomato-password`），书的 TXT 存成 blob 交给设备，旧的一版删掉。下载器地址和密码是宿主面板里的应用设置（`manifest.server.settingHosts` 放行设置里填的主机），不进设备。下载器可以用宿主 compose 的 `tomato` 选项一起起，也可以填已有的（比如 Treader 那套）。阅读器组件做好之前，书架点书只显示信息，书在卡上 `books/` 里，Treader 也能读。
+`apps/tomato.books`：设备上是书架、搜索、下载到 `books/`、检查更新和下载更新；宿主上的 `server.js` 调 Tomato-Novel-Downloader 的接口（`/api/search`、`/api/jobs`、`/api/library`、`/download/…`、`/api/updates`，带 `x-tomato-password`），书的 TXT 存成 blob 交给设备，旧的一版删掉。下载器地址和密码是宿主面板里的应用设置（`manifest.server.settingHosts` 放行设置里填的主机），不进设备。下载器可以用宿主 compose 的 `tomato` 选项一起起，也可以填已有的（比如 Treader 那套）。点书用阅读页读；书在卡上 `books/` 里，书架应用和 Treader 也能读。
 
 ### 7.7 WEBTOON / WEBTOON
 
@@ -351,6 +351,22 @@ ui.render({
 - **X**：照 x 服务器，打开 x.com/home 切分段、像人一样滚动，从页面收到的 GraphQL 回包里取（不自己调接口），去广告、转推保留原帖、长帖全文；为你推荐至少隔 120 分钟、正在关注 60 分钟，凌晨 1～8 点不刷。登录走面板的登录模式。
 
 碰到要登录、验证码、账号被锁、429，都暂停并在面板“远程画面”上提示（带“去登录”），人处理好后在设备上点“继续”。都只读。
+
+### 7.10 书架和漫画 / Books and Comics
+
+`apps/library.books` 和 `apps/library.comics` 只在设备上跑，没有 `server.js`，不用宿主，卡模板 `sdcard/Apps/.inbox/` 里自带。
+
+- 书架：列出卡上 `books/` 里所有 TXT 和 EPUB（番茄、微信读书下载的和用电脑拷进去的都算）。最上面“继续阅读”是最近读的那本；列表可按最近读的或书名排，能搜书名（系统键盘），每本显示读到的百分比、“读完”或“未读”；“删书”点一本先弹确认，确认才删文件。阅读位置按文件名存在 `data:` 里，书从卡上没了就把它的位置一起丢掉。
+- 漫画：列出卡上 `comics/` 里的系列（一个文件夹一个系列，里面每话一个 CBZ）和直接放在根上的单本 CBZ。话按自然顺序排（数字按大小比，第 2 话在第 10 话前面）。每话记看到第几页和有没有看完；系列页最上面“接着看”打开最近看的那一话，那一话看完了就接下一话。只读，不删文件。
+- 两个都用 `ui.read` 打开系统阅读页；和番茄书库、微信读书、WEBTOON 各自的进度互不相通（各存各的应用数据）。
+
+Books and Comics run on the device only, with no `server.js` and no host, and ship in the card template's
+`sdcard/Apps/.inbox/`. Books lists every TXT and EPUB in `books/` with a Continue row, recent or title order, title
+search, the percentage reached and deletion after a confirmation; positions are kept per file name and dropped when a
+book leaves the card. Comics lists the series folders and loose CBZ files in `comics/`, episodes in natural order,
+each with its page and finished flag, and Continue in a series opens the last episode (or the next one once it is
+finished); it never deletes files. Both open the system reading page through `ui.read` and keep their own progress,
+separate from the Tomato, WeRead and WEBTOON apps.
 
 ### 7.4 系统设置 / System settings
 
@@ -422,6 +438,7 @@ manifest 声明了 `sync` 时，系统在后台联网时段（和固件更新检
 | `storage` | `storage.*`：只能读写 `Apps/<id>/data/` |
 | `remote` | `remote.*`：只能访问配对服务器上本包的函数和资源 |
 | `library` | 读写卡上的书库 `books/`（`books:` 路径，书库类应用用） |
+| `comics` | 读写卡上的漫画 `comics/`（`comics:` 路径，漫画类应用用） |
 | `buzzer` | 蜂鸣器 |
 | `sensors` | 加速度计事件 |
 | `notify` | 在锁屏 / 桌面显示角标和一行通知 |

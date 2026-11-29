@@ -600,6 +600,103 @@ int main(int argc, char** argv) {
         }
     }
 
+    // 书架：列出卡上 books/ 的 TXT，点开读几页退出，进度存进应用数据、行上显示百分比、最上面出现“继续阅读”；切到按书名
+    // 排；删书先确认，取消不删，确认才删。/ Books: lists the TXT files in books/; reading a few pages and leaving saves
+    // the position, shows the percentage and the Continue row; sorting by title; deletion asks first, cancel keeps it.
+    {
+        mkdir("/sdcard", 0755);
+        mkdir("/sdcard/books", 0755);
+        const char* names[] = {"/sdcard/books/书架甲.txt", "/sdcard/books/书架乙.txt"};
+        for (int b = 0; b < 2; b++) {
+            FILE* f = fopen(names[b], "w");
+            for (int ch = 1; ch <= 2; ch++) {
+                fprintf(f, "第%d章 开头\n", ch);
+                for (int i = 1; i <= 80; i++) fprintf(f, "书架测试第%d本第%d章第%d段。\n", b + 1, ch, i);
+            }
+            fclose(f);
+        }
+        put_inbox("library.books-1.0.0.tpk");
+        launcher();
+        open_app("library.books");
+        check("books opens", on("library.books"));
+        shot("books_shelf");
+        tap_text("书架乙");
+        check("a book on the card opens in the reader", tos_ui_read_active());
+        for (int i = 0; i < 6; i++) tos_ui_turn(1);
+        if (tos_ui_read_take_report()) {
+            tos_js_event((tos_event_t){TOS_H_READ_PROGRESS, 0});
+            pump();
+        }
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving the reader returns to the shelf", !tos_ui_read_active() && on("library.books"));
+        check("the book position is saved", file_has(ROOT "/library.books/data/store.json", "书架乙.txt"));
+        shot("books_after_read");
+        tap_text("书名");
+        shot("books_by_title");
+        check("sorting is saved", file_has(ROOT "/library.books/data/store.json", "\"sort\":1"));
+        tap_text("删书");
+        tap_text("书架甲");
+        shot("books_delete_confirm");
+        tap_text("取消");
+        check("cancel keeps the book", exists(names[0]));
+        tap_text("书架甲");
+        tap_text("删除");
+        check("confirming deletes the book", !exists(names[0]) && on("library.books"));
+        shot("books_after_delete");
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        remove(names[0]);
+        remove(names[1]);
+    }
+
+    // 漫画：系列按自然顺序列出（第 2 话在第 10 话前面），单本也列出来；看一话翻一页退出，记住看到第几页；系列里出现
+    // “接着看”。/ Comics: series episodes in natural order (2 before 10) and single books listed; reading an episode one
+    // page and leaving records the page; the series shows Continue.
+    {
+        mkdir("/sdcard/comics", 0755);
+        mkdir("/sdcard/comics/自然排序", 0755);
+        const char* eps[] = {"/sdcard/comics/自然排序/第10话.cbz", "/sdcard/comics/自然排序/第2话.cbz",
+                             "/sdcard/comics/单本测试.cbz"};
+        for (int i = 0; i < 3; i++) {
+            FILE* in = fopen("build/tpk-test/comic-test.cbz", "rb");
+            FILE* out = fopen(eps[i], "wb");
+            char buf[4096];
+            size_t n;
+            while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+            if (in) fclose(in);
+            if (out) fclose(out);
+        }
+        put_inbox("library.comics-1.0.0.tpk");
+        launcher();
+        open_app("library.comics");
+        check("comics opens", on("library.comics"));
+        shot("comics_list");
+        int x1, y1, x2, y2;
+        check("a single CBZ is listed", tos_ui_find_text("单本测试", &x1, &y1));
+        tap_text("自然排序");
+        shot("comics_series");
+        check("episodes sort naturally", tos_ui_find_text("第2话", &x1, &y1) && tos_ui_find_text("第10话", &x2, &y2) &&
+                                             y1 < y2);
+        tap_text("第10话");
+        check("an episode opens in the reader", tos_ui_read_active());
+        tos_ui_turn(1);
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving the comic returns to the series", !tos_ui_read_active() && on("library.comics"));
+        check("the page reached is saved", file_has(ROOT "/library.comics/data/store.json", "\"page\":1"));
+        check("the series offers continue", tos_ui_find_text("接着看：第10话", &x1, &y1));
+        shot("comics_series_after");
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        shot("comics_list_after");
+        check("back goes from the series to the list", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
+        for (int i = 0; i < 3; i++) remove(eps[i]);
+        rmdir("/sdcard/comics/自然排序");
+    }
+
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);
     tos_js_refresh_apps();
