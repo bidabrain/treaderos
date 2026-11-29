@@ -783,6 +783,19 @@ int main(int argc, char** argv) {
         shot("launcher_home_reordered");
     }
 
+    // 开机画面：编进固件的那张能解开、铺满整屏。/ Boot splash: the one built into the firmware decodes and fills the
+    // screen.
+    {
+        char* png = slurp("main/assets/splash.png");
+        FILE* f = fopen("main/assets/splash.png", "rb");
+        fseek(f, 0, SEEK_END);
+        const long n = ftell(f);
+        fclose(f);
+        check("the boot splash decodes", tos_ui_draw_picture_mem((const uint8_t*)png, (size_t)n));
+        shot("boot_splash");
+        free(png);
+    }
+
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);
     tos_js_refresh_apps();

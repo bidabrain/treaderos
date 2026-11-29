@@ -8,6 +8,8 @@ idf_component_register(
     INCLUDE_DIRS "."
     EMBED_TXTFILES
         "apps/launcher.js"
+    EMBED_FILES
+        "assets/splash.png"
     REQUIRES
         tos_js
         tos_net

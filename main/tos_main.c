@@ -227,6 +227,21 @@ static void do_system(tos_sys_t what) {
     esp_restart();
 }
 
+// 开机画面：logo 和口号（main/assets/splash.png，由 tools/splash/make_splash.mjs 从 Treaderos.png 做出来），像手机
+// 开机一样一直留到桌面画好。/ Boot splash: the logo and slogan (main/assets/splash.png, made from Treaderos.png by
+// tools/splash/make_splash.mjs), kept like a phone's boot screen until the launcher is drawn.
+extern const uint8_t splash_png_start[] asm("_binary_splash_png_start");
+extern const uint8_t splash_png_end[] asm("_binary_splash_png_end");
+
+static void boot_splash(void) {
+    epd_hl_set_all_white(&s_hl);
+    if (!tos_ui_draw_picture_mem(splash_png_start, (size_t)(splash_png_end - splash_png_start))) {
+        ESP_LOGW(TAG, "boot splash cannot be decoded");
+        return;
+    }
+    guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+}
+
 static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "lock");
     app_touch_pause();
@@ -285,6 +300,7 @@ void app_main(void) {
     epd_hl_set_all_white(&s_hl);
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
+    boot_splash();
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");

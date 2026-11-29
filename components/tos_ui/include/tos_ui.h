@@ -210,6 +210,8 @@ bool tos_ui_read_take_report(void);
 /// / Draw a JPEG / PNG filling the screen into the fb (lock wallpaper); false when it cannot be decoded, with the fb
 /// already white. The caller presents.
 bool tos_ui_draw_picture(const char* path);
+/// 同上，图在内存里（编进固件的开机画面）。/ The same with the picture in memory (the boot splash in the firmware).
+bool tos_ui_draw_picture_mem(const uint8_t* data, size_t len);
 
 /// 调试用：最近一次提交的格子数和页数。/ Debug: boxes and pages of the last commit.
 int tos_ui_box_count(void);

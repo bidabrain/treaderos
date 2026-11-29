@@ -251,6 +251,8 @@ static void comic_draw_page(void) {
     if (!ok) tui_text(W / 2, H / 2 - S(20), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
 }
 
+bool tread_draw_picture_mem(const uint8_t* data, size_t len) { return data && len && draw_fit(data, len); }
+
 bool tread_draw_picture(const char* path) {
     size_t n = 0;
     uint8_t* data = read_file(path, &n);

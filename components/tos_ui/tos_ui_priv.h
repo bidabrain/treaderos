@@ -79,6 +79,8 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
 /// 把一张 JPEG / PNG 文件铺满整屏画进 fb；解不开返回 false。/ Draw a JPEG / PNG file filling the screen into the fb;
 /// false when it cannot be decoded.
 bool tread_draw_picture(const char* path);
+/// 同上，图在内存里（开机画面）。/ The same with the picture in memory (boot splash).
+bool tread_draw_picture_mem(const uint8_t* data, size_t len);
 bool tread_active(void);
 const char* tread_error(void);
 void tread_close(void);
