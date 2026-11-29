@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 待办：输入框（系统键盘，含拼音）、列表、勾选、分段筛选、存储。
-// To-do: an input box (system keyboard with pinyin), a list, check marks, a segmented filter and storage.
+// 待办：输入框（系统键盘，含拼音）、列表、勾选、分段筛选、存储。只在设备上跑，不用宿主，卡模板自带。
+// To-do: an input box (system keyboard with pinyin), a list, check marks, a segmented filter and storage. Device only,
+// no host; shipped in the card template.
 
 let items = storage.get("items", [
   { text: "看完第三章", done: false },

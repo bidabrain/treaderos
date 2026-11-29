@@ -5,8 +5,8 @@
 
 Pack a TreaderOS app: turn an app folder into a .tpk and compute the same content hash as the device.
 
-  python tools/tpk.py pack apps/demo.todo -o build/tpk
-  python tools/tpk.py hash build/tpk/demo.todo-1.0.0.tpk
+  python tools/tpk.py pack apps/library.todo -o build/tpk
+  python tools/tpk.py hash build/tpk/library.todo-1.0.0.tpk
 
 内容哈希：按路径（UTF-8 字节序）排序的每个文件依次喂入“路径、0x00、8 字节小端长度、内容”，取 SHA-256；
 signature 文件不算。设备上只用前 16 位十六进制当版本目录名。

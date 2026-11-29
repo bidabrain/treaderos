@@ -29,14 +29,16 @@ def manifest(app_id, version, name="Test"):
     return json.dumps({"id": app_id, "name": name, "version": version, "runtime": 1}).encode()
 
 
-for d in sorted(Path("apps").iterdir()):
+# apps/ 里的应用，加上只给测试用的示例（tools/test-apps：计数器、限制、你好服务器）。/ The apps in apps/ plus the
+# test-only samples (tools/test-apps: counter, limits, hello server).
+for d in sorted([*Path("apps").iterdir(), *Path("tools/test-apps").iterdir()]):
     if d.is_dir():
         pack(d, OUT)
 
-todo = Path("apps/demo.todo")
+todo = Path("apps/library.todo")
 m = json.loads((todo / "manifest.json").read_text(encoding="utf-8"))
 m["version"] = "1.1.0"
-write("demo.todo-1.1.0.tpk", {"manifest.json": json.dumps(m).encode(), "app.js": (todo / "app.js").read_bytes()})
+write("library.todo-1.1.0.tpk", {"manifest.json": json.dumps(m).encode(), "app.js": (todo / "app.js").read_bytes()})
 
 ok_js = b'ui.render({title: "Crashy", back: true, body: [{type: "text", text: "v1 works"}]});'
 bad_js = b'throw new Error("v2 is broken");'

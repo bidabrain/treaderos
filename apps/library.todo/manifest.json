@@ -1,7 +1,8 @@
 {
-  "id": "demo.todo",
+  "id": "library.todo",
   "name": { "zh": "待办", "en": "To-do" },
   "version": "1.0.0",
+  "icon": "check",
   "runtime": 1,
   "permissions": ["storage"],
   "memory": "1M"

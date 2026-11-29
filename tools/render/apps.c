@@ -224,13 +224,13 @@ int main(int argc, char** argv) {
     shot("launcher_empty");
 
     // 装示例应用和坏包。/ Install the samples and broken packages.
-    const char* good[] = {"demo.counter-1.0.0.tpk", "demo.todo-1.0.0.tpk", "demo.limits-1.0.0.tpk"};
+    const char* good[] = {"demo.counter-1.0.0.tpk", "library.todo-1.0.0.tpk", "demo.limits-1.0.0.tpk"};
     const char* bad[] = {"bad-noapp.tpk", "bad-id.tpk", "bad-path.tpk", "bad-runtime.tpk", "bad-notzip.tpk"};
     for (int i = 0; i < 3; i++) put_inbox(good[i]);
     for (int i = 0; i < 5; i++) put_inbox(bad[i]);
     launcher();
     shot("launcher_installed");
-    check("three sample apps installed", tos_js_find("demo.counter") && tos_js_find("demo.todo")
+    check("three sample apps installed", tos_js_find("demo.counter") && tos_js_find("library.todo")
                                              && tos_js_find("demo.limits"));
     bool all_failed = true;
     for (int i = 0; i < 5; i++) {
@@ -240,15 +240,15 @@ int main(int argc, char** argv) {
     }
     check("broken packages refused and set aside as .failed", all_failed && !tos_js_find("demo.noapp")
                                                                  && !tos_js_find("demo.future"));
-    check("installed packages removed from the inbox", !exists(ROOT "/.inbox/demo.todo-1.0.0.tpk"));
+    check("installed packages removed from the inbox", !exists(ROOT "/.inbox/library.todo-1.0.0.tpk"));
     check("no file escaped its folder", !exists(ROOT "/demo.path/escape.js") && !exists(ROOT "/escape.js"));
 
     // 从卡上运行，数据存进 Apps/<id>/data。/ Run from the card; data goes to Apps/<id>/data.
-    open_app("demo.todo");
-    check("to-do runs from the card", on("demo.todo"));
+    open_app("library.todo");
+    check("to-do runs from the card", on("library.todo"));
     tap(3);   // 勾选第一条 / Check the first item
     shot("todo_from_card");
-    check("to-do data stored in Apps/demo.todo/data", exists(ROOT "/demo.todo/data/store.json"));
+    check("to-do data stored in Apps/library.todo/data", exists(ROOT "/library.todo/data/store.json"));
 
     // 键盘：点输入框打开；有拼音词库就打“nihao”选第一个候选，再空格上屏“shu”，确定后应用收到文字；没有词库是英文键盘。
     // Keyboard: tapping the input opens it; with the pinyin lexicon type "nihao", pick the first candidate, commit "shu"
@@ -272,29 +272,29 @@ int main(int argc, char** argv) {
     shot("kbd_typed");
     type_keys("\n");
     check("Go closes the keyboard", !tos_ui_kbd_active());
-    check("onSubmit adds the typed item", file_has(ROOT "/demo.todo/data/store.json", ime ? "你好书" : "abc"));
+    check("onSubmit adds the typed item", file_has(ROOT "/library.todo/data/store.json", ime ? "你好书" : "abc"));
     check("the lexicon is freed with the keyboard", !pinyin_ime_ready());
     shot("todo_after_kbd");
     tap(1);
     type_keys("xy");
     tos_ui_kbd_cancel();
     check("cancel closes without adding", !tos_ui_kbd_active()
-                                              && !file_has(ROOT "/demo.todo/data/store.json", "xy\""));
+                                              && !file_has(ROOT "/library.todo/data/store.json", "xy\""));
 
     // 升级：保留上一版，进入试用期。/ Upgrade: previous kept, trial begins.
     char before[24], after[24];
-    current_of("demo.todo", before, sizeof(before));
-    put_inbox("demo.todo-1.1.0.tpk");
+    current_of("library.todo", before, sizeof(before));
+    put_inbox("library.todo-1.1.0.tpk");
     launcher();
-    current_of("demo.todo", after, sizeof(after));
-    check("upgrade switches current and keeps previous", strcmp(before, after) && exists(ROOT "/demo.todo/code/previous"));
-    check("upgrade starts a trial", exists(ROOT "/demo.todo/code/trial"));
-    check("upgrade keeps the app data", exists(ROOT "/demo.todo/data/store.json"));
-    open_app("demo.todo");
+    current_of("library.todo", after, sizeof(after));
+    check("upgrade switches current and keeps previous", strcmp(before, after) && exists(ROOT "/library.todo/code/previous"));
+    check("upgrade starts a trial", exists(ROOT "/library.todo/code/trial"));
+    check("upgrade keeps the app data", exists(ROOT "/library.todo/data/store.json"));
+    open_app("library.todo");
     tap(1);   // 新增：正常退出算通过试用 / Add; leaving normally passes the trial
     tos_js_event((tos_event_t){TOS_H_BACK, 0});
     pump();
-    check("leaving normally ends the trial", !exists(ROOT "/demo.todo/code/trial"));
+    check("leaving normally ends the trial", !exists(ROOT "/library.todo/code/trial"));
 
     // 新版本试用期内两次崩溃：自动退回。/ A new version crashing twice on trial rolls back.
     put_inbox("crashy-1.tpk");
@@ -788,7 +788,7 @@ int main(int argc, char** argv) {
     // never the launcher; one used and then uninstalled earlier (Crashy) is absent, and uninstalling one just used makes
     // it vanish at once. Closing the reading page with Home still hands the position to the app.
     {
-        open_app("demo.todo");
+        open_app("library.todo");
         open_app("demo.counter");
         tos_js_set_start_page("recents");
         launcher();
@@ -806,7 +806,7 @@ int main(int argc, char** argv) {
         check("uninstalling drops the app from recents at once",
               !tos_ui_find_text("计数器", &rx, &ry) && tos_ui_find_text("待办", &sx, &sy));
         tap_text("待办");
-        check("a recent app opens", on("demo.todo"));
+        check("a recent app opens", on("library.todo"));
         launcher();
         check("the next launcher opening starts on home", !tos_ui_find_text("清空最近", &rx, &ry));
         put_inbox("demo.counter-1.0.0.tpk");
@@ -910,10 +910,10 @@ int main(int argc, char** argv) {
     }
 
     // 卸载（保留数据）。/ Uninstall, keeping data.
-    tos_pkg_uninstall("demo.todo", true);
+    tos_pkg_uninstall("library.todo", true);
     tos_js_refresh_apps();
     check("uninstall removes the code and keeps the data",
-          !tos_js_find("demo.todo") && !exists(ROOT "/demo.todo/code") && exists(ROOT "/demo.todo/data/store.json"));
+          !tos_js_find("library.todo") && !exists(ROOT "/library.todo/code") && exists(ROOT "/library.todo/data/store.json"));
 
     tos_js_stop();
     printf("apps: %d need a look\n", s_bad);
