@@ -336,7 +336,7 @@ ui.render({
 
 `books/`、`comics/`、`pictures/` 是**共享目录**：不属于哪个应用，谁有权限谁就能读写，卸载应用也不删；应用自己的东西放 `data:`。往共享目录存东西时各用一个子文件夹（比如 `pictures/小红书/`），方便认出来源。
 Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`books/`, `library` permission), `comics:` (`comics/`, `comics` permission) and `pictures:` (`pictures/`, `pictures` permission). `books/`, `comics/` and `pictures/` are shared folders: no app owns them, any app with the permission reads and writes them, and uninstalling keeps them; an app's own files go in `data:`. Apps saving into a shared folder use a subfolder of their own (such as `pictures/小红书/`).
-`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
+有 `files` 权限还能用 `card:`（整张卡，文件管理器用）。`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`fs.copy(src, dstDir, {onProgress})` 把文件或整个文件夹复制进 `dstDir`（同名改成“名字 (2)”）、`fs.removeTree(path, {onProgress})` 删掉文件或整个文件夹，都返回 Promise，在主循环里每轮做 40 ms（不卡界面），大约每半秒报一次进度，同一时间一个，应用退出就停（复制到一半的删掉），最多 2 万项，卡根不许删；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
 
 ### 7.6 番茄书库 / Tomato
 
@@ -388,6 +388,12 @@ Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level an
 **Wi-Fi 照 Treader 的做法存多个**：列表加密放在卡上 `TreaderOS/wifi.bin`（`read_pico_wifi_vault`，AES-256-GCM），钥匙是 NVS `tos/wkey` 里的 32 字节随机数，单拿卡或单看 NVS 都拿不到密码。联网时按顺序试：TreaderOS 保存的（最近连上的在前）、`config.json` 里手写的、Treader 当前的网络（`rp_wifi/credentials`，只读）、Treader 卡上保存的（`treader/wifi/known.bin`，用 Treader 的 `rp_wifi/card_key` 只读）。保存了不止一个时先扫描，只连在范围里的，最多试 3 个。Wi-Fi 页可以搜索附近的网络、点一下输密码保存（`ui.keyboard`）、忘记自己保存的。JS 接口：`os.wifi.known()`、`os.wifi.scan()`、`os.wifi.save(ssid, password)`、`os.wifi.forget(ssid)`，密码只进不出。
 
 键盘：英文布局左下角“ABC / abc”切大小写，数字符号布局左下角“#+= / 123”切第二页符号（`[]{}#%^*+=`、``\|~<>$` ``、引号和下划线），够输入常见的 Wi-Fi 密码。`ui.keyboard({title, value, placeholder, chinese})` 不经输入框直接打开键盘，返回 `Promise<string|null>`，取消得到 `null`。
+
+### 7.13 文件管理 / Files
+
+`apps/library.files`（`files` 权限）：从 TF 卡根目录开始看文件夹和文件（文件夹在前、自然顺序），书、漫画、图片点开用阅读页看；“选择”以后点一项弹出“取消 / 删除 / 复制”，删除再确认一次（文件夹连里面的一起删）；复制以后到别的文件夹点“粘贴到这里”。复制和删除用 `fs.copy` / `fs.removeTree` 在后台做，页面上显示进度。没有上传。
+
+Files (`files` permission) browses the card from its root, opens books, comics and pictures in the reading page, and after "选择" copies (then pastes elsewhere) or deletes (confirmed, folders with their contents) through the background `fs.copy` / `fs.removeTree`, with progress. No uploads.
 
 ### 7.12 Wi-Fi 传文件 / Wi-Fi transfer
 
@@ -478,6 +484,7 @@ manifest 声明了 `sync` 时，系统在后台联网时段（和固件更新检
 | `library` | 读写卡上的书库 `books/`（`books:` 路径，书库类应用用） |
 | `comics` | 读写卡上的漫画 `comics/`（`comics:` 路径，漫画类应用用） |
 | `pictures` | 读写卡上的共享图片 `pictures/`（`pictures:` 路径，存图、壁纸用） |
+| `files` | 读写整张卡（`card:` 路径，文件管理器用） |
 | `buzzer` | 蜂鸣器 |
 | `sensors` | 加速度计事件 |
 | `notify` | 在锁屏 / 桌面显示角标和一行通知 |

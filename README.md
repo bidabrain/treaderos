@@ -11,10 +11,10 @@ In development; see [docs/DESIGN.md](docs/DESIGN.md) for the design and progress
 
 ## TF 卡 / TF card
 
-全新安装：把 [sdcard/](sdcard/) 里的全部内容复制到 FAT32 格式 TF 卡的根目录（字体、拼音词库和书架、漫画、图库、待办四个自带应用），说明见 [sdcard/README.md](sdcard/README.md)。
+全新安装：把 [sdcard/](sdcard/) 里的全部内容复制到 FAT32 格式 TF 卡的根目录（字体、拼音词库和书架、漫画、图库、待办、文件管理五个自带应用），说明见 [sdcard/README.md](sdcard/README.md)。
 
 Fresh install: copy everything inside [sdcard/](sdcard/) to the root of a FAT32 TF card (the font, the pinyin lexicon
-and the four bundled apps: Books, Comics, Gallery and To-do); see [sdcard/README.md](sdcard/README.md).
+and the five bundled apps: Books, Comics, Gallery, To-do and Files); see [sdcard/README.md](sdcard/README.md).
 
 ## 宿主 / Host
 

@@ -957,6 +957,48 @@ int main(int argc, char** argv) {
         g_net_wifi_fails = false;
     }
 
+    // 文件管理：从卡根开始看；选择 → 复制一个文件夹 → 回到根粘贴（后台复制完）；再选中删掉（先确认）。
+    // Files: browse from the card root; select, copy a folder, paste it at the root (copied in the background), then
+    // delete it (after a confirmation).
+    {
+        mkdir("/sdcard/fm", 0755);
+        mkdir("/sdcard/fm/sub", 0755);
+        FILE* f = fopen("/sdcard/fm/sub/b.txt", "w");
+        for (int i = 0; f && i < 4000; i++) fputs("文件管理复制测试。\n", f);
+        if (f) fclose(f);
+        put_inbox("library.files-1.0.0.tpk");
+        launcher();
+        tap_text("知道了");
+        open_app("library.files");
+        check("files opens at the card root", on("library.files"));
+        shot("files_root");
+        tap_text("fm");
+        tap_text("选择");
+        tap_text("sub");
+        shot("files_pick");
+        tap_text("复制");
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("粘贴到这里");
+        for (int i = 0; i < 20; i++) settle_net();
+        shot("files_pasted");
+        struct stat a, b;
+        check("paste copies the folder with its file", stat("/sdcard/sub/b.txt", &a) == 0 &&
+                                                          stat("/sdcard/fm/sub/b.txt", &b) == 0 && a.st_size == b.st_size);
+        tap_text("选择");
+        tap_text("sub");
+        tap_text("删除");
+        check("delete asks first", exists("/sdcard/sub/b.txt"));
+        shot("files_delete_confirm");
+        tap_text("删除");
+        for (int i = 0; i < 20; i++) settle_net();
+        check("delete removes the folder and its contents", !exists("/sdcard/sub") && exists("/sdcard/fm/sub/b.txt"));
+        shot("files_deleted");
+        remove("/sdcard/fm/sub/b.txt");
+        rmdir("/sdcard/fm/sub");
+        rmdir("/sdcard/fm");
+    }
+
     // 开机画面：编进固件的那张能解开、铺满整屏。/ Boot splash: the one built into the firmware decodes and fills the
     // screen.
     {

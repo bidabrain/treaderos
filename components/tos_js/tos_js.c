@@ -24,6 +24,7 @@
 #include <strings.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -1167,6 +1168,14 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
         }
         rest = in + 7;
         snprintf(base, sizeof(base), "/sdcard/comics");
+    } else if (!strncmp(in, "card:", 5)) {
+        // 整张卡（文件管理器用）：要 files 权限。/ The whole card (for a file manager): needs the files permission.
+        if (!has_perm("files")) {
+            JS_ThrowTypeError(c, "card: needs the files permission");
+            return false;
+        }
+        rest = in + 5;
+        snprintf(base, sizeof(base), "/sdcard");
     } else if (!strncmp(in, "pictures:", 9)) {
         if (!has_perm("pictures") && !is_launcher()) {
             JS_ThrowTypeError(c, "pictures: needs the pictures permission");
@@ -1175,7 +1184,7 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
         rest = in + 9;
         snprintf(base, sizeof(base), "/sdcard/pictures");
     } else {
-        JS_ThrowTypeError(c, "path must start with data:, books:, comics: or pictures:");
+        JS_ThrowTypeError(c, "path must start with data:, books:, comics:, pictures: or card:");
         return false;
     }
     while (*rest == '/') rest++;
@@ -1725,6 +1734,258 @@ static const char* prop_cstr(JSContext* c, JSValueConst o, const char* key) {
     return s;
 }
 
+/* ---- 后台文件操作 / Background file jobs ---- */
+
+// fs.copy(src, dstDir, {onProgress}) → Promise<{name, files, bytes}>：把文件或整个文件夹复制进 dstDir（同名自动改成
+// “名字 (2)”）；fs.removeTree(path, {onProgress}) → Promise<{files}>：删掉文件或整个文件夹。都在主循环里每轮做一小段
+// （不卡界面），onProgress({done, total, bytes}) 大约每半秒一次；同一时间只有一个，应用退出就停（复制到一半的文件
+// 删掉）。路径和读写一样查权限。/ fs.copy copies a file or a whole folder into dstDir (renaming to "name (2)" on a
+// clash); fs.removeTree deletes a file or a whole folder. Both run a slice per loop round (the UI stays responsive),
+// call onProgress({done, total, bytes}) about every half second, run one at a time and stop with the app (a
+// half-copied file is removed). Paths are permission checked as for file access.
+#define FJ_MAX 20000
+
+typedef struct {
+    char* src;   // 复制：源；删除：要删的 / Copy: source; delete: the target
+    char* dst;   // 复制：目标（文件夹为 NULL 表示只建目录）/ Copy: destination
+    bool dir;
+} fj_item_t;
+
+static struct {
+    bool on, copy;
+    fj_item_t* items;
+    int n, at;
+    FILE *in, *out;
+    uint64_t bytes;
+    char part[480], name[128];
+    JSValue resolve, reject, progress;
+    int64_t last_report;
+} F;
+
+static void fj_free(void) {
+    if (F.in) fclose(F.in);
+    if (F.out) {
+        fclose(F.out);
+        remove(F.part);
+    }
+    F.in = F.out = NULL;
+    for (int i = 0; i < F.n; i++) {
+        free(F.items[i].src);
+        free(F.items[i].dst);
+    }
+    heap_caps_free(F.items);
+    F.items = NULL;
+    F.n = F.at = 0;
+    F.on = false;
+}
+
+static bool fj_add(const char* src, const char* dst, bool dir) {
+    if (F.n >= FJ_MAX) return false;
+    if (F.n % 256 == 0) {
+        fj_item_t* v = heap_caps_realloc(F.items, sizeof(*v) * (size_t)(F.n + 256), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!v) return false;
+        F.items = v;
+    }
+    F.items[F.n] = (fj_item_t){strdup(src), dst ? strdup(dst) : NULL, dir};
+    return F.items[F.n++].src != NULL;
+}
+
+// 先序列出：文件夹在它的内容前面。/ Pre-order listing: a folder before its contents.
+static bool fj_walk(const char* src, const char* dst) {
+    struct stat st;
+    if (stat(src, &st) != 0) return false;
+    if (!S_ISDIR(st.st_mode)) return fj_add(src, dst, false);
+    if (!fj_add(src, dst, true)) return false;
+    DIR* d = opendir(src);
+    struct dirent* e;
+    bool ok = d != NULL;
+    while (ok && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char s2[480], d2[480];
+        snprintf(s2, sizeof(s2), "%.220s/%.255s", src, e->d_name);
+        if (dst) snprintf(d2, sizeof(d2), "%.220s/%.255s", dst, e->d_name);
+        ok = fj_walk(s2, dst ? d2 : NULL);
+    }
+    if (d) closedir(d);
+    return ok;
+}
+
+static void fj_settle(bool ok, const char* why) {
+    JSValue fn = ok ? F.resolve : F.reject;
+    JSValue arg;
+    if (ok) {
+        arg = JS_NewObject(s_ctx);
+        int files = 0;
+        for (int i = 0; i < F.n; i++) files += !F.items[i].dir;
+        JS_SetPropertyStr(s_ctx, arg, "files", JS_NewInt32(s_ctx, files));
+        JS_SetPropertyStr(s_ctx, arg, "bytes", JS_NewFloat64(s_ctx, (double)F.bytes));
+        if (F.name[0]) JS_SetPropertyStr(s_ctx, arg, "name", JS_NewString(s_ctx, F.name));
+    } else {
+        arg = error_value(s_ctx, why);
+    }
+    JSValue res = F.resolve, rej = F.reject, prog = F.progress;
+    F.resolve = F.reject = F.progress = JS_UNDEFINED;
+    fj_free();
+    call0(fn, 1, &arg);
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, arg);
+        JS_FreeValue(s_ctx, res);
+        JS_FreeValue(s_ctx, rej);
+        JS_FreeValue(s_ctx, prog);
+    }
+}
+
+static void fj_report(void) {
+    if (!JS_IsFunction(s_ctx, F.progress) || now_ms() - F.last_report < 500) return;
+    F.last_report = now_ms();
+    JSValue arg = JS_NewObject(s_ctx);
+    JS_SetPropertyStr(s_ctx, arg, "done", JS_NewInt32(s_ctx, F.at));
+    JS_SetPropertyStr(s_ctx, arg, "total", JS_NewInt32(s_ctx, F.n));
+    JS_SetPropertyStr(s_ctx, arg, "bytes", JS_NewFloat64(s_ctx, (double)F.bytes));
+    JSValue fn = JS_DupValue(s_ctx, F.progress);
+    call0(fn, 1, &arg);
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, arg);
+        JS_FreeValue(s_ctx, fn);
+    }
+}
+
+// 每轮最多做 40 ms。删除：先删文件，最后倒着删文件夹。/ At most 40 ms per round. Delete: files first, then the
+// folders in reverse.
+static void fj_tick(void) {
+    if (!F.on || !s_ctx) return;
+    const int64_t until = now_ms() + 40;
+    static uint8_t buf[32 * 1024];
+    while (F.on && now_ms() < until) {
+        if (F.copy) {
+            if (F.out) {
+                const size_t n = fread(buf, 1, sizeof(buf), F.in);
+                if (n && fwrite(buf, 1, n, F.out) != n) return fj_settle(false, "写不进 TF 卡（空间不够？）");
+                F.bytes += n;
+                if (n == sizeof(buf)) continue;
+                fclose(F.in);
+                F.in = NULL;
+                const bool closed = fclose(F.out) == 0;
+                F.out = NULL;
+                if (!closed || rename(F.part, F.items[F.at].dst) != 0) {
+                    remove(F.part);
+                    return fj_settle(false, "写不进 TF 卡");
+                }
+                F.at++;
+                continue;
+            }
+            if (F.at >= F.n) return fj_settle(true, NULL);
+            const fj_item_t* it = &F.items[F.at];
+            if (it->dir) {
+                mkdir(it->dst, 0755);
+                F.at++;
+                continue;
+            }
+            F.in = fopen(it->src, "rb");
+            snprintf(F.part, sizeof(F.part), "%.470s.part", it->dst);
+            F.out = F.in ? fopen(F.part, "wb") : NULL;
+            if (!F.in || !F.out) return fj_settle(false, F.in ? "写不进 TF 卡" : "读不出源文件");
+        } else {
+            if (F.at >= F.n) return fj_settle(true, NULL);
+            // 先文件后文件夹：文件按顺序，文件夹在所有文件删完后倒着删。/ Files in order, folders in reverse once
+            // every file is gone.
+            const fj_item_t* it = &F.items[F.at];
+            if (!it->dir && remove(it->src) != 0) return fj_settle(false, "有文件删不掉");
+            F.at++;
+            if (F.at == F.n)
+                for (int i = F.n - 1; i >= 0; i--)
+                    if (F.items[i].dir && rmdir(F.items[i].src) != 0) return fj_settle(false, "有文件夹删不掉");
+        }
+    }
+    fj_report();
+}
+
+// 目标目录里不重名的名字：“名字 (2)”、“名字 (3)”……扩展名留在后面。/ A name not taken in the target folder:
+// "name (2)", "name (3)"… keeping the extension last.
+static void unique_name(const char* dir, const char* base, char* out, size_t cap) {
+    char path[480];
+    struct stat st;
+    snprintf(out, cap, "%s", base);
+    snprintf(path, sizeof(path), "%.220s/%.255s", dir, out);
+    const char* dot = strrchr(base, '.');
+    const size_t stem = dot && dot != base ? (size_t)(dot - base) : strlen(base);
+    for (int i = 2; stat(path, &st) == 0 && i < 1000; i++) {
+        snprintf(out, cap, "%.*s (%d)%s", (int)stem, base, i, base + stem);
+        snprintf(path, sizeof(path), "%.220s/%.255s", dir, out);
+    }
+}
+
+static JSValue fj_start(JSContext* c, JSValueConst opts) {
+    JSValue fns[2];
+    JSValue p = JS_NewPromiseCapability(c, fns);
+    if (JS_IsException(p)) {
+        fj_free();
+        return p;
+    }
+    F.resolve = fns[0];
+    F.reject = fns[1];
+    F.progress = JS_IsObject(opts) ? JS_GetPropertyStr(c, opts, "onProgress") : JS_UNDEFINED;
+    F.on = true;
+    F.last_report = now_ms();
+    return p;
+}
+
+static JSValue js_fs_copy(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (F.on) return JS_ThrowTypeError(c, "a file job is already running");
+    const char* a = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    const char* b = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
+    char src[400], dir[400];
+    const bool ok = a && b && card_path(c, a, src, sizeof(src)) && card_path(c, b, dir, sizeof(dir));
+    if (a) JS_FreeCString(c, a);
+    if (b) JS_FreeCString(c, b);
+    if (!ok) return JS_HasException(c) ? JS_EXCEPTION : JS_ThrowTypeError(c, "fs.copy(src, dstDir)");
+    struct stat st;
+    if (stat(src, &st) != 0) return JS_ThrowTypeError(c, "no such file");
+    if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return JS_ThrowTypeError(c, "the destination is not a folder");
+    // 不许把文件夹复制进它自己。/ A folder may not be copied into itself.
+    const size_t sl = strlen(src);
+    if (!strncmp(dir, src, sl) && (dir[sl] == 0 || dir[sl] == '/')) return JS_ThrowTypeError(c, "cannot copy a folder into itself");
+    const char* base = strrchr(src, '/');
+    unique_name(dir, base ? base + 1 : src, F.name, sizeof(F.name));
+    char dst[480];
+    snprintf(dst, sizeof(dst), "%.220s/%.255s", dir, F.name);
+    // 列文件可能要一会儿，不算进应用的执行时间。/ Listing may take a while; it does not count against the app.
+    const int64_t saved = s_deadline;
+    s_deadline = 0;
+    F.copy = true;
+    F.bytes = 0;
+    const bool walked = fj_walk(src, dst);
+    s_deadline = saved ? now_ms() + TOS_JS_SLICE_MS : 0;
+    if (!walked) {
+        fj_free();
+        return JS_ThrowRangeError(c, "too many files (at most %d) or unreadable", FJ_MAX);
+    }
+    return fj_start(c, argc > 2 ? argv[2] : JS_UNDEFINED);
+}
+
+static JSValue js_fs_remove_tree(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (F.on) return JS_ThrowTypeError(c, "a file job is already running");
+    const char* a = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    char path[400];
+    const bool ok = a && card_path(c, a, path, sizeof(path));
+    if (a) JS_FreeCString(c, a);
+    if (!ok) return JS_HasException(c) ? JS_EXCEPTION : JS_ThrowTypeError(c, "fs.removeTree(path)");
+    // 卡根不许删。/ The card root may not be removed.
+    if (!strcmp(path, "/sdcard") || !strcmp(path, "/sdcard/")) return JS_ThrowTypeError(c, "cannot remove the card root");
+    const int64_t saved = s_deadline;
+    s_deadline = 0;
+    F.copy = false;
+    F.bytes = 0;
+    F.name[0] = 0;
+    const bool walked = fj_walk(path, NULL);
+    s_deadline = saved ? now_ms() + TOS_JS_SLICE_MS : 0;
+    if (!walked) {
+        fj_free();
+        return JS_ThrowRangeError(c, "too many files (at most %d) or unreadable", FJ_MAX);
+    }
+    return fj_start(c, argc > 1 ? argv[1] : JS_UNDEFINED);
+}
+
 /* ---- Wi-Fi 传文件 / Wi-Fi transfer ---- */
 
 // ui.transfer({title, folders: [{path, label, exts}], network}) → Promise<{count}>：打开系统传文件页，手机或电脑在
@@ -2024,6 +2285,8 @@ static void install_api(void) {
     put_fn(fs, "list", js_fs_list, 1);
     put_fn(fs, "stat", js_fs_stat, 1);
     put_fn(fs, "remove", js_fs_remove, 1);
+    put_fn(fs, "copy", js_fs_copy, 3);
+    put_fn(fs, "removeTree", js_fs_remove_tree, 2);
     JS_SetPropertyStr(s_ctx, g, "fs", fs);
     JS_SetPropertyStr(s_ctx, g, "remote", remote);
     JSValue app = JS_NewObject(s_ctx);
@@ -2101,6 +2364,14 @@ bool tos_js_start(const tos_js_app_t* app) {
 
 void tos_js_stop(void) {
     if (!s_rt) return;
+    // 后台文件操作跟着应用停（复制到一半的删掉）。/ A file job stops with its app (a half copy is removed).
+    if (F.on) {
+        JS_FreeValue(s_ctx, F.resolve);
+        JS_FreeValue(s_ctx, F.reject);
+        JS_FreeValue(s_ctx, F.progress);
+        F.resolve = F.reject = F.progress = JS_UNDEFINED;
+        fj_free();
+    }
     // 应用退出时传文件一起停，网络放开。/ A transfer stops with its app and the network is let go.
     if (X.on) {
         xfer_finish(false);
@@ -2281,6 +2552,7 @@ void tos_js_tick(void) {
     }
     net_tick();
     xfer_poll();
+    fj_tick();
     if (!s_ctx) return;
     const int64_t now = now_ms();
     // 新版本稳定跑过 10 秒就算通过试用。/ A new version that runs 10 seconds passes its trial.

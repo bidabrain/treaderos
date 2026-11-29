@@ -1,0 +1,9 @@
+{
+  "id": "library.files",
+  "name": { "zh": "文件管理", "en": "Files" },
+  "version": "1.0.0",
+  "icon": "folder",
+  "runtime": 1,
+  "permissions": ["storage", "files"],
+  "memory": "1M"
+}

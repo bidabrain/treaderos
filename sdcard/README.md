@@ -8,13 +8,13 @@ insert it and power on.
 ```
 TF 卡根目录/
 ├── Apps/
-│   └── .inbox/       自带应用（书架、漫画、图库、待办）；开机回到桌面时自动安装，装好后从这里移走
+│   └── .inbox/       自带应用（书架、漫画、图库、待办、文件管理）；开机回到桌面时自动安装，装好后从这里移走
 ├── fonts/            中文字体 ChillDuanSansVF.ttf（建议放，否则用内置字体，很多字缺）
 ├── pictures/         共享图片：小红书、微博、X 看图时“存图”存到这里（各一个文件夹），设置里的锁屏壁纸从这里选；也可以用电脑拷 JPEG、PNG 进来
 └── ime/              拼音词库 pinyin-v1.bin（键盘打中文要它，没有只能打英文）
 ```
 
-- `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。书架（`library.books`）列出卡上 `books/` 里的 TXT、EPUB，漫画（`library.comics`）列出 `comics/` 里的系列和 CBZ，图库（`library.pictures`）看 `pictures/` 里的图、按住可以删除或设锁屏壁纸，待办（`library.todo`）记待办事项，都不用宿主；不想要哪个，删掉它的 `.tpk` 就行。
+- `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。书架（`library.books`）列出卡上 `books/` 里的 TXT、EPUB，漫画（`library.comics`）列出 `comics/` 里的系列和 CBZ，图库（`library.pictures`）看 `pictures/` 里的图、按住可以删除或设锁屏壁纸，待办（`library.todo`）记待办事项，文件管理（`library.files`）从卡根目录看文件、复制、粘贴、删除，都不用宿主；不想要哪个，删掉它的 `.tpk` 就行。
 - `books/`、`comics/`、`pictures/` 是共享目录：哪个应用都能用（要对应权限），卸载应用也不删。`books/`、`comics/` 第一次下载时自动建，`pictures/` 模板里带了空文件夹。
 - 设备运行时自己会生成这些，不用复制：
   - `TreaderOS/config.json`：设置页里填的宿主地址、显示大小和锁屏壁纸；
@@ -26,8 +26,8 @@ TF 卡根目录/
 - `Apps/.inbox/` is the inbox: to install an app later, copy its `.tpk` here and return to the launcher. Installed
   apps live in `Apps/<app id>/` (code and data). Books (`library.books`) lists the TXT and EPUB files in `books/` and
   Comics (`library.comics`) the series and CBZ files in `comics/` and Gallery (`library.pictures`) shows `pictures/`
-  and deletes or sets the lock wallpaper on a long press, and To-do (`library.todo`) keeps a to-do list, all without a
-  host; any of them is optional;
+  and deletes or sets the lock wallpaper on a long press, To-do (`library.todo`) keeps a to-do list and Files (`library.files`)
+  browses, copies, pastes and deletes from the card root, all without a host; any of them is optional;
   delete their `.tpk` files if unwanted.
 - `books/`, `comics/` and `pictures/` are shared folders any app may use (with the permission) and uninstalling keeps
   them. `pictures/` holds images saved with "存图" in Xiaohongshu, Weibo and X (one folder each) and is where Settings
@@ -49,6 +49,7 @@ TF 卡根目录/
 
 ```
 python tools/tpk.py pack apps/library.todo -o sdcard/Apps/.inbox
+python tools/tpk.py pack apps/library.files -o sdcard/Apps/.inbox
 python tools/tpk.py pack apps/library.books -o sdcard/Apps/.inbox
 python tools/tpk.py pack apps/library.comics -o sdcard/Apps/.inbox
 python tools/tpk.py pack apps/library.pictures -o sdcard/Apps/.inbox

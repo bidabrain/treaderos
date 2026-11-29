@@ -147,6 +147,11 @@ static const prim_t G_WEIBO[] = {
     OVAL(1, -0.18f, 0.26f, 0.15f, 0.13f),  ARC2(0.38f, -0.34f, 0.26f, 0.14f, 270, 360),
     ARC2(0.38f, -0.34f, 0.52f, 0.14f, 270, 360),
 };
+// 文件夹：带标签的文件夹。/ Folder: a folder with a tab.
+static const prim_t G_FOLDER[] = {
+    RECT(-0.86f, -0.66f, -0.10f, -0.30f, 0.10f), RECT(-0.86f, -0.46f, 0.86f, 0.66f, 0.12f),
+    CUT(-0.62f, -0.20f, 0.62f, -0.20f, 0.08f),
+};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -177,7 +182,7 @@ static const struct {
     G("book", G_BOOK),       G("comic", G_COMIC),   G("scroll", G_SCROLL), G("picture", G_PICTURE),
     G("wifi", G_WIFI),       G("gear", G_GEAR),     G("apps", G_APPS),     G("check", G_CHECK),
     G("plus", G_PLUS),       G("bubble", G_BUBBLE), G("heart", G_HEART),   G("tomato", G_TOMATO),
-    G("quote", G_QUOTE),     G("download", G_DOWNLOAD), G("app", G_APP),
+    G("quote", G_QUOTE),     G("download", G_DOWNLOAD), G("app", G_APP),     G("folder", G_FOLDER),
     GT("x", G_X, 0x30, 0x08, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x9A, 0x6A, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xFA, 0xE4, 0x30, 0x80, NULL),
