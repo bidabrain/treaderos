@@ -15,9 +15,15 @@ permissions:
   contents: read
   packages: write
 
+# 新推送取消还在跑的旧构建。/ A new push cancels the build still running.
+concurrency:
+  group: host-image
+  cancel-in-progress: true
+
 jobs:
   image:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -27,7 +33,8 @@ jobs:
 
       - name: test
         working-directory: host
-        run: npm test
+        timeout-minutes: 3
+        run: node --test --test-reporter=spec --test-timeout=30000 --test-force-exit test/*.test.js
 
       - name: version
         id: v
