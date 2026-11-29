@@ -1,7 +1,7 @@
 {
   "id": "library.books",
   "name": { "zh": "书架", "en": "Books" },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "icon": "book",
   "runtime": 1,
   "permissions": ["storage", "library"],

@@ -17,6 +17,7 @@
 
 #include "tos_js.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,9 @@
 #include "tos_net.h"
 #include "tos_pkg.h"
 #include "tos_transfer.h"
+#include "book_epub.h"
+#include "book_image.h"
+#include "zip_reader.h"
 
 #ifdef ESP_PLATFORM
 #include "multi_heap.h"
@@ -1320,6 +1324,11 @@ static JSValue js_read(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     s_read_req.chapter = prop_int_or(c, argv[0], "chapter", 0);
     s_read_req.offset = prop_int_or(c, argv[0], "offset", 0);
     s_read_req.px = prop_int_or(c, argv[0], "px", 40);
+    // 漫画：rtl 从右往左翻；prev / next 为真时工具条亮“上一话 / 下一话”，点了 Promise 交回 action。/ Comics: rtl turns
+    // right to left; with prev / next the toolbar lights "上一话 / 下一话", whose tap resolves with action.
+    s_read_req.rtl = prop_bool(argv[0], "rtl");
+    s_read_req.prev = prop_bool(argv[0], "prev");
+    s_read_req.next = prop_bool(argv[0], "next");
     JSValue to = JS_GetPropertyStr(c, argv[0], "saveTo");
     const char* save = JS_IsString(to) ? JS_ToCString(c, to) : NULL;
     JS_FreeValue(c, to);
@@ -1353,6 +1362,7 @@ static JSValue read_pos_value(JSContext* c) {
     JS_SetPropertyStr(c, o, "offset", JS_NewInt32(c, p.offset));
     JS_SetPropertyStr(c, o, "pct", JS_NewInt32(c, p.pct));
     JS_SetPropertyStr(c, o, "px", JS_NewInt32(c, p.px));
+    if (p.action) JS_SetPropertyStr(c, o, "action", JS_NewString(c, p.action < 0 ? "prev" : "next"));
     return o;
 }
 
@@ -1388,7 +1398,7 @@ static JSValue js_host_configure(JSContext* c, JSValueConst t, int argc, JSValue
     }
     JSValue u = JS_GetPropertyStr(c, argv[0], "useTreaderWifi");
     const tos_net_config_t cfg = {.host = vals[0], .ssid = vals[1], .password = vals[2],
-                                  .clear_wifi = JS_ToBool(c, u) > 0};
+                                  .clear_wifi = JS_ToBool(c, u) > 0, .lock_idle = -1, .lock_mode = -1};
     JS_FreeValue(c, u);
     const esp_err_t err = tos_net_configure(&cfg);
     for (int i = 0; i < 3; i++)
@@ -1468,7 +1478,7 @@ static JSValue js_display_set_scale(JSContext* c, JSValueConst t, int argc, JSVa
     if (argc < 1 || JS_ToInt32(c, &pct, argv[0])) return JS_EXCEPTION;
     if (pct != 100 && pct != 115 && pct != 130) return JS_ThrowRangeError(c, "scale is 100, 115 or 130");
     tos_ui_set_scale(pct);
-    const tos_net_config_t cfg = {.scale = pct};
+    const tos_net_config_t cfg = {.scale = pct, .lock_idle = -1, .lock_mode = -1};
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
 }
 
@@ -1499,11 +1509,46 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
         }
     }
     if (ok) {
-        const tos_net_config_t cfg = {.wallpaper = name};
+        const tos_net_config_t cfg = {.wallpaper = name, .lock_idle = -1, .lock_mode = -1};
         ok = tos_net_configure(&cfg) == ESP_OK;
     }
     JS_FreeCString(c, name);
     return JS_NewBool(c, ok);
+}
+
+// os.power.get() → {idle, mode}：自动锁屏分钟（0 从不）、电源键（"sleep" 浅睡 / "off" 关机）；os.power.set({idle,
+// mode}) 改并存进 config.json。只有桌面能用。/ os.power.get() → {idle, mode}: auto-lock minutes (0 never) and the
+// power key ("sleep" light sleep / "off" power off); os.power.set({idle, mode}) changes them and saves to config.json.
+// Launcher only.
+static const char* prop_cstr(JSContext* c, JSValueConst o, const char* key);
+static JSValue js_power_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "idle", JS_NewInt32(c, st.lock_idle));
+    JS_SetPropertyStr(c, o, "mode", JS_NewString(c, st.lock_mode ? "off" : "sleep"));
+    return o;
+}
+static JSValue js_power_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "os.power.set({idle, mode})");
+    tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1};
+    JSValue v = JS_GetPropertyStr(c, argv[0], "idle");
+    int32_t idle;
+    if (JS_IsNumber(v) && !JS_ToInt32(c, &idle, v)) {
+        if (idle < 0 || idle > 600) {
+            JS_FreeValue(c, v);
+            return JS_ThrowRangeError(c, "idle is 0 to 600 minutes");
+        }
+        cfg.lock_idle = idle;
+    }
+    JS_FreeValue(c, v);
+    const char* mode = prop_cstr(c, argv[0], "mode");
+    if (mode) {
+        cfg.lock_mode = !strcmp(mode, "off");
+        JS_FreeCString(c, mode);
+    }
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
 }
 
 static JSValue js_host_reload(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
@@ -1732,6 +1777,117 @@ static const char* prop_cstr(JSContext* c, JSValueConst o, const char* key) {
     const char* s = JS_IsString(v) ? JS_ToCString(c, v) : NULL;
     JS_FreeValue(c, v);
     return s;
+}
+
+/* ---- 封面 / Covers ---- */
+
+// 漫画包按名字（数字按大小）排第一的那张图，原样取出。/ The first picture of a comic package by name (digits by
+// value), taken as stored.
+static int cover_natural(const char* a, const char* b) {
+    while (*a && *b) {
+        if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
+            long x = strtol(a, (char**)&a, 10), y = strtol(b, (char**)&b, 10);
+            if (x != y) return x < y ? -1 : 1;
+            continue;
+        }
+        const int ca = tolower((unsigned char)*a++), cb = tolower((unsigned char)*b++);
+        if (ca != cb) return ca - cb;
+    }
+    return *a ? 1 : *b ? -1 : 0;
+}
+
+static uint8_t* cbz_first_page(const char* path, size_t* len) {
+    zip_reader_t* z = NULL;
+    if (zip_open(path, &z) != ESP_OK) return NULL;
+    int best = -1;
+    for (int i = 0; i < (int)zip_entry_count(z); i++) {
+        const char* n = zip_entry_name(z, i);
+        const char* dot = n ? strrchr(n, '.') : NULL;
+        const char* base = n ? strrchr(n, '/') : NULL;
+        base = base ? base + 1 : n;
+        if (!dot || !base || base[0] == '.' || !strncmp(n, "__MACOSX", 8) ||
+            (strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg") && strcasecmp(dot, ".png")))
+            continue;
+        if (best < 0 || cover_natural(n, zip_entry_name(z, best)) < 0) best = i;
+    }
+    uint8_t* data = NULL;
+    if (best >= 0) {
+        const size_t n = zip_entry_size(z, best);
+        data = n && n <= 4 * 1024 * 1024 ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+        if (data && zip_extract(z, best, data, n) != ESP_OK) {
+            heap_caps_free(data);
+            data = NULL;
+        }
+        if (data) *len = n;
+    }
+    zip_close(z);
+    return data;
+}
+
+// fs.makeCover(src, dst) → 是否做成：把书的封面（EPUB 里的封面图，或者一张 JPEG / PNG）缩成 300×400 灰度（铺满后
+// 裁边），存成 dst（“.cov”：4 字节 TRC1、2 字节宽、2 字节高，再一个字节一个像素）。网格的 image 可以直接用它。
+// fs.makeCover(src, dst) → whether it worked: shrink a book's cover (the cover image inside an EPUB, or a JPEG / PNG)
+// to 300x400 gray (filled and cropped) and write it to dst (".cov": 4-byte TRC1, 2-byte width, 2-byte height, then one
+// byte per pixel). A grid's image can use it directly.
+static JSValue js_fs_make_cover(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const char* a = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    const char* b = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
+    char src[400], dst[400];
+    const bool ok = a && b && card_path(c, a, src, sizeof(src)) && card_path(c, b, dst, sizeof(dst));
+    if (a) JS_FreeCString(c, a);
+    if (b) JS_FreeCString(c, b);
+    if (!ok) return JS_HasException(c) ? JS_EXCEPTION : JS_ThrowTypeError(c, "fs.makeCover(src, dst)");
+    // 解码可能要几百毫秒，不算进应用的执行时间。/ Decoding may take a few hundred ms; it does not count against the app.
+    const int64_t saved = s_deadline;
+    s_deadline = 0;
+    size_t len = 0;
+    uint8_t* data = NULL;
+    const size_t sl = strlen(src);
+    if (sl > 5 && !strcasecmp(src + sl - 5, ".epub")) {
+        data = book_epub_cover_bytes(src, &len);
+    } else if (sl > 4 && (!strcasecmp(src + sl - 4, ".cbz") || !strcasecmp(src + sl - 4, ".zip"))) {
+        data = cbz_first_page(src, &len);
+    } else {
+        FILE* f = fopen(src, "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            const long n = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            data = n > 0 && n <= 4 * 1024 * 1024 ? heap_caps_malloc((size_t)n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+            if (data && fread(data, 1, (size_t)n, f) == (size_t)n) len = (size_t)n;
+            fclose(f);
+        }
+    }
+    uint8_t* px = NULL;
+    uint16_t w = 0, h = 0;
+    bool done = data && len && book_image_decode_fit(data, len, 300, 400, true, &px, &w, &h) && w && h;
+    heap_caps_free(data);
+    if (done) {
+        // 铺满后居中裁成 300×400。/ Filled, then centre-cropped to 300x400.
+        const int cw = w < 300 ? w : 300, ch = h < 400 ? h : 400, x0 = (w - cw) / 2, y0 = (h - ch) / 2;
+        char part[410];
+        snprintf(part, sizeof(part), "%s.part", dst);
+        char dir[400];
+        snprintf(dir, sizeof(dir), "%s", dst);
+        char* slash = strrchr(dir, '/');
+        if (slash) {
+            *slash = 0;
+            mkdirs(dir);
+        }
+        FILE* f = fopen(part, "wb");
+        const uint8_t head[8] = {'T', 'R', 'C', '1', (uint8_t)(cw & 0xFF), (uint8_t)(cw >> 8), (uint8_t)(ch & 0xFF), (uint8_t)(ch >> 8)};
+        done = f && fwrite(head, 1, 8, f) == 8;
+        for (int y = 0; done && y < ch; y++) done = fwrite(px + (size_t)(y0 + y) * w + x0, 1, (size_t)cw, f) == (size_t)cw;
+        if (f && fclose(f) != 0) done = false;
+        if (done) {
+            remove(dst);
+            done = rename(part, dst) == 0;
+        }
+        if (!done) remove(part);
+    }
+    free(px);
+    s_deadline = saved ? now_ms() + TOS_JS_SLICE_MS : 0;
+    return JS_NewBool(c, done);
 }
 
 /* ---- 后台文件操作 / Background file jobs ---- */
@@ -2273,6 +2429,10 @@ static void install_api(void) {
     put_fn(display, "scale", js_display_scale, 0);
     put_fn(display, "setScale", js_display_set_scale, 1);
     JS_SetPropertyStr(s_ctx, os, "display", display);
+    JSValue power = JS_NewObject(s_ctx);
+    put_fn(power, "get", js_power_get, 0);
+    put_fn(power, "set", js_power_set, 1);
+    JS_SetPropertyStr(s_ctx, os, "power", power);
     JSValue wallpaper = JS_NewObject(s_ctx);
     put_fn(wallpaper, "get", js_wallpaper_get, 0);
     put_fn(wallpaper, "set", js_wallpaper_set, 1);
@@ -2296,6 +2456,7 @@ static void install_api(void) {
     put_fn(fs, "stat", js_fs_stat, 1);
     put_fn(fs, "remove", js_fs_remove, 1);
     put_fn(fs, "copy", js_fs_copy, 3);
+    put_fn(fs, "makeCover", js_fs_make_cover, 2);
     put_fn(fs, "removeTree", js_fs_remove_tree, 2);
     JS_SetPropertyStr(s_ctx, g, "fs", fs);
     JS_SetPropertyStr(s_ctx, g, "remote", remote);
@@ -2429,7 +2590,7 @@ static void wallpaper_check(void) {
     struct stat sb;
     snprintf(p, sizeof(p), "/sdcard/pictures/%s", st.wallpaper);
     if (stat(p, &sb) == 0) return;
-    const tos_net_config_t cfg = {.wallpaper = ""};
+    const tos_net_config_t cfg = {.wallpaper = "", .lock_idle = -1, .lock_mode = -1};
     ESP_LOGI(TAG, "wallpaper %s is gone, cleared", st.wallpaper);
     tos_net_configure(&cfg);
 }
@@ -2454,7 +2615,7 @@ void tos_js_event(tos_event_t ev) {
     if (ev.handler == TOS_H_READ_WALLPAPER) {
         char p[400];
         if (tos_ui_read_picture(p, sizeof(p)) && !strncmp(p, "/sdcard/pictures/", 17)) {
-            const tos_net_config_t cfg = {.wallpaper = p + 17};
+            const tos_net_config_t cfg = {.wallpaper = p + 17, .lock_idle = -1, .lock_mode = -1};
             ESP_LOGI(TAG, "wallpaper %s: %s", p + 17, tos_net_configure(&cfg) == ESP_OK ? "saved" : "not saved");
         }
         return;
@@ -2611,4 +2772,11 @@ void tos_js_stats(tos_js_stats_t* out) {
     out->used = heap_used();
     out->peak = heap_peak();
     out->launch_ms = s_launch_ms;
+}
+
+bool tos_js_busy(void) {
+    if (F.on || X.on) return true;
+    for (int i = 0; i < MAX_PENDING; i++)
+        if (s_pending_calls[i].job) return true;
+    return false;
 }

@@ -336,7 +336,7 @@ ui.render({
 
 `books/`、`comics/`、`pictures/` 是**共享目录**：不属于哪个应用，谁有权限谁就能读写，卸载应用也不删；应用自己的东西放 `data:`。往共享目录存东西时各用一个子文件夹（比如 `pictures/小红书/`），方便认出来源。
 Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`books/`, `library` permission), `comics:` (`comics/`, `comics` permission) and `pictures:` (`pictures/`, `pictures` permission). `books/`, `comics/` and `pictures/` are shared folders: no app owns them, any app with the permission reads and writes them, and uninstalling keeps them; an app's own files go in `data:`. Apps saving into a shared folder use a subfolder of their own (such as `pictures/小红书/`).
-有 `files` 权限还能用 `card:`（整张卡，文件管理器用）。`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`fs.copy(src, dstDir, {onProgress})` 把文件或整个文件夹复制进 `dstDir`（同名改成“名字 (2)”）、`fs.removeTree(path, {onProgress})` 删掉文件或整个文件夹，都返回 Promise，在主循环里每轮做 40 ms（不卡界面），大约每半秒报一次进度，同一时间一个，应用退出就停（复制到一半的删掉），最多 2 万项，卡根不许删；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
+有 `files` 权限还能用 `card:`（整张卡，文件管理器用）。`fs.makeCover(src, dst)` 把书的封面（EPUB 里的封面图、CBZ 的第一页或一张 JPEG / PNG）铺满裁成 300×400 灰度存成 `.cov`（`TRC1` + 宽高 + 每像素一字节），`grid` 的 `image` 直接能用。`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`fs.copy(src, dstDir, {onProgress})` 把文件或整个文件夹复制进 `dstDir`（同名改成“名字 (2)”）、`fs.removeTree(path, {onProgress})` 删掉文件或整个文件夹，都返回 Promise，在主循环里每轮做 40 ms（不卡界面），大约每半秒报一次进度，同一时间一个，应用退出就停（复制到一半的删掉），最多 2 万项，卡根不许删；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
 
 ### 7.6 番茄书库 / Tomato
 
@@ -367,6 +367,7 @@ Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`b
 - 书架：列出卡上 `books/` 里所有 TXT 和 EPUB（番茄、微信读书下载的和用电脑拷进去的都算）。最上面“继续阅读”是最近读的那本；列表可按最近读的或书名排，能搜书名（系统键盘），每本显示读到的百分比、“读完”或“未读”；“删书”点一本先弹确认，确认才删文件。阅读位置按文件名存在 `data:` 里，书从卡上没了就把它的位置一起丢掉。
 - 漫画：列出卡上 `comics/` 里的系列（一个文件夹一个系列，里面每话一个 CBZ）和直接放在根上的单本 CBZ。话按自然顺序排（数字按大小比，第 2 话在第 10 话前面）。每话记看到第几页和有没有看完；系列页最上面“接着看”打开最近看的那一话，那一话看完了就接下一话。只读，不删文件。
 - 两个都用 `ui.read` 打开系统阅读页；和番茄书库、微信读书、WEBTOON 各自的进度互不相通（各存各的应用数据）。
+- 照 Treader 补齐（1.0.2）：书架默认封面网格（可切列表）；封面放在 `books/.covers/<文件名>.jpg`（番茄书库、微信读书下载时由宿主取图、转成 300×400 灰度基准 JPEG 带来）或 `.cov`（EPUB 自带的封面，书架用 `fs.makeCover` 在后台一本本做）；都没有就画文字封面；删书连封面一起删。漫画是封面网格（系列用第一话第一页，存在 `comics/.covers/`），按最近 / 名字排；系列页有“接着看”、按系列记的翻页方向（从左往右 / 从右往左）、清除进度、删除系列（先确认）；阅读时工具条“‹ 上一话 / 下一话 ›”直接接着看相邻那一话，翻过最后一页会打开工具条。
 - 图库（`apps/library.pictures`）：看共享图片 `pictures/`。首页是相册（每个子文件夹一个，直接放在 `pictures/` 里的算“其它”），带封面缩略图和张数；点进去是缩略图网格；点一张用阅读页整屏看，左右翻同一相册（`ui.read` 的 `src` 给文件夹，`offset` 是第几张）；按住一张 0.6 秒，阅读页自己弹出菜单“取消 / 删除 / 设为壁纸”：“设为壁纸”由系统存进 `config.json`；“删除”再确认一次，删掉卡上文件后接着看下一张（删光了或只开了一张就关掉阅读页），删的要是当前壁纸，壁纸改成不用；只认 `pictures/` 里的单张图，漫画包里的页没有这个菜单；应用不经手，看完重新列一遍相册。
 - Gallery (`apps/library.pictures`) browses `pictures/` by album with thumbnails, views pictures full screen turning through the album, and a 0.6 s hold on a picture opens a menu in the reading page: set as wallpaper (saved by the system) or delete (confirmed, then the next picture shows; a deleted wallpaper is cleared); pictures/ files only.
 
@@ -381,6 +382,8 @@ separate from the Tomato, WeRead and WEBTOON apps.
 ### 7.4 系统设置 / System settings
 
 桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、显示大小（正常 / 大 / 特大）、桌面排列、锁屏壁纸、版本、字体、拼音词库、重启和关机。宿主地址、显示大小和壁纸写进卡上 `TreaderOS/config.json`，不写 NVS。
+
+**睡眠与锁屏**（照 Treader）：多久不碰自动锁屏（1 / 2 / 5 / 10 分钟 / 从不，默认 2 分钟）；锁屏时浅睡（电源键马上回来）还是直接关机（最省电，电源键开机要重新启动）。传文件开着、应用有没回来的联网请求、后台在复制或删除时不算空闲。存在 `config.json` 的 `lock_idle` / `lock_mode`，JS 接口（只有桌面）：`os.power.get()` / `os.power.set({idle, mode})`。拿起唤醒、闹钟唤醒还没做（要在真机上调加速度计和 PMU 闹钟）。
 
 **锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。
 Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level and one folder down); a tap offers a full-screen preview and "set as wallpaper", or "no wallpaper". Locking draws it filling the screen like a comic page, falling back to TreaderOS when unset, missing or undecodable. Launcher-only JS: `os.wallpaper.get()` and `os.wallpaper.set(name)` with `name` relative to `pictures/`, `""` for none.
@@ -433,7 +436,7 @@ The launcher follows Firefox OS: round icons four per row with names below, page
 
 | 组件 | 来源 | JS 用法 |
 | --- | --- | --- |
-| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, saveTo, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开（TXT、EPUB、CBZ 或单张 JPEG / PNG；给了 `saveTo` 目录时看图工具条有“存图”，当前这张原样存成“包名-页码”），点左边上一页、其余下一页、中间出工具条（返回、目录、字号），左右键翻页，每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。插图先显示占位，快速翻页档以后再加 |
+| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, saveTo, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开（TXT、EPUB、CBZ 或单张 JPEG / PNG；给了 `saveTo` 目录时看图工具条有“存图”，当前这张原样存成“包名-页码”），点左边上一页、其余下一页、中间出工具条（照 Treader：第一行“上一章 / 进度条（点哪跳到那附近的章）/ 下一章”，第二行“目录 / A− / A+ / 排版”；排版面板六项：行距、段距、页边距、首行缩进、下划线、空行，改了马上按当前位置重排，所有书共用，存在卡上 `TreaderOS/reader.cfg`；漫画的工具条是“‹ 上一话 / 页码条 / 下一话 ›”，`rtl: true` 从右往左翻，`prev` / `next` 为真时那两个按钮才亮，点了 Promise 带 `action: "prev" | "next"` 结束），左右键翻页，每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。插图先显示占位，快速翻页档以后再加 |
 | `comic` | Treader 的 CBZ 看图、`zip_reader`、`book_image` | `{type:"comic", src, page, onPage}` |
 | `keyboard` | `tr_kbd` + `pinyin_ime`（已做，`components/tos_ui/tos_kbd.c`） | 由 `input` 积木自动调起：`{type:"input", text:标题, value, placeholder, chinese, onSubmit(text)}`；`chinese:false` 只开英文键盘（网址、密码）。键盘盖住整页，按确定才把文字交给 `onSubmit`，返回取消、不通知应用 |
 | `qr` | 现有二维码生成 | `{type:"qr", text}` |

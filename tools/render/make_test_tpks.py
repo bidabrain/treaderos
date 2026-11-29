@@ -72,3 +72,18 @@ write("comic-test.cbz", {"10.png": gray_png(120, 200, 40), "2.png": gray_png(120
 for i, stripe in enumerate((12, 30, 60), 1):
     (OUT / "pics" / f"pic-{i}.png").write_bytes(gray_png(300, 400, stripe))
 print(f"{OUT / 'pics'}")
+
+# 带封面的 EPUB（EPUB 3：manifest 里 properties="cover-image"），书架测试做封面用。/ An EPUB with a cover (EPUB 3:
+# properties="cover-image" in the manifest) for the shelf's cover test.
+container = b'<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'
+opf = ('<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>封面书</dc:title></metadata>'
+       '<manifest><item id="c" href="images/cover.png" media-type="image/png" properties="cover-image"/><item id="t" href="text/1.xhtml" media-type="application/xhtml+xml"/></manifest>'
+       '<spine><itemref idref="t"/></spine></package>').encode()
+chap = '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章</h1><p>封面测试正文。</p></body></html>'.encode()
+with zipfile.ZipFile(OUT / "cover-test.epub", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+    z.writestr("META-INF/container.xml", container)
+    z.writestr("OEBPS/content.opf", opf)
+    z.writestr("OEBPS/images/cover.png", gray_png(240, 320, 24))
+    z.writestr("OEBPS/text/1.xhtml", chap)
+print(f"{OUT / 'cover-test.epub'}")

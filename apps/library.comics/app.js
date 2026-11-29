@@ -1,19 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // 漫画：卡上 comics/ 里的系列（文件夹）和单本 CBZ，不管是 WEBTOON 下载的还是用电脑拷进去的，都用系统阅读页一屏一页
-// 看。话按自然顺序排（第 2 话在第 10 话前面），每话记看到第几页、有没有看完；系列里“接着看”直接打开上次那一话。进度
-// 按路径存在应用数据里。只在设备上跑，不用宿主。
+// 看。照 Treader：封面网格（系列用第一话的第一页，单本用自己的第一页，fs.makeCover 在后台做，存在
+// comics/.covers/），按名字或最近排；系列页“接着看”、每话看到第几页 / 看完、翻页方向（从左往右 / 从右往左，按系列
+// 记）、清进度、删除（先确认）；阅读页工具条有“‹ 上一话 / 下一话 ›”，看完一话直接接下一话。“Wi-Fi 传漫画”传进
+// comics/。进度按路径存在应用数据里。只在设备上跑，不用宿主。
 // Comics: series (folders) and single CBZ files in comics/ on the card, whether downloaded by WEBTOON or copied from
-// a computer, shown one page per screen in the system reading page. Episodes sort naturally (2 before 10); each
-// remembers its page and whether it is finished, and "continue" in a series opens the episode read last. Progress is
-// kept per path in the app's data. Device only; no host.
+// a computer, one page per screen in the system reading page. After Treader: a cover grid (a series uses its first
+// episode's first page, a single its own; made in the background with fs.makeCover into comics/.covers/), by name or
+// recent; a series page with Continue, each episode's page / finished state, the turning direction (left to right or
+// right to left, per series), clearing progress and deletion (confirmed); the reader's toolbar has "‹ 上一话 / 下一话 ›"
+// so the next episode follows directly. "Wi-Fi 传漫画" uploads into comics/. Progress is kept per path in the app's
+// data. Device only; no host.
 
 let prog = storage.get("prog", {}); // 路径 → {page, done, t} / path → progress
+let rtl = storage.get("rtl", {}); // 系列名 → 从右往左 / series name → right to left
+let sort = storage.get("sort", 0); // 0 最近 1 名字 / 0 recent 1 name
+let noCover = storage.get("noCover", {});
 let items = []; // 首页：系列和单本 / Top level: series and single books
-let series = null; // 正在看的系列 {name, eps} / The open series
+let series = null; // 打开的系列 {name, eps} / The open series
 let note = "";
+let manage = false;
+let confirm = null; // {kind: "delete" | "clear", item}
+let making = false;
 
 const CBZ = /\.(cbz|zip)$/i;
+const SORTS = ["最近看的", "名字"];
+
+function save() {
+  storage.set("prog", prog);
+  storage.set("rtl", rtl);
+  storage.set("sort", sort);
+  storage.set("noCover", noCover);
+}
 
 // 自然顺序：数字按大小比，其余按字符比。/ Natural order: digits by value, the rest by character.
 function natural(a, b) {
@@ -30,9 +49,7 @@ function natural(a, b) {
   return ra.length - rb.length;
 }
 
-function title(file) {
-  return file.replace(CBZ, "");
-}
+const title = (file) => file.replace(CBZ, "");
 
 function episodes(dir) {
   return fs
@@ -44,15 +61,13 @@ function episodes(dir) {
 }
 
 function scan() {
-  const top = fs.list("comics:");
   items = [];
-  for (const e of top) {
+  for (const e of fs.list("comics:")) {
     if (e.dir) {
       const eps = episodes(e.name);
       if (eps.length) items.push({ name: e.name, eps });
     } else if (CBZ.test(e.name)) items.push({ name: title(e.name), path: e.name });
   }
-  items.sort((a, b) => natural(a.name, b.name));
   // 删掉已经不在卡上的进度。/ Drop progress for files no longer on the card.
   const have = new Set();
   for (const it of items) for (const ep of it.eps || [it]) have.add(ep.path);
@@ -62,8 +77,37 @@ function scan() {
       delete prog[p];
       changed = true;
     }
-  if (changed) storage.set("prog", prog);
+  if (changed) save();
   if (series) series = items.find((s) => s.eps && s.name === series.name) || null;
+}
+
+/* ---- 封面 / Covers ---- */
+
+const coverKey = (it) => "comics:.covers/" + it.name + ".cov";
+const coverOf = (it) => (fs.stat(coverKey(it)) ? coverKey(it) : undefined);
+
+async function makeCovers() {
+  if (making) return;
+  making = true;
+  let made = 0;
+  for (const it of items) {
+    if (noCover[it.name] || coverOf(it)) continue;
+    await new Promise((r) => setTimeout(r, 30));
+    if (fs.makeCover("comics:" + (it.eps ? it.eps[0].path : it.path), coverKey(it))) made++;
+    else noCover[it.name] = true;
+  }
+  making = false;
+  save();
+  if (made) draw();
+}
+
+/* ---- 进度 / Progress ---- */
+
+// 这一个（系列或单本）最近什么时候看的。/ When this item (series or single) was last read.
+function lastTime(it) {
+  let t = 0;
+  for (const ep of it.eps || [it]) if (prog[ep.path] && prog[ep.path].t > t) t = prog[ep.path].t;
+  return t;
 }
 
 // 系列里最近看的那一话。/ The episode of a series read most recently.
@@ -78,22 +122,40 @@ function status(path) {
   return !p ? "未看" : p.done ? "看完" : "看到第 " + (p.page + 1) + " 页";
 }
 
-function seriesValue(s) {
-  const done = s.eps.filter((ep) => prog[ep.path] && prog[ep.path].done).length;
-  return done + "/" + s.eps.length + " 话";
+function badge(it) {
+  if (!it.eps) return status(it.path) === "未看" ? undefined : status(it.path).replace("看到第 ", "").replace(" 页", "页");
+  const done = it.eps.filter((ep) => prog[ep.path] && prog[ep.path].done).length;
+  return done + "/" + it.eps.length;
 }
 
-async function open(ep) {
-  const p = prog[ep.path] || {};
-  const keep = (x) => {
-    prog[ep.path] = { page: x.offset, done: !!(p.done || x.pct >= 100), t: os.now() };
-    storage.set("prog", prog);
-  };
-  const r = await ui.read({ src: "comics:" + ep.path, offset: p.done ? 0 : p.page || 0, onProgress: keep });
-  if (r.error) note = "打不开《" + ep.name + "》：" + r.error;
-  else {
+// 看一话；工具条的“上一话 / 下一话”交回 action，就接着打开相邻那话。/ Read one episode; when the toolbar's "上一话 /
+// 下一话" hands back an action, open the neighbouring one right away.
+async function open(it, i) {
+  const eps = it.eps || [it];
+  for (;;) {
+    const ep = eps[i];
+    const p = prog[ep.path] || {};
+    const keep = (x) => {
+      prog[ep.path] = { page: x.offset, done: !!(p.done || x.pct >= 100), t: os.now() };
+      storage.set("prog", prog);
+    };
+    const r = await ui.read({
+      src: "comics:" + ep.path,
+      offset: p.done ? 0 : p.page || 0,
+      rtl: !!rtl[it.name],
+      prev: i > 0,
+      next: i + 1 < eps.length,
+      onProgress: keep,
+    });
+    if (r.error) {
+      note = "打不开《" + ep.name + "》：" + r.error;
+      break;
+    }
     keep(r);
     note = "";
+    if (r.action === "next" && i + 1 < eps.length) i++;
+    else if (r.action === "prev" && i > 0) i--;
+    else break;
   }
   draw();
 }
@@ -105,7 +167,53 @@ async function wifi() {
   note = r.count ? "收到 " + r.count + " 本漫画" : "";
   scan();
   draw();
+  makeCovers();
 }
+
+/* ---- 删除和清进度 / Deleting and clearing ---- */
+
+async function remove(it) {
+  note = "正在删除…";
+  draw();
+  try {
+    await fs.removeTree("comics:" + (it.eps ? it.name : it.path));
+    fs.remove(coverKey(it));
+    delete noCover[it.name];
+    delete rtl[it.name];
+    note = "已删除《" + it.name + "》";
+    if (series === it) series = null;
+  } catch (e) {
+    note = "删除失败：" + e.message;
+  }
+  save();
+  scan();
+  draw();
+}
+
+function clear(it) {
+  for (const ep of it.eps || [it]) delete prog[ep.path];
+  save();
+  note = "已清除《" + it.name + "》的进度";
+  draw();
+}
+
+function confirmDialog() {
+  if (!confirm) return undefined;
+  const it = confirm.item;
+  const del = confirm.kind === "delete";
+  return {
+    title: (del ? "删掉" : "清除进度：") + "《" + it.name + "》？",
+    text: del
+      ? (it.eps ? "整个系列（" + it.eps.length + " 话）" : "这本漫画") + "会从 TF 卡上删掉，删了找不回来。"
+      : "看到哪一页、哪些看完了都会清掉，漫画文件不动。",
+    buttons: [
+      { text: "取消", onTap() { confirm = null; draw(); } },
+      { text: del ? "删除" : "清除", primary: true, onTap() { confirm = null; del ? remove(it) : clear(it); } },
+    ],
+  };
+}
+
+/* ---- 页面 / Pages ---- */
 
 function drawSeries() {
   const s = series;
@@ -114,46 +222,66 @@ function drawSeries() {
   const last = lastOf(s.eps);
   if (last) {
     // 上次那一话看完了就接下一话。/ If the last one was finished, go on to the next.
-    let next = last;
-    if (prog[last.path].done) {
-      const i = s.eps.indexOf(last);
-      if (i + 1 < s.eps.length) next = s.eps[i + 1];
-    }
-    body.push({ type: "row", text: "接着看：" + next.name, value: status(next.path), chevron: true, onTap() { open(next); } });
+    let i = s.eps.indexOf(last);
+    if (prog[last.path].done && i + 1 < s.eps.length) i++;
+    const ep = s.eps[i];
+    body.push({ type: "row", text: "接着看：" + ep.name, value: status(ep.path), chevron: true, onTap() { open(s, i); } });
   }
+  body.push({
+    type: "tabs",
+    items: ["从左往右翻", "从右往左翻"],
+    value: rtl[s.name] ? 1 : 0,
+    onChange(v) { rtl[s.name] = v === 1; save(); draw(); },
+  });
   body.push({ type: "section", text: s.eps.length + " 话" });
-  for (const ep of s.eps) body.push({ type: "row", text: ep.name, value: status(ep.path), onTap() { open(ep); } });
-  ui.render({ title: s.name, back: true, body });
+  s.eps.forEach((ep, i) => body.push({ type: "row", text: ep.name, value: status(ep.path), onTap() { open(s, i); } }));
+  body.push({
+    type: "stack",
+    items: [
+      { type: "button", text: "清除进度", onTap() { confirm = { kind: "clear", item: s }; draw(); } },
+      { type: "button", text: "删除系列", onTap() { confirm = { kind: "delete", item: s }; draw(); } },
+    ],
+  });
+  ui.render({ title: s.name, back: true, body, dialog: confirmDialog() });
 }
 
 function draw() {
   if (series) return drawSeries();
   const body = [];
   if (note) body.push({ type: "text", text: note });
+  body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
   if (!items.length)
-    body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ。" });
-  for (const it of items) {
-    if (it.eps) {
-      const last = lastOf(it.eps);
-      body.push({
-        type: "row",
-        text: it.name,
-        sub: last ? "上次看到 " + last.name : it.eps.length + " 话",
-        value: seriesValue(it),
-        chevron: true,
-        onTap() { series = it; note = ""; draw(); },
-      });
-    } else body.push({ type: "row", text: it.name, sub: "单本", value: status(it.path), onTap() { open(it); } });
-  }
-  ui.render({ title: "漫画", back: true, actions: [{ text: "Wi-Fi 传漫画", onTap: wifi }], body });
+    body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点右上角“Wi-Fi 传漫画”用手机传。" });
+  const list = items.slice().sort((a, b) => (sort === 0 ? lastTime(b) - lastTime(a) || natural(a.name, b.name) : natural(a.name, b.name)));
+  body.push({ type: "section", text: (manage ? "点一个删除 · " : "") + list.length + " 部" });
+  body.push({
+    type: "grid",
+    cells: list.map((it) => ({
+      text: it.name,
+      badge: manage ? "删除" : badge(it),
+      image: coverOf(it),
+      onTap() {
+        note = "";
+        if (manage) confirm = { kind: "delete", item: it };
+        else if (it.eps) series = it;
+        else return open(it, 0);
+        draw();
+      },
+    })),
+  });
+  if (items.length) body.push({ type: "button", text: manage ? "删完了" : "删除漫画", onTap() { manage = !manage; draw(); } });
+  ui.render({ title: "漫画", back: true, actions: [{ text: "Wi-Fi 传漫画", onTap: wifi }], body, dialog: confirmDialog() });
 }
 
 app.onBack(() => {
-  if (!series) return app.exit();
-  series = null;
+  if (confirm) confirm = null;
+  else if (manage) manage = false;
+  else if (series) series = null;
+  else return app.exit();
   note = "";
   draw();
 });
 
 scan();
 draw();
+makeCovers();

@@ -62,6 +62,7 @@ export async function search(ctx, { q }) {
       words: Number(raw.word_number) || 0,
       finished: String(raw.update_status) === "0",
       abstract: String(raw.abstract || "").slice(0, 300),
+      thumb: String(raw.thumb_url || raw.thumb_uri || it.thumb_url || "").slice(0, 600),
     });
     if (items.length >= 20) break;
   }
@@ -96,6 +97,83 @@ async function findTxt(ctx, title) {
     return f2 ? f2.rel_path : null;
   }
   throw fail("下载器扫描书库太久了，稍后再试");
+}
+
+/* ---- 封面（照 Treader 的 tomato_sync.c）/ Covers (after Treader's tomato_sync.c) ---- */
+
+// 番茄的封面链接带签名，直接给的还是 HEIC；同一张图在不带签名的 img 路径下要 300×400 的 JPEG 就是约 30 KB 的基准
+// JPEG。受限的桶（novel-pic-r）没有这种地址，返回 ""，改从番茄网页取。/ Tomato cover links are signed and the image
+// is HEIC; the same picture under the unsigned img path asked for as 300x400 JPEG is a baseline JPEG of about 30 KB.
+// The restricted bucket (novel-pic-r) has no such address and returns "", leaving the web page to supply one.
+function coverJpegUrl(url) {
+  if (url.includes("/novel-pic-r/")) return "";
+  const i = url.indexOf("/novel-pic/");
+  if (i < 0) return null;
+  const key = url.slice(i + "/novel-pic/".length).split(/[~?/]/)[0];
+  return key ? `https://p6-novel.byteimg.com/img/novel-pic/${key}~300x400.jpeg` : null;
+}
+
+// 番茄网页 /page/书号 开头的结构化数据里有带签名的 JPEG 封面地址（"image":["…"]）。/ The Tomato page /page/<id>
+// carries a signed JPEG cover address in its structured data ("image":["..."]).
+async function pageCoverUrl(ctx, bookId) {
+  try {
+    const r = await ctx.fetch(`https://fanqienovel.com/page/${bookId}`);
+    if (!r.ok) return "";
+    const head = (await r.text()).slice(0, 64 * 1024);
+    const m = /"image":\["(https:\/\/[^"]+)"/.exec(head);
+    return m ? m[1].replace(/\\u002F/g, "/") : "";
+  } catch {
+    return "";
+  }
+}
+
+async function fetchImage(ctx, url) {
+  if (!url) return null;
+  try {
+    const r = await ctx.fetch(url);
+    return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+
+// 封面：取图、铺满裁成 300×400 的灰度基准 JPEG，存成 blob 交给设备（存到 books/.covers/<文件名>.jpg）；尽力而为，
+// 拿不到返回 {blob: null}，设备就画文字封面。/ A cover: fetch the picture, fill-crop it to a 300x400 gray baseline JPEG
+// and hand it to the device as a blob (saved to books/.covers/<file>.jpg); best effort, {blob: null} when none, and
+// the device draws a text cover.
+export async function cover(ctx, { bookId, thumb }) {
+  bookId = String(bookId || "");
+  if (!/^\d{1,32}$/.test(bookId)) throw fail("书号不对");
+  thumb = String(thumb || "");
+  let data = null;
+  const alt = thumb ? coverJpegUrl(thumb) : "";
+  if (alt) data = await fetchImage(ctx, alt);
+  if (!data) data = await fetchImage(ctx, await pageCoverUrl(ctx, bookId));
+  if (!data && thumb) data = await fetchImage(ctx, thumb);
+  if (!data) return { blob: null };
+  let jpg;
+  try {
+    jpg = await ctx.image.gray(data, { width: 300, height: 400, fit: "cover", quality: 82 });
+  } catch {
+    return { blob: null };
+  }
+  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  const covers = (await ctx.kv.get("covers")) || {};
+  if (covers[bookId] && covers[bookId] !== blob.$blob) await ctx.blob.remove(covers[bookId]);
+  covers[bookId] = blob.$blob;
+  await ctx.kv.set("covers", covers);
+  return { blob };
+}
+
+// 设备存好封面以后删掉宿主上的那份。/ Remove the host copy once the device has saved the cover.
+export async function coverDone(ctx, { bookId }) {
+  const covers = (await ctx.kv.get("covers")) || {};
+  if (covers[bookId]) {
+    await ctx.blob.remove(covers[bookId]);
+    delete covers[bookId];
+    await ctx.kv.set("covers", covers);
+  }
+  return { ok: true };
 }
 
 // 查任务：没完成给进度；完成了把 TXT 取来存成 blob（同一本书的旧 blob 删掉）。/ Check a job: progress while

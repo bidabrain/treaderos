@@ -763,7 +763,40 @@ static void draw_box(const frame_t* f, const box_t* b) {
         const int img_h = r.width * 4 / 3;
         const EpdRect img = {r.x, r.y, r.width, img_h};
         fill_round(img, S(10), INK_LIGHT);
-        if (n->value) ticon_thumb(img, n->value);
+        if (!n->value || !ticon_thumb(img, n->value)) {
+            // 没有封面：画一个文字封面（细框、书名折几行居中，照 Treader）。/ No cover: a text cover (a thin frame and
+            // the title wrapped and centred, after Treader).
+            stroke_round((EpdRect){img.x + S(10), img.y + S(10), img.width - S(20), img.height - S(20)}, S(6), S(2),
+                         INK_GRAY, INK_LIGHT);
+            if (n->text) {
+                const int px = S(30), maxw = img.width - S(48);
+                char line[96];
+                const char* p = n->text;
+                int lines = 0, y = img.y + img.height / 3;
+                bold(true);
+                while (*p && lines < 4) {
+                    size_t len = 0, best = 0;
+                    while (p[len]) {
+                        const unsigned char ch = (unsigned char)p[len];
+                        const size_t step = ch < 0x80 ? 1 : ch < 0xE0 ? 2 : ch < 0xF0 ? 3 : 4;
+                        if (len + step >= sizeof(line)) break;
+                        memcpy(line, p, len + step);
+                        line[len + step] = 0;
+                        if (ttf_text_width_px(px, line) > maxw) break;
+                        len += step;
+                        best = len;
+                    }
+                    if (!best) break;
+                    memcpy(line, p, best);
+                    line[best] = 0;
+                    text_at(img.x + img.width / 2, y, px, line, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT, false);
+                    y += px * 3 / 2;
+                    p += best;
+                    lines++;
+                }
+                bold(false);
+            }
+        }
         if (n->sub) {
             const int bw = ttf_text_width_px(S(22), n->sub) + S(20);
             const EpdRect badge = {img.x + img.width - bw - S(8), img.y + S(8), bw, S(36)};
@@ -1308,8 +1341,10 @@ static void read_remember(void) {
     size_t ch, off;
     int pct, px;
     tread_position(&ch, &off, &pct, &px);
-    s_read_pos = (tos_read_pos_t){.chapter = (int)ch, .offset = (int)off, .pct = pct, .px = px};
+    s_read_pos = (tos_read_pos_t){.chapter = (int)ch, .offset = (int)off, .pct = pct, .px = px, .action = tread_action()};
 }
+
+void tos_ui_read_comic(bool rtl, bool has_prev, bool has_next) { tread_set_comic(rtl, has_prev, has_next); }
 
 tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px, const char* save_dir) {
     s_pressed = NULL;

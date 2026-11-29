@@ -114,6 +114,31 @@ async function downloadOne(b) {
   throw new Error("等太久了");
 }
 
+/* ---- 封面 / Covers ---- */
+
+// 封面存在 books/.covers/<文件名>.jpg（书架应用也从这儿读），宿主取图转灰度；尽力而为。/ Covers live in
+// books/.covers/<file>.jpg (read by the Books app too); the host fetches and grays them; best effort.
+const coverOf = (b) => "books:.covers/" + fileOf(b) + ".jpg";
+let coverTried = {};
+
+async function fetchCover(b) {
+  if (!b || coverTried[b.bookId] || !fs.stat("books:" + fileOf(b)) || fs.stat(coverOf(b))) return;
+  coverTried[b.bookId] = true;
+  try {
+    const r = await remote.call("cover", { bookId: b.bookId });
+    if (!r.blob) return;
+    await remote.save(r.blob, coverOf(b));
+    await remote.call("coverDone", { bookId: b.bookId });
+  } catch {}
+}
+
+async function backfillCovers() {
+  for (const b of books.slice()) {
+    if (working) return;
+    await fetchCover(b);
+  }
+}
+
 async function work() {
   if (working) return;
   working = true;
@@ -122,6 +147,7 @@ async function work() {
     const b = queue.shift();
     try {
       await downloadOne(b);
+      await fetchCover(b);
       done++;
     } catch (e) {
       failed++;
@@ -265,7 +291,7 @@ function bookPage() {
     disabled: queue.some((q) => q.bookId === b.bookId),
     onTap() { enqueue(b); page = "shelf"; draw(); },
   });
-  if (have) body.push({ type: "button", text: "删掉卡上的文件", onTap() { fs.remove("books:" + fileOf(b)); delete pos[b.bookId]; save(); note = "已删除"; draw(); } });
+  if (have) body.push({ type: "button", text: "删掉卡上的文件", onTap() { fs.remove("books:" + fileOf(b)); fs.remove(coverOf(b)); delete pos[b.bookId]; save(); note = "已删除"; draw(); } });
   ui.render({ title: b.title, back: true, body });
 }
 
@@ -286,3 +312,4 @@ app.onBack(() => {
 });
 
 draw();
+backfillCovers();

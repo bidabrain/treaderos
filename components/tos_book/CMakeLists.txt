@@ -8,6 +8,7 @@ idf_component_register(
         "book_source.c"
         "book_txt.c"
         "book_epub.c"
+        "book_cover_epub.c"
         "book_image.c"
         "book_jpegdec.c"
         "vendor/tjpgd.c"

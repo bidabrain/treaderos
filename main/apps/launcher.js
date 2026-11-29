@@ -25,6 +25,8 @@ let scanning = false;
 let picking = null;         // 壁纸页上点了的那张 / Picture tapped on the wallpaper page
 let moving = null;          // 桌面排列里正在挪的应用 / App being moved on the order page
 
+const IDLE_MIN = [1, 2, 5, 10, 0];
+const IDLE_NAMES = ["1 分钟", "2 分钟", "5 分钟", "10 分钟", "从不"];
 const SCALES = [100, 115, 130];
 const SCALE_NAMES = ["正常", "大", "特大"];
 
@@ -316,6 +318,30 @@ function settingsPage() {
 
   body.push({ type: "section", text: "桌面" });
   body.push({ type: "row", text: "桌面排列", value: orderedApps().length + " 个应用", chevron: true, onTap() { go("order"); } });
+
+  // 睡眠与锁屏（照 Treader）：多久不碰自动锁屏；按电源键（和自动锁屏）是浅睡还是关机。/ Sleep and lock (after
+  // Treader): how long idle before an automatic lock; whether the power key (and the automatic lock) light-sleeps or
+  // powers off.
+  const pw = os.power.get();
+  body.push({ type: "section", text: "睡眠与锁屏" });
+  body.push({ type: "row", text: "多久不碰自动锁屏" });
+  body.push({
+    type: "tabs",
+    items: IDLE_NAMES,
+    value: Math.max(0, IDLE_MIN.indexOf(pw.idle)),
+    onChange(i) { os.power.set({ idle: IDLE_MIN[i] }); draw(); },
+  });
+  body.push({ type: "row", text: "锁屏时" });
+  body.push({
+    type: "tabs",
+    items: ["浅睡", "直接关机"],
+    value: pw.mode === "off" ? 1 : 0,
+    onChange(i) { os.power.set({ mode: i ? "off" : "sleep" }); draw(); },
+  });
+  body.push({
+    type: "text",
+    text: pw.mode === "off" ? "关机最省电，按电源键开机（要重新启动）。" : "浅睡按电源键马上回来，放几天也用不了多少电。传文件、下载的时候不会自动锁屏。",
+  });
 
   body.push({ type: "section", text: "锁屏" });
   const wp = os.wallpaper.get();

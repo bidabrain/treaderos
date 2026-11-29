@@ -136,6 +136,7 @@ static void pump(int force) {
     if (tos_js_take_kbd(&kr)) present(tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese));
     static tos_js_read_req_t rr;
     if (tos_js_take_read(&rr)) {
+        tos_ui_read_comic(rr.rtl, rr.prev, rr.next);
         const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir);
         if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         else present(p);
@@ -319,6 +320,17 @@ static void lock_and_sleep(void) {
     app_touch_resume();
 }
 
+// 锁屏：设置里选了“关机”就关机（最省电，再按电源键开机），否则浅睡。/ Locking: power off when Settings chose it
+// (the most saving; the power key turns it back on), else light sleep.
+static void lock_or_off(int mode) {
+    if (mode == 1) {
+        xfer_stop();
+        do_system(TOS_SYS_POWER_OFF);
+        return;
+    }
+    lock_and_sleep();
+}
+
 void app_main(void) {
     read_pico_handle_t hw;
     if (read_pico_init(&hw) != ESP_OK) return;
@@ -404,9 +416,27 @@ void app_main(void) {
     int x0 = 0, y0 = 0, lx = 0, ly = 0;
     int64_t last_status_ms = esp_timer_get_time() / 1000;
     int64_t last_pmu_ms = 0, ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
+    // 自动锁屏（照 Treader）：最后一次碰屏幕或按键以后过了设置的分钟数就锁；传文件、应用在等联网或后台文件操作时
+    // 不算空闲。/ Auto-lock (after Treader): lock once the set minutes pass since the last touch or key; an open
+    // transfer, an app waiting on the network or a background file job do not count as idle.
+    int64_t last_input_ms = esp_timer_get_time() / 1000, last_power_cfg_ms = 0;
+    tos_net_status_t power = {.lock_idle = 2};
     for (;;) {
         const int64_t now = esp_timer_get_time() / 1000;
         rails_idle_check(now);
+        if (now - last_power_cfg_ms >= 1000) {
+            last_power_cfg_ms = now;
+            tos_net_status(&power);
+        }
+        if (down || tos_ui_xfer_active() || tos_js_busy()) last_input_ms = now;
+        if (power.lock_idle > 0 && now - last_input_ms >= (int64_t)power.lock_idle * 60000) {
+            ESP_LOGI(TAG, "auto-lock after %d min idle", power.lock_idle);
+            lock_or_off(power.lock_mode);
+            down = false;
+            last_input_ms = esp_timer_get_time() / 1000;
+            ignore_key_until = last_input_ms + KEY_IGNORE_MS;
+            continue;
+        }
 
         cst836u_touch_t t = {0};
         int64_t t_ms = 0;
@@ -490,9 +520,10 @@ void app_main(void) {
                     // (locking turns Wi-Fi off); press again after "停止".
                     ESP_LOGI(TAG, "ignore power key during a Wi-Fi transfer");
                 } else {
-                    lock_and_sleep();
+                    lock_or_off(power.lock_mode);
                     down = false;
-                    ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
+                    last_input_ms = esp_timer_get_time() / 1000;
+                    ignore_key_until = last_input_ms + KEY_IGNORE_MS;
                 }
             }
         }

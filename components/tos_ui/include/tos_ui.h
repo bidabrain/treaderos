@@ -200,11 +200,16 @@ typedef struct {
     int offset;   ///< 章内 UTF-8 字节偏移 / UTF-8 byte offset in the chapter
     int pct;      ///< 全书百分比 / Whole-book percent
     int px;       ///< 字号 / Font size
+    int action;   ///< 漫画退出时：-1 上一话、1 下一话、0 普通返回 / Comic exit: -1 previous, 1 next, 0 plain back
 } tos_read_pos_t;
 /// save_dir 非空时漫画工具条有“存图”，当前这张原样存进这个目录。也能打开单张 JPEG / PNG（一页）。
 /// / With save_dir, the comic toolbar has "存图" storing the current image as it is in that folder. A single JPEG /
 /// PNG opens as one page too.
 tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px, const char* save_dir);
+/// 下一次 tos_ui_read_open 打开漫画时：从右往左翻、有没有上一话 / 下一话（有才亮“‹ 上一话”“下一话 ›”）。
+/// / For the next comic opened with tos_ui_read_open: right-to-left turning and whether there are previous / next
+/// episodes (which light "‹ 上一话" / "下一话 ›").
+void tos_ui_read_comic(bool rtl, bool has_prev, bool has_next);
 bool tos_ui_read_active(void);
 /// 直接关掉阅读页（按 Home）；位置用 tos_ui_read_position 取，调用方再发 TOS_H_READ_DONE。/ Close the reading page
 /// directly (Home); the position stays readable with tos_ui_read_position and the caller sends TOS_H_READ_DONE.

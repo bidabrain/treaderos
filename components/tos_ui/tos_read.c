@@ -61,7 +61,46 @@ static const char* TAG = "tos_read";
 #define TOC_ROWS 12
 #define SETTLE_EVERY 10   // 翻这么多页整屏 GC16 一次清残影 / A full GC16 every this many turns to clear ghosting
 
-typedef enum { V_PAGE, V_BAR, V_TOC, V_MENU, V_DELETE } view_t;
+typedef enum { V_PAGE, V_BAR, V_TOC, V_MENU, V_DELETE, V_TYPESET } view_t;
+
+/* ---- 排版样式（照 Treader）/ Typesetting style (after Treader) ---- */
+
+// 六项：行距、段距、页边距三选一，首行缩进、下划线、空行二选一；所有书共用，存在卡上 TreaderOS/reader.cfg。
+// Six settings: line spacing, paragraph spacing and margins pick one of three; first-line indent, underlines and
+// blank lines one of two; shared by every book and kept on the card in TreaderOS/reader.cfg.
+#define TYPESET_ROWS 6
+#define STYLE_FILE "/sdcard/TreaderOS/reader.cfg"
+static const int LINE_PCT[3] = {130, 150, 180};
+static const int MARGIN_PX[3] = {24, 40, 64};
+static int s_style[TYPESET_ROWS] = {1, 1, 1, 1, 0, 0};   // 行距 段距 边距 缩进 下划线 空行 / line para margin indent underline blank
+
+static void style_load(void) {
+    static bool loaded;
+    if (loaded) return;
+    loaded = true;
+    FILE* f = fopen(STYLE_FILE, "r");
+    if (!f) return;
+    int v[TYPESET_ROWS];
+    if (fscanf(f, "%d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == TYPESET_ROWS)
+        for (int i = 0; i < TYPESET_ROWS; i++)
+            if (v[i] >= 0 && v[i] < (i < 3 ? 3 : 2)) s_style[i] = v[i];
+    fclose(f);
+}
+
+static void style_save(void) {
+    mkdir("/sdcard/TreaderOS", 0755);
+    FILE* f = fopen(STYLE_FILE ".part", "w");
+    if (!f) return;
+    fprintf(f, "%d %d %d %d %d %d\n", s_style[0], s_style[1], s_style[2], s_style[3], s_style[4], s_style[5]);
+    if (fclose(f) == 0) {
+        remove(STYLE_FILE);
+        rename(STYLE_FILE ".part", STYLE_FILE);
+    }
+}
+
+static void style_apply(void) {
+    book_layout_set_style(LINE_PCT[s_style[0]], s_style[1], s_style[3] != 0, s_style[4] != 0, s_style[5] == 0);
+}
 
 static struct {
     bool on;
@@ -83,12 +122,18 @@ static struct {
     char pic_path[400];    // 单张图片或图片文件夹的路径（不是漫画包）/ A single picture or a picture folder (not a package)
     char** files;          // 文件夹里的图片名，自然顺序 / Picture names in the folder, in natural order
     const char* note;      // 这一页底部的提示（设了壁纸、删了图）/ A note at the bottom of this page (wallpaper, delete)
+    bool rtl;              // 漫画从右往左翻 / Comic pages turn right to left
+    bool has_prev, has_next;   // 应用有上一话 / 下一话 / The app has a previous / next episode
+    int action;            // 退出时：-1 上一话 1 下一话 0 普通返回 / On exit: -1 previous, 1 next, 0 plain back
     char save_dir[200];    // 存图目录，空就不显示“存图” / Save folder; empty hides "存图"
     bool saved;            // 这一页已经存过 / This page has been saved
 } R;
 
 static int footer_h(void) { return S(56); }
-static EpdRect body_rect(void) { return (EpdRect){32, 24, W - 64, H - footer_h() - 8 - 24}; }
+static EpdRect body_rect(void) {
+    const int m = MARGIN_PX[s_style[2]];
+    return (EpdRect){m, 24, W - 2 * m, H - footer_h() - 8 - 24};
+}
 
 static void free_text(void) {
     book_layout_free();
@@ -377,8 +422,20 @@ static bool comic_save_page(void) {
     return ok;
 }
 
+static bool s_next_rtl, s_next_prev, s_next_next;
+void tread_set_comic(bool rtl, bool has_prev, bool has_next) {
+    s_next_rtl = rtl;
+    s_next_prev = has_prev;
+    s_next_next = has_next;
+}
+int tread_action(void) { return R.action; }
+
 bool tread_open(const char* path, size_t chapter, size_t offset, int px, const char* save_dir) {
     memset(&R, 0, sizeof(R));
+    R.rtl = s_next_rtl;
+    R.has_prev = s_next_prev;
+    R.has_next = s_next_next;
+    s_next_rtl = s_next_prev = s_next_next = false;
     if (save_dir) snprintf(R.save_dir, sizeof(R.save_dir), "%s", save_dir);
     const char* dot = strrchr(path, '.');
     if (dot && (!strcasecmp(dot, ".cbz") || !strcasecmp(dot, ".zip"))) {
@@ -403,7 +460,8 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
     R.px = px >= PX_MIN && px <= PX_MAX ? px : 40;
     // 排版样式照 Treader 的默认：行距 150%、小段距、首行缩进、忽略空行。/ Treader's default style: 150% line height,
     // small paragraph gap, first-line indent, blank lines skipped.
-    book_layout_set_style(150, 1, true, false, true);
+    style_load();
+    style_apply();
     esp_err_t err = book_open(path);
     if (err != ESP_OK) {
         snprintf(R.error, sizeof(R.error), "打不开这本书（%s）", esp_err_to_name(err));
@@ -479,11 +537,22 @@ static void draw_footer(void) {
 
 // 工具条：上面是返回和书名，下面是目录和字号。/ The toolbar: back and the title on top; contents and font size below.
 static EpdRect bar_top(void) { return (EpdRect){0, 0, W, S(110)}; }
-static EpdRect bar_bottom(void) { return (EpdRect){0, H - S(130), W, S(130)}; }
-static EpdRect btn(int i) {
+static EpdRect bar_bottom(void) { return (EpdRect){0, H - S(210), W, S(210)}; }
+// 书的工具条（照 Treader）：第一行“上一章 / 进度条 / 下一章”，第二行“目录 / A− / A+ / 排版”。/ The book toolbar (after
+// Treader): "上一章 / track / 下一章" on the first row and "目录 / A− / A+ / 排版" on the second.
+static EpdRect chap_btn(int dir) {
     const EpdRect b = bar_bottom();
-    const int gap = S(16), w = (W - 64 - 2 * gap) / 3;
-    return (EpdRect){32 + i * (w + gap), b.y + S(30), w, S(72)};
+    const int w = S(130);
+    return (EpdRect){dir < 0 ? 32 : W - 32 - w, b.y + S(20), w, S(60)};
+}
+static EpdRect track_rect(void) {
+    const EpdRect l = chap_btn(-1), r = chap_btn(1);
+    return (EpdRect){l.x + l.width + S(20), l.y, r.x - S(20) - (l.x + l.width + S(20)), l.height};
+}
+static EpdRect tool_btn(int i) {
+    const EpdRect b = bar_bottom();
+    const int gap = S(14), w = (W - 64 - 3 * gap) / 4;
+    return (EpdRect){32 + i * (w + gap), b.y + S(110), w, S(72)};
 }
 
 static void draw_bar(void) {
@@ -501,28 +570,108 @@ static void draw_bar(void) {
     tui_fill(b, TUI_WHITE);
     tui_fill((EpdRect){0, b.y, W, 2}, TUI_BLACK);
     if (R.comic) {
-        char label[32];
-        snprintf(label, sizeof(label), "%u / %d", (unsigned)R.page + 1, R.npics);
-        if (!R.save_dir[0]) {
-            tui_text(W / 2, b.y + (b.height - S(32)) / 2, S(32), label, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
-            return;
+        // 漫画（照 Treader）：第一行“上一话 / 页码条 / 下一话”（应用说有才亮），第二行左边页码、右边“存图”。
+        // Comics (after Treader): "上一话 / page track / 下一话" on the first row (lit only when the app has them), the
+        // page number on the left and "存图" on the right of the second.
+        static const char* const EP[2] = {"‹ 上一话", "下一话 ›"};
+        for (int i = 0; i < 2; i++) {
+            const EpdRect r = chap_btn(i ? 1 : -1);
+            const bool ok = i ? R.has_next : R.has_prev;
+            tui_stroke_round(r, r.height / 2, S(2), ok ? TUI_BLACK : TUI_LINE, TUI_WHITE);
+            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), EP[i], EPD_DRAW_ALIGN_CENTER,
+                     ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
         }
-        // 有存图目录：左边页码，右边“存图”（存过变“已存”）。/ With a save folder: the page on the left and "存图" on
-        // the right ("已存" once saved).
-        tui_text(32, b.y + (b.height - S(32)) / 2, S(32), label, EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, true);
-        const EpdRect r = btn(2);
+        {
+            const EpdRect t = track_rect();
+            const EpdRect line = {t.x, t.y + t.height / 2 - S(4), t.width, S(8)};
+            tui_stroke_round(line, line.height / 2, 1, TUI_BLACK, TUI_WHITE);
+            const int frac = R.npics > 1 ? (int)(R.page * 1000 / (size_t)(R.npics - 1)) : 1000;
+            const int fx = R.rtl ? line.x + line.width - line.width * frac / 1000 : line.x + line.width * frac / 1000;
+            tui_fill_round((EpdRect){fx - S(12), line.y + line.height / 2 - S(12), S(24), S(24)}, S(12), TUI_BLACK);
+        }
+        char label[48];
+        snprintf(label, sizeof(label), "%u / %d%s", (unsigned)R.page + 1, R.npics, R.rtl ? "  从右往左" : "");
+        const int ly = b.y + S(110) + (S(72) - S(32)) / 2;
+        tui_text(32, ly, S(30), label, EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, true);
+        if (!R.save_dir[0]) return;
+        // 有存图目录：右边“存图”（存过变“已存”）。/ With a save folder: "存图" on the right ("已存" once saved).
+        const EpdRect r = tool_btn(3);
         if (R.saved) tui_fill_round(r, r.height / 2, TUI_BLACK);
         else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
         tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), R.saved ? "已存" : "存图", EPD_DRAW_ALIGN_CENTER,
                  R.saved ? TUI_WHITE : TUI_BLACK, R.saved ? TUI_BLACK : TUI_WHITE, true);
         return;
     }
-    static const char* const LABELS[3] = {"目录", "字号 −", "字号 +"};
-    for (int i = 0; i < 3; i++) {
-        const EpdRect r = btn(i);
+    static const char* const CHAP[2] = {"上一章", "下一章"};
+    for (int i = 0; i < 2; i++) {
+        const EpdRect r = chap_btn(i ? 1 : -1);
+        const bool ok = i ? R.chapter + 1 < R.chapters : R.chapter > 0;
+        tui_stroke_round(r, r.height / 2, S(2), ok ? TUI_BLACK : TUI_LINE, TUI_WHITE);
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), CHAP[i], EPD_DRAW_ALIGN_CENTER,
+                 ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
+    }
+    // 进度条：全书百分比，点哪里跳到那附近的章。/ The track: whole-book percent; a tap jumps to the chapter near there.
+    {
+        const EpdRect t = track_rect();
+        size_t ch, off;
+        int pct, px;
+        tread_position(&ch, &off, &pct, &px);
+        const EpdRect line = {t.x, t.y + t.height / 2 - S(4), t.width, S(8)};
+        tui_stroke_round(line, line.height / 2, 1, TUI_BLACK, TUI_WHITE);
+        const int fx = line.x + line.width * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
+        tui_fill_round((EpdRect){line.x, line.y, fx - line.x > line.height ? fx - line.x : line.height, line.height}, line.height / 2,
+                       TUI_BLACK);
+        tui_fill_round((EpdRect){fx - S(12), line.y + line.height / 2 - S(12), S(24), S(24)}, S(12), TUI_BLACK);
+    }
+    static const char* const LABELS[4] = {"目录", "A−", "A+", "排版"};
+    for (int i = 0; i < 4; i++) {
+        const EpdRect r = tool_btn(i);
         tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
         tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), LABELS[i], EPD_DRAW_ALIGN_CENTER, TUI_BLACK,
                  TUI_WHITE, true);
+    }
+}
+
+/* ---- 排版面板 / Typesetting panel ---- */
+
+static int ts_row_h(void) { return S(84); }
+static EpdRect ts_panel(void) { return (EpdRect){0, H - S(130) - TYPESET_ROWS * ts_row_h() - S(110), W, TYPESET_ROWS * ts_row_h() + S(110)}; }
+static int ts_choices(int row) { return row < 3 ? 3 : 2; }
+static EpdRect ts_pill(int row, int opt) {
+    const EpdRect p = ts_panel();
+    const int n = ts_choices(row), gap = S(12), x0 = S(200), w = (W - 32 - x0 - gap * (n - 1)) / n;
+    return (EpdRect){x0 + opt * (w + gap), p.y + S(96) + row * ts_row_h(), w, S(60)};
+}
+static EpdRect ts_done(void) {
+    const EpdRect p = ts_panel();
+    return (EpdRect){W - 32 - S(140), p.y + S(20), S(140), S(60)};
+}
+
+static void draw_typeset(void) {
+    static const char* const NAMES[TYPESET_ROWS] = {"行距", "段距", "页边距", "首行缩进", "下划线", "空行"};
+    static const char* const CHOICES[TYPESET_ROWS][3] = {
+        {"紧凑", "标准", "宽松"}, {"无", "小", "大"}, {"窄", "中", "宽"}, {"按原文", "缩进两字", ""}, {"无", "有", ""},
+        {"忽略", "保留", ""},
+    };
+    const EpdRect p = ts_panel();
+    tui_fill(p, TUI_WHITE);
+    tui_fill((EpdRect){0, p.y, W, 2}, TUI_BLACK);
+    tui_bold(true);
+    tui_text(32, p.y + S(30), S(32), "排版", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_bold(false);
+    const EpdRect d = ts_done();
+    tui_fill_round(d, d.height / 2, TUI_BLACK);
+    tui_text(d.x + d.width / 2, d.y + (d.height - S(28)) / 2, S(26), "完成", EPD_DRAW_ALIGN_CENTER, TUI_WHITE, TUI_BLACK, true);
+    for (int row = 0; row < TYPESET_ROWS; row++) {
+        tui_text(32, p.y + S(96) + row * ts_row_h() + S(14), S(28), NAMES[row], EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+        for (int opt = 0; opt < ts_choices(row); opt++) {
+            const EpdRect r = ts_pill(row, opt);
+            const bool on = s_style[row] == opt;
+            if (on) tui_fill_round(r, r.height / 2, TUI_BLACK);
+            else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
+            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), CHOICES[row][opt], EPD_DRAW_ALIGN_CENTER,
+                     on ? TUI_WHITE : TUI_BLACK, on ? TUI_BLACK : TUI_WHITE, true);
+        }
     }
 }
 
@@ -613,6 +762,10 @@ void tread_draw(void) {
     }
     draw_footer();
     if (R.view == V_BAR) draw_bar();
+    if (R.view == V_TYPESET) {
+        draw_bar();
+        draw_typeset();
+    }
     if (R.view == V_MENU || R.view == V_DELETE) draw_panel();
     else if (R.note) draw_note(R.note);
 }
@@ -704,7 +857,17 @@ static bool turn(int dir) {
 tread_result_t tread_turn(int dir, bool* settle) {
     *settle = false;
     if (R.view != V_PAGE) return TREAD_NONE;
-    if (!turn(dir)) return TREAD_NONE;
+    if (R.comic && R.rtl) dir = -dir;
+    if (!turn(dir)) {
+        // 漫画翻到最后一页再往后：有下一话就打开工具条，“下一话 ›”就在手边（照 Treader）。/ Turning past a comic's last
+        // page: with a next episode, open the toolbar so "下一话 ›" is right there (after Treader).
+        if (R.comic && dir > 0 && R.has_next) {
+            R.view = V_BAR;
+            tread_draw();
+            return TREAD_REDRAW;
+        }
+        return TREAD_NONE;
+    }
     *settle = ++R.turns % SETTLE_EVERY == 0;
     tread_draw();
     return TREAD_REDRAW;
@@ -745,6 +908,27 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
         tread_draw();
         return TREAD_REDRAW;
     }
+    if (R.view == V_TYPESET) {
+        // 点一项马上按当前位置重排并存下；点“完成”或面板外面收起。/ A choice re-paginates at the current position at
+        // once and is saved; "完成" or a tap outside closes the panel.
+        if (in_rect(ts_done(), x, y) || !in_rect(ts_panel(), x, y)) {
+            R.view = in_rect(ts_done(), x, y) ? V_BAR : V_PAGE;
+            tread_draw();
+            return TREAD_REDRAW;
+        }
+        for (int row = 0; row < TYPESET_ROWS; row++)
+            for (int opt = 0; opt < ts_choices(row); opt++) {
+                if (!in_rect(ts_pill(row, opt), x, y) || s_style[row] == opt) continue;
+                s_style[row] = opt;
+                style_save();
+                style_apply();
+                const size_t off = book_layout_page_start_offset(R.page);
+                load_chapter(R.chapter, off, false);
+                tread_draw();
+                return TREAD_REDRAW;
+            }
+        return TREAD_NONE;
+    }
     if (R.view == V_TOC) {
         if (y < S(110)) {
             if (x < W / 3) {
@@ -778,7 +962,27 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
         }
         if (in_rect(bar_bottom(), x, y)) {
             if (R.comic) {
-                if (!R.save_dir[0] || R.saved || !in_rect(btn(2), x, y)) return TREAD_NONE;
+                for (int dir = -1; dir <= 1; dir += 2) {
+                    if (!in_rect(chap_btn(dir), x, y) || !(dir < 0 ? R.has_prev : R.has_next)) continue;
+                    R.action = dir;
+                    return TREAD_EXIT;
+                }
+                const EpdRect tr = track_rect();
+                if (in_rect((EpdRect){tr.x - S(10), tr.y, tr.width + S(20), tr.height}, x, y) && R.npics > 1) {
+                    long frac = (long)(x - tr.x) * 1000 / (tr.width > 0 ? tr.width : 1);
+                    if (R.rtl) frac = 1000 - frac;
+                    long pg = (frac * (R.npics - 1) + 500) / 1000;
+                    if (pg < 0) pg = 0;
+                    if (pg >= R.npics) pg = R.npics - 1;
+                    R.page = (size_t)pg;
+                    R.saved = false;
+                    R.note = NULL;
+                    R.moved = true;
+                    *settle = true;
+                    tread_draw();
+                    return TREAD_REDRAW;
+                }
+                if (!R.save_dir[0] || R.saved || !in_rect(tool_btn(3), x, y)) return TREAD_NONE;
                 if (!comic_save_page()) {
                     snprintf(R.error, sizeof(R.error), "这张图存不进 TF 卡");
                     return TREAD_NONE;
@@ -787,14 +991,33 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
                 draw_bar();
                 return TREAD_REDRAW;
             }
-            if (in_rect(btn(0), x, y)) {
+            for (int dir = -1; dir <= 1; dir += 2) {
+                if (!in_rect(chap_btn(dir), x, y)) continue;
+                const long ch = (long)R.chapter + dir;
+                if (ch < 0 || ch >= (long)R.chapters || !load_chapter((size_t)ch, 0, false)) return TREAD_NONE;
+                *settle = true;
+                tread_draw();
+                return TREAD_REDRAW;
+            }
+            const EpdRect tr = track_rect();
+            if (in_rect((EpdRect){tr.x - S(10), tr.y, tr.width + S(20), tr.height}, x, y) && R.chapters > 1) {
+                long ch = (long)(x - tr.x) * (long)R.chapters / (tr.width > 0 ? tr.width : 1);
+                if (ch < 0) ch = 0;
+                if (ch >= (long)R.chapters) ch = (long)R.chapters - 1;
+                if (!load_chapter((size_t)ch, 0, false)) return TREAD_NONE;
+                *settle = true;
+                tread_draw();
+                return TREAD_REDRAW;
+            }
+            if (in_rect(tool_btn(0), x, y)) {
                 R.view = V_TOC;
                 R.toc_first = (int)(R.chapter / TOC_ROWS) * TOC_ROWS;
                 draw_toc();
                 return TREAD_REDRAW;
             }
-            if (in_rect(btn(1), x, y)) set_px(R.px - 4);
-            else if (in_rect(btn(2), x, y)) set_px(R.px + 4);
+            if (in_rect(tool_btn(1), x, y)) set_px(R.px - 4);
+            else if (in_rect(tool_btn(2), x, y)) set_px(R.px + 4);
+            else if (in_rect(tool_btn(3), x, y)) R.view = V_TYPESET;
             else return TREAD_NONE;
             tread_draw();
             return TREAD_REDRAW;

@@ -76,6 +76,34 @@ async function downloadOne(id) {
   throw new Error("等太久了");
 }
 
+/* ---- 封面 / Covers ---- */
+
+// 封面存在 books/.covers/<文件名>.jpg：书架应用和这里都从这儿读。宿主取图转成 300×400 灰度基准 JPEG，尽力而为，拿不到
+// 就是文字封面。/ Covers live in books/.covers/<file>.jpg, read by the Books app and here alike. The host fetches and
+// converts to a 300x400 gray baseline JPEG; best effort, a text cover otherwise.
+const coverOf = (b) => "books:.covers/" + b.file + ".jpg";
+let coverTried = {};
+
+async function fetchCover(b) {
+  if (!b.file || coverTried[b.bookId] || fs.stat(coverOf(b))) return;
+  coverTried[b.bookId] = true;
+  try {
+    const r = await remote.call("cover", { bookId: b.bookId, thumb: b.thumb || "" });
+    if (!r.blob) return;
+    await remote.save(r.blob, coverOf(b));
+    await remote.call("coverDone", { bookId: b.bookId });
+  } catch {}
+}
+
+// 以前下的书没有封面：打开书库时在后台一本一本补（每次打开只试一遍）。/ Books downloaded before covers existed:
+// filled in one by one in the background when the shelf opens (tried once per opening).
+async function backfillCovers() {
+  for (const b of books.slice()) {
+    if (working) return;
+    await fetchCover(b);
+  }
+}
+
 async function work() {
   if (working) return;
   working = true;
@@ -84,6 +112,7 @@ async function work() {
     const id = queue.shift();
     try {
       await downloadOne(id);
+      await fetchCover(find(id) || {});
       done++;
     } catch (e) {
       failed++;
@@ -144,7 +173,7 @@ async function doSearch() {
 
 function addBook(h) {
   if (!find(h.bookId)) {
-    books.unshift({ bookId: h.bookId, title: h.title, author: h.author, file: "", chapters: 0, remote: h.chapters, seen: 0 });
+    books.unshift({ bookId: h.bookId, title: h.title, author: h.author, file: "", chapters: 0, remote: h.chapters, seen: 0, thumb: h.thumb || "" });
     save();
   }
   enqueue([h.bookId]);
@@ -274,7 +303,10 @@ function bookPage() {
         text: "删除",
         primary: true,
         onTap() {
-          if (b.file) fs.remove("books:" + b.file);
+          if (b.file) {
+            fs.remove("books:" + b.file);
+            fs.remove(coverOf(b));
+          }
           books = books.filter((x) => x.bookId !== b.bookId);
           save();
           confirmDelete = false;
@@ -303,3 +335,4 @@ app.onBack(() => {
 });
 
 draw();
+backfillCovers();

@@ -14,7 +14,7 @@
 
 #include "tos_net.h"
 
-static tos_net_status_t s_st;
+static tos_net_status_t s_st = {.lock_idle = 2};
 
 static int s_seq, s_ready[16], s_n, s_scan_job, s_link_job[16], s_link_mode[16], s_link_n;
 // 测试用：为真时连 Wi-Fi 失败（看会不会改开热点）。/ For tests: when true, joining Wi-Fi fails (to see the hotspot
@@ -76,6 +76,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     }
     if (c->scale) s_st.scale = c->scale;
     if (c->wallpaper) snprintf(s_st.wallpaper, sizeof(s_st.wallpaper), "%s", c->wallpaper);
+    if (c->lock_idle >= 0) s_st.lock_idle = c->lock_idle;
+    if (c->lock_mode >= 0) s_st.lock_mode = c->lock_mode;
     if (c->clear_wifi) {
         s_st.has_wifi = false;
         s_st.ssid[0] = 0;

@@ -33,3 +33,9 @@ esp_err_t book_epub_load_image(book_epub_t *book, size_t index, const char *refe
 uint32_t book_epub_total_bytes(const book_epub_t *book);
 /// 该章之前所有 spine 原始 HTML 字节累计值。/ Sum of source HTML bytes preceding this chapter in the spine.
 uint32_t book_epub_chapter_byte_offset(const book_epub_t *book, size_t index);
+
+/// 读出 EPUB 封面图的原始字节（JPEG / PNG，最多 2 MB），调用方 heap_caps_free；没有封面返回 NULL。
+/// / Read the raw bytes of an EPUB's cover image (JPEG / PNG, at most 2 MB); the caller frees with heap_caps_free;
+/// NULL without a cover.
+uint8_t* book_epub_cover_bytes(const char* path, size_t* len);
+

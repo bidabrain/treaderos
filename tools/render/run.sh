@@ -19,7 +19,7 @@ CFLAGS="-std=gnu11 -O1 -g -w -fno-pie -no-pie"
 (cd components/tos_font/assets && ld -r -b binary -o "../../../$OBJ/builtin_ttf.o" builtin.ttf)
 gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_kbd.c components/tos_pkg/zip_reader.c \
     components/pinyin_ime/pinyin_ime.c components/tos_font/ttf_font.c \
-    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c \
+    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
     components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
@@ -32,7 +32,7 @@ gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -I
     tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
     components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_kbd.c \
     components/pinyin_ime/pinyin_ime.c \
-    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c \
+    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
     components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \

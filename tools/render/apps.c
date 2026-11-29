@@ -89,7 +89,7 @@ static void pump(void) {
         tos_js_kbd_req_t kr;
         if (tos_js_take_kbd(&kr)) tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese);
         static tos_js_read_req_t rr;
-        if (tos_js_take_read(&rr) && tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir).mode == TOS_REFRESH_NONE)
+        if (tos_js_take_read(&rr) && (tos_ui_read_comic(rr.rtl, rr.prev, rr.next), true) && tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir).mode == TOS_REFRESH_NONE)
             tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         tos_xfer_view_t xv;
         if (tos_js_take_xfer(&xv)) tos_ui_xfer_show(&xv);
@@ -153,6 +153,15 @@ static void tap_text(const char* text) {
     const tos_event_t ev = tos_ui_release(true, &out);
     if (ev.handler != TOS_H_NONE) tos_js_event(ev);
     pump();
+}
+
+// 翻页找到这段文字再点（设置页这类长页面）。/ Turn pages until the text shows, then tap it (long pages such as
+// Settings).
+static void tap_find(const char* text) {
+    int x, y;
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    for (int i = 0; i < 8 && !tos_ui_find_text(text, &x, &y); i++) tos_ui_turn(1);
+    tap_text(text);
 }
 
 // 让网络结果回来、Promise 跑完。/ Let network results arrive and Promises run.
@@ -391,6 +400,20 @@ int main(int argc, char** argv) {
     shot("launcher_settings_large");
     tap_text("正常");
     check("display size back to 100%", tos_ui_scale() == 100);
+    // 睡眠与锁屏：自动锁屏选 5 分钟、锁屏时选关机，都存进设置。/ Sleep and lock: 5 minutes and power off, both saved.
+    tap_find("5 分钟");
+    tap_find("直接关机");
+    {
+        tos_net_status_t st;
+        tos_net_status(&st);
+        check("auto-lock minutes and power-off mode are saved", st.lock_idle == 5 && st.lock_mode == 1);
+        shot("launcher_settings_sleep");
+        tap_find("浅睡");
+        tap_find("2 分钟");
+        tos_net_status(&st);
+        check("light sleep and 2 minutes come back", st.lock_idle == 2 && st.lock_mode == 0);
+    }
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
     launcher();
     tap_text("Wi-Fi");   // 底栏左边：Wi-Fi / The dock's left button: Wi-Fi
     shot("launcher_wifi");
@@ -430,7 +453,7 @@ int main(int argc, char** argv) {
 
     // 番茄书库：书架打开，离线搜索给出能看懂的错误、应用不崩。/ Tomato: the shelf opens and an offline search
     // gives a readable error without crashing the app.
-    put_inbox("tomato.books-0.2.1.tpk");
+    put_inbox("tomato.books-0.2.2.tpk");
     launcher();
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
@@ -474,14 +497,27 @@ int main(int argc, char** argv) {
         shot("reader_back");
         tap_xy(W / 2, H / 2);
         shot("reader_bar");
-        tap_xy(130, 1150);   // 目录 / Contents
+        tap_xy(104, 1152);   // 目录 / Contents
         shot("reader_toc");
         tap_xy(200, 317);    // 第三行：第 3 章 / Third row: chapter 3
         check("contents jump to chapter 3", tos_ui_read_position().chapter == 2 && tos_ui_read_position().offset == 0);
         tap_xy(W / 2, H / 2);
-        tap_xy(554, 1150);   // 字号 + / Size +
+        tap_xy(420, 1152);   // A+ / Size +
         check("font size grows", tos_ui_read_position().px == 44);
         shot("reader_bigger");
+        // 排版（照 Treader）：行距选“宽松”马上重排并存进卡上；“完成”回到工具条；“上一章”跳回第 2 章。
+        // Typesetting (after Treader): "宽松" line spacing re-paginates at once and is saved on the card; "完成" goes
+        // back to the toolbar; "上一章" jumps back to chapter 2.
+        tap_xy(578, 1152);   // 排版 / Layout
+        shot("reader_typeset");
+        tap_xy(579, 598);    // 行距：宽松 / Line spacing: loose
+        check("typesetting is saved", file_has("/sdcard/TreaderOS/reader.cfg", "2 1 1 1 0 0"));
+        shot("reader_typeset_loose");
+        tap_xy(582, 522);    // 完成 / Done
+        tap_xy(97, 1056);    // 上一章 / Previous chapter
+        check("previous chapter jumps back", tos_ui_read_position().chapter == 1 && tos_ui_read_position().offset == 0);
+        shot("reader_prev_chapter");
+        remove("/sdcard/TreaderOS/reader.cfg");
         tap_xy(40, 50);      // 工具条还开着：左上返回 / Toolbar still open: back at the top left
         check("back leaves the reader", !tos_ui_read_active());
         const tos_present_t bad = tos_ui_read_open("/tmp/no-such-book.txt", 0, 0, 40, NULL);
@@ -581,7 +617,7 @@ int main(int argc, char** argv) {
     // 微信读书：没登录时的书架页；离线点扫码登录给出能看懂的错误。二维码积木单独画一张。/ WeRead: the shelf page
     // before sign-in; signing in offline gives a readable error. The QR block is drawn on its own as well.
     {
-        put_inbox("weread.books-0.1.1.tpk");
+        put_inbox("weread.books-0.1.2.tpk");
         launcher();
         open_app("weread.books");
         check("weread opens", on("weread.books"));
@@ -648,10 +684,26 @@ int main(int argc, char** argv) {
             }
             fclose(f);
         }
-        put_inbox("library.books-1.0.1.tpk");
+        // 带封面的 EPUB：书架在后台用 fs.makeCover 做出 books/.covers/<文件名>.cov，网格上显示封面。/ An EPUB with a
+        // cover: the shelf makes books/.covers/<file>.cov in the background with fs.makeCover and the grid shows it.
+        {
+            FILE* in = fopen("build/tpk-test/cover-test.epub", "rb");
+            FILE* out = fopen("/sdcard/books/封面书.epub", "wb");
+            char buf[4096];
+            size_t n;
+            while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+            if (in) fclose(in);
+            if (out) fclose(out);
+        }
+        put_inbox("library.books-1.0.2.tpk");
         launcher();
         open_app("library.books");
         check("books opens", on("library.books"));
+        for (int i = 0; i < 6; i++) {
+            usleep(60 * 1000);
+            settle_net();
+        }
+        check("the EPUB cover is made", exists("/sdcard/books/.covers/封面书.epub.cov"));
         shot("books_shelf");
         tap_text("书架乙");
         check("a book on the card opens in the reader", tos_ui_read_active());
@@ -682,6 +734,8 @@ int main(int argc, char** argv) {
         pump();
         remove(names[0]);
         remove(names[1]);
+        remove("/sdcard/books/封面书.epub");
+        remove("/sdcard/books/.covers/封面书.epub.cov");
     }
 
     // 漫画：系列按自然顺序列出（第 2 话在第 10 话前面），单本也列出来；看一话翻一页退出，记住看到第几页；系列里出现
@@ -701,10 +755,16 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.comics-1.0.1.tpk");
+        put_inbox("library.comics-1.0.2.tpk");
         launcher();
         open_app("library.comics");
         check("comics opens", on("library.comics"));
+        for (int i = 0; i < 6; i++) {
+            usleep(60 * 1000);
+            settle_net();
+        }
+        check("series and single covers are made",
+              exists("/sdcard/comics/.covers/自然排序.cov") && exists("/sdcard/comics/.covers/单本测试.cov"));
         shot("comics_list");
         int x1, y1, x2, y2;
         check("a single CBZ is listed", tos_ui_find_text("单本测试", &x1, &y1));
@@ -722,12 +782,24 @@ int main(int argc, char** argv) {
         check("the page reached is saved", file_has(ROOT "/library.comics/data/store.json", "\"page\":1"));
         check("the series offers continue", tos_ui_find_text("接着看：第10话", &x1, &y1));
         shot("comics_series_after");
+        // 工具条“下一话 ›”：从第 2 话直接接到第 10 话。/ The toolbar's "下一话 ›": straight from episode 2 to 10.
+        tap_text("第2话");
+        tap_xy(W / 2, H / 2);
+        shot("comics_toolbar");
+        tap_xy(587, 1056);   // 下一话 / Next episode
+        settle_net();
+        check("next episode opens straight away", tos_ui_read_active() && file_has(ROOT "/library.comics/data/store.json", "第2话"));
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         shot("comics_list_after");
         check("back goes from the series to the list", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
         for (int i = 0; i < 3; i++) remove(eps[i]);
         rmdir("/sdcard/comics/自然排序");
+        remove("/sdcard/comics/.covers/自然排序.cov");
+        remove("/sdcard/comics/.covers/单本测试.cov");
     }
 
     // 共享图片：看漫画时“存图”把当前这张原样存进 pictures/ 的文件夹；设置里的锁屏壁纸列出它，看一下、设为壁纸，
@@ -745,7 +817,7 @@ int main(int argc, char** argv) {
         settle_net();
         launcher();
         tap_text("设置");
-        tap_text("锁屏壁纸");
+        tap_find("锁屏壁纸");
         shot("wallpaper_list");
         tap_text("comic-test-1.png");
         tap_text("看一下");
@@ -784,7 +856,7 @@ int main(int argc, char** argv) {
         check("icons show on the launcher", tos_ui_find_text("书架", &ax, &ay) && tos_ui_find_text("漫画", &bx, &by));
         const bool books_first = ay < by || (ay == by && ax < bx);
         tap_text("设置");
-        tap_text("桌面排列");
+        tap_find("桌面排列");
         shot("launcher_order");
         // 排列页按页显示：翻到那一行所在的页。/ The order page is paged: turn to the row's page.
         for (int i = 0; i < 4 && !tos_ui_find_text(books_first ? "漫画" : "书架", &ax, &ay); i++) tos_ui_turn(1);
@@ -906,7 +978,7 @@ int main(int argc, char** argv) {
         check("leaving the picture returns to the album", !tos_ui_read_active() && on("library.pictures"));
         int gx, gy;
         check("the album lists what is left", tos_ui_find_text("pic-2", &gx, &gy) && !tos_ui_find_text("pic-3", &gx, &gy));
-        const tos_net_config_t clear = {.wallpaper = ""};
+        const tos_net_config_t clear = {.wallpaper = "", .lock_idle = -1, .lock_mode = -1};
         tos_net_configure(&clear);
         for (int i = 1; i <= 3; i++) {
             char to[128];

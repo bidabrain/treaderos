@@ -1,16 +1,16 @@
 {
   "id": "tomato.books",
   "name": { "zh": "番茄书库", "en": "Tomato" },
-  "version": "0.2.1",
+  "version": "0.2.2",
   "icon": "tomato",
   "runtime": 1,
   "permissions": ["storage", "remote", "library"],
   "memory": "1M",
   "remote": {
-    "functions": ["search", "prepare", "status", "updates"]
+    "functions": ["search", "prepare", "status", "updates", "cover", "coverDone"]
   },
   "server": {
-    "hosts": [],
+    "hosts": ["byteimg.com", "fanqienovel.com"],
     "settingHosts": ["server"]
   },
   "settings": [

@@ -76,6 +76,8 @@ typedef struct {
     int offset;
     int px;
     char save_dir[400];   ///< 存图目录（卡上路径），空是不存 / Save folder (card path); empty for none
+    bool rtl;             ///< 漫画从右往左 / Comic right to left
+    bool prev, next;      ///< 应用有上一话 / 下一话 / The app has a previous / next episode
 } tos_js_read_req_t;
 bool tos_js_take_read(tos_js_read_req_t* out);
 void* tos_js_native_calloc(size_t n);
@@ -103,6 +105,9 @@ void tos_js_set_start_page(const char* page);
 /// 传文件页要画的内容（ui.transfer 开着、有变化时返回 true）；主循环拿去 tos_ui_xfer_show。/ What the transfer page
 /// should show (true while ui.transfer is open and something changed); the loop passes it to tos_ui_xfer_show.
 bool tos_js_take_xfer(tos_xfer_view_t* out);
+/// 应用在等东西（联网请求没回来、后台复制删除、传文件开着）：这时不自动锁屏。/ The app is waiting on something (a
+/// network request, a background copy or delete, an open transfer): no automatic lock then.
+bool tos_js_busy(void);
 /// 退出当前应用，整块释放。/ End the current app and free everything.
 void tos_js_stop(void);
 const tos_js_app_t* tos_js_current(void);

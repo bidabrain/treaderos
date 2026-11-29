@@ -90,6 +90,11 @@ void txfer_close(void);
 
 typedef enum { TREAD_NONE, TREAD_REDRAW, TREAD_EXIT, TREAD_WALLPAPER, TREAD_DELETED } tread_result_t;
 bool tread_open(const char* path, size_t chapter, size_t offset, int px, const char* save_dir);
+/// 下一次打开漫画的选项：从右往左、应用有没有上一话 / 下一话。/ Options for the next comic opened: right to left and
+/// whether the app has a previous / next episode.
+void tread_set_comic(bool rtl, bool has_prev, bool has_next);
+/// 退出时选的：-1 上一话、1 下一话、0 普通返回。/ What exit chose: -1 previous, 1 next, 0 plain back.
+int tread_action(void);
 /// 把一张 JPEG / PNG 文件铺满整屏画进 fb；解不开返回 false。/ Draw a JPEG / PNG file filling the screen into the fb;
 /// false when it cannot be decoded.
 bool tread_draw_picture(const char* path);

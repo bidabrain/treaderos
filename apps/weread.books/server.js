@@ -142,11 +142,57 @@ export async function shelf(ctx) {
     const d = await request(ctx, "GET", "/web/shelf/sync");
     const books = (d.books || [])
       .filter((b) => b.bookId)
-      .map((b) => ({ bookId: String(b.bookId), title: String(b.title || ""), author: String(b.author || ""), updated: Number(b.readUpdateTime) || 0 }))
+      .map((b) => ({ bookId: String(b.bookId), title: String(b.title || ""), author: String(b.author || ""), updated: Number(b.readUpdateTime) || 0, cover: String(b.cover || "") }))
       .sort((a, b) => b.updated - a.updated);
     await ctx.kv.set("shelf", books);
     return { books };
   });
+}
+
+/* ---- 封面 / Covers ---- */
+
+// 书架同步里每本书带封面地址（s_ 开头是小图，换成 t7_ 是大图）；取来铺满裁成 300×400 灰度基准 JPEG 交给设备，
+// 存到 books/.covers/<文件名>.jpg。尽力而为。/ Shelf sync carries each book's cover address (s_ is the small one; t7_
+// is large); fetched and fill-cropped to a 300x400 gray baseline JPEG for the device, saved to
+// books/.covers/<file>.jpg. Best effort.
+export async function cover(ctx, { bookId } = {}) {
+  bookId = String(bookId || "");
+  const rec = ((await ctx.kv.get("shelf")) || []).find((b) => b.bookId === bookId);
+  const url = rec && rec.cover;
+  if (!url || !/^https:\/\//.test(url)) return { blob: null };
+  let data = null;
+  for (const u of [url.replace("/s_", "/t7_"), url]) {
+    try {
+      const r = await ctx.fetch(u);
+      if (r.ok) {
+        data = Buffer.from(await r.arrayBuffer());
+        break;
+      }
+    } catch {}
+  }
+  if (!data) return { blob: null };
+  let jpg;
+  try {
+    jpg = await ctx.image.gray(data, { width: 300, height: 400, fit: "cover", quality: 82 });
+  } catch {
+    return { blob: null };
+  }
+  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  const covers = (await ctx.kv.get("covers")) || {};
+  if (covers[bookId] && covers[bookId] !== blob.$blob) await ctx.blob.remove(covers[bookId]);
+  covers[bookId] = blob.$blob;
+  await ctx.kv.set("covers", covers);
+  return { blob };
+}
+
+export async function coverDone(ctx, { bookId } = {}) {
+  const covers = (await ctx.kv.get("covers")) || {};
+  if (covers[bookId]) {
+    await ctx.blob.remove(covers[bookId]);
+    delete covers[bookId];
+    await ctx.kv.set("covers", covers);
+  }
+  return { ok: true };
 }
 
 async function chapters(ctx, bookId) {

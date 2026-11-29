@@ -432,7 +432,27 @@ bool ticon_thumb(EpdRect r, const char* path) {
         fclose(f);
         uint8_t* px = NULL;
         uint16_t w = 0, h = 0;
-        if (ok) book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, false, &px, &w, &h);
+        if (ok && n > 8 && !memcmp(data, "TRC1", 4)) {
+            // 封面缓存（fs.makeCover）：原样的灰度像素，最近邻缩进格子。/ A cover cache (fs.makeCover): raw gray pixels,
+            // scaled into the cell with nearest neighbour.
+            const int sw = data[4] | data[5] << 8, sh = data[6] | data[7] << 8;
+            if (sw > 0 && sh > 0 && (long)sw * sh + 8 <= n) {
+                int dw = r.width, dh = (int)((long)sh * r.width / sw);
+                if (dh > r.height) {
+                    dh = r.height;
+                    dw = (int)((long)sw * r.height / sh);
+                }
+                px = malloc((size_t)dw * dh);
+                for (int y = 0; px && y < dh; y++)
+                    for (int x = 0; x < dw; x++) px[y * dw + x] = data[8 + (size_t)(y * sh / dh) * sw + (size_t)(x * sw / dw)];
+                if (px) {
+                    w = (uint16_t)dw;
+                    h = (uint16_t)dh;
+                }
+            }
+        } else if (ok) {
+            book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, false, &px, &w, &h);
+        }
         heap_caps_free(data);
         if (!px || !w || !h) {
             free(px);

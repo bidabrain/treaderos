@@ -1,25 +1,35 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 书架：卡上 books/ 里所有 TXT 和 EPUB，不管是番茄、微信读书下载的还是用电脑拷进去的，都用系统阅读页看。最近读过的
-// 排前面（也可以按书名排），能搜书名，显示读到百分之几，能删书（先确认）。阅读位置按文件名存在应用数据里。只在设备上
-// 跑，不用宿主。
+// 书架：卡上 books/ 里所有 TXT 和 EPUB，不管是番茄、微信读书下载的还是用电脑拷进去的，都用系统阅读页看。照 Treader：
+// 封面网格（默认）或列表，最上面“继续阅读”，按最近读的或书名排，能搜书名，显示读到百分之几，能删书（先确认），
+// “Wi-Fi 传书”用系统传文件页传进 books/。封面放在 books/.covers/<文件名>.jpg（番茄、微信读书下载时带来）或
+// .cov（EPUB 自带的封面，这里用 fs.makeCover 在后台一本一本做）；都没有就是文字封面。阅读位置按文件名存在应用
+// 数据里。只在设备上跑，不用宿主。
 // Books: every TXT and EPUB in books/ on the card, whether downloaded by Tomato or WeRead or copied from a computer,
-// read in the system reading page. Recently read first (or by title), title search, the percentage reached, and
-// deletion after a confirmation. Reading positions are kept per file name in the app's data. Device only; no host.
+// read in the system reading page. After Treader: a cover grid (default) or a list, Continue at the top, recent or
+// title order, title search, the percentage reached, deletion after a confirmation, and "Wi-Fi 传书" through the system
+// transfer page into books/. Covers live in books/.covers/<file>.jpg (brought by Tomato and WeRead) or .cov (the
+// EPUB's own cover, made here in the background with fs.makeCover one by one); with neither the grid shows a text
+// cover. Reading positions are kept per file name in the app's data. Device only; no host.
 
 let pos = storage.get("pos", {});       // 文件名 → {chapter, offset, pct, px, t} / file name → position
 let sort = storage.get("sort", 0);      // 0 最近 1 书名 / 0 recent 1 title
+let grid = storage.get("grid", true);   // 封面网格 / Cover grid
+let noCover = storage.get("noCover", {}); // 做不出封面的 EPUB（不再试）/ EPUBs without a cover (not retried)
 let query = "";
 let books = [];
 let confirm = null;
 let manage = false;
 let note = "";
+let making = false;
 
 const SORTS = ["最近读的", "书名"];
 
 function save() {
   storage.set("pos", pos);
   storage.set("sort", sort);
+  storage.set("grid", grid);
+  storage.set("noCover", noCover);
 }
 
 function scan() {
@@ -37,6 +47,37 @@ function scan() {
   if (changed) save();
 }
 
+/* ---- 封面 / Covers ---- */
+
+function coverOf(b) {
+  for (const ext of [".jpg", ".cov"]) if (fs.stat("books:.covers/" + b.file + ext)) return "books:.covers/" + b.file + ext;
+  return undefined;
+}
+
+// EPUB 自带的封面在后台一本一本做，做完重画一次。/ EPUB covers are made in the background one by one, redrawing
+// once done.
+async function makeCovers() {
+  if (making) return;
+  making = true;
+  let made = 0;
+  for (const b of books) {
+    if (!b.epub || noCover[b.file] || coverOf(b)) continue;
+    await new Promise((r) => setTimeout(r, 30));
+    if (fs.makeCover("books:" + b.file, "books:.covers/" + b.file + ".cov")) made++;
+    else noCover[b.file] = true;
+  }
+  making = false;
+  save();
+  if (made) draw();
+}
+
+function removeCovers(b) {
+  for (const ext of [".jpg", ".cov"]) fs.remove("books:.covers/" + b.file + ext);
+  delete noCover[b.file];
+}
+
+/* ---- 列表 / Listing ---- */
+
 function size(n) {
   return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 }
@@ -47,6 +88,11 @@ function shown() {
   if (sort === 1) list.sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
   else list.sort((a, b) => ((pos[b.file] && pos[b.file].t) || 0) - ((pos[a.file] && pos[a.file].t) || 0) || (a.title < b.title ? -1 : 1));
   return list;
+}
+
+function progress(b) {
+  const p = pos[b.file];
+  return p ? (p.pct >= 100 ? "读完" : p.pct + "%") : "未读";
 }
 
 async function open(b) {
@@ -71,6 +117,12 @@ async function open(b) {
   draw();
 }
 
+async function search() {
+  const q = await ui.keyboard({ title: "搜书名", value: query, placeholder: "书名里的字" });
+  if (q !== null) query = q;
+  draw();
+}
+
 // Wi-Fi 传书：系统传文件页，手机把 TXT / EPUB 传进 books/。/ Wi-Fi transfer: the system page takes TXT / EPUB into
 // books/ from a phone.
 async function wifi() {
@@ -78,12 +130,14 @@ async function wifi() {
   note = r.count ? "收到 " + r.count + " 本书" : "";
   scan();
   draw();
+  makeCovers();
 }
 
-async function search() {
-  const q = await ui.keyboard({ title: "搜书名", value: query, placeholder: "书名里的字" });
-  if (q !== null) query = q;
-  draw();
+function tap(b) {
+  if (manage) {
+    confirm = b;
+    draw();
+  } else open(b);
 }
 
 function draw() {
@@ -99,21 +153,26 @@ function draw() {
   body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
   if (query) body.push({ type: "row", text: "搜索：" + query, value: "清除", onTap() { query = ""; draw(); } });
   body.push({ type: "section", text: (manage ? "点一本删除 · " : "") + list.length + " 本" });
-  if (!books.length) body.push({ type: "text", text: "卡上的 books 文件夹里还没有书。用电脑把 TXT 或 EPUB 拷进去，或者用番茄书库、微信读书下载。" });
-  for (const b of list) {
-    const p = pos[b.file];
+  if (!books.length) body.push({ type: "text", text: "卡上的 books 文件夹里还没有书。点右上角“Wi-Fi 传书”用手机传，或者用番茄书库、微信读书下载，也可以用电脑拷进去。" });
+  if (grid) {
     body.push({
-      type: "row",
-      text: b.title,
-      sub: (b.epub ? "EPUB" : "TXT") + " · " + size(b.size),
-      value: manage ? "删除" : p ? (p.pct >= 100 ? "读完" : p.pct + "%") : "未读",
-      onTap() { manage ? ((confirm = b), draw()) : open(b); },
+      type: "grid",
+      cells: list.map((b) => ({ text: b.title, badge: manage ? "删除" : progress(b), image: coverOf(b), onTap() { tap(b); } })),
     });
+  } else {
+    for (const b of list)
+      body.push({
+        type: "row",
+        text: b.title,
+        sub: (b.epub ? "EPUB" : "TXT") + " · " + size(b.size),
+        value: manage ? "删除" : progress(b),
+        onTap() { tap(b); },
+      });
   }
   if (books.length) body.push({ type: "button", text: manage ? "删完了" : "删书", onTap() { manage = !manage; draw(); } });
   const dialog = confirm && {
     title: "删掉《" + confirm.title + "》？",
-    text: "从卡上的 books 文件夹删掉这个文件，删了找不回来。番茄书库、微信读书里还能重新下载。",
+    text: "从卡上的 books 文件夹删掉这个文件和它的封面，删了找不回来。番茄书库、微信读书里还能重新下载。",
     buttons: [
       { text: "取消", onTap() { confirm = null; draw(); } },
       {
@@ -123,13 +182,25 @@ function draw() {
           const b = confirm;
           confirm = null;
           note = fs.remove("books:" + b.file) ? "已删除《" + b.title + "》" : "没删掉";
+          removeCovers(b);
+          save();
           scan();
           draw();
         },
       },
     ],
   };
-  ui.render({ title: "书架", back: true, actions: [{ text: "搜索", onTap: search }, { text: "Wi-Fi 传书", onTap: wifi }], body, dialog });
+  ui.render({
+    title: "书架",
+    back: true,
+    actions: [
+      { text: "搜索", onTap: search },
+      { text: grid ? "列表" : "封面", onTap() { grid = !grid; save(); draw(); } },
+      { text: "Wi-Fi 传书", onTap: wifi },
+    ],
+    body,
+    dialog,
+  });
 }
 
 app.onBack(() => {
@@ -142,3 +213,4 @@ app.onBack(() => {
 
 scan();
 draw();
+makeCovers();
