@@ -556,6 +556,27 @@ int main(int argc, char** argv) {
         rmdir("/sdcard/comics/测试漫画");
     }
 
+    // 微信读书：没登录时的书架页；离线点扫码登录给出能看懂的错误。二维码积木单独画一张。/ WeRead: the shelf page
+    // before sign-in; signing in offline gives a readable error. The QR block is drawn on its own as well.
+    {
+        put_inbox("weread.books-0.1.0.tpk");
+        launcher();
+        open_app("weread.books");
+        check("weread opens", on("weread.books"));
+        shot("weread_shelf");
+        tap_text("扫码登录");
+        settle_net();
+        shot("weread_login_offline");
+        check("signing in offline keeps the app running", on("weread.books"));
+        tos_tree_t* t = tos_tree_new();
+        tos_node_t* pg = tos_add(t, NULL, TOS_PAGE, "二维码");
+        tos_node_t* q = tos_add(t, pg, TOS_QR, NULL);
+        q->value = tos_str(t, "https://weread.qq.com/web/confirm?uid=abcdef0123456789");
+        q->num = 400;
+        tos_ui_commit(t, TOS_COMMIT_NAV);
+        shot("qr_block");
+    }
+
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("demo.todo", true);
     tos_js_refresh_apps();

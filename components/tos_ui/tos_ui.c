@@ -24,6 +24,7 @@
 #include "esp_log.h"
 #include "ttf_font.h"
 #include "tos_ui_priv.h"
+#include "vendor/qrcodegen.h"
 
 static const char* TAG = "tos_ui";
 
@@ -367,6 +368,7 @@ static int block_h(const tos_node_t* n) {
     case TOS_TOGGLE: return S(88);
     case TOS_PROGRESS: return S(84);
     case TOS_INPUT: return S(84);
+    case TOS_QR: return S(n->num > 0 ? n->num : 320) + S(24);
     case TOS_DIVIDER: return S(28);
     case TOS_SPACER: return S(n->num);
     default: return S(80);
@@ -721,6 +723,23 @@ static void draw_box(const frame_t* f, const box_t* b) {
         int fw = track.width * (n->num < 0 ? 0 : n->num > 100 ? 100 : n->num) / 100;
         if (fw > 0 && fw < track.height) fw = track.height;
         if (fw > 0) fill_round((EpdRect){track.x, track.y, fw, track.height}, rad, INK_BLACK);
+        return;
+    }
+    case TOS_QR: {
+        // 二维码：整数倍放大，四个模块的静区，居中。/ QR code: integer scaling, a four-module quiet zone, centered.
+        static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(20)], tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(20)];
+        if (!n->value || !qrcodegen_encodeText(n->value, tmp, qr, qrcodegen_Ecc_MEDIUM, 1, 20, qrcodegen_Mask_AUTO, true))
+            return;
+        const int size = qrcodegen_getSize(qr);
+        const int side = r.height - S(24) < r.width ? r.height - S(24) : r.width;
+        const int scale = side / (size + 8);
+        if (scale < 1) return;
+        const int total = (size + 8) * scale;
+        const int x0 = r.x + (r.width - total) / 2 + 4 * scale, y0 = r.y + S(12) + (side - total) / 2 + 4 * scale;
+        fill((EpdRect){x0 - 4 * scale, y0 - 4 * scale, total, total}, INK_WHITE);
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+                if (qrcodegen_getModule(qr, x, y)) fill((EpdRect){x0 + x * scale, y0 + y * scale, scale, scale}, INK_BLACK);
         return;
     }
     case TOS_INPUT: {

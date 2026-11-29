@@ -1,0 +1,273 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 微信读书（宿主部分）：扫码登录、同步书架、书的信息和目录、整本下载成 TXT（后台逐章取、解码、拼起来存成 blob）。
+// 做法照 Treader（CrossMux WeReadWebApi，协议计算在 protocol.js）。登录凭证（wr_vid、wr_skey、wr_rt）只存在宿主的
+// 应用数据里，不进设备。只读：不上传进度，不改云端书架。用的是非官方网页接口，微信读书改版后可能失效。
+// WeRead (host half): QR sign-in, shelf sync, book info and contents, whole-book TXT downloads (chapters fetched,
+// decoded and joined in the background, stored as a blob). Follows Treader (CrossMux WeReadWebApi; the protocol math
+// is in protocol.js). The sign-in (wr_vid, wr_skey, wr_rt) stays in the host's app data and never reaches the device.
+// Read only: no progress upload, no cloud shelf changes. Unofficial web interfaces that may break when WeRead changes.
+
+import { combineAndDecode, contentBody, extractPsvts, readerPath, xhtmlToText } from "./protocol.js";
+
+const HOST = "https://weread.qq.com";
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function fail(message, code = 502) {
+  return Object.assign(new Error(message), { code });
+}
+
+/* ---- 会话 / Session ---- */
+
+async function session(ctx) {
+  return (await ctx.kv.get("session")) || {};
+}
+
+function cookieHeader(s) {
+  return ["wr_vid", "wr_skey", "wr_rt"].filter((k) => s[k]).map((k) => `${k}=${s[k]}`).join("; ");
+}
+
+// 收下回复里的 Set-Cookie: wr_*。/ Absorb Set-Cookie: wr_* from a reply.
+async function absorb(ctx, r) {
+  const set = r.headers.getSetCookie?.() || [];
+  if (!set.length) return;
+  const s = await session(ctx);
+  let changed = false;
+  for (const line of set) {
+    const m = /^(wr_[a-z]+)=([^;]*)/.exec(line);
+    if (m && ["wr_vid", "wr_skey", "wr_rt"].includes(m[1]) && m[2]) {
+      s[m[1]] = m[2];
+      changed = true;
+    }
+  }
+  if (changed) await ctx.kv.set("session", s);
+}
+
+async function request(ctx, method, path, { body, referer = HOST + "/", raw = false, auth = true } = {}) {
+  const s = await session(ctx);
+  const headers = { "user-agent": UA, origin: HOST, referer };
+  if (auth && s.wr_vid) headers.cookie = cookieHeader(s);
+  if (body !== undefined) headers["content-type"] = "application/json;charset=UTF-8";
+  let r;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      r = await ctx.fetch(HOST + path, { method, headers, body: typeof body === "string" ? body : body === undefined ? undefined : JSON.stringify(body) });
+      break;
+    } catch (e) {
+      if (attempt >= 3) throw fail("连不上微信读书：" + (e.cause?.code || e.message));
+      await sleep(1000 * attempt);
+    }
+  }
+  await absorb(ctx, r);
+  if (raw) return r;
+  const text = await r.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw fail(`微信读书回复看不懂（HTTP ${r.status}）`);
+  }
+  if (data.errCode === -2012 || data.errcode === -2012) throw Object.assign(fail("登录过期了"), { expired: true });
+  return data;
+}
+
+// 会话过期：先用 wr_rt 续期，续不了就要重新扫码。/ Session expired: renew with wr_rt first; failing that, scan again.
+async function renew(ctx) {
+  const s = await session(ctx);
+  if (!s.wr_rt) return false;
+  try {
+    const d = await request(ctx, "POST", "/web/login/renewal", { body: '{"rq":"%2Fweb%2Fbook%2Fread","ql":false}' });
+    return !!d.succeed;
+  } catch {
+    return false;
+  }
+}
+
+async function authed(ctx, fn) {
+  const s = await session(ctx);
+  if (!s.wr_vid || !s.wr_skey) throw fail("还没登录微信读书", 401);
+  try {
+    return await fn();
+  } catch (e) {
+    if (!e.expired) throw e;
+    if (await renew(ctx)) return fn();
+    await ctx.kv.set("session", {});
+    throw fail("微信读书登录过期了，请重新扫码登录", 401);
+  }
+}
+
+/* ---- 登录 / Sign-in ---- */
+
+// 开始扫码登录：返回要做成二维码的网址。/ Start a QR sign-in: returns the URL to show as a QR code.
+export async function loginStart(ctx) {
+  const d = await request(ctx, "GET", "/api/auth/getLoginUid", { auth: false });
+  if (!d.uid) throw fail("微信读书没给登录码");
+  return { uid: d.uid, url: `${HOST}/web/confirm?uid=${encodeURIComponent(d.uid)}` };
+}
+
+// 查一次登录结果（设备每 2 秒问一次，最多 4 分钟）。/ Check the sign-in once (the device asks every 2 s for 4 minutes).
+export async function loginPoll(ctx, { uid } = {}) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(uid))) throw fail("登录码不对", 400);
+  const d = await request(ctx, "GET", `/api/auth/getLoginInfo?uid=${encodeURIComponent(uid)}&otp=`, { auth: false });
+  if (!d.succeed) {
+    if (d.logicCode && d.logicCode !== "LOGIN_TIMEOUT") return { state: "failed", error: String(d.logicCode) };
+    return { state: "waiting" };
+  }
+  const vid = d.webLoginVid || d.vid || d.userVid;
+  const skey = d.accessToken;
+  if (!vid || !skey) return { state: "failed", error: "登录回复里没有凭证" };
+  const old = await session(ctx);
+  // 换了账号：清掉旧的书架缓存。/ A different account: drop the old shelf cache.
+  if (String(old.wr_vid) !== String(vid)) await ctx.kv.set("shelf", null);
+  await ctx.kv.set("session", { ...old, wr_vid: String(vid), wr_skey: String(skey), wr_rt: d.refreshToken || old.wr_rt || "" });
+  return { state: "ok" };
+}
+
+export async function status(ctx) {
+  const s = await session(ctx);
+  return { signedIn: !!(s.wr_vid && s.wr_skey) };
+}
+
+export async function logout(ctx) {
+  await ctx.kv.set("session", {});
+  await ctx.kv.set("shelf", null);
+  return { ok: true };
+}
+
+/* ---- 书架和书 / Shelf and books ---- */
+
+export async function shelf(ctx) {
+  return authed(ctx, async () => {
+    const d = await request(ctx, "GET", "/web/shelf/sync");
+    const books = (d.books || [])
+      .filter((b) => b.bookId)
+      .map((b) => ({ bookId: String(b.bookId), title: String(b.title || ""), author: String(b.author || ""), updated: Number(b.readUpdateTime) || 0 }))
+      .sort((a, b) => b.updated - a.updated);
+    await ctx.kv.set("shelf", books);
+    return { books };
+  });
+}
+
+async function chapters(ctx, bookId) {
+  const d = await request(ctx, "POST", "/web/book/chapterInfos", { body: { bookIds: [String(bookId)] } });
+  const first = (d.data && d.data[0]) || d;
+  const list = first.updated || first.chapterInfos || [];
+  return list.map((c) => ({ uid: String(c.chapterUid), idx: Number(c.chapterIdx) || 0, title: String(c.title || ""), level: Number(c.level) || 1, paid: !!c.paid }));
+}
+
+export async function book(ctx, { bookId } = {}) {
+  if (!/^[A-Za-z0-9_]{1,40}$/.test(String(bookId))) throw fail("书号不对", 400);
+  return authed(ctx, async () => {
+    const info = await request(ctx, "GET", "/web/book/info?bookId=" + encodeURIComponent(bookId));
+    const list = await chapters(ctx, bookId);
+    return {
+      bookId: String(bookId),
+      title: String(info.title || ""),
+      author: String(info.author || ""),
+      intro: String(info.intro || "").slice(0, 600),
+      words: Number(info.totalWords) || 0,
+      chapters: list.length,
+    };
+  });
+}
+
+/* ---- 下载 / Downloading ---- */
+
+const progress = new Map();   // bookId → {done, total, error}
+
+// 取一章的纯文本：阅读页拿 psvts，再按顺序要分片、解码。/ One chapter as plain text: psvts from the reader page, then
+// the shards in order, decoded.
+async function chapterText(ctx, bookId, ch) {
+  const referer = HOST + readerPath(bookId, ch.uid);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const page = await (await request(ctx, "GET", readerPath(bookId, ch.uid), { raw: true, referer })).text();
+    const psvts = extractPsvts(page);
+    if (!psvts) throw fail("取不到阅读页的参数（网页可能改版了）");
+    const body = contentBody(bookId, ch.uid, psvts);
+    const shard = async (name) => {
+      const r = await request(ctx, "POST", "/web/book/chapter/" + name, { body, referer, raw: true });
+      if (r.status === 401) throw Object.assign(fail("登录过期了"), { expired: true });
+      return Buffer.from(await r.arrayBuffer());
+    };
+    const first = await shard("e_0");
+    const head = first.subarray(0, 64).toString("latin1").trim();
+    // 照 Treader：{} 是还没准备好、重试；带 bookId 的 JSON 是 TXT 书。/ As in Treader: {} means not ready, retry; JSON
+    // with a bookId means a TXT book.
+    if (head === "{}" || (!head.startsWith("{") && first.length <= 32)) {
+      await sleep(1500 * attempt);
+      continue;
+    }
+    if (head.startsWith("{") && first.toString("utf8").includes("bookId")) {
+      // TXT 书：正文在 t_0、t_1。/ A TXT book: the text is in t_0 and t_1.
+      return combineAndDecode([await shard("t_0"), await shard("t_1")]).toString("utf8");
+    }
+    if (first.subarray(0, 4).equals(Buffer.from("PK\x03\x04", "latin1"))) throw fail("这本书只给整本 EPUB，暂不支持");
+    const xhtml = combineAndDecode([first, await shard("e_1"), await shard("e_3")]).toString("utf8");
+    return xhtmlToText(xhtml);
+  }
+  throw fail("这一章取不到（可能要付费）");
+}
+
+async function downloadBook(ctx, bookId, title) {
+  const st = { done: 0, total: 0 };
+  progress.set(bookId, st);
+  const list = await authed(ctx, () => chapters(ctx, bookId));
+  st.total = list.length;
+  const parts = [];
+  for (const ch of list) {
+    const text = await authed(ctx, () => chapterText(ctx, bookId, ch));
+    // 章名单独一行，书本层按它分章。/ The chapter title on its own line, which the book layer splits on.
+    parts.push((ch.title || `第 ${ch.idx} 章`) + "\n\n" + text.replace(/^\s*/, "") + "\n");
+    st.done++;
+    // 章与章之间随机等一会儿，不要像机器一样连续请求。/ A random wait between chapters rather than machine-like bursts.
+    await sleep(600 + Math.random() * 1200);
+  }
+  const blob = await ctx.blob.put(Buffer.from(parts.join("\n"), "utf8"), "text/plain; charset=utf-8");
+  const ready = (await ctx.kv.get("ready")) || {};
+  if (ready[bookId]) await ctx.blob.remove(ready[bookId].blob);
+  ready[bookId] = { blob, chapters: list.length, title, t: Date.now() };
+  await ctx.kv.set("ready", ready);
+  progress.delete(bookId);
+}
+
+// 要一本书：下好了给 blob；在下给进度；没开始就在后台开始。/ Ask for a book: the blob when done, progress while
+// downloading, and a background download started when it has not begun.
+export async function download(ctx, { bookId, title = "" } = {}) {
+  if (!/^[A-Za-z0-9_]{1,40}$/.test(String(bookId))) throw fail("书号不对", 400);
+  bookId = String(bookId);
+  const ready = ((await ctx.kv.get("ready")) || {})[bookId];
+  if (ready) return { state: "done", blob: ready.blob, chapters: ready.chapters };
+  const failed = (await ctx.kv.get("failed")) || {};
+  if (failed[bookId] && !ctx.isRunning(bookId)) {
+    const error = failed[bookId];
+    delete failed[bookId];
+    await ctx.kv.set("failed", failed);
+    return { state: "failed", error };
+  }
+  if (!ctx.isRunning(bookId)) {
+    ctx.background(bookId, async () => {
+      try {
+        await downloadBook(ctx, bookId, String(title));
+      } catch (e) {
+        progress.delete(bookId);
+        const all = (await ctx.kv.get("failed")) || {};
+        all[bookId] = e.message;
+        await ctx.kv.set("failed", all);
+      }
+    });
+  }
+  const st = progress.get(bookId) || { done: 0, total: 0 };
+  return { state: "working", done: st.done, total: st.total };
+}
+
+// 设备存好了：删掉宿主上的这份。/ The device saved it: remove the host's copy.
+export async function release(ctx, { bookId } = {}) {
+  const ready = (await ctx.kv.get("ready")) || {};
+  if (ready[bookId]) {
+    await ctx.blob.remove(ready[bookId].blob);
+    delete ready[bookId];
+    await ctx.kv.set("ready", ready);
+  }
+  return { ok: true };
+}

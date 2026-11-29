@@ -338,6 +338,10 @@ ui.render({
 
 `apps/webtoon.comics`：我的漫画（订阅和卡上 `comics/<作品名>/` 里的话）、发现（排行、星期、完结、类型、搜索）、作品详情和三种订阅起点（最新一话、第一话、只等以后），检查更新一次最多下 10 话。宿主的 `server.js` 照 Treader webtoon 服务器的 `source.py` / `convert.py`：只读公开免费的话，同时最多 2 个请求、列表缓存 30 分钟、原图之间随机等 0.4～1.2 秒；一话在后台（`ctx.background`）转成整屏 684×1216 的灰度 CBZ（`ctx.image.stripPager` 在分镜空白处切），设备轮询 `episode`，存到卡上后调 `release` 让宿主删掉。看漫画用阅读页（`.cbz` 一屏一张图），看到第几页存在应用数据。语言是宿主面板里的应用设置。插件来源（Mihon、E-Hentai）不搬。
 
+### 7.8 微信读书 / WeRead
+
+`apps/weread.books`，独立的 tpk，和番茄书库共用卡上 `books/`。设备上显示二维码（`qr` 积木，Nayuki qrcodegen）扫码登录，同步书架，整本下载成 TXT 存到 `books/<书名>-<书号>.txt`（照 Treader），点书用阅读页读。宿主 `server.js` 照 Treader 用的 CrossMux WeReadWebApi：协议计算（编号编码、签名、分片校验、换位还原、base64url）在 `protocol.js`，和 C++ 原版生成的向量逐个核对过；每章先取阅读页拿 psvts，再按 e_0 → t_0/t_1（TXT 书）或 e_1/e_3（EPUB 章，转成纯文本）要分片；章与章之间随机等 0.6～1.8 秒；会话过期先用 wr_rt 续期。登录凭证只存在宿主的应用数据里，不进设备。只读，不上传进度。只给整本 EPUB 的书暂不支持。
+
 ### 7.4 系统设置 / System settings
 
 桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、Wi-Fi、显示大小（正常 / 大 / 特大）、版本、字体、拼音词库、重启和关机。宿主地址和显示大小写进卡上 `TreaderOS/config.json`，不写 NVS。

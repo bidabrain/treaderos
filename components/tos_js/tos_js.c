@@ -403,6 +403,7 @@ static tos_kind_t kind_of(const char* t) {
         {"section", TOS_SECTION}, {"tabs", TOS_TABS},       {"row", TOS_ROW},         {"text", TOS_TEXT},
         {"button", TOS_BUTTON},   {"toggle", TOS_TOGGLE},   {"progress", TOS_PROGRESS}, {"input", TOS_INPUT},
         {"grid", TOS_GRID},       {"stack", TOS_STACK},     {"divider", TOS_DIVIDER}, {"spacer", TOS_SPACER},
+        {"qr", TOS_QR},
     };
     for (size_t i = 0; t && i < sizeof(K) / sizeof(K[0]); i++)
         if (!strcmp(t, K[i].name)) return K[i].kind;
@@ -480,6 +481,11 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
         n->on_tap = prop_fn(o, "onChange", HK_TOGGLE, n->num);
         break;
     case TOS_PROGRESS: n->num = prop_int(o, "value", 0); break;
+    // 二维码：{type:"qr", value:"https://…", size:320}。/ QR code: {type:"qr", value:"https://…", size:320}.
+    case TOS_QR:
+        n->value = prop_str(b, o, "value");
+        n->num = prop_int(o, "size", 320);
+        break;
     case TOS_INPUT:
         n->value = prop_str(b, o, "value");
         n->sub = prop_str(b, o, "placeholder");

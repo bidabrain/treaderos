@@ -22,7 +22,7 @@ gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos
     components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
-    components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c \
+    components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
     main/demo/tos_demo.c "$OBJ/builtin_ttf.o" -lz -lm -o "$OBJ/render"
 "$OBJ/render" "$OUT"
 
@@ -35,7 +35,7 @@ gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -I
     components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
-    components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c \
+    components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
     components/tos_json/tos_json.c tools/render/net_stub.c \
     components/tos_font/ttf_font.c components/quickjs/quickjs-amalgam.c \
     "$OBJ/builtin_ttf.o" -lz -lm -lpthread -o "$OBJ/apps"

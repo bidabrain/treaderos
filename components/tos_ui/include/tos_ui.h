@@ -46,6 +46,7 @@ typedef enum {
     TOS_DIALOG,     ///< 确认框：页面的子节点，text 标题，value 说明，子节点是 BUTTON；出现时只有它能点
                     ///< / Dialog: a page child with text as title, value as message and BUTTON children; while
                     ///< shown, only it takes taps
+    TOS_QR,         ///< 二维码：value 是内容，num 是边长（按 100% 计）/ QR code: value is the content, num the side at 100%
 } tos_kind_t;
 
 #define TOS_F_BACK 0x01      ///< 页面：左上角返回 / Page: back arrow
