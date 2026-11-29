@@ -5,6 +5,18 @@
 A new firmware for Read Pico: the system provides hardware, rendering and a JS runtime, and every feature is a JS app.
 One app package lives on both the server and the device; offline, the installed version keeps running.
 
-现在处于设计阶段，见 [docs/DESIGN.md](docs/DESIGN.md)。
+还在开发中，设计和进度见 [docs/DESIGN.md](docs/DESIGN.md)。
 
-Design stage; see [docs/DESIGN.md](docs/DESIGN.md).
+In development; see [docs/DESIGN.md](docs/DESIGN.md) for the design and progress.
+
+## TF 卡 / TF card
+
+全新安装：把 [sdcard/](sdcard/) 里的全部内容复制到 FAT32 格式 TF 卡的根目录（字体、拼音词库和两个示例应用），说明见 [sdcard/README.md](sdcard/README.md)。
+
+Fresh install: copy everything inside [sdcard/](sdcard/) to the root of a FAT32 TF card (the font, the pinyin lexicon
+and two sample apps); see [sdcard/README.md](sdcard/README.md).
+
+## 宿主 / Host
+
+应用宿主（Docker，部署在 NAS 上）见 [host/README.md](host/README.md)。/ The app host (Docker, for a NAS): see
+[host/README.md](host/README.md).

@@ -1,0 +1,44 @@
+# TF 卡模板 / TF card template
+
+全新安装：把**本文件夹里的全部内容**（不是 `sdcard` 这个文件夹本身）复制到 FAT32 格式 TF 卡的根目录，插进设备开机就能用。
+
+Fresh install: copy **everything inside this folder** (not the `sdcard` folder itself) to the root of a FAT32 TF card,
+insert it and power on.
+
+```
+TF 卡根目录/
+├── Apps/
+│   └── .inbox/       示例应用（待办、计数器）；开机回到桌面时自动安装，装好后从这里移走
+├── fonts/            中文字体 ChillDuanSansVF.ttf（建议放，否则用内置字体，很多字缺）
+└── ime/              拼音词库 pinyin-v1.bin（键盘打中文要它，没有只能打英文）
+```
+
+- `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。示例应用可以不要，删掉 `.tpk` 就行。
+- 设备运行时自己会生成这些，不用复制：
+  - `TreaderOS/config.json`：设置页里填的宿主地址和显示大小；
+  - `TreaderOS/wifi.bin`：Wi-Fi 页保存的网络，加密存放，钥匙在这台设备里，换设备读不出来；
+  - `Apps/<应用 id>/`：装好的应用和它们的数据。
+- 可选：中日韩字体 `NotoSansCJKsc-VF.ttf`（36 MB）在 Treader 仓库的 `sdcard/fonts/` 里，要看日文、韩文时拷进 `fonts/`。开机用 Treader 设置里选的字体，没选过就用 `fonts/` 里按名字排第一个。
+- 和 Treader 共用一张卡也可以：Treader 的 `books/`、`fonts/`、`ime/` 等照样留着，TreaderOS 只多出 `Apps/` 和 `TreaderOS/`；Treader 保存的 Wi-Fi 会被只读拿来用。
+
+- `Apps/.inbox/` is the inbox: to install an app later, copy its `.tpk` here and return to the launcher. Installed
+  apps live in `Apps/<app id>/` (code and data). The samples are optional; delete their `.tpk` files if unwanted.
+- The device creates these itself, so do not copy them: `TreaderOS/config.json` (host address and display size from
+  Settings), `TreaderOS/wifi.bin` (networks saved on the Wi-Fi page, encrypted under a key held by this device) and
+  `Apps/<app id>/`.
+- Optional: the CJK font `NotoSansCJKsc-VF.ttf` (36 MB) is in the Treader repository under `sdcard/fonts/`; copy it into
+  `fonts/` for Japanese or Korean. At boot the font picked in Treader's settings is used, else the first one by name
+  in `fonts/`.
+- Sharing one card with Treader works: Treader's `books/`, `fonts/`, `ime/` and so on stay; TreaderOS adds only `Apps/`
+  and `TreaderOS/`, and reads Treader's saved Wi-Fi without changing it.
+
+## 来源和许可 / Sources and licences
+
+- `fonts/ChillDuanSansVF.ttf`：寒蝉端黑体，SIL Open Font License 1.1，见 `fonts/OFL.txt`。/ SIL OFL 1.1, see `fonts/OFL.txt`.
+- `ime/pinyin-v1.bin`：由 jieba 0.42.1 和 pypinyin 0.55.0（都是 MIT）生成，见 `ime/NOTICE.txt` 和 `ime/licenses/`；和 Treader 用的是同一份。/ Generated from jieba 0.42.1 and pypinyin 0.55.0 (both MIT); see `ime/NOTICE.txt` and `ime/licenses/`; the same file Treader uses.
+- `Apps/.inbox/*.tpk`：本仓库 `apps/` 里的示例应用，改了以后重新打包 / the sample apps from `apps/`; repack after changing them:
+
+```
+python tools/tpk.py pack apps/demo.todo -o sdcard/Apps/.inbox
+python tools/tpk.py pack apps/demo.counter -o sdcard/Apps/.inbox
+```

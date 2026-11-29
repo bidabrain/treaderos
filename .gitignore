@@ -9,3 +9,4 @@ dependencies.lock
 __pycache__/
 .vscode/
 docs/local/
+!sdcard/ime/*.bin
