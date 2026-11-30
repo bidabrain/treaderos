@@ -443,6 +443,17 @@ void app_main(void) {
     tos_pkg_set_card_check(card_ready);
     tos_js_refresh_apps();
     launch(&APPS[0], true);
+    {
+        // 壁纸缓存不在（刚升级、换了卡、在电脑上换了图）就现在补做，锁屏时只画不解码。/ Build a missing wallpaper
+        // cache now (just upgraded, card swapped, picture replaced on a computer); locking only draws.
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        if (ns.wallpaper[0] && card_ready()) {
+            char wp[260];
+            snprintf(wp, sizeof(wp), "/sdcard/pictures/%s", ns.wallpaper);
+            tos_ui_wallpaper_build(wp);
+        }
+    }
 
     // 屏幕和字体都起来了才算这版可用，否则下次复位回滚。/ Only valid once display and font are up; else roll back.
     esp_ota_mark_app_valid_cancel_rollback();

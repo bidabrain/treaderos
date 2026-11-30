@@ -256,8 +256,8 @@ bool tos_ui_draw_picture(const char* path);
 /// 没变就直接用。/ Lock wallpaper: build a full-screen cache as Treader does (fill keeping proportions, cropped from the
 /// middle, dithered to 16 grays, stored as TreaderOS/wallpaper.tws on the TF card), reused while the source is unchanged.
 bool tos_ui_wallpaper_build(const char* path);
-/// 画锁屏壁纸（缓存没有或过时就先重建）；画不出返回 false。/ Draw the lock wallpaper (rebuilding a missing or stale
-/// cache first); false when it cannot be drawn.
+/// 画锁屏壁纸，只读缓存、不解码；缓存没有或过时返回 false。/ Draw the lock wallpaper from the cache only, never
+/// decoding; false when the cache is missing or stale.
 bool tos_ui_draw_wallpaper(const char* path);
 /// 同上，图在内存里（编进固件的开机画面）。/ The same with the picture in memory (the boot splash in the firmware).
 bool tos_ui_draw_picture_mem(const uint8_t* data, size_t len);
