@@ -232,6 +232,9 @@ bool tos_ui_draw_wallpaper(const char* path) {
     uint8_t* buf = heap_caps_malloc(stride * rows, PSRAM);
     bool ok = buf != NULL;
     uint8_t* fb = tui_fb();
+    // 面板是倒置竖屏、尺寸对得上才直接写，否则照旧用 epd_draw_pixel。/ Write directly only when the panel is inverted
+    // portrait with matching sizes; otherwise use epd_draw_pixel as before.
+    const bool direct = epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT && epd_height() == W && epd_width() == H;
     uint32_t sums[LUM_W];
     for (int y = 0; ok && y < H; y += rows) {
         memset(sums, 0, sizeof(sums));
@@ -244,11 +247,32 @@ bool tos_ui_draw_wallpaper(const char* path) {
             const uint8_t* row = buf + stride * r;
             for (int x = 0; x < W; x += 2) {
                 const uint8_t b = row[x / 2];
-                epd_draw_pixel(x, y + r, (uint8_t)((b >> 4) * 17), fb);
-                epd_draw_pixel(x + 1, y + r, (uint8_t)((b & 0x0F) * 17), fb);
+                if (!direct) {
+                    epd_draw_pixel(x, y + r, (uint8_t)((b >> 4) * 17), fb);
+                    epd_draw_pixel(x + 1, y + r, (uint8_t)((b & 0x0F) * 17), fb);
+                }
                 if (x / LUM_CELL < LUM_W) sums[x / LUM_CELL] += ((b >> 4) + (b & 0x0F)) * 17;
             }
         }
+        // 倒置竖屏时按面板内存的顺序写：界面上同一列的点在面板上是同一行里挨着的，两行凑一个字节直接写，比一个点一个点
+        // 调 epd_draw_pixel 快得多（那样几乎每个点都要重新读一次 PSRAM）。/ In inverted portrait, write in panel memory
+        // order: dots of one UI column sit next to each other in one panel row, so two rows make one byte written
+        // directly, far faster than epd_draw_pixel dot by dot (which refetches PSRAM for nearly every dot).
+        if (direct)
+            for (int x = 0; x < W; x++) {
+                uint8_t* line = fb + (size_t)(W - 1 - x) * (size_t)(H / 2) + (size_t)(y / 2);
+                const int shift = (x & 1) ? 0 : 4;   // 缓存里偶数点在高四位 / Even dots are the high nibble in the cache
+                for (int r = 0; r + 1 < n; r += 2) {
+                    const uint8_t a = (buf[stride * r + x / 2] >> shift) & 0x0F;
+                    const uint8_t c = (buf[stride * (r + 1) + x / 2] >> shift) & 0x0F;
+                    line[r / 2] = (uint8_t)(a | (c << 4));
+                }
+                if (n & 1) {
+                    const uint8_t a = (buf[stride * (n - 1) + x / 2] >> shift) & 0x0F;
+                    uint8_t* b = line + (n - 1) / 2;
+                    *b = (uint8_t)((*b & 0xF0) | a);
+                }
+            }
         // rows 等于 LUM_CELL，一批正好一行格子。/ rows equals LUM_CELL, so one batch is one row of cells.
         if (y / LUM_CELL < LUM_H)
             for (int c = 0; c < LUM_W; c++) {

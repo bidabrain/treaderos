@@ -147,8 +147,13 @@ async function loadOlder() {
 
 /* ---- 缩略图 / Thumbnails ---- */
 
-// 后台一张张取列表的缩略图，每到三张重画；切走了就停。/ Fetch the list's thumbnails one by one in the background,
-// redrawing every three; stop when the list changes.
+// 后台一张张取列表的缩略图，每到三张重画；切走了就停。从上往下补满最新的 THUMB_SPAN 条（大约 40 屏），不再一次只补
+// 60 张就停：以前往下翻到十几屏以后全是灰块。两个分段合起来也装得进缩略图缓存（6 MB），不会把上面的挤掉。
+// Fetch the list's thumbnails one by one in the background, redrawing every three; stop when the list changes. Fill
+// the newest THUMB_SPAN entries from the top (about 40 screens) instead of stopping after 60 per run, which left
+// everything past a dozen screens gray. Two segments together still fit the 6 MB thumbnail cache without pushing out
+// the ones at the top.
+const THUMB_SPAN = 150;
 const thumbTried = new Set();   // 这次打开试过的，不再重试 / Tried during this run; not retried
 let fetching = false;
 async function fetchThumbs() {
@@ -157,8 +162,7 @@ async function fetchThumbs() {
   const here = seg;
   let fresh = 0;
   try {
-    for (const b of lists[seg] || []) {
-      if (fresh >= 60) break;   // 一次最多补 60 张，下次打开接着补 / At most 60 per run; the next open continues
+    for (const b of (lists[seg] || []).slice(0, THUMB_SPAN)) {
       if (page !== "list" || seg !== here) break;
       if (!APP.hasThumb(b) || thumbTried.has(b.id) || fs.stat(thumbPath(b.id))) continue;
       thumbTried.add(b.id);
@@ -179,6 +183,9 @@ async function fetchThumbs() {
   } finally {
     fetching = false;
   }
+  // 这一轮的结果写进串口日志（查灰块用）。/ This pass's result in the serial log (for tracking gray blocks).
+  const span = (lists[here] || []).slice(0, THUMB_SPAN).filter((b) => APP.hasThumb(b));
+  console.log("thumbs " + here + ": " + span.length + " in range, " + span.filter((b) => fs.stat(thumbPath(b.id))).length + " on card, " + fresh + " fetched now");
   if (fresh % 3 && page === "list") draw();
 }
 

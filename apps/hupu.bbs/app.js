@@ -101,8 +101,10 @@ async function fetchThumbs() {
   fetching = true;
   let fresh = 0;
   try {
-    for (const b of lists.rec || []) {
-      if (fresh >= 40 || seg !== "rec" || stack.length) break;
+    // 从上往下补满最新的 150 条，不再一次只补 40 张就停。/ Fill the newest 150 from the top instead of stopping
+    // after 40 per run.
+    for (const b of (lists.rec || []).slice(0, 150)) {
+      if (seg !== "rec" || stack.length) break;
       if (!b.img || thumbTried.has(b.id) || fs.stat(thumbPath(b.id))) continue;
       thumbTried.add(b.id);
       try {

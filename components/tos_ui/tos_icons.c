@@ -500,6 +500,12 @@ typedef struct {
 
 static thumb_t s_thumbs[THUMB_N];
 
+bool ticon_thumb_shown(const char* path) {
+    for (int i = 0; path && i < THUMB_N; i++)
+        if (s_thumbs[i].px && !strcmp(s_thumbs[i].path, path)) return true;
+    return false;
+}
+
 void ticon_flush_thumbs(void) {
     for (int i = 0; i < THUMB_N; i++) {
         free(s_thumbs[i].px);
@@ -546,6 +552,12 @@ bool ticon_thumb(EpdRect r, const char* path) {
             n = (long)plen;
             ok = true;
         } else {
+            // 打包缓存的路径读不出来：记一行（以前这里不吭声，只画灰块）。/ A pack-cache path that will not read: log a
+            // line (this used to stay silent and only draw gray).
+            if (strchr(path, '#')) {
+                ESP_LOGW("tos_icons", "thumb %s: not in its pack (stat %d)", path, tos_pack_stat(path, NULL));
+                return false;
+            }
             FILE* f = fopen(path, "rb");
             if (!f) return false;
             fseek(f, 0, SEEK_END);
@@ -581,8 +593,21 @@ bool ticon_thumb(EpdRect r, const char* path) {
                 ticon_flush_thumbs();
                 got = book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, true, &dec, &dw, &dh);
             }
+            if (!got || !dw || !dh)
+                ESP_LOGW("tos_icons", "thumb %s: decode got %d %ux%u (%s)", path, (int)got, (unsigned)dw, (unsigned)dh,
+                         book_image_last_error());
             if (got && dw && dh) {
                 px = crop_fill(dec, dw, dh, r.width, r.height);
+                if (!px) {
+                    // 裁剪那块要不到：放掉别的缩略图再要一次。/ The crop buffer would not allocate: free the other
+                    // thumbnails and ask once more.
+                    ticon_flush_thumbs();
+                    px = crop_fill(dec, dw, dh, r.width, r.height);
+                }
+                if (!px)
+                    ESP_LOGW("tos_icons", "thumb %s: crop %dx%d from %ux%u failed, largest PSRAM %u KB", path, r.width,
+                             r.height, (unsigned)dw, (unsigned)dh,
+                             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) / 1024));
                 if (px) {
                     w = (uint16_t)r.width;
                     h = (uint16_t)r.height;
@@ -592,6 +617,9 @@ bool ticon_thumb(EpdRect r, const char* path) {
         }
         heap_caps_free(data);
         if (!px || !w || !h) {
+            ESP_LOGW("tos_icons", "thumb %s: %ld bytes, not drawn (%s), PSRAM free %u KB largest %u KB", path, n,
+                     book_image_last_error(), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+                     (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) / 1024));
             free(px);
             return false;
         }

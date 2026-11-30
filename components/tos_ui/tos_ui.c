@@ -1586,6 +1586,15 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     draw_frame(&s_cur);
+    // 画完再看每张卡片的图真的画出来没有，算进它的指纹：缩略图后到时路径没变，但卡片从灰块变成了图，要刷这一块。
+    // After drawing, fold whether each card's picture really showed into its fingerprint: a thumbnail arriving later
+    // keeps the same path, but the card went from a gray block to a picture, so that area must refresh.
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        box_t* b = &s_cur.boxes.v[i];
+        if (b->node && b->node->value && (b->role == BX_CELL || b->node->kind == TOS_POST) &&
+            ticon_thumb_shown(b->node->value))
+            b->hash ^= 0x9E3779B9u;
+    }
     tos_present_t p;
     if (how == TOS_COMMIT_ENTER) p = full(TOS_REFRESH_GC16);
     else if (s_force_full) p = full(TOS_REFRESH_GL16);

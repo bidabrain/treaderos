@@ -50,6 +50,8 @@ bool ticon_known(const char* name);
 /// 网格格子里的图片缩略图（装进 r，居中），解不开返回 false。/ A picture thumbnail fitted into r and centred; false
 /// when it cannot be decoded.
 bool ticon_thumb(EpdRect r, const char* path);
+/// 这张缩略图画出来过（在缓存里），不是灰块。/ This thumbnail has been drawn (it is in the cache), not a gray block.
+bool ticon_thumb_shown(const char* path);
 /// 列表行左边的图标（照 Treader 设置页）：内置图形画成浅灰圆底加黑色图形；应用自己的图标（字标、包里的图片）画成它的
 /// 小圆图块。/ A list row's leading icon (as Treader's settings): built-in pictograms as a black glyph on a light gray
 /// circle; an app's own icon (wordmark, packaged picture) as its small round tile.

@@ -242,7 +242,9 @@ static unsigned s_gen, s_pre_gen;
 
 static size_t fb_bytes(void) { return (size_t)W * (size_t)H / 2; }
 static void pre_drop(void) { s_gen++; s_pre_ok = false; }
+static void fit_free(void);
 static void pre_free(void) {
+    fit_free();
     free(s_pre);
     s_pre = NULL;
     s_pre_ok = false;
@@ -389,10 +391,12 @@ static struct {
 
 static bool fit_prepare(unsigned ow, unsigned oh) {
     if (s_fit.ow == ow && s_fit.oh == oh && s_fit.sx) return true;
+    // 放 PSRAM：几 KB 的小块用 malloc 会落到内部 RAM，内部 RAM 要留给 Wi-Fi 和 https。/ In PSRAM: a few-KB malloc
+    // would land in internal RAM, which Wi-Fi and https need.
     free(s_fit.sx);
     free(s_fit.sy);
-    s_fit.sx = malloc((ow + 1) * sizeof(uint16_t));
-    s_fit.sy = malloc((oh + 1) * sizeof(uint16_t));
+    s_fit.sx = heap_caps_malloc((ow + 1) * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_fit.sy = heap_caps_malloc((oh + 1) * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_fit.sx || !s_fit.sy) {
         free(s_fit.sx);
         free(s_fit.sy);
@@ -421,6 +425,14 @@ static bool fit_prepare(unsigned ow, unsigned oh) {
 // The device is in inverted portrait: UI (x, y) is panel (y, panel height - 1 - x), two dots per byte with odd dots in
 // the high nibble. Writing the buffer directly saves epd_draw_pixel's per-dot rotation, size lookups and call; any
 // other rotation still uses epd_draw_pixel.
+// 离开阅读页时放掉映射表。/ Release the mapping tables on leaving the reader.
+static void fit_free(void) {
+    free(s_fit.sx);
+    free(s_fit.sy);
+    s_fit.sx = s_fit.sy = NULL;
+    s_fit.ow = s_fit.oh = 0;
+}
+
 static int s_pw, s_ph;
 static bool s_direct;
 
