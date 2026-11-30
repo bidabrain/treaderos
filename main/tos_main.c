@@ -18,6 +18,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "display.h"
 #include "e0470_epaper_waveform.h"
@@ -382,9 +383,10 @@ static void lock_and_sleep(void) {
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
     tos_power_light_sleep();
     const int64_t woke = esp_timer_get_time();
+    // 浅睡不重启，屏幕驱动还记得屏上是锁屏画面：不先清屏，直接全像素 GC16 刷回原来的页面，醒来没有白屏。
+    // Light sleep does not restart and the driver still knows the screen shows the lock face: no clear first, a
+    // full-pixel GC16 goes straight back to the page, with no white screen on waking.
     epd_poweron();
-    epd_clear();
-    epd_hl_set_all_white(&s_hl);
     {
         const tos_status_t st = read_status();
         tos_ui_set_status(&st);
@@ -439,16 +441,19 @@ static void ui_run(void) {
 
     epd_poweron();
     read_pico_i2c_census_take();
-    epd_clear();
+    // 深睡唤醒：不清屏，锁屏壁纸一直留着（墨水屏断电也保持），桌面准备好了再清屏画桌面，中间没有长白屏；关机后开机
+    // 照旧清屏、显示开机画面。/ Waking from deep sleep: no clear, so the lock wallpaper stays up (e-paper keeps it
+    // unpowered) until the launcher is ready, then clear and draw it, with no long white screen; a boot after power-off
+    // clears and shows the splash as before.
+    const bool deep_wake = card_ready() && deep_mark_take();
+    if (!deep_wake) epd_clear();
     epd_hl_set_all_white(&s_hl);
     mark("display up");
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
     tos_transfer_set_screen(s_w, s_h);
-    if (card_ready() && deep_mark_take())
-        ESP_LOGI(TAG, "woke from deep sleep, no splash");
-    else
-        boot_splash();
+    if (deep_wake) ESP_LOGI(TAG, "woke from deep sleep, keeping the lock face");
+    else boot_splash();
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
@@ -499,6 +504,14 @@ static void ui_run(void) {
     mark("before apps");
     tos_js_refresh_apps();
     mark("apps listed");
+    if (deep_wake) {
+        // 屏上还是深睡前的锁屏画面：在内存里照样画一遍，当作屏上的现状交给屏幕驱动，桌面直接从它全像素刷过去，
+        // 不用先清屏（省一秒、少闪一次，和浅睡醒来一样）。/ The screen still shows the lock face from before deep
+        // sleep: draw it again in memory and hand it to the driver as what is on screen, so the launcher refreshes
+        // straight over it pixel by pixel without a clear first (a second saved, one flash fewer, as on a light wake).
+        draw_lock_face(true);
+        memcpy(s_hl.front_fb, s_hl.back_fb, (size_t)epd_width() * epd_height() / 2);
+    }
     launch(&APPS[0], true);
     mark("launcher shown");
     {

@@ -506,12 +506,18 @@ static int post_text_w(const tos_node_t* n) {
     return post_side(n) ? content_w() - post_side_w() - S(20) : content_w();
 }
 
-// 画 lines 行正文要多高（不含卡片之间的空）。/ Card height with this many body lines (without the gap between cards).
-static int post_h(const tos_node_t* n, int lines) {
-    const int text = post_head_h(n) + lines * post_lh() + (lines ? S(8) : 0) + post_foot_h(n);
-    if (post_side(n)) return text > post_side_h() ? text : post_side_h();
-    return text + (n->value ? post_img_h() + S(12) : 0);
+// 画 lines 行正文、图高 ih 要多高（不含卡片之间的空）。/ Card height with this many body lines and picture height ih
+// (without the gap between cards).
+static int post_text_h(const tos_node_t* n, int lines) {
+    return post_head_h(n) + lines * post_lh() + (lines ? S(8) : 0) + post_foot_h(n);
 }
+static int post_ih(const tos_node_t* n) { return post_side(n) ? post_side_h() : post_img_h(); }
+static int post_h2(const tos_node_t* n, int lines, int ih) {
+    const int text = post_text_h(n, lines);
+    if (post_side(n)) return text > ih ? text : ih;
+    return text + (n->value ? ih + S(12) : 0);
+}
+static int post_h(const tos_node_t* n, int lines) { return post_h2(n, lines, post_ih(n)); }
 
 static int post_lines(const tos_node_t* n) {
     if (!n->text || !n->text[0]) return 0;
@@ -526,10 +532,35 @@ static int post_lines(const tos_node_t* n) {
 }
 
 static void layout_post(cursor_t* c, const tos_node_t* n) {
-    const int lines = post_lines(n), h = post_h(n, lines);
+    int lines = post_lines(n);
+    // 这一页剩下的放不下整张：先少画几行正文塞进去（至少一行，完整的点进去看），实在塞不下才翻页，页底不留大块空白。
+    // The rest of the page cannot hold the whole card: drop body lines to fit it in (at least one; the full text is
+    // a tap away) and only move to the next page when even that fails, so pages do not end in a large gap.
+    // 正文缩到一行还不够，再把图压矮一些（封面最矮 140，正文下面的图最矮 110，按新尺寸重新裁）。/ Still too tall
+    // at one line: make the picture shorter (cover at least 140, picture below at least 110, cropped anew).
+    int ih = post_ih(n);
+    const int room = body_bottom() - c->y;
+    if (c->y > body_top() && post_h2(n, lines, ih) > room) {
+        int fit = lines;
+        while (fit > 1 && post_h2(n, fit, ih) > room) fit--;
+        int fih = ih;
+        if (n->value && post_h2(n, fit, fih) > room) {
+            fih = post_side(n) ? room : room - post_text_h(n, fit) - S(12);
+            if (post_side(n) && post_text_h(n, fit) > room) fih = 0;
+        }
+        const int min_ih = post_side(n) ? S(140) : S(110);
+        if (post_h2(n, fit, fih) <= room && (!n->value || fih >= min_ih)) {
+            lines = fit;
+            ih = fih;
+        }
+    }
+    const int h = post_h2(n, lines, ih);
     need(c, h);
     box_t* b = place(c, n, BX_BLOCK, (EpdRect){MARGIN, c->y, content_w(), h});
-    if (b) b->line1 = lines;
+    if (b) {
+        b->line1 = lines;
+        b->line0 = ih;
+    }
     c->y += h + post_gap();
 }
 
@@ -717,7 +748,10 @@ static uint32_t box_hash(const box_t* b) {
         h = mix_str(h, n->value);
         h = mix_str(h, n->meta);
         h = mix_str(h, n->foot);
-        if (n->kind == TOS_POST) h = mix_int(h, b->line1);
+        if (n->kind == TOS_POST) {
+            h = mix_int(h, b->line1);
+            h = mix_int(h, b->line0);
+        }
         if (b->role == BX_TAB) {
             h = mix_int(h, b->index);
             h = mix_str(h, b->index < n->item_n ? n->items[b->index] : NULL);
@@ -854,8 +888,9 @@ static void draw_post(const box_t* b) {
     char buf[512];
     const bool side = post_side(n);
     const int tx = side ? r.x + post_side_w() + S(20) : r.x, tw = post_text_w(n);
+    const int ih = b->line0 > 0 ? b->line0 : post_ih(n);
     if (side) {
-        const EpdRect img = {r.x, r.y, post_side_w(), post_side_h()};
+        const EpdRect img = {r.x, r.y, post_side_w(), ih};
         fill_round(img, S(12), INK_LIGHT);
         ticon_thumb(img, n->value);
     }
@@ -910,10 +945,10 @@ static void draw_post(const box_t* b) {
         y += lines * post_lh() + S(8);
     }
     if (n->value && !side) {
-        const EpdRect img = {r.x, y + S(4), post_img_w(), post_img_h()};
+        const EpdRect img = {r.x, y + S(4), post_img_w(), ih};
         fill_round(img, S(12), INK_LIGHT);
         ticon_thumb(img, n->value);
-        y += post_img_h() + S(12);
+        y += ih + S(12);
     }
     if (n->foot) {
         // 小红书的赞和评论贴着封面底边。/ Xiaohongshu likes and comments sit level with the cover's bottom.

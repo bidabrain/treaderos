@@ -851,12 +851,25 @@ static void run(job_t* j, tos_net_result_t* r) {
         }
     }
     const size_t max = j->max_body ? j->max_body : BODY_DEFAULT_MAX;
-    char* buf = heap_caps_malloc(out ? 8192 : max + 1, PSRAM);
+    // 收进内存的从 64 KB 开始、不够再加倍，不一上来要整块最大值（PSRAM 碎了要不到）。/ An in-memory body starts at
+    // 64 KB and doubles as needed instead of asking for the whole maximum up front (fragmented PSRAM may refuse it).
+    size_t room = out ? 8192 : (max < 64 * 1024 ? max : 64 * 1024);
+    char* buf = heap_caps_malloc(room + 1, PSRAM);
     size_t len = 0;
     bool too_big = false;
     if (buf) {
         for (;;) {
-            const int cap = out ? 8192 : (int)(max - len);
+            if (!out && len == room && room < max) {
+                const size_t more = room * 2 < max ? room * 2 : max;
+                char* nb = heap_caps_realloc(buf, more + 1, PSRAM);
+                if (!nb) {
+                    r->err = ESP_ERR_NO_MEM;
+                    break;
+                }
+                buf = nb;
+                room = more;
+            }
+            const int cap = out ? 8192 : (int)(room - len);
             if (cap <= 0) {
                 too_big = true;
                 break;
@@ -904,6 +917,8 @@ static void run(job_t* j, tos_net_result_t* r) {
     if (too_big) {
         r->err = ESP_ERR_INVALID_SIZE;
         snprintf(r->error, sizeof(r->error), "回复太大");
+    } else if (r->err == ESP_ERR_NO_MEM) {
+        snprintf(r->error, sizeof(r->error), "内存不足");
     } else if (r->err != ESP_OK) {
         snprintf(r->error, sizeof(r->error), "传到一半断了");
     }

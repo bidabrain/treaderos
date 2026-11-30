@@ -105,7 +105,8 @@ async function fetchThumbs() {
         if (!r.blob) continue;
         await remote.save(r.blob, thumbPath(b.id));
         await remote.call("thumbDone", { id: b.id });
-      } catch {
+      } catch (e) {
+        console.log("thumb " + b.id + ": " + e.message);
         continue;
       }
       if (++fresh % 3 === 0) draw();

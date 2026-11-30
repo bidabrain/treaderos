@@ -25,9 +25,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "book_image.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 #include "tos_ui_priv.h"
 #include "tos_pack.h"
 
@@ -323,6 +326,57 @@ static tile_t* cache_new(const char* key, int size) {
     return t;
 }
 
+/* ---- 卡上的图块缓存 / Tile cache on the card ---- */
+
+// 算一个图块要超采样，十几个图标开机要一两秒：算好的存进 TF 卡上的打包缓存 TreaderOS/icons.pack（两个大段文件，
+// 不建小文件），下次开机直接读。key 带上图形定义（或图片路径、大小、修改时间）的哈希，图标设计改了自动重算。
+// Computing a tile supersamples, so a dozen icons take a second or two at boot: computed tiles go into the pack cache
+// TreaderOS/icons.pack on the TF card (two large segment files, no small files) and are read back at the next boot. The
+// key carries a hash of the pictogram definition (or the picture's path, size and mtime), so a changed design is
+// recomputed.
+#define ICON_PACK "/sdcard/TreaderOS/icons.pack"
+
+static uint32_t fnv(uint32_t h, const void* p, size_t n) {
+    const uint8_t* b = p;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+
+static bool disk_key(const tile_t* t, const char* key, int glyph, bool file, char* out, size_t cap) {
+    uint32_t h = 2166136261u;
+    if (file) {
+        struct stat st;
+        if (stat(key, &st) != 0) return false;
+        h = fnv(h, key, strlen(key));
+        h = fnv(h, &st.st_size, sizeof(st.st_size));
+        h = fnv(h, &st.st_mtime, sizeof(st.st_mtime));
+    } else {
+        h = fnv(h, GLYPHS[glyph].p, sizeof(prim_t) * (size_t)GLYPHS[glyph].n);
+        h = fnv(h, &GLYPHS[glyph].tone, sizeof(GLYPHS[glyph].tone.top) * 4);
+    }
+    snprintf(out, cap, ICON_PACK "#t%d-%08lx", t->size, (unsigned long)h);
+    return true;
+}
+
+static bool disk_load(tile_t* t, const char* key, int glyph, bool file) {
+    char path[96];
+    if (!disk_key(t, key, glyph, file, path, sizeof(path))) return false;
+    size_t len = 0;
+    uint8_t* data = tos_pack_read(path, &len);
+    const bool ok = data && len == (size_t)t->size * t->size;
+    if (ok) memcpy(t->px, data, len);
+    heap_caps_free(data);
+    return ok;
+}
+
+static void disk_save(const tile_t* t, const char* key, int glyph, bool file) {
+    char path[96];
+    if (!disk_key(t, key, glyph, file, path, sizeof(path))) return;
+    struct stat st;
+    if (stat("/sdcard/TreaderOS", &st) != 0) mkdir("/sdcard/TreaderOS", 0755);
+    tos_pack_put(path, t->px, (size_t)t->size * t->size);
+}
+
 /* ---- 画图块 / Drawing tiles ---- */
 
 #define SHADE 0xD8         // 阴影 / Shadow
@@ -408,12 +462,14 @@ void ticon_tile(int x0, int y0, int size, const char* icon, const char* name) {
     char key[200];
     snprintf(key, sizeof(key), "%s", file ? icon : GLYPHS[glyph].name);
     tile_t* t = cache_get(key, size);
-    if (!t) {
+    if (!t && (t = cache_new(key, size)) != NULL && !disk_load(t, key, glyph, file)) {
+        const int64_t t0 = esp_timer_get_time();
         int iw = 0, ih = 0;
         uint8_t* img = file ? load_square(icon, size, &iw, &ih) : NULL;
-        t = cache_new(key, size);
-        if (t) render_tile(t->px, size, glyph, img, iw, ih);   // 图片坏了就是通用图形 / A bad picture: generic app
+        render_tile(t->px, size, glyph, img, iw, ih);   // 图片坏了就是通用图形 / A bad picture: generic app
         free(img);
+        ESP_LOGI("tos_icons", "tile %s %d computed in %lld ms", key, size, (long long)((esp_timer_get_time() - t0) / 1000));
+        disk_save(t, key, glyph, file);
     }
     if (t) blit(t->px, size, x0, y0);
     // 官方图标就是字的（小红书）：在图块上用粗体写。/ Official icons that are wordmarks (Xiaohongshu): bold type on the
