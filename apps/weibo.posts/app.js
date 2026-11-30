@@ -91,6 +91,8 @@ async function loadStatus() {
   }
 }
 
+// 返回这次新到几条（不在原来列表里的）；取不到返回 -1。/ Returns how many arrived that were not in the list; -1 when
+// the fetch failed.
 async function loadFeed() {
   try {
     const r = await remote.call("feed", { seg, limit: 50 });
@@ -100,13 +102,18 @@ async function loadFeed() {
     // the dot (as Treader).
     if (!old.length) seen = [...fresh.map((b) => b.id), ...seen].slice(0, 600);
     const ids = new Set(fresh.map((b) => b.id));
+    const had = new Set(old.map((b) => b.id));
+    const added = old.length ? fresh.filter((b) => !had.has(b.id)).length : fresh.length;
     lists[seg] = [...fresh, ...old.filter((b) => !ids.has(b.id))].slice(0, KEEP);
     if (r.error) note = "上次刷新失败：" + r.error;
     save();
+    fetchThumbs();
+    return added;
   } catch (e) {
     note = "连不上宿主，显示的是上次的列表（" + e.message + "）";
+    fetchThumbs();
+    return -1;
   }
-  fetchThumbs();
 }
 
 // 往后拉（照 Treader 翻到最后的“更多”）：拿列表最后一条当游标，向宿主要更早的一批接在后面。/ Pull older (as
@@ -155,7 +162,10 @@ async function fetchThumbs() {
       thumbTried.add(b.id);
       try {
         const r = await remote.call("thumb", { id: b.id });
-        if (!r.blob) continue;
+        if (!r.blob) {
+          console.log("thumb " + b.id + ": no picture (" + (r.why || "?") + ")");
+          continue;
+        }
         await remote.save(r.blob, thumbPath(b.id));
         await remote.call("thumbDone", { id: b.id });
       } catch (e) {
@@ -177,13 +187,19 @@ async function fetchThumbs() {
 // (Xiaohongshu recommendations) make the host read the site now; the host pulls the others on its own schedule and a
 // device refresh only takes the newest list from the host cache, free of the anti-risk gaps.
 async function refresh() {
+  // 刷新时把这次打开没取到的缩略图再试一遍。/ A refresh retries the thumbnails that failed during this run.
+  thumbTried.clear();
   if (!APP.live.includes(seg)) {
     busy = "正在取宿主上的最新列表…";
     note = "";
     draw();
     await loadStatus();
-    await loadFeed();
+    const added = await loadFeed();
     busy = "";
+    // 刷新完说一句结果（照 Treader），不然列表没变看着像没反应。/ Say how the refresh went (as Treader); an unchanged
+    // list otherwise looks like nothing happened.
+    if (added > 0) note = "新到 " + added + " 条";
+    else if (added === 0 && !note) note = "已是宿主上最新的（宿主按设好的间隔自动拉）";
     draw();
     return;
   }

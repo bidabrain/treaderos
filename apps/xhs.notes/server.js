@@ -626,16 +626,20 @@ export async function thumb(ctx, { id } = {}) {
   }
   if (!url) {
     await ctx.kv.set("thumbs", thumbs);
-    return { blob: null };
+    return { blob: null, why: p ? "这条没有图" : "宿主上没有这条" };
   }
   let jpg;
   try {
     const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });
     if (!r.ok) throw new Error("HTTP " + r.status);
     jpg = await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { width: 300, height: 400, fit: "cover", quality: 80 });
-  } catch {
+  } catch (e) {
+    // 取图失败写进面板日志（只写图床主机和原因），设备也会在串口记一行。/ A failed fetch goes to the panel log (image
+    // host and reason only); the device also logs a line on serial.
+    const why = String((e && e.message) || e).slice(0, 80);
+    ctx.warn("缩略图 " + id + " 没取到（" + (url.match(/^https?:\/\/([^/]+)/) || [, "?"])[1] + "）：" + why);
     await ctx.kv.set("thumbs", thumbs);
-    return { blob: null };
+    return { blob: null, why };
   }
   const blob = await ctx.blob.put(jpg, "image/jpeg");
   if (thumbs[id] && thumbs[id].blob.$blob !== blob.$blob) await ctx.blob.remove(thumbs[id].blob);

@@ -4,7 +4,7 @@
     "zh": "微博",
     "en": "Weibo"
   },
-  "version": "0.3.5",
+  "version": "0.3.6",
   "icon": "weibo",
   "runtime": 1,
   "permissions": [
