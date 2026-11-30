@@ -101,6 +101,17 @@ static void pump(void) {
     }
 }
 
+// 预读：先把下一页画进备用缓冲区，翻过去拿来用；和不预读、当场画出来的必须逐像素一样。/ Prefetch: draw the next page
+// into the spare buffer and use it on turning; it must match a page drawn on the spot pixel for pixel.
+static bool prefetch_matches(void) {
+    static uint8_t a[W * H / 2];
+    if (!tos_ui_read_prefetch()) return false;
+    tos_ui_turn(1);
+    memcpy(a, host_fb(), sizeof(a));
+    tos_ui_redraw(TOS_REFRESH_GC16);
+    return !memcmp(a, host_fb(), sizeof(a));
+}
+
 static void shot(const char* name) {
     char path[512];
     snprintf(path, sizeof(path), "%s/app_%s.png", s_out, name);
@@ -573,6 +584,9 @@ int main(int argc, char** argv) {
         const tos_present_t p = tos_ui_read_open(txt, 0, 0, 40, NULL);
         check("reader opens a TXT", p.mode == TOS_REFRESH_GC16 && tos_ui_read_active());
         shot("reader_page");
+        check("book prefetch matches a page drawn on the spot", prefetch_matches());
+        tos_ui_turn(-1);
+        check("back on the first page after the prefetch check", tos_ui_read_position().offset == 0);
         int turns = 0;
         while (tos_ui_read_position().chapter == 0 && turns < 300) {
             tos_ui_turn(1);
@@ -646,7 +660,7 @@ int main(int argc, char** argv) {
         const tos_present_t p = tos_ui_read_open("build/tpk-test/comic-test.cbz", 0, 0, 40, NULL);
         check("a CBZ opens in the reader", p.mode == TOS_REFRESH_GC16 && tos_ui_read_active());
         shot("comic_page1");
-        tos_ui_turn(1);
+        check("comic prefetch matches a page drawn on the spot", prefetch_matches());
         tos_ui_turn(1);
         check("comic turns to page 3", tos_ui_read_position().offset == 2 && tos_ui_read_position().pct == 100);
         check("no turning past the last page", tos_ui_turn(1).mode == TOS_REFRESH_NONE);

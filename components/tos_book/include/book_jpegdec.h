@@ -27,5 +27,10 @@ void book_image_out_size(unsigned iw, unsigned ih, size_t budget, unsigned* w, u
 /// *pixels buffer (used by book_image_draw_fit).
 extern void (*book_image_sink)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h);
 extern void* book_image_sink_user;
+/// 设了就整块交给它（不缩放时）：块左上角 (x, y)、宽高 w×h，第 r 行从 px + r*stride 开始；返回 false 表示它不接，
+/// 改成一个个像素交给 book_image_sink。/ When set, whole blocks go to it (when not scaling): top-left (x, y), w x h,
+/// row r at px + r*stride; returning false declines, and the pixels go one by one to book_image_sink instead.
+extern bool (*book_image_block_sink)(void* user, unsigned x, unsigned y, unsigned w, unsigned h, const uint8_t* px,
+                                     unsigned stride, unsigned out_w, unsigned out_h);
 bool book_jpegdec_decode(const uint8_t* data, size_t len, size_t budget,
                          uint8_t** pixels, uint16_t* width, uint16_t* height);

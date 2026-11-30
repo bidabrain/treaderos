@@ -45,10 +45,12 @@
 #include <sys/stat.h>
 
 #include "book_image.h"
+#include "book_jpegdec.h"
 #include "book_layout.h"
 #include "book_source.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "zip_reader.h"
 #include "tos_ui_priv.h"
 #include "ttf_font.h"
@@ -225,7 +227,38 @@ static void prepare_pics(void) {
     }
 }
 
+/* ---- 预读下一页（照 Treader）/ Next-page prefetch (after Treader) ---- */
+
+// 看着这一页时，空闲的主循环把下一页的正文（书的文字或漫画的图）先画进一块备用缓冲区（一整屏，约 416 KB）；翻过去时
+// 直接拷过来，页脚和工具条照旧现画。缓冲区只在阅读页开着时有，申请不到就不预读。排版、换章、删图都会让旧的作废。
+// While this page is shown, the idle main loop draws the next page's body (a book's text or a comic's picture) into a
+// spare buffer (one screen, about 416 KB); a turn copies it straight in, with the footer and toolbar drawn fresh as
+// before. The buffer exists only while the reader is open, and no memory means no prefetch. Layout, chapter changes
+// and deletions invalidate it.
+static uint8_t* s_pre;
+static bool s_pre_ok, s_pre_off;
+static size_t s_pre_page, s_pre_chapter;
+static unsigned s_gen, s_pre_gen;
+
+static size_t fb_bytes(void) { return (size_t)W * (size_t)H / 2; }
+static void pre_drop(void) { s_gen++; s_pre_ok = false; }
+static void pre_free(void) {
+    free(s_pre);
+    s_pre = NULL;
+    s_pre_ok = false;
+    s_pre_off = false;
+}
+
+// 翻到的这一页预读过：拷进屏幕缓冲区。/ The page turned to was prefetched: copy it into the framebuffer.
+static bool pre_take(void) {
+    if (!s_pre || !s_pre_ok || s_pre_gen != s_gen || s_pre_page != R.page || s_pre_chapter != R.chapter) return false;
+    memcpy(tui_fb(), s_pre, fb_bytes());
+    s_pre_ok = false;
+    return true;
+}
+
 static void free_text(void) {
+    pre_drop();
     s_npics = 0;   // 像素随块表一起释放 / Pixels are freed with the blocks
     book_layout_free();
     html_text_free(&R.text);
@@ -251,6 +284,7 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
         snprintf(R.error, sizeof(R.error), "排版失败：内存不足或章节太长");
         return false;
     }
+    pre_drop();
     s_npics = 0;   // 旧章的像素随旧块表一起释放 / The old chapter's pixels go with its blocks
     html_text_free(&R.text);
     R.text = loaded;
@@ -302,6 +336,7 @@ static bool is_pic(const char* name) {
 }
 
 static bool comic_open(const char* path, size_t page) {
+    const int64_t t0 = esp_timer_get_time();
     if (zip_open(path, &R.zip) != ESP_OK) {
         snprintf(R.error, sizeof(R.error), "打不开这个漫画包");
         return false;
@@ -316,6 +351,7 @@ static bool comic_open(const char* path, size_t page) {
     }
     s_sort_zip = R.zip;
     qsort(R.pics, (size_t)R.npics, sizeof(int), pic_cmp);
+    ESP_LOGI(TAG, "comic index: %d pages in %lld ms", R.npics, (long long)((esp_timer_get_time() - t0) / 1000));
     R.comic = true;
     R.page = page < (size_t)R.npics ? page : 0;
     const char* base = strrchr(path, '/');
@@ -342,20 +378,97 @@ static void comic_free(void) {
 // 边解边画：解码器每给一个像素，就按“装进整屏、居中、小图放大”的规则画进屏幕缓冲区，不要整张图那么大的一块内存。
 // Draw while decoding: each pixel from the decoder goes straight into the framebuffer, fitted inside the screen,
 // centred and enlarged when small, so no whole-picture block of memory is needed.
-static void put_fit(void* user, unsigned x, unsigned y, uint8_t v, unsigned ow, unsigned oh) {
-    uint8_t* fb = user;
+// 解出来的图（ow×oh）在屏幕上的位置和放大倍数，同一张图只算一次；每个像素只查表。/ Where the decoded picture (ow x
+// oh) lands on screen and how much it is enlarged, worked out once per picture; each pixel only looks it up.
+static struct {
+    unsigned ow, oh;
+    int x0, y0;
+    uint16_t* sx;   // 第 x 列在屏幕上从哪一列开始，sx[ow] 是结尾 / Screen column where source column x starts; sx[ow] ends
+    uint16_t* sy;
+} s_fit;
+
+static bool fit_prepare(unsigned ow, unsigned oh) {
+    if (s_fit.ow == ow && s_fit.oh == oh && s_fit.sx) return true;
+    free(s_fit.sx);
+    free(s_fit.sy);
+    s_fit.sx = malloc((ow + 1) * sizeof(uint16_t));
+    s_fit.sy = malloc((oh + 1) * sizeof(uint16_t));
+    if (!s_fit.sx || !s_fit.sy) {
+        free(s_fit.sx);
+        free(s_fit.sy);
+        s_fit.sx = s_fit.sy = NULL;
+        return false;
+    }
     int dw = W, dh = (int)((int64_t)oh * W / ow);
     if (dh > H) {
         dh = H;
         dw = (int)((int64_t)ow * H / oh);
     }
-    const int x0 = (W - dw) / 2, y0 = (H - dh) / 2;
-    // 这个像素在屏幕上盖住的那一块（放大时不止一个点）。/ The screen area this pixel covers (more than one dot when
-    // enlarged).
-    const int sx0 = (int)((int64_t)x * dw / ow), sx1 = (int)((int64_t)(x + 1) * dw / ow);
-    const int sy0 = (int)((int64_t)y * dh / oh), sy1 = (int)((int64_t)(y + 1) * dh / oh);
-    for (int sy = sy0; sy < (sy1 > sy0 ? sy1 : sy0 + 1); sy++)
-        for (int sx = sx0; sx < (sx1 > sx0 ? sx1 : sx0 + 1); sx++) epd_draw_pixel(x0 + sx, y0 + sy, v, fb);
+    s_fit.x0 = (W - dw) / 2;
+    s_fit.y0 = (H - dh) / 2;
+    for (unsigned x = 0; x <= ow; x++) s_fit.sx[x] = (uint16_t)((int64_t)x * dw / ow);
+    for (unsigned y = 0; y <= oh; y++) s_fit.sy[y] = (uint16_t)((int64_t)y * dh / oh);
+    s_fit.ow = ow;
+    s_fit.oh = oh;
+    return true;
+}
+
+// 边解边画：解码器每给一个像素，就照上面的表画进屏幕缓冲区（放大时一个像素盖住一小块），不要整张图那么大的内存。
+// Draw while decoding: each pixel from the decoder goes into the framebuffer through the table above (one pixel
+// covering a small block when enlarged), so no whole-picture block of memory is needed.
+// 设备是倒置竖屏：界面上的 (x, y) 在面板上是 (y, 面板高 − 1 − x)，每两点一个字节、奇数点在高四位。按这个直接写
+// 缓冲区，省掉 epd_draw_pixel 每个点的旋转、查尺寸和函数调用；旋转不是这种时照旧用 epd_draw_pixel。
+// The device is in inverted portrait: UI (x, y) is panel (y, panel height - 1 - x), two dots per byte with odd dots in
+// the high nibble. Writing the buffer directly saves epd_draw_pixel's per-dot rotation, size lookups and call; any
+// other rotation still uses epd_draw_pixel.
+static int s_pw, s_ph;
+static bool s_direct;
+
+static inline void dot(uint8_t* fb, int x, int y, uint8_t v) {
+    if (!s_direct) {
+        epd_draw_pixel(x, y, v, fb);
+        return;
+    }
+    if ((unsigned)x >= (unsigned)s_ph || (unsigned)y >= (unsigned)s_pw) return;
+    const int px = y, py = s_ph - 1 - x;
+    uint8_t* b = fb + (size_t)py * (size_t)(s_pw / 2) + (size_t)(px / 2);
+    *b = (px & 1) ? (uint8_t)((*b & 0x0F) | (v & 0xF0)) : (uint8_t)((*b & 0xF0) | (v >> 4));
+}
+
+// 一整块（不缩放、一比一落在屏幕上时）：按面板内存的顺序写。界面上同一列的点在面板上是同一行里挨着的，所以外层走列、
+// 内层走行，连着写同一段内存，缓存一次装进来就用完；一个点一个点按界面的行写，几乎每个点都要重新从 PSRAM 读一次。
+// A whole block (unscaled, landing one to one on screen): write it in panel memory order. Dots in one UI column sit
+// next to each other in one panel row, so walk columns outside and rows inside, writing one stretch of memory the
+// cache loads once; writing dot by dot along UI rows makes nearly every dot fetch PSRAM again.
+static bool put_block(void* user, unsigned x, unsigned y, unsigned w, unsigned h, const uint8_t* px, unsigned stride,
+                      unsigned ow, unsigned oh) {
+    if (!s_direct || !fit_prepare(ow, oh)) return false;
+    // 只接一比一的：宽高都没放大。/ One to one only: neither side enlarged.
+    if (s_fit.sx[ow] != (uint16_t)ow || s_fit.sy[oh] != (uint16_t)oh) return false;
+    uint8_t* fb = user;
+    const size_t row_bytes = (size_t)(s_pw / 2);
+    for (unsigned c = 0; c < w; c++) {
+        const int sx = s_fit.x0 + (int)(x + c);
+        if ((unsigned)sx >= (unsigned)s_ph) continue;
+        uint8_t* line = fb + (size_t)(s_ph - 1 - sx) * row_bytes;
+        for (unsigned r = 0; r < h; r++) {
+            const int sy = s_fit.y0 + (int)(y + r);
+            if ((unsigned)sy >= (unsigned)s_pw) continue;
+            const uint8_t v = px[(size_t)r * stride + c];
+            uint8_t* b = line + (sy >> 1);
+            *b = (sy & 1) ? (uint8_t)((*b & 0x0F) | (v & 0xF0)) : (uint8_t)((*b & 0xF0) | (v >> 4));
+        }
+    }
+    return true;
+}
+
+static void put_fit(void* user, unsigned x, unsigned y, uint8_t v, unsigned ow, unsigned oh) {
+    if (x >= ow || y >= oh || !fit_prepare(ow, oh)) return;
+    uint8_t* fb = user;
+    const int sx0 = s_fit.sx[x], sx1 = s_fit.sx[x + 1] > sx0 ? s_fit.sx[x + 1] : sx0 + 1;
+    const int sy0 = s_fit.sy[y], sy1 = s_fit.sy[y + 1] > sy0 ? s_fit.sy[y + 1] : sy0 + 1;
+    for (int sy = sy0; sy < sy1; sy++)
+        for (int sx = sx0; sx < sx1; sx++) dot(fb, s_fit.x0 + sx, s_fit.y0 + sy, v);
 }
 
 static bool draw_fit(const uint8_t* data, size_t len) {
@@ -364,7 +477,13 @@ static bool draw_fit(const uint8_t* data, size_t len) {
     // 普通（基线）JPEG 直接画进屏幕，几乎不占内存：Wi-Fi 传的图、宿主转好的图、漫画包都是这种。/ Plain (baseline)
     // JPEGs draw straight to the screen with almost no memory: pictures sent over Wi-Fi, converted by the host, and
     // comic packages are all of this kind.
-    if (data && book_image_draw_fit(data, len, (unsigned)W, (unsigned)H, put_fit, tui_fb(), &w, &h) && w && h) return true;
+    s_pw = epd_width();
+    s_ph = epd_height();
+    s_direct = epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT && s_ph == W && s_pw == H;
+    book_image_block_sink = put_block;
+    const bool streamed = data && book_image_draw_fit(data, len, (unsigned)W, (unsigned)H, put_fit, tui_fb(), &w, &h) && w && h;
+    book_image_block_sink = NULL;
+    if (streamed) return true;
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
     uint8_t* px = NULL;
     bool ok = data && book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h) && w && h;
@@ -437,9 +556,14 @@ static uint8_t* comic_page_bytes(size_t* len) {
 
 static void comic_draw_page(void) {
     size_t len = 0;
+    const int64_t t0 = esp_timer_get_time();
     uint8_t* data = comic_page_bytes(&len);
+    const int64_t t1 = esp_timer_get_time();
     const bool ok = draw_fit(data, len);
     heap_caps_free(data);
+    // 每页的耗时：从卡上读出来、解码加画。/ Per-page time: reading from the card, decoding plus drawing.
+    ESP_LOGI(TAG, "page %u/%d: read %u KB %lld ms, decode+draw %lld ms", (unsigned)R.page + 1, R.npics, (unsigned)(len / 1024),
+             (long long)((t1 - t0) / 1000), (long long)((esp_timer_get_time() - t1) / 1000));
     if (!ok) {
         tui_text(W / 2, H / 2 - S(60), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
         const char* why = book_image_last_error();
@@ -561,6 +685,7 @@ int tread_action(void) { return R.action; }
 
 bool tread_open(const char* path, size_t chapter, size_t offset, int px, const char* save_dir) {
     memset(&R, 0, sizeof(R));
+    pre_drop();
     R.rtl = s_next_rtl;
     R.has_prev = s_next_prev;
     R.has_next = s_next_next;
@@ -640,6 +765,7 @@ void tread_position(size_t* chapter, size_t* offset, int* pct, int* px) {
 void tread_close(void) {
     if (!R.on) return;
     R.on = false;
+    pre_free();   // 备用缓冲区只在阅读页开着时有 / The spare buffer lives only while the reader is open
     if (R.comic) {
         comic_free();
         return;
@@ -911,7 +1037,9 @@ void tread_draw(void) {
         draw_toc();
         return;
     }
-    if (R.comic) comic_draw_page();
+    if (pre_take()) {
+        // 下一页已经画好了。/ The next page is already drawn.
+    } else if (R.comic) comic_draw_page();
     else {
         tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
         prepare_pics();
@@ -925,6 +1053,59 @@ void tread_draw(void) {
     }
     if (R.view == V_MENU || R.view == V_DELETE) draw_panel();
     else if (R.note) draw_note(R.note);
+}
+
+bool tread_prefetch(void) {
+    if (!R.on || R.view != V_PAGE || s_pre_off) return false;
+    const size_t next = R.page + 1;
+    if (s_pre && s_pre_ok && s_pre_gen == s_gen && s_pre_page == next && s_pre_chapter == R.chapter) return false;
+    if (R.comic) {
+        if (next >= (size_t)R.npics) return false;
+    } else {
+        if (!book_layout_complete() && next >= book_layout_page_count()) book_layout_extend(2);
+        if (next >= book_layout_page_count()) return false;
+        // 下一页有插图的先不预读：解它会把这一页的图放掉。/ Skip a next page with pictures: decoding them would release
+        // this page's.
+        blk_t* pics[1];
+        if (book_layout_page_images(next, pics, 1)) return false;
+    }
+    if (!s_pre) {
+        // 只在最大一块放得下还有余量时才要。/ Take it only when the largest block holds it with room to spare.
+        const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (largest < fb_bytes() + 256 * 1024) {
+            ESP_LOGW(TAG, "no prefetch: largest PSRAM block %u KB", (unsigned)(largest / 1024));
+            s_pre_off = true;
+            return false;
+        }
+        s_pre = heap_caps_aligned_alloc(16, fb_bytes(), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!s_pre) {
+            s_pre_off = true;
+            return false;
+        }
+    }
+    const int64_t t0 = esp_timer_get_time();
+    const size_t here = R.page;
+    uint8_t* const screen = tui_swap_fb(s_pre);
+    R.page = next;
+    bool ok = true;
+    if (R.comic) {
+        size_t len = 0;
+        uint8_t* data = comic_page_bytes(&len);
+        ok = draw_fit(data, len);
+        heap_caps_free(data);
+    } else {
+        tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
+        book_layout_draw_page(tui_fb(), next, body_rect(), R.px);
+    }
+    R.page = here;
+    tui_swap_fb(screen);
+    s_pre_ok = ok;
+    s_pre_page = next;
+    s_pre_chapter = R.chapter;
+    s_pre_gen = s_gen;
+    ESP_LOGI(TAG, "prefetched page %u in %lld ms%s", (unsigned)next + 1, (long long)((esp_timer_get_time() - t0) / 1000),
+             ok ? "" : " (failed)");
+    return true;
 }
 
 // 只有共享图片 pictures/ 里的单张图（不是漫画包里的页）能设成壁纸。/ Only a single picture in the shared pictures/
@@ -947,6 +1128,7 @@ tread_result_t tread_hold(void) {
 // Delete the current picture: in a folder it leaves the list and the next one shows (the new last one when it was
 // last); with none left, or a single picture open, the page closes.
 static tread_result_t delete_current(void) {
+    pre_drop();
     char p[700];
     current_picture(p, sizeof(p));
     if (strncmp(p, "/sdcard/pictures/", 17) || remove(p) != 0) {

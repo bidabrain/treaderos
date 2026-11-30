@@ -36,13 +36,15 @@ void epd_draw_pixel(int x, int y, uint8_t color, uint8_t* fb) {
         if (color < 0xC0) s_offscreen++;
         return;
     }
-    const int px = H - y - 1, py = x;
+    // 和设备一样是倒置竖屏：界面 (x, y) 在面板上是 (y, W - 1 - x)。/ Inverted portrait as on the device: UI (x, y)
+    // is panel (y, W - 1 - x).
+    const int px = y, py = W - 1 - x;
     uint8_t* b = &fb[py * H / 2 + px / 2];
     if (px % 2) *b = (*b & 0x0F) | (color & 0xF0);
     else *b = (*b & 0xF0) | (color >> 4);
 }
 static uint8_t px_get(const uint8_t* fb, int x, int y) {
-    const int px = H - y - 1, py = x;
+    const int px = y, py = W - 1 - x;
     const uint8_t b = fb[py * H / 2 + px / 2];
     return px % 2 ? (b & 0xF0) : (uint8_t)(b << 4);
 }
@@ -53,6 +55,7 @@ void epd_fill_rect(EpdRect r, uint8_t color, uint8_t* fb) {
 int epd_rotated_display_width(void) { return W; }
 int epd_rotated_display_height(void) { return H; }
 int epd_width(void) { return H; }
+enum EpdRotation epd_get_rotation(void) { return EPD_ROT_INVERTED_PORTRAIT; }
 int epd_height(void) { return W; }
 
 /* ---- PNG ---- */

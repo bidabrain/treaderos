@@ -135,6 +135,33 @@ static int draw_block(JPEGDRAW* dr) {
     unsigned right = left + (unsigned)dr->iWidthUsed - 1, bottom = top + (unsigned)dr->iHeight - 1;
     if (right >= c->scaled_width) right = c->scaled_width - 1;
     if (bottom >= c->scaled_height) bottom = c->scaled_height - 1;
+    const uint8_t* src0 = (const uint8_t*)dr->pPixels;
+    // 解出来的就是要的大小（宿主转好的图、Wi-Fi 传的图多半如此）：一个点对一个点，不用按比例算位置。/ Decoded at
+    // exactly the wanted size (usual for host-converted and Wi-Fi-sent pictures): one dot per dot, no proportional
+    // position maths.
+    if (c->scaled_width == c->width && c->scaled_height == c->height) {
+        for (unsigned y = top; y <= bottom && y < c->height; ++y) {
+            const uint8_t* row = src0 + (size_t)(y - top) * (unsigned)dr->iWidth;
+            if (book_image_sink && book_image_block_sink && y == top) {
+                // 整块交出去，接的一方按自己内存里的顺序写，快得多。/ Hand over the whole block; the receiver writes it
+                // in its own memory order, which is much faster.
+                const unsigned bw = (right < c->width ? right : c->width - 1) - left + 1;
+                const unsigned bh = (bottom < c->height ? bottom : c->height - 1) - top + 1;
+                if (book_image_block_sink(book_image_sink_user, left, top, bw, bh, row, (unsigned)dr->iWidth, c->width, c->height))
+                    break;
+            }
+            if (book_image_sink) {
+                for (unsigned x = left; x <= right && x < c->width; ++x)
+                    book_image_sink(book_image_sink_user, x, y, row[x - left], c->width, c->height);
+            } else {
+                memcpy(c->out + (size_t)y * c->width + left, row, (right < c->width ? right : c->width - 1) - left + 1);
+            }
+        }
+#ifdef ESP_PLATFORM
+        if (!(++c->blocks % 256)) vTaskDelay(1);
+#endif
+        return 1;
+    }
     const unsigned x0 = (unsigned)(((uint64_t)left * c->width + c->scaled_width - 1) / c->scaled_width);
     const unsigned x1 = (unsigned)(((uint64_t)(right + 1) * c->width + c->scaled_width - 1) / c->scaled_width);
     const unsigned y0 = (unsigned)(((uint64_t)top * c->height + c->scaled_height - 1) / c->scaled_height);
@@ -167,8 +194,9 @@ bool book_jpegdec_decode(const uint8_t* data, size_t len, size_t budget,
     book_image_out_size(iw, ih, budget, &w, &h);
     if ((size_t)w * h > budget) return false;
     unsigned scale = 0;
-    // 至多两倍放大，与 tjpgd 路径一致。/ At most 2x enlargement, as on the tjpgd path.
-    while (scale < 3 && (iw >> (scale + 1)) >= (w + 1) / 2 && (ih >> (scale + 1)) >= (h + 1) / 2) ++scale;
+    // 只在原图至少是要的两倍时才缩小解码；不到两倍就先缩一半再拉回来，会丢一半清晰度。/ Decode smaller only when the
+    // source is at least twice the wanted size; below that, halving and stretching back loses half the sharpness.
+    while (scale < 3 && (iw >> (scale + 1)) >= w && (ih >> (scale + 1)) >= h) ++scale;
     static const int OPTIONS[4] = {0, JPEG_SCALE_HALF, JPEG_SCALE_QUARTER, JPEG_SCALE_EIGHTH};
     draw_ctx_t ctx = {
         .overrun = false,

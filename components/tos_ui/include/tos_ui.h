@@ -228,6 +228,9 @@ tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px
 /// episodes (which light "‹ 上一话" / "下一话 ›").
 void tos_ui_read_comic(bool rtl, bool has_prev, bool has_next);
 bool tos_ui_read_active(void);
+/// 阅读页空闲时预读下一页（主循环没按着屏幕时调）；做了事返回 true。/ Prefetch the reader's next page while idle
+/// (called by the main loop when no finger is down); returns true when it did work.
+bool tos_ui_read_prefetch(void);
 /// 返回键（照安卓）：先收起工具条、目录、菜单，在正文就退出阅读页、画回下面的页面；退出时返回值的 *done 为真，调用方
 /// 再发 TOS_H_READ_DONE。/ The Back key (as Android): close the toolbar, contents or menu first; from the text, exit the
 /// reading page and draw the page beneath; *done is set on exit and the caller then sends TOS_H_READ_DONE.

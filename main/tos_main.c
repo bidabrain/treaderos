@@ -639,6 +639,9 @@ static void ui_run(void) {
             present(tos_ui_set_status(&st));
         }
         do_system(tos_js_take_system());
+        // 阅读页空闲时把下一页先画好，翻过去就不用等读卡和解码（照 Treader）。/ While the reader is idle, draw the next
+        // page ahead so turning to it waits for neither the card nor the decoder (after Treader).
+        if (!down) tos_ui_read_prefetch();
 
         if (hw.pmu_ready && now - last_pmu_ms >= PMU_POLL_MS) {
             last_pmu_ms = now;

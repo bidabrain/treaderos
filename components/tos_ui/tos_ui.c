@@ -319,7 +319,14 @@ static lines_t wrap(const tos_node_t* node, const char* str, int px, int max_w) 
 /* ---- 形状 / Shapes ---- */
 
 static void fill(EpdRect r, uint8_t c) {
-    if (r.width > 0 && r.height > 0) epd_fill_rect(r, c, s_fb);
+    if (r.width <= 0 || r.height <= 0) return;
+    // 整屏一个颜色：直接把整块内存填满（每字节两个点），不用一个点一个点地画。/ The whole screen in one colour: fill
+    // the memory in one go (two dots per byte) instead of drawing dot by dot.
+    if (r.x <= 0 && r.y <= 0 && r.x + r.width >= s_w && r.y + r.height >= s_h) {
+        memset(s_fb, (c & 0xF0) | (c >> 4), (size_t)s_w * (size_t)s_h / 2);
+        return;
+    }
+    epd_fill_rect(r, c, s_fb);
 }
 
 // 圆角矩形：逐行算缩进。/ Rounded rectangle: inset per row.
@@ -1441,6 +1448,13 @@ int tui_w(void) { return s_w; }
 int tui_h(void) { return s_h; }
 int tui_header_h(void) { return header_h(); }
 uint8_t* tui_fb(void) { return s_fb; }
+// 预读下一页时临时画到备用缓冲区，画完换回来。/ Prefetching the next page draws into a spare buffer for a moment, then
+// switches back.
+uint8_t* tui_swap_fb(uint8_t* fb) {
+    uint8_t* old = s_fb;
+    s_fb = fb;
+    return old;
+}
 void tui_fill(EpdRect r, uint8_t c) { fill(r, c); }
 void tui_fill_round(EpdRect r, int rad, uint8_t c) { fill_round(r, rad, c); }
 void tui_stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside) { stroke_round(r, rad, t, c, inside); }
@@ -1787,6 +1801,7 @@ tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px
 }
 
 bool tos_ui_read_active(void) { return tread_active(); }
+bool tos_ui_read_prefetch(void) { return tread_active() && tread_prefetch(); }
 
 tos_present_t tos_ui_xfer_show(const tos_xfer_view_t* v) {
     s_pressed = NULL;

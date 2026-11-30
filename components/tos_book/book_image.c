@@ -51,8 +51,13 @@ static size_t IMAGE_HEAP_MAX = IMAGE_HEAP_MIN;
 // This decode's output box (valid under the lock): 648x1000 fit-inside by default; book_image_decode_fit swaps in the
 // caller's box and the fill rule.
 static unsigned s_box_w = 648, s_box_h = 1000;
+// 最近一次边解边画走的解码器（看耗时用）。/ The decoder the last draw-while-decoding used (for timing).
+static const char* s_last_path = "";
+const char* book_image_last_path(void) { return s_last_path; }
 void (*book_image_sink)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h);
 void* book_image_sink_user;
+bool (*book_image_block_sink)(void* user, unsigned x, unsigned y, unsigned w, unsigned h, const uint8_t* px,
+                              unsigned stride, unsigned out_w, unsigned out_h);
 static bool s_cover;
 typedef union { struct { size_t size; bool borrowed; } h; max_align_t align; } allocation_t;
 static size_t allocated;
@@ -386,6 +391,17 @@ static int jpeg_write(JDEC* jd, void* bitmap, JRECT* r) {
     jpeg_io_t* io = jd->device;
     if (r->right >= io->scaled_width || r->bottom >= io->scaled_height ||
         r->left > r->right || r->top > r->bottom) return 0;
+    // 不缩放、要整块交出去时：先转成灰度（一块至多 16×16），再整块交。/ Unscaled with a block receiver: convert to gray
+    // (a block is at most 16x16) and hand the block over whole.
+    if (book_image_sink && book_image_block_sink && io->scaled_width == io->width && io->scaled_height == io->height) {
+        const unsigned bw = (unsigned)(r->right - r->left + 1), bh = (unsigned)(r->bottom - r->top + 1);
+        uint8_t gray[16 * 16];
+        if (bw <= 16 && bh <= 16) {
+            const uint8_t* rgb = bitmap;
+            for (unsigned k = 0; k < bw * bh; k++) gray[k] = (uint8_t)((77u * rgb[3 * k] + 150u * rgb[3 * k + 1] + 29u * rgb[3 * k + 2]) >> 8);
+            if (book_image_block_sink(book_image_sink_user, r->left, r->top, bw, bh, gray, bw, io->width, io->height)) return 1;
+        }
+    }
     unsigned x0 = ((unsigned)r->left * io->width + io->scaled_width - 1) / io->scaled_width;
     unsigned x1 = ((unsigned)(r->right + 1) * io->width + io->scaled_width - 1) / io->scaled_width;
     unsigned y0 = ((unsigned)r->top * io->height + io->scaled_height - 1) / io->scaled_height;
@@ -417,8 +433,9 @@ static bool jpeg_decode(const uint8_t* data, size_t len, size_t budget,
     book_image_out_size(jd.width, jd.height, budget, &io.width, &io.height);
     if ((size_t)io.width * io.height > budget) goto done;
     unsigned scale = 0;
-    // 阅读插图允许至多两倍放大，优先在 JPEG 解码阶段降采样。/ Allow at most 2x enlargement to reduce work during JPEG decoding.
-    while (scale < 3 && ((unsigned)jd.width >> (scale + 1)) >= (io.width + 1) / 2 && ((unsigned)jd.height >> (scale + 1)) >= (io.height + 1) / 2) ++scale;
+    // 只在原图至少是要的两倍时才缩小解码（同 book_jpegdec.c）。/ Decode smaller only when the source is at least twice
+    // the wanted size (as in book_jpegdec.c).
+    while (scale < 3 && ((unsigned)jd.width >> (scale + 1)) >= io.width && ((unsigned)jd.height >> (scale + 1)) >= io.height) ++scale;
     io.scaled_width = jd.width >> scale; io.scaled_height = jd.height >> scale;
     // 交给 sink 时不要整张缓冲区。/ No whole-image buffer when pixels go to the sink.
     io.out = book_image_sink ? NULL : heap_caps_malloc((size_t)io.width * io.height, PSRAM_CAPS);
@@ -531,7 +548,10 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     // (the others need a whole buffer).
     if (book_image_sink) {
         if (len < 2 || data[0] != 0xff || data[1] != 0xd8 || jpeg_progressive(data, len)) return false;
-        return book_jpegdec_decode(data, len, budget, pixels, width, height) || jpeg_decode(data, len, budget, pixels, width, height);
+        s_last_path = "jpegdec";
+        if (book_jpegdec_decode(data, len, budget, pixels, width, height)) return true;
+        s_last_path = "tjpgd";
+        return jpeg_decode(data, len, budget, pixels, width, height);
     }
     PERF_PATH("png");
     if (png_decode(data,len,budget,pixels,width,height)) return true;

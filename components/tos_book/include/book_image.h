@@ -41,6 +41,9 @@ bool book_image_probe(const uint8_t* data, size_t len, uint16_t* width, uint16_t
 bool book_image_draw_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h,
                          void (*put)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h), void* user,
                          uint16_t* width, uint16_t* height);
+/// 最近一次边解边画用的解码器（jpegdec / tjpgd），看耗时用。/ The decoder the last draw-while-decoding used
+/// (jpegdec / tjpgd), for timing.
+const char* book_image_last_path(void);
 /// 最近一次解不开的原因（给人看，没有失败是空串）。/ Why the last decode failed (for people; empty when it did not).
 const char* book_image_last_error(void);
 

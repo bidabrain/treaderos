@@ -28,6 +28,7 @@ int tui_w(void);
 int tui_h(void);
 int tui_header_h(void);
 uint8_t* tui_fb(void);
+uint8_t* tui_swap_fb(uint8_t* fb);
 void tui_fill(EpdRect r, uint8_t c);
 void tui_fill_round(EpdRect r, int rad, uint8_t c);
 void tui_stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside);
@@ -108,6 +109,9 @@ bool tread_draw_picture(const char* path);
 /// 同上，图在内存里（开机画面）。/ The same with the picture in memory (boot splash).
 bool tread_draw_picture_mem(const uint8_t* data, size_t len);
 bool tread_active(void);
+/// 空闲时把下一页画进备用缓冲区，翻过去时直接用；做了事返回 true。/ When idle, draw the next page into a spare buffer
+/// that a turn then uses directly; returns true when it did work.
+bool tread_prefetch(void);
 const char* tread_error(void);
 void tread_close(void);
 void tread_draw(void);
