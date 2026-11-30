@@ -14,6 +14,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -98,18 +99,42 @@ static bool read_line(const char* path, char* out, size_t cap) {
     return len != 0;
 }
 
+
+// 写卡失败的原因说成人话（卡满、只读、文件开太多），别的给 errno。/ Why a card write failed, in plain words (full,
+// read-only, too many open files), else the errno.
+static const char* card_why(int e, char* buf, size_t cap) {
+    if (e == ENOSPC) return "TF 卡空间不够";
+    if (e == EROFS || e == EACCES || e == EPERM) return "TF 卡只读或没挂好";
+    if (e == EMFILE || e == ENFILE) return "同时打开的文件太多";
+    if (e == ENOENT || e == ENOTDIR) return "TF 卡上的文件夹建不起来";
+    if (e == EIO) return "TF 卡读写出错";
+    snprintf(buf, cap, "errno %d", e);
+    return buf;
+}
+
+static int s_write_errno;   // 最近一次写卡失败的 errno / errno of the last failed card write
+
 static bool write_file(const char* path, const void* data, size_t len) {
     char tmp[300];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    errno = 0;
     FILE* f = fopen(tmp, "wb");
-    if (!f) return false;
+    if (!f) {
+        s_write_errno = errno;
+        ESP_LOGW(TAG, "open %s: errno %d", tmp, s_write_errno);
+        return false;
+    }
     bool ok = fwrite(data, 1, len, f) == len;
     ok = fclose(f) == 0 && ok;
     if (ok) {
         remove(path);
         ok = rename(tmp, path) == 0;
     }
-    if (!ok) remove(tmp);
+    if (!ok) {
+        s_write_errno = errno;
+        ESP_LOGW(TAG, "write %s (%u bytes): errno %d", path, (unsigned)len, s_write_errno);
+        remove(tmp);
+    }
     return ok;
 }
 
@@ -344,16 +369,27 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         *slash = 0;
         mkdirs(out);
         *slash = '/';
-        if (zip_extract(z, i, buf, sz) != ESP_OK || !write_file(out, buf, sz)) {
+        if (zip_extract(z, i, buf, sz) != ESP_OK) {
             rm_rf(part);
-            fail(r, "写不进 TF 卡");
+            fail(r, "包里的文件解不开（可能损坏）");
+            goto done;
+        }
+        if (!write_file(out, buf, sz)) {
+            rm_rf(part);
+            char eb[16], msg[80];
+            snprintf(msg, sizeof(msg), "写不进 TF 卡（%s）", card_why(s_write_errno, eb, sizeof(eb)));
+            fail(r, msg);
             goto done;
         }
     }
     rm_rf(target);
     if (rename(part, target) != 0) {
+        const int e = errno;
+        ESP_LOGW(TAG, "rename %s: errno %d", part, e);
         rm_rf(part);
-        fail(r, "写不进 TF 卡");
+        char eb[16], msg[80];
+        snprintf(msg, sizeof(msg), "写不进 TF 卡（%s）", card_why(e, eb, sizeof(eb)));
+        fail(r, msg);
         goto done;
     }
     // 先记上一版，再原子地换当前版；有上一版的升级进入试用期。/ Record previous first, then swap current atomically;

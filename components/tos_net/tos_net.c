@@ -14,6 +14,7 @@
  */
 #include "tos_net.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
+#include "esp_tls_errors.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
@@ -297,7 +299,31 @@ static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) xEventGroupSetBits(s_bits, BIT_IP);
 }
 
+/* ---- 连接复用（照 Treader 的 tomato_http）/ Connection reuse (after Treader's tomato_http) ---- */
+
+// 一个宿主一条连接：请求做完连接还活着就留着给下一个用（HTTP keep-alive）；断了也留着句柄，里面的 TLS 会话让重连
+// 走简化握手。Cloudflare 这类 HTTPS 地址每次完整握手要好几秒到十几秒（证书验证加密钥交换），复用之后只有第一次慢。
+// One connection per host: one still alive after a request is kept for the next (HTTP keep-alive); a broken one still
+// keeps its handle, whose TLS session makes the reconnect a short handshake. A full handshake to an HTTPS address such
+// as Cloudflare takes several to over ten seconds (certificate checks plus key exchange); with reuse only the first is
+// slow.
+static esp_http_client_handle_t s_keep;
+static char s_keep_host[160];
+static bool s_keep_live;
+static bool s_public_dns;
+
+static void keep_drop(void) {
+    if (s_keep) esp_http_client_cleanup(s_keep);
+    s_keep = NULL;
+    s_keep_host[0] = 0;
+    s_keep_live = false;
+}
+
 static void wifi_down(void) {
+    // 网断了连接一定死了，只留 TLS 会话。/ With the network down the connection is surely dead; keep only the TLS
+    // session.
+    if (s_keep && s_keep_live) esp_http_client_close(s_keep);
+    s_keep_live = false;
     if (s_wifi_started) {
         if (s_activity && !s_online) s_activity(false);
         esp_wifi_disconnect();
@@ -622,6 +648,52 @@ static void mkdirs_for(const char* file) {
     }
 }
 
+// 路由器的 DNS 解析不了就换公共 DNS（照 Treader）。/ Switch to public DNS when the router's cannot resolve (as Treader).
+static bool use_public_dns(void) {
+    if (!s_netif || s_public_dns) return false;
+    esp_netif_dns_info_t dns = {0};
+    dns.ip.type = ESP_IPADDR_TYPE_V4;
+    dns.ip.u_addr.ip4.addr = esp_ip4addr_aton("223.5.5.5");
+    if (esp_netif_set_dns_info(s_netif, ESP_NETIF_DNS_MAIN, &dns) != ESP_OK) return false;
+    dns.ip.u_addr.ip4.addr = esp_ip4addr_aton("119.29.29.29");
+    esp_netif_set_dns_info(s_netif, ESP_NETIF_DNS_BACKUP, &dns);
+    s_public_dns = true;
+    ESP_LOGW(TAG, "router DNS failed, using public DNS");
+    return true;
+}
+
+// 打开连接；域名解析失败换公共 DNS 再试一次。tls_err 收最后的 TLS 错误。/ Open the connection; on a DNS failure retry
+// once with public DNS. tls_err receives the last TLS error.
+static esp_err_t open_conn(esp_http_client_handle_t c, int len, esp_err_t* tls_err) {
+    *tls_err = ESP_OK;
+    esp_err_t err = esp_http_client_open(c, len);
+    if (err == ESP_OK) return ESP_OK;
+    int code = 0, flags = 0;
+    *tls_err = esp_http_client_get_and_clear_last_tls_error(c, &code, &flags);
+    if (*tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME && use_public_dns()) {
+        err = esp_http_client_open(c, len);
+        *tls_err = err == ESP_OK ? ESP_OK : esp_http_client_get_and_clear_last_tls_error(c, &code, &flags);
+    }
+    return err;
+}
+
+static void set_header(esp_http_client_handle_t c, const char* name, const char* value) {
+    if (value && value[0]) esp_http_client_set_header(c, name, value);
+    else esp_http_client_delete_header(c, name);
+}
+
+// 写卡失败的原因说成人话（卡满、只读、文件开太多），别的给 errno。/ Why a card write failed, in plain words (full,
+// read-only, too many open files), else the errno.
+static const char* card_why(int e, char* buf, size_t cap) {
+    if (e == ENOSPC) return "TF 卡空间不够";
+    if (e == EROFS || e == EACCES || e == EPERM) return "TF 卡只读或没挂好";
+    if (e == EMFILE || e == ENFILE) return "同时打开的文件太多";
+    if (e == ENOENT || e == ENOTDIR) return "TF 卡上的文件夹建不起来";
+    if (e == EIO) return "TF 卡读写出错";
+    snprintf(buf, cap, "errno %d", e);
+    return buf;
+}
+
 static void run(job_t* j, tos_net_result_t* r) {
     memset(r, 0, sizeof(*r));
     r->job = j->job;
@@ -643,6 +715,8 @@ static void run(job_t* j, tos_net_result_t* r) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     snprintf(url, sizeof(url), "%s%s", s_host, j->path);
     snprintf(auth, sizeof(auth), "Bearer %s", s_token);
+    char host[sizeof(s_keep_host)];
+    snprintf(host, sizeof(host), "%s", s_host);
     const bool has_host = s_host[0] != 0, has_token = s_token[0] != 0;
     xSemaphoreGive(s_lock);
     if (!has_host) {
@@ -656,39 +730,80 @@ static void run(job_t* j, tos_net_result_t* r) {
         snprintf(r->error, sizeof(r->error), "%s", st.last_error);
         return;
     }
-    esp_http_client_config_t cfg = {
-        .url = url,
-        .method = j->body ? HTTP_METHOD_POST : HTTP_METHOD_GET,
-        .timeout_ms = HTTP_TIMEOUT_MS,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .buffer_size = 4096,
-        .buffer_size_tx = 1536,
-        .disable_auto_redirect = true,
-    };
-    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    const esp_http_client_method_t method = j->body ? HTTP_METHOD_POST : HTTP_METHOD_GET;
+    esp_http_client_handle_t c = NULL;
+    bool reused = false;
+    // 同一个宿主就接着用留下的连接（或它的 TLS 会话）。/ Same host: carry on with the kept connection (or its TLS
+    // session).
+    if (s_keep && !strcmp(s_keep_host, host) && esp_http_client_set_url(s_keep, url) == ESP_OK) {
+        c = s_keep;
+        s_keep = NULL;
+        reused = s_keep_live;
+        esp_http_client_set_method(c, method);
+        esp_http_client_set_timeout_ms(c, HTTP_TIMEOUT_MS);
+    } else {
+        keep_drop();
+        esp_http_client_config_t cfg = {
+            .url = url,
+            .method = method,
+            .timeout_ms = HTTP_TIMEOUT_MS,
+            .crt_bundle_attach = esp_crt_bundle_attach,
+            .buffer_size = 4096,
+            .buffer_size_tx = 1536,
+            .disable_auto_redirect = true,
+#if CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
+            // 记住 TLS 会话，重连走简化握手。/ Remember the TLS session so a reconnect takes the short handshake.
+            .save_client_session = true,
+#endif
+        };
+        c = esp_http_client_init(&cfg);
+    }
     memset(url, 0, sizeof(url));
     if (!c) {
         r->err = ESP_ERR_NO_MEM;
         snprintf(r->error, sizeof(r->error), "内存不足");
         return;
     }
-    if (has_token) esp_http_client_set_header(c, "Authorization", auth);
+    // 复用的句柄还带着上一个请求的头，这里每个都重新设或删掉。/ A reused handle still carries the last request's
+    // headers, so each is set or deleted here.
+    set_header(c, "Authorization", has_token ? auth : NULL);
     memset(auth, 0, sizeof(auth));
-    if (j->app_hash[0]) esp_http_client_set_header(c, "X-App-Hash", j->app_hash);
-    if (j->inm[0]) esp_http_client_set_header(c, "If-None-Match", j->inm);
+    set_header(c, "X-App-Hash", j->app_hash);
+    set_header(c, "If-None-Match", j->inm);
     esp_http_client_set_header(c, "X-Device-Lang", "zh");
     const int body_len = j->body ? (int)strlen(j->body) : 0;
-    if (j->body) esp_http_client_set_header(c, "Content-Type", "application/json");
-    esp_err_t err = esp_http_client_open(c, body_len);
-    if (err == ESP_OK && body_len && esp_http_client_write(c, j->body, body_len) != body_len) err = ESP_FAIL;
-    if (err == ESP_OK && esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+    set_header(c, "Content-Type", j->body ? "application/json" : NULL);
+    esp_err_t err = ESP_FAIL, tls_err = ESP_OK;
+    const int64_t t0 = esp_timer_get_time();
+    for (int attempt = 0; attempt < 2; attempt++) {
+        err = open_conn(c, body_len, &tls_err);
+        const bool connect_failed = err != ESP_OK;
+        if (err == ESP_OK && body_len && esp_http_client_write(c, j->body, body_len) != body_len) err = ESP_FAIL;
+        if (err == ESP_OK && esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+        if (err == ESP_OK) break;
+        esp_http_client_close(c);
+        // 服务器关掉了留着的空闲连接，或新连接没建起来（Wi-Fi 刚连上、信号弱）：再试一次（照 Treader）。
+        // The server closed the kept idle connection, or a new one never opened (Wi-Fi just joined, weak signal):
+        // one more try (as Treader).
+        if (!connect_failed && !reused) break;
+        reused = false;
+    }
     if (err != ESP_OK) {
         r->err = err;
-        snprintf(r->error, sizeof(r->error), "连不上宿主");
-        ESP_LOGW(TAG, "%s %s: %s", j->method, j->path, esp_err_to_name(err));
-        esp_http_client_cleanup(c);
+        if (tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) snprintf(r->error, sizeof(r->error), "域名解析失败");
+        else if (tls_err == ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED || tls_err == ESP_ERR_MBEDTLS_X509_CRT_PARSE_FAILED)
+            snprintf(r->error, sizeof(r->error), "HTTPS 握手失败");
+        else if (tls_err == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) snprintf(r->error, sizeof(r->error), "连接宿主超时");
+        else snprintf(r->error, sizeof(r->error), "连不上宿主");
+        ESP_LOGW(TAG, "%s %s: %s (tls %s)", j->method, j->path, esp_err_to_name(err), esp_err_to_name(tls_err));
+        // 连接坏了句柄也留着：TLS 会话还在。/ Keep the handle even though the connection broke: its TLS session lives.
+        s_keep = c;
+        s_keep_live = false;
+        snprintf(s_keep_host, sizeof(s_keep_host), "%s", host);
         return;
     }
+    ESP_LOGI(TAG, "%s %s: open %lld ms (%s)", j->method, j->path, (long long)((esp_timer_get_time() - t0) / 1000),
+             reused ? "reused" : "new");
     r->status = esp_http_client_get_status_code(c);
     char* hv = NULL;
     if (esp_http_client_get_header(c, "X-Tos-Hash", &hv) == ESP_OK && hv) snprintf(r->hash, sizeof(r->hash), "%s", hv);
@@ -698,11 +813,18 @@ static void run(job_t* j, tos_net_result_t* r) {
     if (j->save_to && r->status == 200) {
         snprintf(tmp, sizeof(tmp), "%s.part", j->save_to);
         mkdirs_for(tmp);
+        errno = 0;
         out = fopen(tmp, "wb");
         if (!out) {
+            const int e = errno;
+            char eb[16];
+            ESP_LOGW(TAG, "open %s: errno %d", tmp, e);
             r->err = ESP_FAIL;
-            snprintf(r->error, sizeof(r->error), "写不进 TF 卡");
-            esp_http_client_cleanup(c);
+            snprintf(r->error, sizeof(r->error), "写不进 TF 卡（%s）", card_why(e, eb, sizeof(eb)));
+            esp_http_client_close(c);
+            s_keep = c;
+            s_keep_live = false;
+            snprintf(s_keep_host, sizeof(s_keep_host), "%s", host);
             return;
         }
     }
@@ -734,8 +856,14 @@ static void run(job_t* j, tos_net_result_t* r) {
     } else {
         r->err = ESP_ERR_NO_MEM;
     }
-    esp_http_client_close(c);
-    esp_http_client_cleanup(c);
+    // 读完整、服务器允许 keep-alive 就留着连接，否则关掉只留 TLS 会话。/ Keep the connection when the body was read
+    // whole and the server allows keep-alive; otherwise close it and keep only the TLS session.
+    const bool live = r->err == ESP_OK && !too_big && esp_http_client_is_complete_data_received(c) &&
+                      esp_http_client_is_persistent_connection(c);
+    if (!live) esp_http_client_close(c);
+    s_keep = c;
+    s_keep_live = live;
+    snprintf(s_keep_host, sizeof(s_keep_host), "%s", host);
     if (out) {
         const bool ok = fclose(out) == 0 && r->err == ESP_OK;
         heap_caps_free(buf);
