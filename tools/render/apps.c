@@ -807,7 +807,7 @@ int main(int argc, char** argv) {
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
-        const char* feeds[][3] = {{"xhs.notes-0.3.7.tpk", "xhs.notes", "follow"},
+        const char* feeds[][3] = {{"xhs.notes-0.3.8.tpk", "xhs.notes", "follow"},
                                   {"weibo.posts-0.3.7.tpk", "weibo.posts", "follow"},
                                   {"x.posts-0.3.7.tpk", "x.posts", "foryou"}};
         for (int i = 0; i < 3; i++) {

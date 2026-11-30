@@ -4,7 +4,7 @@
     "zh": "小红书",
     "en": "Xiaohongshu"
   },
-  "version": "0.3.7",
+  "version": "0.3.8",
   "icon": "xhs",
   "runtime": 1,
   "permissions": [
@@ -29,7 +29,8 @@
   "server": {
     "hosts": [
       "xhscdn.com",
-      "xiaohongshu.com"
+      "xiaohongshu.com",
+      "rednotecdn.com"
     ],
     "settingHosts": [
       "davUrl"
