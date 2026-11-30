@@ -118,6 +118,12 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .log{background:#171916;font:11px/1.8 var(--mono);color:#cfd3c6;padding:14px;height:150px;overflow:auto;white-space:pre-wrap}
 .first{border:1.5px solid #c4572e;background:#c4572e14;color:#7a3015;border-radius:10px;padding:12px 14px;margin:14px 0 0;font-size:14px;line-height:1.6}
 .first b{color:#a3401c}
+.vibe{margin-top:26px;border:1px solid var(--line);background:var(--white)}
+.vibe-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.vibe-head b{font-size:14px}
+.vibe-head span{font:11px var(--mono);color:var(--muted)}
+.vibe pre{margin:0;padding:18px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12.5px/1.75 var(--mono);color:#33372f}
+.vibe .copy{padding:8px 12px;font-size:12px;white-space:nowrap;flex-shrink:0}
 .note{font:11px var(--mono);color:#8f9487;margin-top:12px;line-height:1.7}
 .developer{background:#cbd6b8;padding:65px 6vw;border-radius:4px;color:#232620}
 .developer h2{max-width:750px}
@@ -246,6 +252,33 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
     <p lang="zh">用 JavaScript 写应用：设备端描述界面，需要联网的部分写在宿主端。打包、上传、同步，不用重刷固件。从官方应用开始改起最快。</p>
     <p lang="en">Write apps in JavaScript: describe the UI on the device and put the online work on the host. Pack, upload and sync without reflashing. Starting from an official app is quickest.</p>
     <div class="terminal"><div class="comment"># Get TreaderOS</div><div><span class="prompt">$</span> git clone https://github.com/bidabrain/treaderos</div><div><span class="prompt">$</span> cd treaderos</div><div class="comment"># Copy an example, make it yours, pack it</div><div><span class="prompt">$</span> cp -r apps/library.todo community/yourname.app</div><div><span class="prompt">$</span> python tools/tpk.py pack community/yourname.app</div></div>
+    <div class="vibe">
+      <div class="vibe-head"><div><b lang="zh">零基础？让 AI 帮你写</b><b lang="en">New to code? Let AI write it</b><br><span lang="zh">把下面这段复制给 ChatGPT、Claude 等 AI，改掉【】里的两行</span><span lang="en">Copy this to ChatGPT, Claude or another AI and fill in the two [ ] lines</span></div><button class="btn secondary copy" id="vibeCopy"><span lang="zh">复制提示词</span><span lang="en">Copy prompt</span></button></div>
+      <pre lang="zh" id="vibeZh">你是 TreaderOS 应用开发助手。TreaderOS 是跑在小纸 Pico（4.7 寸、16 级灰度墨水屏）上的嵌入式开放应用系统，应用用 JavaScript 写，不用编译。我没有编程基础，请一步一步带我做出一个能在设备上运行的应用。
+
+我想做的应用：【用一两句话写你想要什么，比如：记录每天读书时长，能按周看统计】
+需不需要联网：【不需要 / 需要，要从哪个网站取什么内容】
+
+请按这个流程做：
+1. 先读开发指南 https://raw.githubusercontent.com/bidabrain/treaderos/main/docs/APP_GUIDE.md ，只用里面写到的积木和接口，不要自己编造。
+2. 参考最接近的官方应用 https://github.com/bidabrain/treaderos/tree/main/apps ：纯本地的看 library.todo，要联网的看 hupu.bbs 或 weibo.posts。
+3. 有不清楚的地方先问我，最多问 3 个问题，然后开始写。
+4. 给我一个完整的应用文件夹 community/我的名字.应用名/，里面有 manifest.json 和 app.js；要联网时再加 server.js（它跑在我自己的宿主上，只能访问 manifest 里 server.hosts 列出的网站，请求要少、要慢）。每个文件都给完整内容，不要只给片段。
+5. 照墨水屏的习惯设计：不用动画、不频繁刷新；按钮用普通按钮；小数据存 storage，缓存用打包缓存并设上限，不要建一堆小文件。
+6. 最后告诉我三件事：怎么检查（python tools/check_apps.py）、怎么打包（python tools/tpk.py pack community/...）、怎么装到设备上（在宿主面板上传 .tpk，或者拷进 TF 卡的 Apps/.inbox/）。</pre>
+      <pre lang="en" id="vibeEn">You are a TreaderOS app assistant. TreaderOS is an embedded open app system on Read Pico (a 4.7-inch, 16-level gray e-ink reader); apps are written in JavaScript with no compiling. I have no programming background, so walk me step by step to an app that runs on the device.
+
+The app I want: [one or two sentences, e.g. log how long I read each day and show weekly totals]
+Does it need the internet: [no / yes, fetching what from which website]
+
+Please work like this:
+1. First read the app guide https://raw.githubusercontent.com/bidabrain/treaderos/main/docs/APP_GUIDE.md and use only the blocks and APIs it describes; do not invent any.
+2. Follow the closest official app in https://github.com/bidabrain/treaderos/tree/main/apps : library.todo for local-only apps, hupu.bbs or weibo.posts for online ones.
+3. Ask me about anything unclear first, at most 3 questions, then start writing.
+4. Give me a complete app folder community/myname.appname/ with manifest.json and app.js; add server.js only if it needs the internet (it runs on my own host, may reach only the sites listed in server.hosts in the manifest, and should make few, slow requests). Give every file in full, not fragments.
+5. Design for e-ink: no animation or frequent redraws; plain buttons; small data in storage, caches in a pack cache with a limit, never many small files.
+6. Finally tell me how to check it (python tools/check_apps.py), pack it (python tools/tpk.py pack community/...) and install it (upload the .tpk in the host panel, or copy it into Apps/.inbox/ on the TF card).</pre>
+    </div>
     <div class="actions"><a class="btn primary" href="https://github.com/bidabrain/treaderos/blob/main/docs/APP_GUIDE.md" target="_blank" rel="noreferrer"><span lang="zh">应用开发指南</span><span lang="en">App guide</span> ↗</a><a class="btn secondary" href="https://github.com/bidabrain/treaderos/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer"><span lang="zh">提交应用</span><span lang="en">Contribute</span> ↗</a></div>
   </div>
 </section>
@@ -350,6 +383,26 @@ fetch("https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-
     if (m) $("verLine").textContent = "LATEST " + m[1];
   })
   .catch(() => {});
+
+/* ---- 提示词 / Prompt ---- */
+// 复制当前语言的那一份；复制不了（比如不是 https）就选中文字让人自己复制。/ Copy the version in the current language;
+// when copying is not allowed (say without https), select the text so people can copy it themselves.
+$("vibeCopy").addEventListener("click", async () => {
+  const pre = document.documentElement.dataset.lang === "en" ? $("vibeEn") : $("vibeZh");
+  const label = $("vibeCopy");
+  try {
+    await navigator.clipboard.writeText(pre.textContent);
+    label.dataset.old = label.dataset.old || label.innerHTML;
+    label.innerHTML = '<span lang="zh">已复制</span><span lang="en">Copied</span>';
+    setTimeout(() => { label.innerHTML = label.dataset.old; }, 1600);
+  } catch {
+    const r = document.createRange();
+    r.selectNodeContents(pre);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+});
 
 /* ---- 镜像 / Images ---- */
 // TreaderOS 的分区表：NVS 在 0x9000，唯一的主程序在 0x10000。/ TreaderOS's partition table: NVS at 0x9000 and the
