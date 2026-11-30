@@ -436,7 +436,8 @@ function mainPage() {
       for (const b of items) body.push(card(b, seg === "rec"));
     }
   }
-  ui.render({ title: "虎扑", back: true, body });
+  // 看完帖子返回停在刚才那页。/ Back from a post lands on the same page.
+  ui.render({ title: "虎扑", back: true, body }, { keepPage: "list-" + seg });
 }
 
 function zonesPage() {
@@ -484,7 +485,7 @@ function zonePage(me) {
     if (me.end) body.push({ type: "section", text: "没有更多了" });
     else body.push({ type: "button", text: "加载更多", onTap: () => moreThreads(me, false) });
   }
-  ui.render({ title: me.zone.name, back: true, body });
+  ui.render({ title: me.zone.name, back: true, body }, { keepPage: "zone-" + me.zone.name });
 }
 
 function ratingPage(me) {

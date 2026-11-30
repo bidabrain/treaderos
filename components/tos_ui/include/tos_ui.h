@@ -95,6 +95,11 @@ typedef struct tos_tree tos_tree_t;
 
 tos_tree_t* tos_tree_new(void);
 void tos_tree_free(tos_tree_t* tree);
+/// 这个页面离开时记下停在第几页，下次画同名页面翻回去（key 空或 NULL 不记）。/ Remember which page this one is left
+/// on and return to it the next time a page with the same key is drawn (empty or NULL key: not remembered).
+void tos_tree_keep_page(tos_tree_t* tree, const char* key);
+/// 清掉记下的页码（打开应用时）。/ Forget the remembered pages (when an app opens).
+void tos_ui_forget_pages(void);
 /// 新建节点；parent 为 NULL 时是根（页面）。text 会被复制。/ New node; NULL parent makes the root page. text is copied.
 tos_node_t* tos_add(tos_tree_t* tree, tos_node_t* parent, tos_kind_t kind, const char* text);
 /// 把字符串复制进树里。/ Copy a string into the tree.

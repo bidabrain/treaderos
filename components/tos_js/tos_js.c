@@ -715,6 +715,19 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
     }
     bool nav = s_first_render || strcmp(title ? title : "", s_last_title) != 0;
     if (argc > 1 && JS_IsObject(argv[1]) && prop_bool(argv[1], "nav")) nav = true;
+    // opts.keepPage：true 按标题、字符串按这个名字记住页码。/ opts.keepPage: true keys the remembered page by the
+    // title, a string by that name.
+    if (argc > 1 && JS_IsObject(argv[1])) {
+        JSValue kp = JS_GetPropertyStr(c, argv[1], "keepPage");
+        if (JS_IsString(kp)) {
+            const char* k = JS_ToCString(c, kp);
+            tos_tree_keep_page(b.t, k);
+            if (k) JS_FreeCString(c, k);
+        } else if (JS_ToBool(c, kp) > 0) {
+            tos_tree_keep_page(b.t, title && title[0] ? title : "-");
+        }
+        JS_FreeValue(c, kp);
+    }
     snprintf(s_last_title, sizeof(s_last_title), "%s", title ? title : "");
     s_first_render = false;
     // 新树和它的回调一起换上；还没取走的旧树作废。/ Swap in the new tree with its callbacks; an untaken old tree is
@@ -2646,6 +2659,7 @@ bool tos_js_start(const tos_js_app_t* app) {
     s_switch = NULL;
     s_first_render = true;
     s_last_title[0] = 0;
+    tos_ui_forget_pages();
     s_on_back = JS_UNDEFINED;
     memset(s_timers, 0, sizeof(s_timers));
     install_api();

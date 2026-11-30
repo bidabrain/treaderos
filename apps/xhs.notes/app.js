@@ -423,7 +423,8 @@ function listPage() {
     if (ended[seg] === tail.id) body.push({ type: "section", text: "没有更早的了" });
     else body.push({ type: "button", text: "加载更早的", onTap: loadOlder });
   }
-  ui.render({ title: APP.title, back: true, body });
+  // 点进帖子再返回停在刚才那页。/ Back from a post lands on the same page.
+  ui.render({ title: APP.title, back: true, body }, { keepPage: "list-" + seg });
 }
 
 function postPage() {

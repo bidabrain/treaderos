@@ -57,6 +57,7 @@ typedef struct chunk {
 struct tos_tree {
     chunk_t* chunks;
     tos_node_t* root;
+    char keep[64];   // 记住页码用的名字，空是不记 / Name its page is remembered under; empty is not remembered
 };
 
 static void* arena_alloc(tos_tree_t* t, size_t n) {
@@ -80,6 +81,10 @@ static void* arena_alloc(tos_tree_t* t, size_t n) {
 tos_tree_t* tos_tree_new(void) {
     tos_tree_t* t = heap_caps_calloc(1, sizeof(*t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     return t;
+}
+
+void tos_tree_keep_page(tos_tree_t* t, const char* key) {
+    if (t) snprintf(t->keep, sizeof(t->keep), "%s", key ? key : "");
 }
 
 void tos_tree_free(tos_tree_t* t) {
@@ -1568,6 +1573,43 @@ static int s_pressed_kind;   // 0 无，1 格子，2 返回，3 上一页，4 �
                              // 4 next, 5 action
 static int s_pressed_action;
 
+/* ---- 记住的页码 / Remembered pages ---- */
+
+// 带名字的页面（tos_tree_keep_page）离开时记下停在第几页，回来时翻回去：列表点进帖子再返回不会跳回第一页。应用
+// 重新打开时清空（tos_ui_forget_pages）。/ Named pages (tos_tree_keep_page) note the page they were left on and
+// return to it: going back from a post to its list no longer jumps to the first page. Cleared when an app opens again
+// (tos_ui_forget_pages).
+#define KEEP_N 8
+
+static struct {
+    char key[64];
+    int page;
+    uint32_t used;
+} s_keep[KEEP_N];
+static uint32_t s_keep_tick;
+
+void tos_ui_forget_pages(void) { memset(s_keep, 0, sizeof(s_keep)); }
+
+static void keep_save(const char* key, int page) {
+    int slot = 0;
+    for (int i = 0; i < KEEP_N; i++) {
+        if (!strcmp(s_keep[i].key, key)) {
+            slot = i;
+            break;
+        }
+        if (s_keep[i].used < s_keep[slot].used) slot = i;
+    }
+    snprintf(s_keep[slot].key, sizeof(s_keep[slot].key), "%s", key);
+    s_keep[slot].page = page;
+    s_keep[slot].used = ++s_keep_tick;
+}
+
+static int keep_find(const char* key) {
+    for (int i = 0; i < KEEP_N; i++)
+        if (s_keep[i].key[0] && !strcmp(s_keep[i].key, key)) return s_keep[i].page;
+    return 0;
+}
+
 tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     frame_free(&s_prev);
     s_prev = s_cur;
@@ -1577,7 +1619,17 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     s_pressed_kind = 0;
     layout(&s_cur);
     for (int i = 0; i < s_cur.boxes.n; i++) s_cur.boxes.v[i].hash = box_hash(&s_cur.boxes.v[i]);
-    if (how != TOS_COMMIT_UPDATE) s_page = 0;
+    const char* out_key = how != TOS_COMMIT_ENTER && s_prev.tree ? s_prev.tree->keep : "";
+    const char* in_key = tree ? tree->keep : "";
+    if (out_key[0]) keep_save(out_key, s_page);
+    if (in_key[0]) {
+        // 同一个带名字的页面接着画（刷新、看完阅读页回来）停在原处；换回来的翻到记下的那页。/ The same named page
+        // drawn again (a refresh, back from the reader) stays put; one returned to goes to its remembered page.
+        if (strcmp(in_key, out_key)) s_page = keep_find(in_key);
+    } else if (how != TOS_COMMIT_UPDATE) {
+        s_page = 0;
+    }
+    if (s_page < 0) s_page = 0;
     if (s_page >= s_cur.pages) s_page = s_cur.pages - 1;
     // 键盘开着：页面在下面换了，先不画，关键盘时整屏画。/ Keyboard open: the page underneath changed; it is drawn
     // when the keyboard closes.
