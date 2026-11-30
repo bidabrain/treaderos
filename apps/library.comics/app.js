@@ -185,6 +185,8 @@ async function remove(it) {
   try {
     await fs.removeTree("comics:" + (it.eps ? it.name : it.path));
     fs.remove(coverKey(it));
+    // WEBTOON 给的封面也一起删。/ The cover WEBTOON gave goes too.
+    fs.remove("comics:.covers/" + it.name + ".jpg");
     delete noCover[it.name];
     delete rtl[it.name];
     note = "已删除《" + it.name + "》";
