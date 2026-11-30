@@ -39,6 +39,7 @@
 #include "pinyin_ime.h"
 #include "app_touch.h"
 #include <time.h>
+#include <sys/stat.h>
 
 #include "tos_js.h"
 #include "tos_net.h"
@@ -280,6 +281,29 @@ static void do_system(tos_sys_t what) {
 extern const uint8_t splash_png_start[] asm("_binary_splash_png_start");
 extern const uint8_t splash_png_end[] asm("_binary_splash_png_end");
 
+// 深睡标记：深睡断电前在 TF 卡上留一个小文件，开机看到它就是深睡唤醒，不画开机画面（只有关机后开机才画）；
+// 看到就删掉。浅睡不重启，本来就没有开机画面。/ Deep-sleep marker: a small file left on the TF card before deep sleep
+// cuts the power; a boot that finds it is a deep-sleep wake and skips the splash (only a boot after power-off draws
+// it), and removes it. Light sleep never restarts, so it never had a splash.
+#define DEEP_MARK "/sdcard/TreaderOS/.deepsleep"
+
+static void deep_mark_set(bool on) {
+    if (!on) {
+        remove(DEEP_MARK);
+        return;
+    }
+    mkdir("/sdcard/TreaderOS", 0755);
+    FILE* f = fopen(DEEP_MARK, "wb");
+    if (f) fclose(f);
+}
+
+static bool deep_mark_take(void) {
+    struct stat st;
+    if (stat(DEEP_MARK, &st) != 0) return false;
+    remove(DEEP_MARK);
+    return true;
+}
+
 static void boot_splash(void) {
     epd_hl_set_all_white(&s_hl);
     if (!tos_ui_draw_picture_mem(splash_png_start, (size_t)(splash_png_end - splash_png_start))) {
@@ -320,10 +344,12 @@ static void deep_sleep(void) {
     app_touch_pause();
     tos_js_stop();
     draw_lock_face(true);
+    if (card_ready()) deep_mark_set(true);
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
     tos_power_deep_sleep();
+    deep_mark_set(false);
     ESP_LOGW(TAG, "deep sleep failed, restarting");
     esp_restart();
 }
@@ -394,7 +420,10 @@ void app_main(void) {
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
     tos_transfer_set_screen(s_w, s_h);
-    boot_splash();
+    if (card_ready() && deep_mark_take())
+        ESP_LOGI(TAG, "woke from deep sleep, no splash");
+    else
+        boot_splash();
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
