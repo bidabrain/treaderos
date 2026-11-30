@@ -194,7 +194,30 @@ bool tos_ui_wallpaper_build(const char* path) {
     return ok;
 }
 
+// 画壁纸时顺手记下每 32×32 格的平均亮度，锁屏文字按底下的亮度选黑字白边或白字黑边（照 Treader 的锁屏）。
+// While drawing, the average brightness of each 32x32 cell is noted, so lock text picks black on a white outline or
+// white on a black outline from what lies beneath (as Treader's lock screen does).
+#define LUM_CELL 32
+#define LUM_W 32
+#define LUM_H 40
+static uint8_t s_lum[LUM_H][LUM_W];
+static bool s_lum_ok;
+
+int tos_ui_wallpaper_lum(int x0, int y0, int x1, int y1) {
+    if (!s_lum_ok) return -1;
+    const int c0 = x0 < 0 ? 0 : x0 / LUM_CELL, r0 = y0 < 0 ? 0 : y0 / LUM_CELL;
+    const int c1 = (x1 - 1) / LUM_CELL, r1 = (y1 - 1) / LUM_CELL;
+    uint32_t sum = 0, n = 0;
+    for (int r = r0; r <= r1 && r < LUM_H; r++)
+        for (int c = c0; c <= c1 && c < LUM_W; c++) {
+            sum += s_lum[r][c];
+            n++;
+        }
+    return n ? (int)(sum / n) : -1;
+}
+
 bool tos_ui_draw_wallpaper(const char* path) {
+    s_lum_ok = false;
     const int W = tui_w(), H = tui_h();
     // 只画缓存，不解码：锁屏时内存最紧，解码放在设壁纸和开机时。/ Draw the cache only, never decode: memory is
     // tightest when locking, so decoding happens when setting the wallpaper and at boot.
@@ -204,12 +227,14 @@ bool tos_ui_draw_wallpaper(const char* path) {
         return false;
     }
     // 一次读 32 行画，不占一整块整屏内存。/ Read and draw 32 rows at a time, without a whole-screen buffer.
-    const int rows = 32;
+    const int rows = LUM_CELL;
     const size_t stride = (size_t)W / 2;
     uint8_t* buf = heap_caps_malloc(stride * rows, PSRAM);
     bool ok = buf != NULL;
     uint8_t* fb = tui_fb();
+    uint32_t sums[LUM_W];
     for (int y = 0; ok && y < H; y += rows) {
+        memset(sums, 0, sizeof(sums));
         const int n = y + rows <= H ? rows : H - y;
         if (fread(buf, 1, stride * n, f) != stride * n) {
             ok = false;
@@ -221,9 +246,18 @@ bool tos_ui_draw_wallpaper(const char* path) {
                 const uint8_t b = row[x / 2];
                 epd_draw_pixel(x, y + r, (uint8_t)((b >> 4) * 17), fb);
                 epd_draw_pixel(x + 1, y + r, (uint8_t)((b & 0x0F) * 17), fb);
+                if (x / LUM_CELL < LUM_W) sums[x / LUM_CELL] += ((b >> 4) + (b & 0x0F)) * 17;
             }
         }
+        // rows 等于 LUM_CELL，一批正好一行格子。/ rows equals LUM_CELL, so one batch is one row of cells.
+        if (y / LUM_CELL < LUM_H)
+            for (int c = 0; c < LUM_W; c++) {
+                const int cw = W - c * LUM_CELL < LUM_CELL ? W - c * LUM_CELL : LUM_CELL;
+                const uint32_t cnt = cw > 0 ? (uint32_t)cw * n : 0;
+                s_lum[y / LUM_CELL][c] = (uint8_t)(cnt ? sums[c] / cnt : 255);
+            }
     }
+    s_lum_ok = ok;
     heap_caps_free(buf);
     fclose(f);
     return ok;

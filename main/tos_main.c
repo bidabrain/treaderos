@@ -316,6 +316,24 @@ static void boot_splash(void) {
 // 锁屏画面：设置里选了壁纸就铺满整屏画它，没选或解不开显示 TreaderOS；深睡时下面加一行“短按电源键开机”。
 // The lock face: the wallpaper picked in Settings fills the screen, else TreaderOS; deep sleep adds a "短按电源键开机"
 // line.
+// 锁屏上的文字照 Treader 的锁屏：底下偏暗就白字黑边，否则黑字白边，先在八个方向画描边再画字，粗体。
+// Lock text as on Treader's lock screen: white with a black outline over a darkish area, else black with a white
+// outline; the outline in eight directions first, then the bold text.
+static void lock_text(int x, int y_top, int px, const char* text) {
+    const int w = ttf_text_width_px(px, text);
+    const int lum = tos_ui_wallpaper_lum(x - w / 2, y_top, x + w / 2, y_top + px);
+    const bool dark = lum >= 0 && lum < 128;
+    const uint8_t ink = dark ? 0xFF : 0x00, halo = dark ? 0x00 : 0xFF;
+    ttf_set_weight(ttf_base_weight() + 250);
+    const int base = y_top + ttf_ascender_px(px), r = px >= 36 ? 3 : 2;
+    if (lum >= 0)
+        for (int dy = -r; dy <= r; dy += r)
+            for (int dx = -r; dx <= r; dx += r)
+                if (dx || dy) ttf_draw_text_px(s_fb, x + dx, base + dy, px, text, EPD_DRAW_ALIGN_CENTER, halo, halo);
+    ttf_draw_text_px(s_fb, x, base, px, text, EPD_DRAW_ALIGN_CENTER, ink, halo);
+    ttf_set_weight(ttf_base_weight());
+}
+
 static void draw_lock_face(bool deep) {
     epd_hl_set_all_white(&s_hl);
     tos_net_status_t st;
@@ -325,13 +343,11 @@ static void draw_lock_face(bool deep) {
     const bool pic = tos_ui_draw_wallpaper(wp);
     if (!pic) {
         const int px = 56;
-        ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(px), px, "TreaderOS", EPD_DRAW_ALIGN_CENTER,
-                         0x00, 0xFF);
+        lock_text(s_w / 2, s_h / 2 - 60, px, "TreaderOS");
     }
     if (deep) {
-        const int px = 28, y = pic ? s_h - 90 : s_h / 2 + 40;
-        ttf_draw_text_px(s_fb, s_w / 2, y + ttf_ascender_px(px), px, "深睡中 · 短按电源键开机", EPD_DRAW_ALIGN_CENTER, 0x00,
-                         0xFF);
+        const int px = 30, y = pic ? s_h - 96 : s_h / 2 + 40;
+        lock_text(s_w / 2, y, px, "深睡中 · 短按电源键开机");
     }
 }
 

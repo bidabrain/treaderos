@@ -259,6 +259,9 @@ bool tos_ui_wallpaper_build(const char* path);
 /// 画锁屏壁纸，只读缓存、不解码；缓存没有或过时返回 false。/ Draw the lock wallpaper from the cache only, never
 /// decoding; false when the cache is missing or stale.
 bool tos_ui_draw_wallpaper(const char* path);
+/// 刚画的壁纸在这块区域的平均亮度（0 黑到 255 白）；没画壁纸返回 -1。/ Average brightness (0 black to 255 white) of
+/// the wallpaper just drawn over this area; -1 when no wallpaper was drawn.
+int tos_ui_wallpaper_lum(int x0, int y0, int x1, int y1);
 /// 同上，图在内存里（编进固件的开机画面）。/ The same with the picture in memory (the boot splash in the firmware).
 bool tos_ui_draw_picture_mem(const uint8_t* data, size_t len);
 
