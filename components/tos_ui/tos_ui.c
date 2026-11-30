@@ -582,6 +582,117 @@ static void layout_post(cursor_t* c, const tos_node_t* n) {
     c->y += h + post_gap();
 }
 
+/* ---- 胶囊标签 / Chips ---- */
+
+// 标签多到一行等分放不下时（像 WEBTOON 的类型），照 Treader 的二级选项排：按文字宽度的胶囊，最多两行，放不下的分批，
+// 第二行最后一格是“更多 ›”，点了在这里换下一批（不经过应用，下面的内容不动）。每组标签显示到第几批记在这里，应用重画
+// 也不会跳回去；第一次出现时显示选中项所在的那一批。
+// When labels cannot share one row evenly (like WEBTOON genres), they are laid out like Treader's second-level choices:
+// chips as wide as their text, at most two rows, the rest in batches, with "更多 ›" as the last cell of the second row;
+// tapping it shows the next batch right here (not through the app; the content below stays put). The batch shown for
+// each label set is kept here, so an app redraw does not jump back; the first time it shows the selection's batch.
+#define CHIP_MORE (-2)
+#define CHIP_ROWS 2
+#define CHIP_SETS 8
+
+typedef struct {
+    uint32_t key;
+    int page, pages;
+} chip_state_t;
+
+static chip_state_t s_chips[CHIP_SETS];
+static int s_chip_next;
+
+static uint32_t chip_key(const tos_node_t* n) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < n->item_n; i++)
+        for (const char* p = n->items[i] ? n->items[i] : ""; ; p++) {
+            h = (h ^ (uint8_t)*p) * 16777619u;
+            if (!*p) break;
+        }
+    return h | 1;
+}
+
+static chip_state_t* chip_state(const tos_node_t* n, bool* fresh) {
+    const uint32_t key = chip_key(n);
+    for (int i = 0; i < CHIP_SETS; i++)
+        if (s_chips[i].key == key) {
+            *fresh = false;
+            return &s_chips[i];
+        }
+    chip_state_t* st = &s_chips[s_chip_next++ % CHIP_SETS];
+    *st = (chip_state_t){.key = key};
+    *fresh = true;
+    return st;
+}
+
+static int chip_w(const char* s) { return ttf_text_width_px(S(28), s ? s : "") + S(40); }
+static int chip_h(void) { return S(60); }
+static int chip_step(void) { return S(72); }
+
+// 排一遍：返回批数；place 为真时把第 pg 批放成格子，rows 给出这批占几行，sel_page 给出选中项在第几批。
+// One pass: returns the batch count; with place, batch pg becomes boxes, rows gives the rows it takes and sel_page the
+// batch holding the selection.
+static int chips_flow(cursor_t* c, const tos_node_t* n, int pg, bool place_boxes, int* rows, int* sel_page) {
+    const int gap = S(10), right = MARGIN + content_w(), more_w = chip_w("更多 ›");
+    int page = 0, row = 0, x = MARGIN, used = 1;
+    *sel_page = 0;
+    for (int i = 0; i < n->item_n; i++) {
+        const int w = chip_w(n->items[i]);
+        const bool last_row = row == CHIP_ROWS - 1;
+        const int limit = right - (last_row ? more_w + gap : 0);
+        if (x + w > limit && x > MARGIN) {
+            if (!last_row) {
+                row++;
+                x = MARGIN;
+            } else {
+                page++;
+                row = 0;
+                x = MARGIN;
+            }
+            i--;
+            continue;
+        }
+        if (i == n->num) *sel_page = page;
+        if (page == pg) {
+            if (row + 1 > used) used = row + 1;
+            if (place_boxes) {
+                box_t* b = place(c, n, BX_TAB, (EpdRect){x, c->y + row * chip_step(), w > content_w() ? content_w() : w,
+                                                        chip_h()});
+                if (b) {
+                    b->index = i;
+                    b->bw = true;
+                }
+            }
+        }
+        x += w + gap;
+    }
+    const int pages = page + 1;
+    if (pages > 1) used = CHIP_ROWS;
+    if (place_boxes && pages > 1) {
+        box_t* b = place(c, n, BX_TAB, (EpdRect){right - more_w, c->y + (CHIP_ROWS - 1) * chip_step(), more_w, chip_h()});
+        if (b) {
+            b->index = CHIP_MORE;
+            b->bw = true;
+        }
+    }
+    *rows = used;
+    return pages;
+}
+
+static void layout_chips(cursor_t* c, const tos_node_t* n) {
+    bool fresh = false;
+    chip_state_t* st = chip_state(n, &fresh);
+    int rows = 1, sel = 0;
+    st->pages = chips_flow(c, n, 0, false, &rows, &sel);
+    if (fresh) st->page = sel;
+    if (st->page >= st->pages) st->page = 0;
+    chips_flow(c, n, st->page, false, &rows, &sel);
+    need(c, rows * chip_step());
+    chips_flow(c, n, st->page, true, &rows, &sel);
+    c->y += rows * chip_step() + S(4);
+}
+
 static void layout_block(cursor_t* c, const tos_node_t* n) {
     switch (n->kind) {
     case TOS_POST: layout_post(c, n); return;
@@ -608,6 +719,10 @@ static void layout_block(cursor_t* c, const tos_node_t* n) {
         int per = widest > 0 ? content_w() / widest : count;
         if (per < 1) per = 1;
         if (per > count) per = count;
+        if (per < count) {
+            layout_chips(c, n);
+            return;
+        }
         // 行数一定时尽量每行一样多。/ For a given row count, keep rows as even as possible.
         const int rows = (count + per - 1) / per;
         per = (count + rows - 1) / rows;
@@ -739,6 +854,18 @@ static void layout(frame_t* f) {
         if (n->kind == TOS_DIALOG) layout_dialog(f, n);
 }
 
+// 当前帧重新排一遍（换一批胶囊标签后）。/ Lay the current frame out again (after switching a batch of chips).
+static void relayout(frame_t* f) {
+    for (int i = 0; i < f->text_n; i++) {
+        heap_caps_free(f->texts[i].starts);
+        heap_caps_free(f->texts[i].ends);
+    }
+    f->text_n = 0;
+    f->boxes.n = 0;
+    layout(f);
+    if (s_page >= f->pages) s_page = f->pages - 1;
+}
+
 /* ---- 哈希 / Hashing ---- */
 
 static uint32_t mix(uint32_t h, const void* p, size_t n) {
@@ -772,7 +899,7 @@ static uint32_t box_hash(const box_t* b) {
         }
         if (b->role == BX_TAB) {
             h = mix_int(h, b->index);
-            h = mix_str(h, b->index < n->item_n ? n->items[b->index] : NULL);
+            h = mix_str(h, b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "更多 ›");
         } else if (b->role == BX_DIALOG) {
             h = mix_str(h, n->text);
             h = mix_int(h, b->line1);
@@ -983,8 +1110,8 @@ static void draw_box(const frame_t* f, const box_t* b) {
     char buf[256];
     switch (b->role) {
     case BX_TAB: {
-        const bool on = n->num == b->index;
-        const char* label = b->index < n->item_n ? n->items[b->index] : "";
+        const bool on = b->index >= 0 && n->num == b->index;
+        const char* label = b->index == CHIP_MORE ? "更多 ›" : b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "";
         const int rad = r.height / 2;
         if (on) fill_round(r, rad, INK_BLACK);
         else stroke_round(r, rad, S(2), INK_BLACK, INK_WHITE);
@@ -1493,7 +1620,9 @@ bool tos_ui_find_text(const char* text, int* x, int* y) {
     for (int i = 0; i < s_cur.boxes.n; i++) {
         const box_t* b = &s_cur.boxes.v[i];
         if (!tappable(b, modal) || !b->node->on_tap) continue;
-        const char* t = b->role == BX_TAB && b->index < b->node->item_n ? b->node->items[b->index] : b->node->text;
+        const char* t = b->role == BX_TAB ? (b->index >= 0 && b->index < b->node->item_n ? b->node->items[b->index]
+                                                                                          : "更多 ›")
+                                          : b->node->text;
         // 帖子卡片也按作者找。/ Post cards are also found by author.
         const bool by_author = b->node->kind == TOS_POST && b->node->sub && !strcmp(b->node->sub, text);
         if (!by_author && (!t || strcmp(t, text))) continue;
@@ -1823,6 +1952,18 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     }
     switch (kind) {
     case 1:
+        if (b->role == BX_TAB && b->index == CHIP_MORE) {
+            // “更多 ›”：换下一批标签，重排这一页，不告诉应用。/ "更多 ›": the next batch of labels; relayout this page
+            // without telling the app.
+            bool fresh = false;
+            chip_state_t* st = chip_state(b->node, &fresh);
+            st->page = st->pages > 0 ? (st->page + 1) % st->pages : 0;
+            relayout(&s_cur);
+            draw_frame(&s_cur);
+            s_pending = (EpdRect){0};
+            if (out) *out = full(TOS_REFRESH_GL16);
+            break;
+        }
         ev.handler = b->node->on_tap;
         ev.index = b->role == BX_TAB ? b->index : 0;
         if (out) *out = clear;

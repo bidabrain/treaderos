@@ -534,7 +534,9 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
         JSValue items = JS_GetPropertyStr(s_ctx, o, "items");
         int64_t count = 0;
         if (JS_IsArray(items)) JS_GetLength(s_ctx, items, &count);
-        if (count > 6) count = 6;
+        // 标签多了由渲染层排成两行胶囊加“更多 ›”（照 Treader），这里只防极端情况。/ Many labels are laid out by the
+        // renderer as two rows of chips plus "更多 ›" (as Treader); this only guards against extremes.
+        if (count > 64) count = 64;
         const char** arr = tos_alloc(b->t, sizeof(char*) * (count ? count : 1));
         for (int64_t i = 0; arr && i < count; i++) {
             JSValue it = JS_GetPropertyUint32(s_ctx, items, (uint32_t)i);

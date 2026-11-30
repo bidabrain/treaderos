@@ -227,7 +227,7 @@ ui.render({
 | `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边浅灰圆底黑图形（照官方配色的图标画成它的小圆图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
 | `button` | `text`、`primary`、`disabled`、`onTap` | 按钮，`primary` 是实心 |
 | `toggle` | `text`、`value`、`onChange(v)` | 开关行 |
-| `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择。一行排不下就换成几行（每行等分），再多就翻页，所以几十个分类也能全列出来；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |
+| `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择。一行等分放得下就等分一行；放不下（比如几十个分类）就照 Treader 排成按文字宽度的两行胶囊，第二行最后一格是“更多 ›”，点了换下一批（系统自己换、不调 `onChange`，下面的内容不动），最多 64 个；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |
 | `progress` | `text`、`value` | 进度条（0～100） |
 | `input` | `text`、`value`、`placeholder`、`chinese`、`onSubmit(v)` | 点了打开系统键盘（含拼音）；`chinese: false` 只开英文键盘（网址、密码） |
 | `grid` | `cells: [{text, badge, image, onTap}]` | 三列封面网格；`image` 是卡上图片路径（见 3.6，JPEG / PNG 或 `fs.makeCover` 做的 `.cov`），没有就画文字封面；缩略图系统缓存最近 12 张 |

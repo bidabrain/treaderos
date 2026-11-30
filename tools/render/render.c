@@ -186,12 +186,28 @@ static void scenes(void) {
     commit(TOS_COMMIT_NAV);
     shot("chips");
     {
+        // 标签多了是两行胶囊加“更多 ›”（照 Treader）：换批不翻整页、不通知应用，所有标签都换得到，封面网格还在第一页。
+        // Many labels make two rows of chips plus "更多 ›" (as Treader): switching batches does not turn the page or tell
+        // the app, every label can be reached, and the cover grid stays on page one.
         static const char* const want[] = {"类型一", "超能力", "最后一个", "作品 9", "检查更新"};
+        int more_taps = 0;
         for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
             int x, y, pg;
             bool found = false;
             while (tos_ui_page() > 0) tos_ui_turn(-1);
-            for (pg = 0; pg < 6 && !(found = tos_ui_find_text(want[i], &x, &y)); pg++) tos_ui_turn(1);
+            for (int k = 0; k < 6 && !(found = tos_ui_find_text(want[i], &x, &y)); k++) {
+                if (!tos_ui_find_text("更多 ›", &x, &y)) break;
+                const tos_present_t d = tos_ui_press(x, y);
+                (void)d;
+                tos_present_t out;
+                const tos_event_t ev = tos_ui_release(true, &out);
+                if (ev.handler != TOS_H_NONE) {
+                    printf("CHECK %3d%% \"更多\" reached the app\n", tos_ui_scale());
+                    s_bad++;
+                }
+                more_taps++;
+            }
+            for (pg = 0; pg < 6 && !found && !(found = tos_ui_find_text(want[i], &x, &y)); pg++) tos_ui_turn(1);
             if (!found || x < 0 || x >= W || y < 0 || y >= H) {
                 printf("CHECK %3d%% chip \"%s\" not reachable\n", tos_ui_scale(), want[i]);
                 s_bad++;
