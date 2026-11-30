@@ -29,6 +29,7 @@
 #include "book_image.h"
 #include "esp_heap_caps.h"
 #include "tos_ui_priv.h"
+#include "tos_pack.h"
 
 /* ---- 图形 / Pictograms ---- */
 
@@ -473,14 +474,24 @@ bool ticon_thumb(EpdRect r, const char* path) {
             break;
         }
     if (!t) {
-        FILE* f = fopen(path, "rb");
-        if (!f) return false;
-        fseek(f, 0, SEEK_END);
-        const long n = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        uint8_t* data = n > 0 && n <= 8 * 1024 * 1024 ? heap_caps_malloc((size_t)n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
-        const bool ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
-        fclose(f);
+        uint8_t* data = NULL;
+        long n = 0;
+        bool ok = false;
+        size_t plen = 0;
+        if ((data = tos_pack_read(path, &plen)) != NULL) {
+            // 打包缓存里的一条（列表缩略图）。/ An entry in a pack cache (list thumbnails).
+            n = (long)plen;
+            ok = true;
+        } else {
+            FILE* f = fopen(path, "rb");
+            if (!f) return false;
+            fseek(f, 0, SEEK_END);
+            n = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            data = n > 0 && n <= 8 * 1024 * 1024 ? heap_caps_malloc((size_t)n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+            ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
+            fclose(f);
+        }
         uint8_t* px = NULL;
         uint16_t w = 0, h = 0;
         if (ok && n > 8 && !memcmp(data, "TRC1", 4)) {

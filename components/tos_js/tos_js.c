@@ -33,6 +33,7 @@
 #include "quickjs.h"
 #include "tos_json.h"
 #include "tos_net.h"
+#include "tos_pack.h"
 #include "tos_pkg.h"
 #include "tos_transfer.h"
 #include "book_epub.h"
@@ -1037,13 +1038,14 @@ static void put_fn(JSValueConst obj, const char* name, JSCFunction* fn, int argc
 /* ---- 联网（异步，Promise）/ Networking (async, Promises) ---- */
 
 // 发出去还没回来的请求：回来时按编号找到对应的 Promise。/ Requests in flight; results find their Promise by id.
-typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL, PK_SCAN } pkind_t;
+typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL, PK_SCAN, PK_PACK } pkind_t;
 #define MAX_PENDING 8
 typedef struct {
     int job;
     pkind_t kind;
     JSValue resolve, reject;
-    char cache[200];   // remote.call 的缓存文件（不缓存则空）/ remote.call cache file (empty when not cached)
+    char cache[260];   // remote.call 的缓存文件，或 PK_PACK 要存进的打包缓存路径 / remote.call cache file, or the pack
+                       // cache path a PK_PACK download goes into
 } pending_t;
 static pending_t s_pending_calls[MAX_PENDING];
 static char* s_manifest;   // 当前应用的 manifest（判断哪些函数能缓存）/ Current app's manifest (which calls cache)
@@ -1094,14 +1096,14 @@ static char* read_text(const char* path, size_t max) {
 }
 
 static void write_text(const char* path, const char* data, size_t len) {
-    char dir[220];
+    char dir[270];
     snprintf(dir, sizeof(dir), "%s", path);
     char* slash = strrchr(dir, '/');
     if (slash) {
         *slash = 0;
         mkdirs(dir);
     }
-    char tmp[230];
+    char tmp[280];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE* f = fopen(tmp, "wb");
     if (!f) return;
@@ -1268,6 +1270,16 @@ static JSValue js_fs_stat(JSContext* c, JSValueConst t, int argc, JSValueConst* 
     const bool ok = card_path(c, in, path, sizeof(path));
     JS_FreeCString(c, in);
     if (!ok) return JS_EXCEPTION;
+    size_t plen = 0;
+    char pb[200], pk[64];
+    if (tos_pack_split(path, pb, sizeof(pb), pk, sizeof(pk))) {
+        // 打包缓存里的一条。/ An entry in a pack cache.
+        if (!tos_pack_stat(path, &plen)) return JS_NULL;
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "size", JS_NewFloat64(c, (double)plen));
+        JS_SetPropertyStr(c, o, "dir", JS_FALSE);
+        return o;
+    }
     struct stat st;
     if (stat(path, &st) != 0) return JS_NULL;
     JSValue o = JS_NewObject(c);
@@ -1284,6 +1296,8 @@ static JSValue js_fs_remove(JSContext* c, JSValueConst t, int argc, JSValueConst
     const bool ok = card_path(c, in, path, sizeof(path));
     JS_FreeCString(c, in);
     if (!ok) return JS_EXCEPTION;
+    char pb[200], pk[64];
+    if (tos_pack_split(path, pb, sizeof(pb), pk, sizeof(pk))) return JS_NewBool(c, tos_pack_stat(path, NULL) && tos_pack_put(path, NULL, 0));
     struct stat st;
     return JS_NewBool(c, stat(path, &st) == 0 && !S_ISDIR(st.st_mode) && remove(path) == 0);
 }
@@ -1315,6 +1329,13 @@ static JSValue js_remote_save(JSContext* c, JSValueConst t, int argc, JSValueCon
     if (!ok) return JS_EXCEPTION;
     char path[200];
     snprintf(path, sizeof(path), "/v1/apps/%s/blob/%s", pkg->id, sha);
+    // 存进打包缓存（"….pack#key"）：下到内存、最多 2 MB，回来再追加。/ Into a pack cache ("….pack#key"): fetched into
+    // memory, up to 2 MB, and appended on return.
+    char pb[200], pk[64];
+    if (tos_pack_split(dest, pb, sizeof(pb), pk, sizeof(pk))) {
+        const tos_net_req_t req = {.path = path, .app_hash = pkg->hash, .max_body = 2 * 1024 * 1024};
+        return promise_for(c, tos_net_submit(&req), PK_PACK, dest);
+    }
     const tos_net_req_t req = {.path = path, .save_to = dest, .app_hash = pkg->hash};
     return promise_for(c, tos_net_submit(&req), PK_DOWNLOAD, NULL);
 }
@@ -1734,6 +1755,12 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             JS_FreeValue(c, list);
             v = error_value(c, r->error[0] ? r->error : "扫描失败");
         }
+    } else if (q->kind == PK_PACK) {
+        // 下到内存里，再追加进打包缓存（不在卡上建小文件）。/ Downloaded into memory, then appended to the pack cache
+        // (no small file on the card).
+        ok = r->err == ESP_OK && r->status == 200 && r->body && tos_pack_put(q->cache, (const uint8_t*)r->body, r->len);
+        v = ok ? JS_NewBool(c, true)
+               : error_value(c, r->error[0] ? r->error : r->status == 200 ? "写不进 TF 卡" : "下载失败");
     } else if (q->kind == PK_DOWNLOAD) {
         ok = r->err == ESP_OK && r->status == 200;
         v = ok ? JS_NewBool(c, true) : error_value(c, r->error[0] ? r->error : "下载失败");

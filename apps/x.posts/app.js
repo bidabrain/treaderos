@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 内容流应用的设备部分（小红书、微博、X 三个共用这一份写法，只是 APP 不同），界面照 Treader 的这三个标签：
 // - 列表是帖子卡片：头像、粗体作者、时间和图数，正文几行，底边赞和评论；小红书封面在左，微博、X 的第一张图在正文
-//   下面；没看过的头像上有黑点。缩略图由宿主裁好转灰度，存在应用数据里（最多 150 张）。
+//   下面；没看过的头像上有黑点。缩略图由宿主裁好转灰度，存在应用数据的打包缓存里（两个 3 MB 段文件轮换）。
 // - 点开一条：顶上分段“图片 N | 正文 | 评论 N”；图片是宿主打成一屏一页的 CBZ，用阅读页看（存在应用缓存里，只留最近
 //   30 条）；正文和评论按页翻。
 // - 刷新由宿主在后台用共享浏览器取（按它的防风控节奏）；暂停时显示原因和“继续”。列表存在应用数据里，离线也能看。
@@ -10,7 +10,8 @@
 // Treader's three tabs:
 // - The list is post cards: avatar, bold author, time and picture count, a few lines of text, likes and comments at the
 //   bottom; the Xiaohongshu cover sits on the left, the first Weibo / X picture below the text; unseen posts have a
-//   dot on the avatar. Thumbnails are cropped and grayed by the host and kept in the app's data (at most 150).
+//   dot on the avatar. Thumbnails are cropped and grayed by the host and kept in a pack cache in the app's data (two
+//   3 MB segment files written in turn).
 // - Opening one: a "Pictures N | Text | Comments N" segment on top; pictures are a one-page-per-screen CBZ from the
 //   host read in the reading page (kept in the app cache, last 30 posts only); text and comments turn by page.
 // - Refreshes are fetched by the host in the background with the shared browser (at its anti-risk pace); a pause shows
@@ -32,7 +33,6 @@ const APP = {
 let seg = storage.get("seg", APP.segs[0][0]);
 let lists = storage.get("lists", {});   // seg → [brief]
 let cached = storage.get("cached", []); // 存在卡上的图包 id，新的在前 / image packs on the card, newest first
-let thumbs = storage.get("thumbs", []); // 存在卡上的缩略图 id，新的在前 / thumbnails on the card, newest first
 let seen = storage.get("seen", []);     // 看过的帖子 id，新的在前 / posts opened, newest first
 let page = "list";
 let post = null;                        // {brief, detail}
@@ -43,13 +43,14 @@ let status = null;
 let polling = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const thumbPath = (id) => "data:thumbs/" + id + ".jpg";
+// 缩略图都存进打包缓存（两个大段文件轮换，照 Treader 的缓存包），不在卡上一张一个小文件。/ Thumbnails all go into a
+// pack cache (two large segment files in turn, after Treader's cache pack), never one small file each on the card.
+const thumbPath = (id) => "data:thumbs.pack#" + id;
 
 function save() {
   storage.set("seg", seg);
   storage.set("lists", lists);
   storage.set("cached", cached);
-  storage.set("thumbs", thumbs);
   storage.set("seen", seen);
 }
 
@@ -107,10 +108,6 @@ async function fetchThumbs() {
       } catch {
         continue;
       }
-      thumbs = [b.id, ...thumbs.filter((x) => x !== b.id)];
-      for (const id of thumbs.slice(150)) fs.remove(thumbPath(id));
-      thumbs = thumbs.slice(0, 150);
-      storage.set("thumbs", thumbs);
       if (++fresh % 3 === 0) draw();
     }
   } finally {

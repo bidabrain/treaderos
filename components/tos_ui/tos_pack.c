@@ -1,0 +1,286 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：打包缓存的实现：两个段文件轮流写，记录是 "TPR1" + key 长度（1 字节）+ 数据长度（4 字节）+ key + 数据；段头
+ * "TPS1" + 代数（4 字节），代数大的是当前段。第一次用到一个缓存时扫两段的记录头建索引（只读头、跳过数据），之后每次
+ * 用前看一眼当前段还在不在（应用卸载、删数据、换卡后重建）。
+ *
+ * English: Pack cache implementation: two segment files written in turn; a record is "TPR1" + key length (1 byte) +
+ * data length (4 bytes) + key + data; a segment header is "TPS1" + generation (4 bytes), the higher generation being
+ * current. The first use of a cache scans both segments' record headers (headers only, skipping data) into an index;
+ * each later use checks that the current segment still exists (rebuilt after an uninstall, a data wipe or a card swap).
+ *
+ * 冻结：只写 TF 卡；不建别的小文件。/ Frozen: writes the TF card only; no other small files.
+ */
+#include "tos_pack.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+
+static const char* TAG = "tos_pack";
+
+#define PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define SEG_CAP (3 * 1024 * 1024)
+#define SEG_HDR 8
+#define REC_HDR 9
+#define KEY_MAX 48
+#define DATA_MAX (2 * 1024 * 1024)
+#define MAX_PACKS 6
+
+typedef struct {
+    char key[KEY_MAX];
+    uint8_t seg;
+    uint32_t off;   // 数据开头 / Start of the data
+    uint32_t len;
+} entry_t;
+
+typedef struct {
+    char base[200];
+    bool loaded;
+    int cur;
+    uint32_t gen[2];
+    uint32_t end[2];   // 每段有效内容的结尾 / End of each segment's valid content
+    entry_t* v;
+    int n, cap;
+    unsigned use;      // 最近用过的顺序，表满了换掉最久没用的 / Recency, to replace the stalest when the table is full
+} pack_t;
+
+static pack_t s_packs[MAX_PACKS];
+static unsigned s_tick;
+
+bool tos_pack_split(const char* path, char* base, size_t base_cap, char* key, size_t key_cap) {
+    const char* m = path ? strstr(path, ".pack#") : NULL;
+    if (!m) return false;
+    const size_t bl = (size_t)(m - path) + 5;
+    const char* k = m + 6;
+    const size_t kl = strlen(k);
+    if (!kl || kl >= KEY_MAX || kl >= key_cap || bl >= base_cap || strchr(k, '/')) return false;
+    memcpy(base, path, bl);
+    base[bl] = 0;
+    memcpy(key, k, kl + 1);
+    return true;
+}
+
+static void seg_path(const pack_t* p, int seg, char* out, size_t cap) { snprintf(out, cap, "%s.%d", p->base, seg); }
+
+static entry_t* find(pack_t* p, const char* key) {
+    for (int i = 0; i < p->n; i++)
+        if (!strcmp(p->v[i].key, key)) return &p->v[i];
+    return NULL;
+}
+
+static void drop(pack_t* p, const char* key) {
+    entry_t* e = find(p, key);
+    if (e) *e = p->v[--p->n];
+}
+
+static bool add(pack_t* p, const char* key, int seg, uint32_t off, uint32_t len) {
+    drop(p, key);
+    if (!len) return true;
+    if (p->n == p->cap) {
+        const int cap = p->cap ? p->cap * 2 : 64;
+        entry_t* v = heap_caps_realloc(p->v, (size_t)cap * sizeof(*v), PSRAM);
+        if (!v) return false;
+        p->v = v;
+        p->cap = cap;
+    }
+    entry_t* e = &p->v[p->n++];
+    snprintf(e->key, sizeof(e->key), "%s", key);
+    e->seg = (uint8_t)seg;
+    e->off = off;
+    e->len = len;
+    return true;
+}
+
+static uint32_t rd32(const uint8_t* b) { return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24; }
+static void wr32(uint8_t* b, uint32_t v) {
+    b[0] = v;
+    b[1] = v >> 8;
+    b[2] = v >> 16;
+    b[3] = v >> 24;
+}
+
+// 扫一段：读段头和每条记录头，碰到不完整或不对的就停（那以后都当没有）。/ Scan a segment: read its header and each
+// record header, stopping at anything incomplete or wrong (everything after counts as absent).
+static void scan(pack_t* p, int seg) {
+    char path[220];
+    seg_path(p, seg, path, sizeof(path));
+    p->gen[seg] = 0;
+    p->end[seg] = 0;
+    FILE* f = fopen(path, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t h[REC_HDR];
+    if (size < SEG_HDR || fread(h, 1, SEG_HDR, f) != SEG_HDR || memcmp(h, "TPS1", 4)) {
+        fclose(f);
+        return;
+    }
+    p->gen[seg] = rd32(h + 4);
+    uint32_t pos = SEG_HDR;
+    char key[KEY_MAX];
+    while (pos + REC_HDR <= (uint32_t)size) {
+        if (fseek(f, pos, SEEK_SET) || fread(h, 1, REC_HDR, f) != REC_HDR || memcmp(h, "TPR1", 4)) break;
+        const uint8_t kl = h[4];
+        const uint32_t len = rd32(h + 5);
+        if (!kl || kl >= KEY_MAX || len > DATA_MAX || pos + REC_HDR + kl + len > (uint32_t)size) break;
+        if (fread(key, 1, kl, f) != kl) break;
+        key[kl] = 0;
+        add(p, key, seg, pos + REC_HDR + kl, len);
+        pos += REC_HDR + kl + len;
+    }
+    p->end[seg] = pos;
+    fclose(f);
+}
+
+static void load(pack_t* p) {
+    p->n = 0;
+    p->gen[0] = p->gen[1] = p->end[0] = p->end[1] = 0;
+    // 先读旧段再读新段，同 key 新的盖旧的。/ Older segment first, then the newer, so newer entries win.
+    char path[220];
+    struct stat st;
+    seg_path(p, 0, path, sizeof(path));
+    const bool has0 = stat(path, &st) == 0;
+    seg_path(p, 1, path, sizeof(path));
+    const bool has1 = stat(path, &st) == 0;
+    if (has0) scan(p, 0);
+    if (has1) scan(p, 1);
+    if (has0 && has1) {
+        // 两段都在：按代数重扫一遍，旧的先。/ Both present: rescan by generation, the older first.
+        const int older = p->gen[0] <= p->gen[1] ? 0 : 1;
+        p->n = 0;
+        scan(p, older);
+        scan(p, 1 - older);
+    }
+    p->cur = p->gen[1] > p->gen[0] ? 1 : 0;
+    p->loaded = true;
+    ESP_LOGI(TAG, "%s: %d entries, seg %d", p->base, p->n, p->cur);
+}
+
+// 找到（或建起）一个缓存；当前段不见了（卸载、删数据、换卡）就重建索引。/ Find (or set up) a cache; rebuild the index
+// when the current segment vanished (uninstall, data wipe, card swap).
+static pack_t* open_pack(const char* base) {
+    pack_t* p = NULL;
+    for (int i = 0; i < MAX_PACKS; i++)
+        if (s_packs[i].loaded && !strcmp(s_packs[i].base, base)) p = &s_packs[i];
+    if (p) {
+        char path[220];
+        struct stat st;
+        seg_path(p, p->cur, path, sizeof(path));
+        const bool present = stat(path, &st) == 0;
+        if ((p->end[p->cur] && (!present || (uint32_t)st.st_size < p->end[p->cur])) || (!p->end[p->cur] && present))
+            load(p);
+    } else {
+        p = &s_packs[0];
+        for (int i = 0; i < MAX_PACKS; i++) {
+            if (!s_packs[i].loaded) {
+                p = &s_packs[i];
+                break;
+            }
+            if (s_packs[i].use < p->use) p = &s_packs[i];
+        }
+        entry_t* keep = p->v;
+        const int cap = p->cap;
+        memset(p, 0, sizeof(*p));
+        p->v = keep;
+        p->cap = cap;
+        snprintf(p->base, sizeof(p->base), "%s", base);
+        load(p);
+    }
+    p->use = ++s_tick;
+    return p;
+}
+
+// 换到另一段：清空它、写新段头，里面原来的作废。/ Switch to the other segment: empty it and write a new header,
+// dropping what it held.
+static bool rotate(pack_t* p) {
+    const int next = p->end[p->cur] ? 1 - p->cur : p->cur;
+    char path[220];
+    seg_path(p, next, path, sizeof(path));
+    FILE* f = fopen(path, "wb");
+    if (!f) return false;
+    uint8_t h[SEG_HDR];
+    memcpy(h, "TPS1", 4);
+    const uint32_t gen = (p->gen[0] > p->gen[1] ? p->gen[0] : p->gen[1]) + 1;
+    wr32(h + 4, gen);
+    const bool ok = fwrite(h, 1, SEG_HDR, f) == SEG_HDR;
+    if (fclose(f) != 0 || !ok) return false;
+    for (int i = 0; i < p->n;)
+        if (p->v[i].seg == next) p->v[i] = p->v[--p->n];
+        else i++;
+    p->gen[next] = gen;
+    p->end[next] = SEG_HDR;
+    p->cur = next;
+    return true;
+}
+
+bool tos_pack_put(const char* path, const uint8_t* data, size_t len) {
+    char base[200], key[KEY_MAX];
+    if (!tos_pack_split(path, base, sizeof(base), key, sizeof(key)) || len > DATA_MAX) return false;
+    pack_t* p = open_pack(base);
+    const uint32_t kl = (uint32_t)strlen(key), rec = REC_HDR + kl + (uint32_t)len;
+    if (!p->end[p->cur] || p->end[p->cur] + rec > SEG_CAP) {
+        if (!rotate(p)) {
+            ESP_LOGW(TAG, "%s: cannot start a segment", base);
+            return false;
+        }
+    }
+    char seg[220];
+    seg_path(p, p->cur, seg, sizeof(seg));
+    FILE* f = fopen(seg, "r+b");
+    if (!f) return false;
+    uint8_t h[REC_HDR];
+    memcpy(h, "TPR1", 4);
+    h[4] = (uint8_t)kl;
+    wr32(h + 5, (uint32_t)len);
+    const uint32_t at = p->end[p->cur];
+    bool ok = fseek(f, at, SEEK_SET) == 0 && fwrite(h, 1, REC_HDR, f) == REC_HDR && fwrite(key, 1, kl, f) == kl &&
+              (!len || fwrite(data, 1, len, f) == len);
+    // 截掉后面可能残留的半条。/ Cut off any half record left after it.
+    if (ok) ok = fflush(f) == 0 && ftruncate(fileno(f), at + rec) == 0;
+    ok = fclose(f) == 0 && ok;
+    if (!ok) {
+        ESP_LOGW(TAG, "%s: write failed", seg);
+        load(p);
+        return false;
+    }
+    p->end[p->cur] = at + rec;
+    return add(p, key, p->cur, at + REC_HDR + kl, (uint32_t)len);
+}
+
+bool tos_pack_stat(const char* path, size_t* len) {
+    char base[200], key[KEY_MAX];
+    if (!tos_pack_split(path, base, sizeof(base), key, sizeof(key))) return false;
+    const entry_t* e = find(open_pack(base), key);
+    if (e && len) *len = e->len;
+    return e != NULL;
+}
+
+uint8_t* tos_pack_read(const char* path, size_t* len) {
+    char base[200], key[KEY_MAX];
+    if (!tos_pack_split(path, base, sizeof(base), key, sizeof(key))) return NULL;
+    pack_t* p = open_pack(base);
+    const entry_t* e = find(p, key);
+    if (!e) return NULL;
+    char seg[220];
+    seg_path(p, e->seg, seg, sizeof(seg));
+    FILE* f = fopen(seg, "rb");
+    if (!f) return NULL;
+    uint8_t* data = heap_caps_malloc(e->len ? e->len : 1, PSRAM);
+    const bool ok = data && fseek(f, e->off, SEEK_SET) == 0 && fread(data, 1, e->len, f) == e->len;
+    fclose(f);
+    if (!ok) {
+        heap_caps_free(data);
+        return NULL;
+    }
+    if (len) *len = e->len;
+    return data;
+}

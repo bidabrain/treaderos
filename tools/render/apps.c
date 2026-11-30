@@ -13,6 +13,7 @@
  *
  * 冻结：只在电脑上跑。/ Frozen: host-only.
  */
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 #include "tos_js.h"
 #include "tos_pkg.h"
 #include "tos_ui.h"
+#include "tos_pack.h"
 #include "pinyin_ime.h"
 #include "tos_net.h"
 #include "ttf_font.h"
@@ -705,6 +707,67 @@ int main(int argc, char** argv) {
         shot("qr_block");
     }
 
+    // 打包缓存：存取、覆盖、删除；写满轮换后卡上只有两个段文件；尾巴上半条记录当没有；目录被删后重建。
+    // Pack cache: put, get, overwrite, delete; rotation keeps only two segment files; a half record at the tail counts
+    // as absent; rebuilt after its folder is deleted.
+    {
+        mkdir("build/render/pack", 0755);
+        remove("build/render/pack/t.pack.0");
+        remove("build/render/pack/t.pack.1");
+        static uint8_t big[200 * 1024];
+        for (size_t i = 0; i < sizeof(big); i++) big[i] = (uint8_t)(i * 7);
+        size_t len = 0;
+        check("pack put", tos_pack_put("build/render/pack/t.pack#a", (const uint8_t*)"hello", 5));
+        uint8_t* got = tos_pack_read("build/render/pack/t.pack#a", &len);
+        check("pack read back", got && len == 5 && !memcmp(got, "hello", 5));
+        free(got);
+        check("pack overwrite", tos_pack_put("build/render/pack/t.pack#a", (const uint8_t*)"world!", 6) &&
+                                    tos_pack_stat("build/render/pack/t.pack#a", &len) && len == 6);
+        check("pack delete", tos_pack_put("build/render/pack/t.pack#a", NULL, 0) &&
+                                 !tos_pack_stat("build/render/pack/t.pack#a", NULL));
+        // 写 40 张 200 KB（8 MB，超过两段）：最新的都在，最早的被轮换掉，目录里只有两个段文件。/ Write 40 x 200 KB
+        // (8 MB, more than two segments): the newest remain, the oldest rotated out, only two segment files.
+        char key[64];
+        bool all = true;
+        for (int i = 0; i < 40; i++) {
+            snprintf(key, sizeof(key), "build/render/pack/t.pack#k%d", i);
+            big[0] = (uint8_t)i;
+            all = all && tos_pack_put(key, big, sizeof(big));
+        }
+        check("pack writes across rotations", all);
+        got = tos_pack_read("build/render/pack/t.pack#k39", &len);
+        check("pack keeps the newest", got && len == sizeof(big) && got[0] == 39 && got[1] == big[1]);
+        free(got);
+        check("pack drops the oldest", !tos_pack_stat("build/render/pack/t.pack#k0", NULL));
+        int files = 0;
+        DIR* d = opendir("build/render/pack");
+        for (struct dirent* e; d && (e = readdir(d));) files += e->d_name[0] != '.';
+        if (d) closedir(d);
+        check("pack is two files", files == 2);
+        // 尾巴追加半条（像掉电），换一个缓存名再回来逼它重读：半条当没有，之前的都在。/ Append half a record at the
+        // tail (like a power cut) and force a reread: the half record is absent, the earlier ones remain.
+        struct stat st0, st1;
+        stat("build/render/pack/t.pack.0", &st0);
+        stat("build/render/pack/t.pack.1", &st1);
+        FILE* f = fopen(st0.st_mtime >= st1.st_mtime ? "build/render/pack/t.pack.0" : "build/render/pack/t.pack.1", "ab");
+        static const uint8_t torn[12] = {'T', 'P', 'R', '1', 3, 0xFF, 0xFF, 0, 0, 'k', 'X', 'X'};
+        fwrite(torn, 1, sizeof(torn), f);
+        fclose(f);
+        for (int i = 0; i < 8; i++) {
+            snprintf(key, sizeof(key), "build/render/pack/o%d.pack#x", i);
+            tos_pack_stat(key, NULL);
+        }
+        check("pack survives a torn tail", tos_pack_stat("build/render/pack/t.pack#k39", NULL) &&
+                                               !tos_pack_stat("build/render/pack/t.pack#kXX", NULL));
+        check("pack appends after a torn tail", tos_pack_put("build/render/pack/t.pack#after", (const uint8_t*)"ok", 2) &&
+                                                    tos_pack_stat("build/render/pack/t.pack#after", NULL));
+        remove("build/render/pack/t.pack.0");
+        remove("build/render/pack/t.pack.1");
+        check("pack forgets deleted files", !tos_pack_stat("build/render/pack/t.pack#k39", NULL));
+        check("pack starts over", tos_pack_put("build/render/pack/t.pack#new", (const uint8_t*)"x", 1) &&
+                                      tos_pack_stat("build/render/pack/t.pack#new", NULL));
+    }
+
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
@@ -721,16 +784,12 @@ int main(int argc, char** argv) {
                 mkdir(dir, 0755);
                 snprintf(dir, sizeof(dir), ROOT "/%s/data", feeds[i][1]);
                 mkdir(dir, 0755);
-                snprintf(path, sizeof(path), "%s/thumbs", dir);
-                mkdir(path, 0755);
-                snprintf(path, sizeof(path), "%s/thumbs/p1.jpg", dir);
+                snprintf(path, sizeof(path), "%s/thumbs.pack#p1", dir);
                 FILE* src = fopen("tools/render/fixtures/progressive-small.jpg", "rb");
-                FILE* dst = fopen(path, "wb");
-                char buf[8192];
-                size_t n;
-                while (src && dst && (n = fread(buf, 1, sizeof(buf), src)) > 0) fwrite(buf, 1, n, dst);
+                static uint8_t buf[256 * 1024];
+                const size_t n = src ? fread(buf, 1, sizeof(buf), src) : 0;
                 if (src) fclose(src);
-                if (dst) fclose(dst);
+                check("thumbnail goes into the pack", n && tos_pack_put(path, buf, n));
                 snprintf(path, sizeof(path), "%s/store.json", dir);
                 FILE* f = fopen(path, "wb");
                 if (f) {

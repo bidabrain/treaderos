@@ -297,6 +297,14 @@ fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封�
 
 路径里不许有 `..`、`\` 和空段。
 
+**打包缓存**：很多小东西（列表缩略图、头像这类）不要一个一个存成小文件。TF 卡上建、删小文件很慢，会拖慢整个系统。路径写成 `<名字>.pack#<key>`（如 `data:thumbs.pack#123`），系统把它们追加进两个大的段文件（`thumbs.pack.0` / `.1`），写满一段（3 MB）就清空另一段接着写，旧的自动作废，卡上永远只有两个文件。
+- `remote.save(blob, "data:thumbs.pack#123")` 直接存进去（单条最多 2 MB）。
+- `image: "data:thumbs.pack#123"` 直接能画。
+- `fs.stat` 看有没有。
+- `fs.remove` 删一条。
+
+key 最长 47 个字符、不能有 `/`。内容可能被轮换掉，要当缓存用：没有了就再取。
+
 ### 3.7 宿主：`remote`
 
 ```js
@@ -533,7 +541,7 @@ data/                        ← compose 里挂进容器的 /data
 - **进度**：看书看漫画用 `onProgress` 随时存，不要只在返回时存（应用随时可能被切走）。
 - **删东西要确认**：删书、删漫画、卸载都先弹 `dialog`，说清楚删了找不回来。
 - **按时拉内容**：放进 `schedule`，间隔、开关、睡眠时段做成设置项让用户改；设备上的“刷新”只是立刻多拉一次。
-- **内容流列表**：用 `post` 卡片。缩略图让宿主裁好转灰度（`ctx.image.gray`，`fit: "cover"`；左边封面 300×400，正文下面的图 480×310），设备后台一张张取、存进 `data:` 下面并限制张数，每取到几张重画一次；完整写法见 `apps/xhs.notes`（`thumb` / `thumbDone`）。点开一条照样用 `tabs` 分“图片 N | 正文 | 评论 N”，评论用 `post` 加 `avatar: false`。
+- **内容流列表**：用 `post` 卡片。缩略图让宿主裁好转灰度（`ctx.image.gray`，`fit: "cover"`；左边封面 300×400，正文下面的图 480×310），设备后台一张张取、存进打包缓存 `data:thumbs.pack#<id>`（见 3.6，不要一张一个文件），每取到几张重画一次；完整写法见 `apps/xhs.notes`（`thumb` / `thumbDone`）。点开一条照样用 `tabs` 分“图片 N | 正文 | 评论 N”，评论用 `post` 加 `avatar: false`。
 - **关注列表、登录**：放在宿主面板页（5.2），列表存在 `ctx.kv`；用 WebDAV 备份的写法见 `apps/xhs.notes/dav.js`（小红书、微博的备份文件和 Treader 同名同格式，能互相恢复）。
 
 ---
