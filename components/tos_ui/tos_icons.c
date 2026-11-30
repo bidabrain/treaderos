@@ -500,6 +500,13 @@ typedef struct {
 
 static thumb_t s_thumbs[THUMB_N];
 
+void ticon_flush_thumbs(void) {
+    for (int i = 0; i < THUMB_N; i++) {
+        free(s_thumbs[i].px);
+        s_thumbs[i] = (thumb_t){0};
+    }
+}
+
 // 等比铺满 dw×dh、从中间裁（最近邻）。/ Fill dw x dh keeping proportions, cropped from the middle (nearest
 // neighbour).
 static uint8_t* crop_fill(const uint8_t* src, int sw, int sh, int dw, int dh) {
@@ -566,7 +573,15 @@ bool ticon_thumb(EpdRect r, const char* path) {
             // the middle, so no gray bands when the cell and cover proportions differ.
             uint8_t* dec = NULL;
             uint16_t dw = 0, dh = 0;
-            if (book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, true, &dec, &dw, &dh) && dw && dh) {
+            bool got = book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, true, &dec, &dw, &dh);
+            if (!got) {
+                // 解不开多半是 PSRAM 碎了：放掉别的缩略图再试一次。/ A failure is usually fragmented PSRAM: free the
+                // other thumbnails and try once more.
+                ESP_LOGW("tos_icons", "thumb %s: %s; retrying with the cache freed", path, book_image_last_error());
+                ticon_flush_thumbs();
+                got = book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, true, &dec, &dw, &dh);
+            }
+            if (got && dw && dh) {
                 px = crop_fill(dec, dw, dh, r.width, r.height);
                 if (px) {
                     w = (uint16_t)r.width;

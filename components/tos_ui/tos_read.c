@@ -249,7 +249,16 @@ static bool draw_fit(const uint8_t* data, size_t len) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
     uint8_t* px = NULL;
     uint16_t w = 0, h = 0;
-    if (!data || !book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h) || !w || !h) {
+    bool ok = data && book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h) && w && h;
+    if (!ok && data) {
+        // 整屏图要一大块连续 PSRAM：放掉列表缩略图缓存再试一次。/ A full-screen picture needs one large PSRAM block:
+        // free the list thumbnail cache and try once more.
+        free(px);
+        px = NULL;
+        ticon_flush_thumbs();
+        ok = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h) && w && h;
+    }
+    if (!ok) {
         free(px);
         return false;
     }

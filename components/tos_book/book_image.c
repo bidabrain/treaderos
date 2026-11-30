@@ -502,7 +502,10 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     book_image_out_size((unsigned)w, (unsigned)h, budget, &uw, &uh);
     const int dw = (int)uw, dh = (int)uh;
     size_t size = (size_t)dw * dh;
-    if (size > budget) return false;
+    if (size > budget) {
+        snprintf(s_why, sizeof(s_why), "输出太大（%d×%d）", dw, dh);
+        return false;
+    }
     const int comps = jpeg ? 1 : 2;
     uint8_t* gray = stbi_load_from_memory(data, (int)len, &w, &h, &channels, comps);
     if (!gray) {
@@ -519,7 +522,17 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
         }
     }
     stbi_image_free(gray);
-    if (!out) return false;
+    if (!out) {
+#ifdef ESP_PLATFORM
+        snprintf(s_why, sizeof(s_why), "内存不够：要 %u KB 连续，PSRAM 空闲 %u KB、最大一块 %u KB", (unsigned)(size / 1024),
+                 (unsigned)(heap_caps_get_free_size(PSRAM_CAPS) / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(PSRAM_CAPS) / 1024));
+#else
+        snprintf(s_why, sizeof(s_why), "内存不够");
+#endif
+        BOOK_IMAGE_WARN("%s", s_why);
+        return false;
+    }
     *pixels = out; *width = (uint16_t)dw; *height = (uint16_t)dh;
     return true;
 }

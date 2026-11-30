@@ -1768,6 +1768,9 @@ static void read_remember(void) {
 void tos_ui_read_comic(bool rtl, bool has_prev, bool has_next) { tread_set_comic(rtl, has_prev, has_next); }
 
 tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px, const char* save_dir) {
+    // 看书看图用不上列表缩略图：先放掉，给整屏解码腾出连续 PSRAM。/ Reading has no use for list thumbnails: free them
+    // first so full-screen decoding has contiguous PSRAM.
+    ticon_flush_thumbs();
     s_pressed = NULL;
     s_pressed_kind = 0;
     if (!tread_open(path, chapter > 0 ? (size_t)chapter : 0, offset > 0 ? (size_t)offset : 0, px, save_dir)) {

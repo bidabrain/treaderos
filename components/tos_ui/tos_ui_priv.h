@@ -53,6 +53,9 @@ bool ticon_thumb(EpdRect r, const char* path);
 /// 小圆图块。/ A list row's leading icon (as Treader's settings): built-in pictograms as a black glyph on a light gray
 /// circle; an app's own icon (wordmark, packaged picture) as its small round tile.
 void ticon_badge(int x0, int y0, int size, const char* icon);
+/// 放掉内存里缓存的缩略图（解大图前、内存不够时）；需要时再从卡上读。/ Free the cached thumbnails (before decoding a
+/// large picture, or when memory runs short); they are read from the card again when needed.
+void ticon_flush_thumbs(void);
 
 /* ---- 键盘（tos_kbd.c）/ Keyboard (tos_kbd.c) ---- */
 
