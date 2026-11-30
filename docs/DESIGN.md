@@ -342,7 +342,9 @@ Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`b
 
 ### 7.6 番茄书库 / Tomato
 
-`apps/tomato.books`：设备上是书架、搜索、下载到 `books/`、检查更新和下载更新；宿主上的 `server.js` 调 Tomato-Novel-Downloader 的接口（`/api/search`、`/api/jobs`、`/api/library`、`/download/…`、`/api/updates`，带 `x-tomato-password`），书的 TXT 存成 blob 交给设备，旧的一版删掉。下载器地址和密码是宿主面板里的应用设置（`manifest.server.settingHosts` 放行设置里填的主机），不进设备。下载器可以用宿主 compose 的 `tomato` 选项一起起，也可以填已有的（比如 Treader 那套）。点书用阅读页读；书在卡上 `books/` 里，书架应用和 Treader 也能读。
+`apps/tomato.books`：设备上是书架、书城、搜索、下载到 `books/`、检查更新和下载更新；宿主上的 `server.js` 调 Tomato-Novel-Downloader 的接口（`/api/search`、`/api/jobs`、`/api/library`、`/download/…`、`/api/updates`，带 `x-tomato-password`），书的 TXT 存成 blob 交给设备，旧的一版删掉。下载器地址和密码是宿主面板里的应用设置（`manifest.server.settingHosts` 放行设置里填的主机），不进设备。下载器可以用宿主 compose 的 `tomato` 选项一起起，也可以填已有的（比如 Treader 那套）。点书用阅读页读；书在卡上 `books/` 里，书架应用和 Treader 也能读。
+
+书城照 Treader（0.3.0）：男频 / 女频分类 → 榜单封面网格（第 N 名）→ 书的详情（封面、作者、在读人数、名次、简介）→“下载到书库”或“开始阅读”；番茄搜索的结果也进同一个详情页，不再点一下就下载。榜单来自 FanqieRankTracker 网站（`api/lastest/index.json` 和各分类文件，地址是宿主面板里的应用设置 `store`，默认和 Treader 一样），宿主缓存 6 小时，github.io 连不上换 jsDelivr 取同一仓库 main 分支的文件。榜单和详情的封面由宿主取图转成灰度基准 JPEG，存在应用数据 `data:store/<书号>.jpg`，最多 60 张，旧的先删；榜单网格的封面在后台一张张补，离开分类就停。
 
 ### 7.7 WEBTOON / WEBTOON
 

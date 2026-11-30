@@ -73,3 +73,47 @@ test("weread: the shelf cover address, large first", async () => {
   await check(f.blobs.get(r.blob.$blob));
   assert.equal((await weread.cover(f.ctx, { bookId: "nope" })).blob, null);
 });
+
+// 番茄书城（照 Treader）：目录跳过“all”，分类给出书号、名次、简介；github.io 连不上换 jsDelivr；分类地址不许跳目录。
+// The Tomato store (after Treader): the index skips "all", a category gives book ids, ranks and blurbs; jsDelivr
+// stands in for github.io; category paths may not climb out.
+test("tomato store index and rank list, with the jsDelivr fallback", async () => {
+  const site = "https://example.github.io/Ranks";
+  const cdn = "https://fastly.jsdelivr.net/gh/example/Ranks@main/";
+  const pages = {
+    [cdn + "api/lastest/index.json"]: { date: "2026-11-29", types: [
+      { type: "all", channel: "male", url: "api/lastest/all.json" },
+      { type: "都市", channel: "male", url: "api/lastest/male/dushi.json", book_count: 2 },
+      { type: "古言", channel: "female", url: "api/lastest/female/guyan.json", book_count: 1 },
+    ] },
+    [cdn + "api/lastest/male/dushi.json"]: { books: [
+      { url: "https://fanqienovel.com/page/7001", title: "甲", author: "A", reads: "12万人在读", intro: "简介甲", cover: "https://x/c.heic" },
+      { url: "bad", title: "坏" },
+      { url: "https://fanqienovel.com/page/7002", title: "乙", author: "B" },
+    ] },
+  };
+  const kv = new Map(), asked = [];
+  const ctx = {
+    settings: () => ({ store: site + "/" }),
+    kv: { get: async (k) => kv.get(k), set: async (k, v) => kv.set(k, v) },
+    fetch: async (u) => {
+      asked.push(u);
+      if (u.startsWith(site)) throw new Error("unreachable");
+      const b = pages[u];
+      return b ? { ok: true, status: 200, json: async () => b } : { ok: false, status: 404, json: async () => ({}) };
+    },
+  };
+  const idx = await tomato.store(ctx);
+  assert.equal(idx.date, "2026-11-29");
+  assert.deepEqual(idx.cats.map((c) => [c.name, c.male, c.count]), [["都市", true, 2], ["古言", false, 1]]);
+  const r = await tomato.rank(ctx, { url: "api/lastest/male/dushi.json" });
+  assert.deepEqual(r.books.map((b) => [b.bookId, b.rank, b.title]), [["7001", 1, "甲"], ["7002", 2, "乙"]]);
+  assert.equal(r.books[0].intro, "简介甲");
+  assert.equal(r.books[0].thumb, "https://x/c.heic");
+  // 6 小时内再问走缓存。/ Asking again within 6 hours uses the cache.
+  const n = asked.length;
+  await tomato.rank(ctx, { url: "api/lastest/male/dushi.json" });
+  assert.equal(asked.length, n);
+  await assert.rejects(tomato.rank(ctx, { url: "../secret.json" }));
+  await assert.rejects(tomato.rank(ctx, { url: "https://evil/x.json" }));
+});

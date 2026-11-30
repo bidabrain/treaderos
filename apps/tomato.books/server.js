@@ -99,6 +99,92 @@ async function findTxt(ctx, title) {
   throw fail("下载器扫描书库太久了，稍后再试");
 }
 
+/* ---- 书城（照 Treader 的 tomato_rank.c）/ The bookstore (after Treader's tomato_rank.c) ---- */
+
+// 榜单来自 FanqieRankTracker 网站：api/lastest/index.json 列出男频、女频的分类，每个分类一个文件（20 本，带名次、
+// 在读人数、简介和封面地址）。服务器上缓存 6 小时；github.io 连不上就换 jsDelivr 取同一个仓库 main 分支的文件。
+// Ranks come from a FanqieRankTracker site: api/lastest/index.json lists the male and female channel categories, each
+// with its own file (20 books with rank, readers, blurb and cover address). Cached on the host for 6 hours; when
+// github.io is unreachable, jsDelivr serves the same repo's main-branch files.
+const STORE_TTL = 6 * 3600 * 1000;
+const JSDELIVR = ["https://fastly.jsdelivr.net/gh", "https://gcore.jsdelivr.net/gh", "https://cdn.jsdelivr.net/gh"];
+
+function storeBase(ctx) {
+  const s = String((ctx.settings() || {}).store || "https://bidabrain.github.io/FanqieRankTracker").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(s)) throw fail("书城榜单地址不对");
+  return s;
+}
+
+async function storeJson(ctx, path) {
+  const base = storeBase(ctx);
+  const urls = [base + "/" + path.replace(/^\//, "")];
+  const m = /^https:\/\/([^./]+)\.github\.io\/([^/]+)$/.exec(base);
+  if (m) for (const j of JSDELIVR) urls.push(`${j}/${m[1]}/${m[2]}@main/${path.replace(/^\//, "")}`);
+  let last = null;
+  for (const u of urls) {
+    try {
+      const r = await ctx.fetch(u);
+      if (r.ok) return await r.json();
+      last = new Error("书城返回 " + r.status);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw fail("连不上书城：" + (last ? last.message : "没有地址"));
+}
+
+async function cached(ctx, key, load) {
+  const all = (await ctx.kv.get("storeCache")) || {};
+  const hit = all[key];
+  if (hit && Date.now() - hit.at < STORE_TTL) return hit.data;
+  const data = await load();
+  all[key] = { at: Date.now(), data };
+  // 最多留 40 份（目录加几个分类），旧的去掉。/ Keep at most 40 entries (the index plus categories), oldest out.
+  const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at);
+  for (const k of keys.slice(40)) delete all[k];
+  await ctx.kv.set("storeCache", all);
+  return data;
+}
+
+// 书城目录：{date, cats: [{name, male, url, count}]}（“all”全量文件不要）。/ The store index (the "all" file skipped).
+export async function store(ctx) {
+  return cached(ctx, "index", async () => {
+    const root = await storeJson(ctx, "api/lastest/index.json");
+    const cats = [];
+    for (const t of root.types || []) {
+      if (!t.type || t.type === "all" || !t.channel || !t.url) continue;
+      cats.push({ name: String(t.type), male: t.channel === "male", url: String(t.url), count: Number(t.book_count) || 0 });
+    }
+    return { date: String(root.date || ""), cats };
+  });
+}
+
+// 一个分类的榜单：{books: [{bookId, title, author, reads, intro, thumb, rank}]}。/ One category's rank list.
+export async function rank(ctx, { url } = {}) {
+  url = String(url || "");
+  if (!/^[\w%./-]{1,300}$/.test(url) || url.includes("..")) throw fail("分类地址不对");
+  return cached(ctx, "cat:" + url, async () => {
+    const root = await storeJson(ctx, url);
+    const list = Array.isArray(root.books) ? root.books : (root.categories && root.categories[0] && root.categories[0].books) || [];
+    const books = [];
+    for (const it of list) {
+      const id = (/\/page\/(\d+)/.exec(String(it.url || "")) || [])[1];
+      if (!id || !it.title) continue;
+      books.push({
+        bookId: id,
+        title: String(it.title).slice(0, 120),
+        author: String(it.author || "").slice(0, 60),
+        reads: String(it.reads || "").slice(0, 30),
+        intro: String(it.intro || "").slice(0, 600),
+        thumb: String(it.cover || "").slice(0, 600),
+        rank: books.length + 1,
+      });
+      if (books.length >= 30) break;
+    }
+    return { books };
+  });
+}
+
 /* ---- 封面（照 Treader 的 tomato_sync.c）/ Covers (after Treader's tomato_sync.c) ---- */
 
 // 番茄的封面链接带签名，直接给的还是 HEIC；同一张图在不带签名的 img 路径下要 300×400 的 JPEG 就是约 30 KB 的基准

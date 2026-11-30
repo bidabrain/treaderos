@@ -456,7 +456,7 @@ int main(int argc, char** argv) {
 
     // 番茄书库：书架打开，离线搜索给出能看懂的错误、应用不崩。/ Tomato: the shelf opens and an offline search
     // gives a readable error without crashing the app.
-    put_inbox("tomato.books-0.2.2.tpk");
+    put_inbox("tomato.books-0.3.0.tpk");
     launcher();
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
@@ -471,6 +471,18 @@ int main(int argc, char** argv) {
     settle_net();
     shot("tomato_offline");
     check("an offline update check keeps the app running", on("tomato.books"));
+    // 书城离线：给出错误和“重新打开书城”，返回回到书架。/ The store offline: an error and a retry button; back
+    // returns to the shelf.
+    tap_text("书城");
+    settle_net();
+    shot("tomato_store_offline");
+    {
+        int x, y;
+        check("an offline store offers a retry", on("tomato.books") && tos_ui_find_text("重新打开书城", &x, &y));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from the store returns to the shelf", tos_ui_find_text("检查更新", &x, &y));
+    }
 
     // 阅读页：三章的 TXT，翻页跨章、往回翻到上一章末页、工具条、目录跳章、字号、退出。
     // The reading page: a three-chapter TXT; turning across chapters, back to the previous chapter's end, the toolbar,
