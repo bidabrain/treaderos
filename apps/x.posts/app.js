@@ -247,20 +247,38 @@ async function resume() {
 
 /* ---- 帖子 / Posts ---- */
 
+// 正文和评论取到后存进卡上的打包缓存（照 Treader 把帖子存在卡上），再点开直接读，不用等 Wi-Fi 重连和宿主。
+// Bodies and comments go into a pack cache on the card once fetched (as Treader keeps posts on the card), so opening
+// again reads them at once without waiting for Wi-Fi to reconnect and the host.
+const postPath = (id) => "data:posts.pack#" + id;
+
 async function openPost(b) {
   page = "post";
   tab = 1;
   post = { brief: b, detail: null };
   seen = [b.id, ...seen.filter((x) => x !== b.id)].slice(0, 600);
   storage.set("seen", seen);
-  busy = "正在取正文…";
   note = "";
+  const kept = fs.readText(postPath(b.id));
+  if (kept) {
+    try {
+      post.detail = JSON.parse(kept);
+      busy = "";
+      return draw();
+    } catch {
+      post.detail = null;
+    }
+  }
+  busy = "正在取正文…";
   draw();
   try {
     for (let i = 0; i < 40; i++) {
       const r = await remote.call("note", { id: b.id });
       if (!r.pending) {
         post.detail = r.note || r.post;
+        // 回复没取到的那次不存，下次再向宿主要。/ A result whose replies failed is not kept; next time asks the host again.
+        const json = post.detail ? JSON.stringify(post.detail) : "";
+        if (json && !json.includes("没取到")) fs.writeText(postPath(b.id), json);
         break;
       }
       await sleep(3000);

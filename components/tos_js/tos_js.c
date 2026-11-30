@@ -1290,6 +1290,77 @@ static JSValue js_fs_stat(JSContext* c, JSValueConst t, int argc, JSValueConst* 
     return o;
 }
 
+// fs.readText(path) → 字符串，没有给 null；fs.writeText(path, text) → 是否写好。都认打包缓存（"….pack#key"），
+// 正文、评论这类按条缓存的文字存那里，不在卡上一条一个小文件。最多 256 KB。
+// fs.readText(path) → a string, null when absent; fs.writeText(path, text) → whether it was written. Both understand
+// pack caches ("….pack#key"), where per-entry text such as post bodies and comments belongs instead of one small file
+// each on the card. At most 256 KB.
+#define TEXT_MAX (256 * 1024)
+static JSValue js_fs_read_text(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!in) return JS_EXCEPTION;
+    char path[400];
+    const bool ok = card_path(c, in, path, sizeof(path));
+    JS_FreeCString(c, in);
+    if (!ok) return JS_EXCEPTION;
+    char pb[200], pk[64];
+    size_t len = 0;
+    uint8_t* data = NULL;
+    if (tos_pack_split(path, pb, sizeof(pb), pk, sizeof(pk))) {
+        data = tos_pack_read(path, &len);
+    } else {
+        FILE* f = fopen(path, "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            const long n = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            data = n >= 0 && n <= TEXT_MAX ? heap_caps_malloc((size_t)n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+            if (data && fread(data, 1, (size_t)n, f) != (size_t)n) {
+                heap_caps_free(data);
+                data = NULL;
+            }
+            len = data ? (size_t)n : 0;
+            fclose(f);
+        }
+    }
+    if (!data) return JS_NULL;
+    JSValue s = JS_NewStringLen(c, (const char*)data, len);
+    heap_caps_free(data);
+    return s;
+}
+
+static JSValue js_fs_write_text(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!in) return JS_EXCEPTION;
+    char path[400];
+    const bool ok = card_path(c, in, path, sizeof(path));
+    JS_FreeCString(c, in);
+    if (!ok) return JS_EXCEPTION;
+    size_t len = 0;
+    const char* text = argc > 1 ? JS_ToCStringLen(c, &len, argv[1]) : NULL;
+    if (!text) return JS_EXCEPTION;
+    bool done = false;
+    char pb[200], pk[64];
+    if (len > TEXT_MAX) {
+        done = false;
+    } else if (tos_pack_split(path, pb, sizeof(pb), pk, sizeof(pk))) {
+        done = tos_pack_put(path, (const uint8_t*)text, len);
+    } else {
+        char tmp[408];
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+        FILE* f = fopen(tmp, "wb");
+        done = f && fwrite(text, 1, len, f) == len;
+        if (f) done = fclose(f) == 0 && done;
+        if (done) {
+            remove(path);
+            done = rename(tmp, path) == 0;
+        }
+        if (!done) remove(tmp);
+    }
+    JS_FreeCString(c, text);
+    return JS_NewBool(c, done);
+}
+
 // fs.remove(path) → 是否删掉（只删文件）。/ Whether it was removed (files only).
 static JSValue js_fs_remove(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
@@ -2527,6 +2598,8 @@ static void install_api(void) {
     put_fn(fs, "list", js_fs_list, 1);
     put_fn(fs, "stat", js_fs_stat, 1);
     put_fn(fs, "remove", js_fs_remove, 1);
+    put_fn(fs, "readText", js_fs_read_text, 1);
+    put_fn(fs, "writeText", js_fs_write_text, 2);
     put_fn(fs, "copy", js_fs_copy, 3);
     put_fn(fs, "makeCover", js_fs_make_cover, 2);
     put_fn(fs, "removeTree", js_fs_remove_tree, 2);

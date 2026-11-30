@@ -278,6 +278,8 @@ storage.set("list", list);              // 立刻写卡 / written to the card at
 fs.list("data:cache")            // → [{name, size, dir}]，不含以点开头的文件
 fs.stat("books:某书.txt")         // → {size, dir} 或 null
 fs.remove("data:cache/x.cbz")    // 删一个文件 → 是否删掉
+fs.readText("data:posts.pack#123")          // 读一段文字 → 字符串或 null（打包缓存或普通文件，最多 256 KB）
+fs.writeText("data:posts.pack#123", text)   // 写一段文字 → 是否写好（普通文件先写临时文件再改名）
 await fs.copy("card:a", "card:b", { onProgress })     // 复制文件或整个文件夹进 b（同名改成“名字 (2)”）
 await fs.removeTree("card:old", { onProgress })      // 删文件或整个文件夹
 fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封面缓存 → 是否做成
@@ -302,6 +304,7 @@ fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封�
 - `image: "data:thumbs.pack#123"` 直接能画。
 - `fs.stat` 看有没有。
 - `fs.remove` 删一条。
+- `fs.readText` / `fs.writeText` 读写一段文字（比如帖子正文和评论的 JSON），按条缓存的文字也放这里。
 
 key 最长 47 个字符、不能有 `/`。内容可能被轮换掉，要当缓存用：没有了就再取。
 
