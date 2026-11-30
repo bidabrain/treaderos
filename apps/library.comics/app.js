@@ -16,7 +16,9 @@
 let prog = storage.get("prog", {}); // 路径 → {page, done, t} / path → progress
 let rtl = storage.get("rtl", {}); // 系列名 → 从右往左 / series name → right to left
 let sort = storage.get("sort", 0); // 0 最近 1 名字 / 0 recent 1 name
-let noCover = storage.get("noCover", {});
+// 这次打开做不出封面的（比如第一话还在下载），下次打开再试，不记在卡上。/ Covers that failed this run (say the first
+// episode was still downloading) are retried next time, not remembered on the card.
+let noCover = {};
 let items = []; // 首页：系列和单本 / Top level: series and single books
 let series = null; // 打开的系列 {name, eps} / The open series
 let note = "";
@@ -31,7 +33,6 @@ function save() {
   storage.set("prog", prog);
   storage.set("rtl", rtl);
   storage.set("sort", sort);
-  storage.set("noCover", noCover);
 }
 
 // 自然顺序：数字按大小比，其余按字符比。/ Natural order: digits by value, the rest by character.
@@ -84,7 +85,13 @@ function scan() {
 /* ---- 封面 / Covers ---- */
 
 const coverKey = (it) => "comics:.covers/" + it.name + ".cov";
-const coverOf = (it) => (fs.stat(coverKey(it)) ? coverKey(it) : undefined);
+// WEBTOON 下的作品带着它的封面（.jpg），有就用它，没有才用自己从第一页做的 .cov。/ Titles from WEBTOON bring their own
+// cover (.jpg); use it when present, else the .cov made here from the first page.
+const coverOf = (it) => {
+  const jpg = "comics:.covers/" + it.name + ".jpg";
+  if (fs.stat(jpg)) return jpg;
+  return fs.stat(coverKey(it)) ? coverKey(it) : undefined;
+};
 
 async function makeCovers() {
   if (making) return;

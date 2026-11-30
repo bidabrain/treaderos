@@ -4,7 +4,7 @@
     "zh": "WEBTOON",
     "en": "WEBTOON"
   },
-  "version": "0.2.1",
+  "version": "0.2.2",
   "icon": "scroll",
   "runtime": 1,
   "permissions": [

@@ -1,0 +1,96 @@
+{
+  "id": "hupu.bbs",
+  "name": {
+    "zh": "虎扑",
+    "en": "Hupu"
+  },
+  "version": "0.1.3",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": [
+    "storage",
+    "remote"
+  ],
+  "memory": "1M",
+  "remote": {
+    "functions": [
+      "home",
+      "follow",
+      "zones",
+      "threads",
+      "post",
+      "release",
+      "thumb",
+      "thumbDone",
+      "schedule",
+      "rating",
+      "replies"
+    ],
+    "cache": {
+      "zones": "7d"
+    }
+  },
+  "server": {
+    "hosts": [
+      "hupu.com",
+      "hoopchina.com.cn"
+    ]
+  },
+  "settings": [
+    {
+      "key": "s1",
+      "type": "section",
+      "label": "帖子"
+    },
+    {
+      "key": "maxImages",
+      "type": "number",
+      "label": "每个帖子最多放几张图",
+      "default": 30,
+      "min": 1,
+      "max": 80
+    },
+    {
+      "key": "postTtl",
+      "type": "number",
+      "label": "帖子在宿主上缓存多久（分钟）",
+      "default": 30,
+      "min": 5,
+      "max": 1440
+    },
+    {
+      "key": "keepPosts",
+      "type": "number",
+      "label": "宿主上最多缓存几个帖子",
+      "default": 100,
+      "min": 10,
+      "max": 1000
+    },
+    {
+      "key": "keepMB",
+      "type": "number",
+      "label": "宿主上帖子缓存最多多大（MB）",
+      "default": 200,
+      "min": 20,
+      "max": 5000
+    },
+    {
+      "key": "s2",
+      "type": "section",
+      "label": "列表"
+    },
+    {
+      "key": "listTtl",
+      "type": "number",
+      "label": "列表在宿主上缓存多久（分钟）",
+      "default": 5,
+      "min": 1,
+      "max": 60
+    }
+  ],
+  "panel": {
+    "functions": [
+      "clearCache"
+    ]
+  }
+}

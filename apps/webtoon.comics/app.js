@@ -92,6 +92,24 @@ const viewButton = () => ({ text: grid ? "列表" : "封面", icon: grid ? "list
 
 /* ---- 下载 / Downloading ---- */
 
+// 漫画应用的封面：作品第一次下到卡上时，把这里看到的作品封面也存成 comics/.covers/<作品名>.jpg，漫画应用就用它，
+// 不用自己从第一页做。尽力而为。/ The comics app's cover: the first time a title lands on the card, its cover as seen
+// here is also saved as comics/.covers/<title>.jpg, which the comics app uses instead of making one from the first
+// page. Best effort.
+async function giveCover(job) {
+  const dst = "comics:.covers/" + safe(job.title) + ".jpg";
+  if (fs.stat(dst)) return;
+  try {
+    const s = subOf(job.id);
+    const r = await remote.call("cover", { id: job.id, thumb: (s && s.thumb) || "" });
+    if (!r.blob) return;
+    await remote.save(r.blob, dst);
+    await remote.call("coverDone", { id: job.id });
+  } catch (e) {
+    console.log("cover for comics " + job.id + ": " + e.message);
+  }
+}
+
 async function downloadOne(job) {
   busy = "《" + job.title + "》第 " + job.no + " 话：等宿主转换…";
   draw();
@@ -103,6 +121,7 @@ async function downloadOne(job) {
       draw();
       await remote.save(r.blob, "comics:" + safe(job.title) + "/" + epFile(job.no, job.epTitle));
       await remote.call("release", { id: job.id, no: job.no });
+      await giveCover(job);
       return;
     }
     busy = "《" + job.title + "》第 " + job.no + " 话：转换中" + (r.total ? " " + r.done + "/" + r.total : "") + "…";
@@ -342,7 +361,17 @@ function minePage() {
     fillingMine = true;
     fetchCovers(missing.slice(0, 12), () => page === "mine").finally(() => { fillingMine = false; });
   }
+  // 卡上已经有话、但漫画应用还没有它的封面的订阅：补一张（以前下的作品）。/ Subscriptions with episodes on the card
+  // but no cover for the comics app yet (titles downloaded before): give them one.
+  const bare = subs.filter((x) => fs.stat("comics:" + safe(x.title)) && !fs.stat("comics:.covers/" + safe(x.title) + ".jpg"));
+  if (bare.length && !working && !givingCovers) {
+    givingCovers = true;
+    (async () => {
+      for (const x of bare.slice(0, 12)) await giveCover({ id: x.id, title: x.title });
+    })().finally(() => { givingCovers = false; });
+  }
 }
+let givingCovers = false;
 let fillingMine = false;
 
 function storePage() {

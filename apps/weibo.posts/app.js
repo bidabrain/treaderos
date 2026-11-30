@@ -389,6 +389,9 @@ function listPage() {
       draw();
     },
   });
+  // 刷新是一个普通按钮（不占底栏，底栏每页都要留出一大块）。/ Refresh is a plain button (not a dock, which takes a
+  // large strip on every page).
+  body.push({ type: "button", text: "刷新", onTap: refresh });
   if (status && status.paused) {
     body.push({ type: "text", text: "已暂停：" + status.paused + "。在宿主面板“远程画面”里处理好，再点继续。" });
     body.push({ type: "button", text: "继续", primary: true, onTap: resume });
@@ -409,7 +412,7 @@ function listPage() {
     if (ended[seg] === tail.id) body.push({ type: "section", text: "没有更早的了" });
     else body.push({ type: "button", text: "加载更早的", onTap: loadOlder });
   }
-  ui.render({ title: APP.title, back: true, body, dock: [{ text: "刷新", icon: "refresh", onTap: refresh }] });
+  ui.render({ title: APP.title, back: true, body });
 }
 
 function postPage() {

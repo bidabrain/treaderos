@@ -250,7 +250,7 @@ ui.render({
 
 **`ui.read({src, chapter, offset, px, saveTo, rtl, prev, next, onProgress})` → `Promise<{chapter, offset, pct, px, action} | {error}>`**：整屏打开系统阅读页。
 
-- `src` 是卡上路径：TXT / EPUB 是看书，CBZ 是看漫画（一屏一页），单张 JPEG / PNG 或一个图片文件夹是看图（`offset` 是第几张，左右翻）。
+- `src` 是卡上路径：TXT / EPUB 是看书（EPUB 里的插图排在文字中间，只解当前这一页的图，内存不够时画一个框），CBZ 是看漫画（一屏一页），单张 JPEG / PNG 或一个图片文件夹是看图（`offset` 是第几张，左右翻）。
 - 看书：工具条有上一章 / 进度条 / 下一章 / 目录 / 字号 / 排版（行距、段距、页边距、首行缩进、下划线、空行，所有书共用）。位置用 `chapter` + `offset`（章内字节偏移）恢复。
 - 看漫画：`rtl: true` 从右往左翻；`prev` / `next` 为真时工具条的“‹ 上一话 / 下一话 ›”才亮，点了 Promise 带 `action: "prev" | "next"` 结束，应用接着打开相邻那话；`saveTo`（如 `"pictures:我的应用"`）给了就有“存图”。
 - 看 `pictures/` 里的图时长按：系统自己弹“删除 / 设为壁纸”。
@@ -594,4 +594,4 @@ data/                        ← compose 里挂进容器的 /data
 2. 有 `server.js` 的：在宿主面板上传；设备同步。只有设备端的：也可以直接发 `.tpk`，用户 Wi-Fi 安装或拷进 `Apps/.inbox/`。
 3. 想让它出现在全新安装的卡里：把包打进仓库的 `sdcard/Apps/.inbox/`，并更新 `sdcard/README.md`。
 
-仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books` / `apps/weread.books`（宿主下载 + blob + 封面）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）。
+仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books` / `apps/weread.books`（宿主下载 + blob + 封面）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）。
