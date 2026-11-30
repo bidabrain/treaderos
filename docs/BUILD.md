@@ -56,10 +56,10 @@ python tools/render/make_test_tpks.py
 docker run --rm -v "$PWD:/w" -w /w -v "$PWD/sdcard/ime:/sdcard/ime:ro" gcc:14 bash tools/render/run.sh
 ```
 
-加 `-e TOS_FONT=/w/sdcard/fonts/ChillDuanSansVF.ttf` 用完整字体画（内置字体缺字）。跑过一次以后，可以用阅读页预览任意一本书
+加 `-e TOS_FONT=/w/sdcard/fonts/SarasaGothicSC-Regular.ttf` 用完整字体画（内置字体缺字）。跑过一次以后，可以用阅读页预览任意一本书
 （比如宿主做出来的 EPUB），前几页存进指定的文件夹：
 
-Add `-e TOS_FONT=/w/sdcard/fonts/ChillDuanSansVF.ttf` to draw with the full font (the built-in one lacks glyphs). After
+Add `-e TOS_FONT=/w/sdcard/fonts/SarasaGothicSC-Regular.ttf` to draw with the full font (the built-in one lacks glyphs). After
 one run, any book (say an EPUB made by the host) can be previewed in the reader, its first pages saved to a folder:
 
 ```
