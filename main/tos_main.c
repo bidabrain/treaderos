@@ -266,7 +266,7 @@ static void do_system(tos_sys_t what) {
         epd_poweroff();
         esp_restart();
     }
-    system_face("已关机", "按电源键开机");
+    system_face("已关机", "长按电源键约 1 秒开机");
     tos_power_off();
     // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
     esp_restart();
@@ -287,23 +287,51 @@ static void boot_splash(void) {
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
 }
 
+// 锁屏画面：设置里选了壁纸就铺满整屏画它，没选或解不开显示 TreaderOS；深睡时下面加一行“短按电源键开机”。
+// The lock face: the wallpaper picked in Settings fills the screen, else TreaderOS; deep sleep adds a "短按电源键开机"
+// line.
+static void draw_lock_face(bool deep) {
+    epd_hl_set_all_white(&s_hl);
+    tos_net_status_t st;
+    tos_net_status(&st);
+    char wp[260] = "";
+    if (st.wallpaper[0]) snprintf(wp, sizeof(wp), "/sdcard/pictures/%s", st.wallpaper);
+    const bool pic = tos_ui_draw_picture(wp);
+    if (!pic) {
+        const int px = 56;
+        ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(px), px, "TreaderOS", EPD_DRAW_ALIGN_CENTER,
+                         0x00, 0xFF);
+    }
+    if (deep) {
+        const int px = 28, y = pic ? s_h - 90 : s_h / 2 + 40;
+        ttf_draw_text_px(s_fb, s_w / 2, y + ttf_ascender_px(px), px, "深睡中 · 短按电源键开机", EPD_DRAW_ALIGN_CENTER, 0x00,
+                         0xFF);
+    }
+}
+
+// 深睡（照 Treader）：画好锁屏画面，主机断电；短按电源键开机，重新启动。PMU 没回应就退回浅睡。/ Deep sleep (after
+// Treader): draw the lock face and cut the host; a short press boots, restarting. Without a PMU answer, fall back to
+// light sleep.
+static void deep_sleep(void) {
+    ESP_LOGI(TAG, "deep sleep");
+    xfer_stop();
+    app_touch_pause();
+    tos_js_stop();
+    draw_lock_face(true);
+    epd_poweron();
+    epd_clear();
+    guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+    tos_power_deep_sleep();
+    ESP_LOGW(TAG, "deep sleep failed, restarting");
+    esp_restart();
+}
+
 static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "lock");
     // 锁屏会关 Wi-Fi，传文件先停掉。/ Locking turns Wi-Fi off, so stop a transfer first.
     xfer_stop();
     app_touch_pause();
-    epd_hl_set_all_white(&s_hl);
-    // 设置里选了壁纸就铺满整屏画它，没选或解不开显示 TreaderOS。/ A wallpaper picked in Settings fills the screen;
-    // none, or one that cannot be decoded, shows TreaderOS.
-    tos_net_status_t st;
-    tos_net_status(&st);
-    char wp[260] = "";
-    if (st.wallpaper[0]) snprintf(wp, sizeof(wp), "/sdcard/pictures/%s", st.wallpaper);
-    if (!tos_ui_draw_picture(wp)) {
-        const int px = 56;
-        ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(px), px, "TreaderOS", EPD_DRAW_ALIGN_CENTER,
-                         0x00, 0xFF);
-    }
+    draw_lock_face(false);
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
@@ -320,12 +348,17 @@ static void lock_and_sleep(void) {
     app_touch_resume();
 }
 
-// 锁屏：设置里选了“关机”就关机（最省电，再按电源键开机），否则浅睡。/ Locking: power off when Settings chose it
-// (the most saving; the power key turns it back on), else light sleep.
+// 锁屏照设置（照 Treader 三选一）：浅睡（短按回到当前页）、深睡（断电，短按开机）、关机（断电，长按约 1 秒开机）。
+// Locking per Settings (Treader's three choices): light sleep (a short press resumes), deep sleep (power cut, a short
+// press boots) or power off (power cut, a hold of about 1 s boots).
 static void lock_or_off(int mode) {
     if (mode == 1) {
         xfer_stop();
         do_system(TOS_SYS_POWER_OFF);
+        return;
+    }
+    if (mode == 2) {
+        deep_sleep();
         return;
     }
     lock_and_sleep();

@@ -94,7 +94,7 @@ void tos_net_reload(void) {
         const char* li = tos_json_find(cfg, "lock_idle");
         if (li) lock_idle = atoi(li);
         const char* lm = tos_json_find(cfg, "lock_mode");
-        if (lm) lock_mode = atoi(lm) == 1;
+        if (lm) lock_mode = atoi(lm) >= 0 && atoi(lm) <= 2 ? atoi(lm) : 0;
         memset(cfg, 0, strlen(cfg));
         heap_caps_free(cfg);
     }

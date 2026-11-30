@@ -234,3 +234,21 @@ esp_err_t tos_power_off(void) {
     periph_resume();
     return err;
 }
+
+esp_err_t tos_power_deep_sleep(void) {
+    // 先关屏轨和 VCOM，再让 PMU 断主机（同 Treader：否则面板会慢慢变黑）。/ Drop the panel rails and VCOM before the
+    // PMU cuts the host (as in Treader; otherwise the panel slowly darkens).
+    wait_key_idle(800);
+    epd_poweroff();
+    ensure_panel_off();
+    periph_suspend(true);
+    esp_err_t err = read_pico_pmu_report_sleep();
+    ESP_LOGI(TAG, "deep sleep (SOFT_SLEEP) %s", esp_err_to_name(err));
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(HOST_EN_DROP_WAIT_MS));
+        err = ESP_ERR_TIMEOUT;
+        ESP_LOGE(TAG, "EN still high after PMU ack");
+    }
+    periph_resume();
+    return err;
+}

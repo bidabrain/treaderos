@@ -1516,7 +1516,7 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
     return JS_NewBool(c, ok);
 }
 
-// os.power.get() → {idle, mode}：自动锁屏分钟（0 从不）、电源键（"sleep" 浅睡 / "off" 关机）；os.power.set({idle,
+// os.power.get() → {idle, mode}：自动锁屏分钟（0 从不）、锁屏方式（"sleep" 浅睡 / "deep" 深睡 / "off" 关机）；os.power.set({idle,
 // mode}) 改并存进 config.json。只有桌面能用。/ os.power.get() → {idle, mode}: auto-lock minutes (0 never) and the
 // power key ("sleep" light sleep / "off" power off); os.power.set({idle, mode}) changes them and saves to config.json.
 // Launcher only.
@@ -1526,7 +1526,7 @@ static JSValue js_power_get(JSContext* c, JSValueConst t, int argc, JSValueConst
     tos_net_status(&st);
     JSValue o = JS_NewObject(c);
     JS_SetPropertyStr(c, o, "idle", JS_NewInt32(c, st.lock_idle));
-    JS_SetPropertyStr(c, o, "mode", JS_NewString(c, st.lock_mode ? "off" : "sleep"));
+    JS_SetPropertyStr(c, o, "mode", JS_NewString(c, st.lock_mode == 1 ? "off" : st.lock_mode == 2 ? "deep" : "sleep"));
     return o;
 }
 static JSValue js_power_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
@@ -1545,7 +1545,7 @@ static JSValue js_power_set(JSContext* c, JSValueConst t, int argc, JSValueConst
     JS_FreeValue(c, v);
     const char* mode = prop_cstr(c, argv[0], "mode");
     if (mode) {
-        cfg.lock_mode = !strcmp(mode, "off");
+        cfg.lock_mode = !strcmp(mode, "off") ? 1 : !strcmp(mode, "deep") ? 2 : 0;
         JS_FreeCString(c, mode);
     }
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);

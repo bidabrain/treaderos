@@ -402,11 +402,14 @@ int main(int argc, char** argv) {
     check("display size back to 100%", tos_ui_scale() == 100);
     // 睡眠与锁屏：自动锁屏选 5 分钟、锁屏时选关机，都存进设置。/ Sleep and lock: 5 minutes and power off, both saved.
     tap_find("5 分钟");
-    tap_find("直接关机");
+    tap_find("深睡");
     {
         tos_net_status_t st;
         tos_net_status(&st);
-        check("auto-lock minutes and power-off mode are saved", st.lock_idle == 5 && st.lock_mode == 1);
+        check("auto-lock minutes and deep sleep are saved", st.lock_idle == 5 && st.lock_mode == 2);
+        tap_find("关机");
+        tos_net_status(&st);
+        check("power off is saved", st.lock_mode == 1);
         shot("launcher_settings_sleep");
         tap_find("浅睡");
         tap_find("2 分钟");

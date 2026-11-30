@@ -48,7 +48,7 @@ typedef struct {
     int scale;              ///< config.json 里的显示大小，0 没设 / Display size in config.json, 0 when unset
     char wallpaper[200];    ///< 锁屏壁纸，pictures/ 下的相对路径，空是不用 / Lock wallpaper under pictures/, empty for none
     int lock_idle;          ///< 不碰几分钟自动锁屏，0 从不（没设是 2）/ Minutes idle before an automatic lock, 0 never (2 when unset)
-    int lock_mode;          ///< 电源键：0 浅睡、1 关机 / Power key: 0 light sleep, 1 power off
+    int lock_mode;          ///< 锁屏：0 浅睡、1 关机、2 深睡 / Locking: 0 light sleep, 1 power off, 2 deep sleep
 } tos_net_status_t;
 void tos_net_status(tos_net_status_t* out);
 
@@ -65,7 +65,7 @@ typedef struct {
     int scale;   ///< 显示大小百分比，0 不改 / Display size percent, 0 to keep
     const char* wallpaper;   ///< 锁屏壁纸（pictures/ 下的相对路径），NULL 不改，"" 不用 / Lock wallpaper under pictures/; NULL keeps, "" clears
     int lock_idle;           ///< 自动锁屏分钟数：-1 不改，0 从不 / Auto-lock minutes: -1 keeps, 0 never
-    int lock_mode;           ///< 电源键：-1 不改，0 浅睡，1 关机 / Power key: -1 keeps, 0 light sleep, 1 power off
+    int lock_mode;           ///< 锁屏：-1 不改，0 浅睡，1 关机，2 深睡 / Locking: -1 keeps, 0 light, 1 off, 2 deep
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
 

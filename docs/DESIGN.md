@@ -385,7 +385,7 @@ separate from the Tomato, WeRead and WEBTOON apps.
 
 桌面的“设置”页（只有桌面能改）：宿主地址（英文键盘，没写 `http://` 自动补）、配对和同步、显示大小（正常 / 大 / 特大）、桌面排列、锁屏壁纸、版本、字体、拼音词库、重启和关机。宿主地址、显示大小和壁纸写进卡上 `TreaderOS/config.json`，不写 NVS。
 
-**睡眠与锁屏**（照 Treader）：多久不碰自动锁屏（1 / 2 / 5 / 10 分钟 / 从不，默认 2 分钟）；锁屏时浅睡（电源键马上回来）还是直接关机（最省电，电源键开机要重新启动）。传文件开着、应用有没回来的联网请求、后台在复制或删除时不算空闲。存在 `config.json` 的 `lock_idle` / `lock_mode`，JS 接口（只有桌面）：`os.power.get()` / `os.power.set({idle, mode})`。拿起唤醒、闹钟唤醒还没做（要在真机上调加速度计和 PMU 闹钟）。
+**睡眠与锁屏**（照 Treader）：多久不碰自动锁屏（1 / 2 / 5 / 10 分钟 / 从不，默认 2 分钟）；锁屏时三选一（照 Treader）：浅睡（短按电源键回到当前页）、深睡（PMU 拉低主机使能断电，锁屏画面下面写“短按电源键开机”，短按开机重新启动）、关机（PMU 关机，长按约 1 秒开机）；`lock_mode` 0 浅睡、1 关机、2 深睡。传文件开着、应用有没回来的联网请求、后台在复制或删除时不算空闲。存在 `config.json` 的 `lock_idle` / `lock_mode`，JS 接口（只有桌面）：`os.power.get()` / `os.power.set({idle, mode})`。拿起唤醒、闹钟唤醒还没做（要在真机上调加速度计和 PMU 闹钟）。
 
 **锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。
 Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level and one folder down); a tap offers a full-screen preview and "set as wallpaper", or "no wallpaper". Locking draws it filling the screen like a comic page, falling back to TreaderOS when unset, missing or undecodable. Launcher-only JS: `os.wallpaper.get()` and `os.wallpaper.set(name)` with `name` relative to `pictures/`, `""` for none.

@@ -24,3 +24,9 @@ void tos_power_light_sleep(void);
 /// / Power off: drop the panel rails, park peripherals and have the PMU cut power; the power key turns it back on.
 /// Returns only on failure. Draw the power-off face first.
 esp_err_t tos_power_off(void);
+
+/// 深睡（照 Treader 的 SOFT_SLEEP）：关屏轨、停外设、让 PMU 拉低主机使能断电，短按电源键开机（重新启动）。只在失败
+/// 时返回。调用前画好锁屏画面。/ Deep sleep (Treader's SOFT_SLEEP): drop the panel rails, park peripherals and have
+/// the PMU pull the host's enable low; a short press boots (a restart). Returns only on failure. Draw the lock face
+/// first.
+esp_err_t tos_power_deep_sleep(void);
