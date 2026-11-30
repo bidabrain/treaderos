@@ -95,6 +95,8 @@ static void write_png(const char* path) {
 
 // 给 apps.c 用：同一块帧缓冲和 PNG 输出。/ For apps.c: the same framebuffer and PNG writer.
 uint8_t* host_fb(void) { return s_fb; }
+// 一个点的灰度（0 黑～255 白）。/ One pixel's gray (0 black to 255 white).
+int host_px(int x, int y) { return (px_get(s_fb, x, y) >> 4) * 17; }
 void host_png(const char* path) { write_png(path); }
 
 #ifndef TOS_APPS_RUNNER

@@ -401,10 +401,27 @@ static void layout_stack(cursor_t* c, const tos_node_t* n) {
     c->y += h + S(12);
 }
 
+// 网格格子下面书名那一行的高度。/ The height of the title line under a grid cell.
+static int grid_text_h(void) { return S(52); }
+
+// 封面高度按一整页算：先按 3:4 看一页排几行；再多排一行封面也不太扁（高至少是宽的 1.1 倍）就多排一行，否则把封面
+// 拉高把这几行排满（最多 1.5 倍宽），页面下面不留大块空白。/ Cover height worked out per full page: rows at 3:4
+// first; one more row is used when covers stay no squatter than 1.1 times their width, otherwise the covers grow to
+// fill those rows (up to 1.5 times the width), leaving no large gap at the bottom of the page.
+static int grid_img_h(int w, int gap) {
+    const int text = grid_text_h(), avail = body_bottom() - body_top();
+    int rows = (avail + gap) / (w * 4 / 3 + text + gap);
+    if (rows < 1) rows = 1;
+    const int more = (avail + gap) / (rows + 1) - text - gap;
+    if (more * 10 >= w * 11) return more;
+    const int h = (avail + gap) / rows - text - gap;
+    return h > w * 3 / 2 ? w * 3 / 2 : h < w ? w : h;
+}
+
 static void layout_grid(cursor_t* c, const tos_node_t* n) {
     const int cols = 3, gap = S(20);
     const int w = (content_w() - gap * (cols - 1)) / cols;
-    const int img_h = w * 4 / 3, cell_h = img_h + S(76);
+    const int img_h = grid_img_h(w, gap), cell_h = img_h + grid_text_h();
     int col = 0;
     for (const tos_node_t* k = n->child; k; k = k->next) {
         if (col == 0) need(c, cell_h);
@@ -783,7 +800,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
         return;
     }
     case BX_CELL: {
-        const int img_h = r.width * 4 / 3;
+        const int img_h = r.height - grid_text_h();
         const EpdRect img = {r.x, r.y, r.width, img_h};
         fill_round(img, S(10), INK_LIGHT);
         if (!n->value || !ticon_thumb(img, n->value)) {

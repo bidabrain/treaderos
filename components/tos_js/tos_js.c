@@ -1511,6 +1511,8 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
     if (ok) {
         const tos_net_config_t cfg = {.wallpaper = name, .lock_idle = -1, .lock_mode = -1};
         ok = tos_net_configure(&cfg) == ESP_OK;
+        // 设的时候就做好整屏缓存，锁屏直接画。/ Build the full-screen cache now so locking just draws it.
+        if (ok && name[0]) tos_ui_wallpaper_build(path);
     }
     JS_FreeCString(c, name);
     return JS_NewBool(c, ok);
@@ -2616,7 +2618,9 @@ void tos_js_event(tos_event_t ev) {
         char p[400];
         if (tos_ui_read_picture(p, sizeof(p)) && !strncmp(p, "/sdcard/pictures/", 17)) {
             const tos_net_config_t cfg = {.wallpaper = p + 17, .lock_idle = -1, .lock_mode = -1};
-            ESP_LOGI(TAG, "wallpaper %s: %s", p + 17, tos_net_configure(&cfg) == ESP_OK ? "saved" : "not saved");
+            const bool saved = tos_net_configure(&cfg) == ESP_OK;
+            ESP_LOGI(TAG, "wallpaper %s: %s", p + 17, saved ? "saved" : "not saved");
+            if (saved) tos_ui_wallpaper_build(p);
         }
         return;
     }

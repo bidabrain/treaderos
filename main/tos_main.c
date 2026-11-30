@@ -298,7 +298,7 @@ static void draw_lock_face(bool deep) {
     tos_net_status(&st);
     char wp[260] = "";
     if (st.wallpaper[0]) snprintf(wp, sizeof(wp), "/sdcard/pictures/%s", st.wallpaper);
-    const bool pic = tos_ui_draw_picture(wp);
+    const bool pic = tos_ui_draw_wallpaper(wp);
     if (!pic) {
         const int px = 56;
         ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(px), px, "TreaderOS", EPD_DRAW_ALIGN_CENTER,

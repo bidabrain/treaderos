@@ -10,7 +10,7 @@
 // apart, a random 30-60 s between users, 20 posts each; at most 150 long-text expansions a day; posts with video are
 // skipped; a captcha pauses everything and asks a person to pass it on the panel's remote screen. Read only.
 
-import { davConfigured, davGet, davPut } from "./dav.js";
+import { backupTime, davConfigured, davGet, davPut } from "./dav.js";
 import { packImages } from "./pack.js";
 
 const M = "https://m.weibo.cn";
@@ -537,20 +537,55 @@ export async function clearSearch(ctx) {
   return { message: "" };
 }
 
+// 备份文件和 Treader 的 weibo 服务器、weiboX-server 同一个：weibox_backup.json，version 2，{backup_time, cookie,
+// users: [{id, screen_name, …, special}], special_followed}，几边能互相恢复。Cookie 照样写进备份，但恢复时不改设置
+// 里的 Cookie（应用改不了自己的设置）。/ The same backup file as Treader's weibo server and weiboX-server:
+// weibox_backup.json, version 2, {backup_time, cookie, users: [{id, screen_name, ..., special}], special_followed}, so
+// each restores the others'. The cookie is written as before, but restoring leaves the cookie setting alone (an app
+// cannot change its own settings).
+export const BACKUP_FILE = "weibox_backup.json";
+
 export async function backup(ctx) {
   const list = await userList(ctx);
-  await davPut(ctx, "weibo-follows.json", { app: "weibo.posts", at: Date.now(), users: list });
-  return { message: "已备份 " + list.length + " 人" };
+  const users = list.map((u) => ({
+    id: u.uid,
+    screen_name: u.name || "",
+    description: u.desc || "",
+    avatar_url: u.avatar || "",
+    cover_url: "",
+    followers_count: String(u.followers || ""),
+    follow_count: 0,
+    statuses_count: 0,
+    verified: false,
+    verified_reason: "",
+    special: !!u.special,
+  }));
+  await davPut(ctx, BACKUP_FILE, {
+    version: 2,
+    backup_time: backupTime(),
+    cookie: String((ctx.secret && ctx.secret("cookie")) || ""),
+    users,
+    special_followed: users.filter((u) => u.special).map((u) => u.id),
+  });
+  return { message: "已备份 " + list.length + " 人到 " + BACKUP_FILE };
 }
 
 export async function restore(ctx) {
-  const data = await davGet(ctx, "weibo-follows.json");
+  const data = await davGet(ctx, BACKUP_FILE);
+  const special = new Set(((data && data.special_followed) || []).map(String));
   const list = await userList(ctx);
   let n = 0;
   for (const u of (data && data.users) || []) {
-    const uid = parseUid(u && u.uid);
-    if (!uid || list.some((x) => x.uid === uid)) continue;
-    list.push({ uid, name: String(u.name || "").slice(0, 60), added: Date.now() });
+    const uid = parseUid(String((u && u.id) || ""));
+    if (!uid) continue;
+    const sp = !!u.special || special.has(uid);
+    const old = list.find((x) => x.uid === uid);
+    if (old) {
+      if (!old.name && u.screen_name) old.name = String(u.screen_name).slice(0, 60);
+      if (sp) old.special = true;
+      continue;
+    }
+    list.push({ uid, name: String(u.screen_name || "").slice(0, 60), special: sp, added: Date.now() });
     n++;
   }
   await ctx.kv.set("users", list);

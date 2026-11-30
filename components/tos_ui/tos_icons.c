@@ -443,6 +443,27 @@ typedef struct {
 
 static thumb_t s_thumbs[THUMB_N];
 
+// 等比铺满 dw×dh、从中间裁（最近邻）。/ Fill dw x dh keeping proportions, cropped from the middle (nearest
+// neighbour).
+static uint8_t* crop_fill(const uint8_t* src, int sw, int sh, int dw, int dh) {
+    uint8_t* out = malloc((size_t)dw * dh);
+    if (!out) return NULL;
+    // 比例 = max(dw/sw, dh/sh)，用整数比较两个比例。/ Scale = max(dw/sw, dh/sh), compared in integers.
+    const bool by_w = (long)dw * sh >= (long)dh * sw;
+    const long num = by_w ? sw : sh, den = by_w ? dw : dh;
+    const int ox = (int)((sw - (long)dw * num / den) / 2), oy = (int)((sh - (long)dh * num / den) / 2);
+    for (int y = 0; y < dh; y++) {
+        int sy = oy + (int)((long)y * num / den);
+        if (sy >= sh) sy = sh - 1;
+        for (int x = 0; x < dw; x++) {
+            int sx = ox + (int)((long)x * num / den);
+            if (sx >= sw) sx = sw - 1;
+            out[(size_t)y * dw + x] = src[(size_t)sy * sw + sx];
+        }
+    }
+    return out;
+}
+
 bool ticon_thumb(EpdRect r, const char* path) {
     if (!path || r.width <= 0 || r.height <= 0) return false;
     thumb_t* t = NULL;
@@ -463,25 +484,29 @@ bool ticon_thumb(EpdRect r, const char* path) {
         uint8_t* px = NULL;
         uint16_t w = 0, h = 0;
         if (ok && n > 8 && !memcmp(data, "TRC1", 4)) {
-            // 封面缓存（fs.makeCover）：原样的灰度像素，最近邻缩进格子。/ A cover cache (fs.makeCover): raw gray pixels,
-            // scaled into the cell with nearest neighbour.
+            // 封面缓存（fs.makeCover）：原样的灰度像素，铺满格子、从中间裁。/ A cover cache (fs.makeCover): raw gray
+            // pixels, filling the cell cropped from the middle.
             const int sw = data[4] | data[5] << 8, sh = data[6] | data[7] << 8;
             if (sw > 0 && sh > 0 && (long)sw * sh + 8 <= n) {
-                int dw = r.width, dh = (int)((long)sh * r.width / sw);
-                if (dh > r.height) {
-                    dh = r.height;
-                    dw = (int)((long)sw * r.height / sh);
-                }
-                px = malloc((size_t)dw * dh);
-                for (int y = 0; px && y < dh; y++)
-                    for (int x = 0; x < dw; x++) px[y * dw + x] = data[8 + (size_t)(y * sh / dh) * sw + (size_t)(x * sw / dw)];
+                px = crop_fill(data + 8, sw, sh, r.width, r.height);
                 if (px) {
-                    w = (uint16_t)dw;
-                    h = (uint16_t)dh;
+                    w = (uint16_t)r.width;
+                    h = (uint16_t)r.height;
                 }
             }
         } else if (ok) {
-            book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, false, &px, &w, &h);
+            // 解成铺满格子的大小再从中间裁，格子比例和封面不一样也不留灰边。/ Decode to fill the cell, then crop from
+            // the middle, so no gray bands when the cell and cover proportions differ.
+            uint8_t* dec = NULL;
+            uint16_t dw = 0, dh = 0;
+            if (book_image_decode_fit(data, (size_t)n, (unsigned)r.width, (unsigned)r.height, true, &dec, &dw, &dh) && dw && dh) {
+                px = crop_fill(dec, dw, dh, r.width, r.height);
+                if (px) {
+                    w = (uint16_t)r.width;
+                    h = (uint16_t)r.height;
+                }
+            }
+            free(dec);
         }
         heap_caps_free(data);
         if (!px || !w || !h) {

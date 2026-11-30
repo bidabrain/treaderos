@@ -4,7 +4,7 @@
     "zh": "小红书",
     "en": "Xiaohongshu"
   },
-  "version": "0.2.0",
+  "version": "0.2.1",
   "icon": "xhs",
   "runtime": 1,
   "permissions": [

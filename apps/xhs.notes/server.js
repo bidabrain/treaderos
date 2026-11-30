@@ -16,7 +16,7 @@
 // pauses everything and asks for a person on the panel, resumed from the device or panel afterwards.
 // Read only: no likes, comments or posts.
 
-import { davConfigured, davGet, davPut } from "./dav.js";
+import { backupTime, davConfigured, davGet, davPut } from "./dav.js";
 import { packImages } from "./pack.js";
 
 const BASE = "https://www.xiaohongshu.com";
@@ -551,19 +551,38 @@ export async function checkLogin(ctx) {
   return { message: "正在检查，过半分钟点“刷新”看结果" };
 }
 
+// 备份文件和 Treader 的 rednote 服务器同一个：rednote_backup.json，{app: "rednote", version: 1, backup_time,
+// creators: [{user_id, nickname, xsec_token}]}，两边能互相恢复。/ The same backup file as Treader's rednote server:
+// rednote_backup.json, {app: "rednote", version: 1, backup_time, creators: [{user_id, nickname, xsec_token}]}, so either
+// side restores the other's.
+export const BACKUP_FILE = "rednote_backup.json";
+
 export async function backup(ctx) {
   const list = await creatorList(ctx);
-  await davPut(ctx, "xhs-creators.json", { app: "xhs.notes", at: Date.now(), creators: list });
-  return { message: "已备份 " + list.length + " 个作者" };
+  await davPut(ctx, BACKUP_FILE, {
+    app: "rednote",
+    version: 1,
+    backup_time: backupTime(),
+    creators: list.map((c) => ({ user_id: c.id, nickname: c.name || "", xsec_token: c.token || "" })),
+  });
+  return { message: "已备份 " + list.length + " 个作者到 " + BACKUP_FILE };
 }
 
 export async function restore(ctx) {
-  const data = await davGet(ctx, "xhs-creators.json");
+  const data = await davGet(ctx, BACKUP_FILE);
+  if (!data || data.app !== "rednote") return { ok: false, message: "这不是小红书（rednote）的备份文件" };
   const list = await creatorList(ctx);
   let n = 0;
-  for (const c of (data && data.creators) || []) {
-    if (!c || !/^[0-9a-f]{24}$/.test(String(c.id)) || list.some((x) => x.id === c.id)) continue;
-    list.push({ id: String(c.id), token: String(c.token || ""), name: String(c.name || "").slice(0, 60), added: Date.now() });
+  for (const c of data.creators || []) {
+    const id = String((c && c.user_id) || "").trim();
+    if (!/^[0-9a-f]{24}$/.test(id)) continue;
+    const old = list.find((x) => x.id === id);
+    if (old) {
+      if (!old.token && c.xsec_token) old.token = String(c.xsec_token);
+      if (!old.name && c.nickname) old.name = String(c.nickname).slice(0, 60);
+      continue;
+    }
+    list.push({ id, token: String(c.xsec_token || ""), name: String(c.nickname || "").slice(0, 60), added: Date.now() });
     n++;
   }
   await ctx.kv.set("creators", list);

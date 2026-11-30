@@ -189,6 +189,9 @@ static bool file_has(const char* path, const char* needle) {
     return ok;
 }
 
+int host_px(int x, int y);
+#define fb_px host_px
+
 static bool on(const char* id) { return tos_js_current() && !strcmp(tos_js_current()->id, id); }
 
 // 翻页找这段文字（不点）。/ Turn pages looking for the text (no tap).
@@ -705,7 +708,7 @@ int main(int argc, char** argv) {
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
-        const char* feeds[][2] = {{"xhs.notes-0.2.0.tpk", "xhs.notes"}, {"weibo.posts-0.2.0.tpk", "weibo.posts"},
+        const char* feeds[][2] = {{"xhs.notes-0.2.1.tpk", "xhs.notes"}, {"weibo.posts-0.2.1.tpk", "weibo.posts"},
                                   {"x.posts-0.2.0.tpk", "x.posts"}};
         for (int i = 0; i < 3; i++) {
             put_inbox(feeds[i][0]);
@@ -891,9 +894,20 @@ int main(int argc, char** argv) {
         shot("wallpaper_set");
         char wp[260];
         snprintf(wp, sizeof(wp), "/sdcard/pictures/%s", st.wallpaper);
-        check("the wallpaper draws full screen", tos_ui_draw_picture(wp));
+        check("setting the wallpaper builds the full-screen cache", access("/sdcard/TreaderOS/wallpaper.tws", F_OK) == 0);
+        check("the wallpaper draws full screen", tos_ui_draw_wallpaper(wp));
         shot("lock_wallpaper");
-        check("a missing wallpaper falls back", !tos_ui_draw_picture("/sdcard/pictures/none.png"));
+        {
+            // 照 Treader 铺满整屏：四个角都画到了（以前按“装进去”会留白边）。/ Fills the screen as Treader does: all four
+            // corners are painted (fitting inside used to leave white bars).
+            int top = 0, bottom = 0;
+            for (int x = 0; x < W; x++) {
+                top += fb_px(x, 1) < 0x80;
+                bottom += fb_px(x, H - 2) < 0x80;
+            }
+            check("the wallpaper reaches the top and bottom rows (no white bars)", top > W / 4 && bottom > W / 4);
+        }
+        check("a missing wallpaper falls back", !tos_ui_draw_wallpaper("/sdcard/pictures/none.png"));
         tap_text("不用壁纸");
         tos_net_status(&st);
         check("no wallpaper clears it", !st.wallpaper[0]);

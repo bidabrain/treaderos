@@ -286,3 +286,48 @@ test("x cookies: Cookie-Editor JSON, cookies.txt and a header string; other site
   const hdr = x.parseCookies("auth_token=d; ct0=e");
   assert.deepEqual(hdr.map((c) => [c.name, c.value, c.domain]), [["auth_token", "d", ".x.com"], ["ct0", "e", ".x.com"]]);
 });
+
+// WebDAV 备份和 Treader 同一个文件：Treader 写的能恢复，这边写的 Treader 能读（文件名、位置、字段都一样）。
+// WebDAV backups share Treader's file: what Treader wrote restores here and what is written here reads in Treader
+// (same name, place and fields).
+test("webdav backups match Treader's rednote_backup.json and weibox_backup.json", async () => {
+  const xhs = await import("../../apps/xhs.notes/server.js");
+  const wb = await import("../../apps/weibo.posts/server.js");
+  const store = new Map();
+  const dav = (settings) => {
+    const f = fakeCtx(() => ({}), { davUrl: "https://dav.example.com/dav/treader/", davUser: "u", davPass: "p", ...settings });
+    f.ctx.secret = (k) => (k === "cookie" ? "SUB=abc" : "");
+    f.ctx.fetch = async (url, opts = {}) => {
+      if (opts.method === "PUT") { store.set(url, String(opts.body)); return new Response(null, { status: 201 }); }
+      return store.has(url) ? new Response(store.get(url), { status: 200 }) : new Response("", { status: 404 });
+    };
+    return f;
+  };
+  const A = "a".repeat(24);
+  store.set("https://dav.example.com/dav/treader/rednote_backup.json", JSON.stringify({
+    app: "rednote", version: 1, backup_time: "2026-11-01T10:00:00", creators: [{ user_id: A, nickname: "老作者", xsec_token: "t1" }],
+  }));
+  store.set("https://dav.example.com/dav/treader/weibox_backup.json", JSON.stringify({
+    version: 2, backup_time: "2026-11-01T10:00:00", cookie: "", users: [{ id: "1669879400", screen_name: "老关注" }], special_followed: ["1669879400"],
+  }));
+  const fx = dav();
+  assert.match((await xhs.restore(fx.ctx)).message, /恢复了 1/);
+  assert.deepEqual((await fx.ctx.kv.get("creators")).map((c) => [c.id, c.name, c.token]), [[A, "老作者", "t1"]]);
+  await xhs.backup(fx.ctx);
+  const rb = JSON.parse(store.get("https://dav.example.com/dav/treader/rednote_backup.json"));
+  assert.equal(rb.app, "rednote");
+  assert.deepEqual(rb.creators, [{ user_id: A, nickname: "老作者", xsec_token: "t1" }]);
+  assert.match(rb.backup_time, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
+
+  const fw = dav();
+  assert.match((await wb.restore(fw.ctx)).message, /恢复了 1/);
+  const users = await fw.ctx.kv.get("users");
+  assert.deepEqual([users[0].uid, users[0].name, users[0].special], ["1669879400", "老关注", true]);
+  await wb.backup(fw.ctx);
+  const wbk = JSON.parse(store.get("https://dav.example.com/dav/treader/weibox_backup.json"));
+  assert.equal(wbk.version, 2);
+  assert.equal(wbk.cookie, "SUB=abc");
+  assert.equal(wbk.users[0].id, "1669879400");
+  assert.equal(wbk.users[0].screen_name, "老关注");
+  assert.deepEqual(wbk.special_followed, ["1669879400"]);
+});
