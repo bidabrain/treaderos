@@ -34,6 +34,16 @@ let seg = storage.get("seg", APP.segs[0][0]);
 let lists = storage.get("lists", {});   // seg → [brief]
 let cached = storage.get("cached", []); // 存在卡上的图包 id，新的在前 / image packs on the card, newest first
 let seen = storage.get("seen", []);     // 看过的帖子 id，新的在前 / posts opened, newest first
+// 宿主 0.4.1 起图包里是单通道灰度图；之前存在卡上的旧图包里的大图设备解不开，升级后第一次打开全部删掉，以后点开重新
+// 向宿主要。/ From host 0.4.1 the image packs hold single-channel gray pictures; older packs on the card hold large
+// pictures the device cannot decode, so the first open after upgrading deletes them all and later opens ask the host
+// again.
+if (storage.get("packVer", 1) < 2) {
+  for (const id of cached) fs.remove("data:cache/" + id + ".cbz");
+  cached = [];
+  storage.set("cached", cached);
+  storage.set("packVer", 2);
+}
 let page = "list";
 let post = null;                        // {brief, detail}
 let tab = 1;                            // 帖子页：1 正文，2 评论 / Post page: 1 text, 2 comments

@@ -316,6 +316,8 @@ static void comic_draw_page(void) {
     if (!ok) {
         tui_text(W / 2, H / 2 - S(60), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
         const char* why = book_image_last_error();
+        ESP_LOGW(TAG, "page %u cannot be decoded (%u bytes): %s", (unsigned)R.page + 1, (unsigned)len,
+                 why && why[0] ? why : "no reason given");
         char buf[160];
         if (why && why[0])
             tui_text(W / 2, H / 2, S(22), tui_fit(why, S(22), W - 64, buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, TUI_GRAY,

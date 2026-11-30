@@ -771,9 +771,9 @@ int main(int argc, char** argv) {
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
-        const char* feeds[][3] = {{"xhs.notes-0.3.2.tpk", "xhs.notes", "follow"},
-                                  {"weibo.posts-0.3.2.tpk", "weibo.posts", "follow"},
-                                  {"x.posts-0.3.2.tpk", "x.posts", "foryou"}};
+        const char* feeds[][3] = {{"xhs.notes-0.3.3.tpk", "xhs.notes", "follow"},
+                                  {"weibo.posts-0.3.3.tpk", "weibo.posts", "follow"},
+                                  {"x.posts-0.3.3.tpk", "x.posts", "foryou"}};
         for (int i = 0; i < 3; i++) {
             put_inbox(feeds[i][0]);
             // 离线时显示上次存的列表：放三条进应用数据，第一条带缩略图，看卡片画得对。/ Offline the last saved list
