@@ -74,40 +74,27 @@ installed version keeps running.
 | 输入 | CST836U 两点触摸；屏下三个按键区（KEY1 / 中键 / KEY3）；电源键经 PMU |
 | 其它 | CW32L010 PMU（电池、RTC、开关机）、SY7636A 屏电源、SC7A20H 加速度计、FCA9555 IO 扩展、TF 卡、蜂鸣器、USB |
 
-### 3.1 Flash 分区
+### 3.1 Flash 分区 / Flash layout
 
-沿用 Treader 的分区表（nvs、phy_init、ota_0 / ota_1 各 7 MB、otadata），这样 Treader 和 TreaderOS 之间能用 OTA 互相切换、不用擦片。
-系统应用（桌面、设置、Wi-Fi、商店）的包嵌在固件镜像里（只读），没有 TF 卡也能开机配网、升级固件。
+TreaderOS 用自己的分区表（`partitions_16M.csv`），不再沿用 Treader 的：引导程序、分区表，0x9000～0x10000 整段是 NVS（28 KB），
+0x10000 到 16 MB 末尾是唯一的程序分区。升级都用电脑刷（网页或 esptool），设备上没有在线升级，所以不要两个程序槽、启动记录和回滚；
+射频校准不存 flash，也不要 phy_init。程序分区必须从 64 KB 边界开始，NVS 正好填满前面的空间。
 
-Keep Treader's partition table so the two firmwares can switch over OTA without erasing. System app packages are
-embedded read-only in the firmware image, so the device boots, joins Wi-Fi and updates without a TF card.
+TreaderOS uses its own partition table (`partitions_16M.csv`) instead of Treader's: bootloader, partition table, NVS
+filling 0x9000-0x10000 (28 KB), and one app partition from 0x10000 to the end of the 16 MB flash. Upgrades are flashed
+from a computer (browser or esptool) with no on-device online update, so there are no two app slots, boot record or
+rollback; RF calibration is not stored in flash, so there is no phy_init. The app must start on a 64 KB boundary and
+NVS fills the space before it.
 
-### 3.2 与 Treader 共存 / Coexisting with Treader
+系统应用（桌面、设置、Wi-Fi、商店）嵌在固件镜像里（只读），没有 TF 卡也能开机配网。
+System apps (launcher, settings, Wi-Fi, store) are embedded read-only in the firmware, so the device boots and joins
+Wi-Fi without a TF card.
 
-目标：刷 TreaderOS、换一张新卡用；之后刷回 Treader、换回老卡，Treader 的设置、Wi-Fi、阅读进度、验证器和微信读书登录全部照旧。
+### 3.2 安装与 NVS / Installing and NVS
 
-Goal: flash TreaderOS with a new card; later flash Treader back with the old card, and Treader's settings, Wi-Fi,
-progress, authenticator and WeRead sign-in are all as they were.
-
-Treader 的状态在三个地方，TreaderOS 对每一处的规矩：
-
-| 位置 | Treader 放了什么 | TreaderOS 的规矩 |
-| --- | --- | --- |
-| NVS（0x9000，20 KB） | 设置、阅读进度、当前 Wi-Fi、设备钥匙（`rp_wifi/card_key`、`totp/dev`、`weread`） | **只读** Treader 的命名空间；只写自己的一个命名空间 `tos`，总量控制在 1 KB 以内、很少写 |
-| 老 TF 卡 | 书、漫画、缓存、加密的 Wi-Fi 列表和验证器账号 | 不碰，TreaderOS 用新卡；即使插了老卡也只在 `/sdcard/Apps/` 下写 |
-| PMU | VCOM、RTC | 和 Treader 一样只读 VCOM；不改 PMU 里会保留的配置 |
-
-具体规则：
-
-1. **绝不改 Treader 的钥匙**：`rp_wifi/card_key`、`totp/dev`、`weread` 一旦变了，老卡上加密的 Wi-Fi 列表、验证器账号、微信读书登录就再也解不开。TreaderOS 只能读，不能写、不能删。
-2. **Wi-Fi 复用只读**：首次开机读 `rp_wifi/credentials` 当作默认网络。TreaderOS 新保存的 Wi-Fi 写进自己的 `tos` 命名空间（或新卡上的加密列表），不写回 `rp_wifi`。
-3. **NVS 格式兼容**：TreaderOS 和 Treader 用同一个 ESP-IDF 大版本（目前 v6.1），保证 NVS 页格式一致。格式不一致时，旧固件可能把整个 NVS 当成坏的擦掉。
-4. **NVS 空间**：`tos` 只放设备钥匙、语言、显示大小这类几百字节的东西；设置和数据都放卡上。这样不会把 NVS 写满，Treader 之后保存设置不受影响。
-5. **分区表一致**：和 Treader 用同一张分区表；`nvs` 的位置和大小不变。
-6. **启动配置一致**：bootloader 的 flash 时序、120 MHz HPM 设置和 Treader 一样，开启同样的 OTA 回滚。
-7. **切换方式**：两个固件互相切换都走 OTA（TreaderOS 的“系统更新”可以选择装回 Treader 的升级包），或网页刷机分段写入。**不要**用 esptool 把合并镜像从 0x0 整个写进去，那样会抹掉 NVS。
-
-切换前建议先整片备份一次 flash（`esptool read-flash 0 0x1000000 backup.bin`），出问题可以整片写回。
+1. **第一次安装要擦除**：分区表和 Treader 等其他固件不同，第一次刷 TreaderOS 用全量包并擦除整片 flash（见 [INSTALL.md](INSTALL.md)）。之后升级只写 0x10000 的主程序，NVS 保留。
+2. **NVS 只放小东西**：命名空间 `tos` 只放配对令牌、Wi-Fi 钥匙、语言、显示大小这类几百字节的东西；设置和数据都放 TF 卡上，很少写 flash。
+3. **换回 Treader**：用 Treader 自己的刷机方式擦除后重装，它的分区表会一起写回。
 
 ### 3.3 PSRAM 预算（目标值，P0/P2 实测后修订）
 
@@ -718,7 +705,7 @@ P0–P2 是可行性验证：如果 P2 实测 JS 堆和原生组件在 8 MB PSRA
 
 1. **服务器跑 `server.js` 用什么**：已定 Node.js，每个应用一个 worker（见 §11）。
 2. **签名是否必须**：包里预留了 `signature`，设备和宿主暂时都不校验；社区应用靠审 PR 和“只装信得过的”来把关。
-3. **分区表是否保持和 Treader 一致**：已定一致（§3.1）。
+3. **分区表是否保持和 Treader 一致**：已定不一致，TreaderOS 用自己的单程序分区表，第一次安装擦除（§3.1）。
 4. **语言**：Treader 是中英文两版固件；TreaderOS 建议做成一个固件、设置里切换语言（内置字体已覆盖中英文），应用用 `i18n/` 自带翻译。
 5. **验证器这类需要硬件密钥的应用**：是否开放 `keystore` 权限，还是做成系统功能。
 6. **许可证**：系统代码和官方应用 Apache-2.0；社区应用随仓库也用 Apache-2.0（见 CONTRIBUTING.md）。

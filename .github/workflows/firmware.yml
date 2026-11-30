@@ -3,14 +3,13 @@
 # 编译 TreaderOS 固件并发布（照 Treader 的做法）：用真机的产品配置（sdkconfig.defaults）编译，main 上有改动就发布：
 #   - “最新构建”（tag treaderos-latest）每次替换成这次的；
 #   - 版本号（CMakeLists.txt 的 PROJECT_VER）第一次出现时，另外发布一个固定的 treaderos-v<版本号>。
-# 发布的文件：全量包（bootloader、分区表、主程序、初始启动记录合成一个，从 0x0 写，整片 NVS 清空）、升级包（只有主程序，
-# 写到 0x10000，设置和数据保留）、启动记录（升级时一起写到 0xE10000）、TF 卡文件包、官方应用包。PR 只编译、上传构建产物。
+# 发布的文件：全量包（bootloader、分区表、主程序合成一个，约 3 MB，第一次安装擦除后写）、升级包（只有主程序，
+# 写到 0x10000，设置和数据保留）、TF 卡文件包、官方应用包。PR 只编译、上传构建产物。
 # Build and publish the TreaderOS firmware (as Treader does) with the product configuration (sdkconfig.defaults).
 # Every change on main publishes: the rolling "latest build" (tag treaderos-latest) is replaced each time, and a
 # permanent treaderos-v<version> release is added the first time a PROJECT_VER appears. Files: the full image
-# (bootloader, partition table, app and initial boot record merged, written from 0x0, wiping all of NVS), the upgrade
-# (app only, written at 0x10000, settings and data kept), the boot record (written at 0xE10000 with an upgrade), the TF
-# card pack and the official app packages. Pull requests only build and upload the artifacts.
+# (bootloader, partition table and app merged, about 3 MB, written after erasing on a first install),
+# the upgrade (app only, written at 0x10000, settings and data kept), the TF card pack and the official app packages. Pull requests only build and upload the artifacts.
 name: firmware
 
 on:
@@ -28,8 +27,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # 和 Treader 一样钉在 v6.1 发布点（NVS 格式要和 Treader 一致）。/ Pinned to the v6.1 release like Treader (the NVS
-    # format must match Treader's).
+    # 钉在 v6.1 发布点，和本地构建一致。/ Pinned to the v6.1 release, matching local builds.
     container: espressif/idf:v6.1
     steps:
       - uses: actions/checkout@v4
@@ -55,13 +53,14 @@ jobs:
           ver=$(sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' CMakeLists.txt)
           mkdir -p out
           cd build
-          # 全量包：启动记录也合进去，刷完一定从这次的主程序启动；中间的空隙填 0xFF，NVS 因此整片清空。
-          # Full image: the boot record is merged too, so it always boots this app; gaps are 0xFF, which wipes NVS.
+          # 全量包：引导程序、分区表、主程序（约 3 MB）。只有一个程序分区，开机直接从它启动。NVS 那段是 0xFF，从 0x0
+          # 整个写会清空设置；第一次安装本来就要擦除。/ Full image: bootloader, partition table and app (about 3 MB). There
+          # is one app partition, booted directly. The NVS range is 0xFF, so writing it whole from 0x0 clears settings; a
+          # first install erases anyway.
           python -m esptool --chip esp32s3 merge-bin -o "../out/treaderos-${ver}-full.bin" --flash-mode keep \
             --flash-freq keep --flash-size 16MB 0x0 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin \
-            0x10000 TreaderOS.bin 0xE10000 ota_data_initial.bin
+            0x10000 TreaderOS.bin
           cp TreaderOS.bin "../out/treaderos-${ver}-upgrade.bin"
-          cp ota_data_initial.bin "../out/treaderos-${ver}-otadata.bin"
           cd ..
           # TF 卡文件包：仓库 sdcard/ 里的全部内容（字体、拼音词库、自带应用、空文件夹），第一次装解压到 TF 卡根目录。
           # The TF card pack: everything in sdcard/ (font, pinyin lexicon, bundled apps, empty folders), unzipped to the
@@ -133,15 +132,15 @@ jobs:
           body: |
             main 上最新的 TreaderOS（${{ steps.pkg.outputs.version }}，提交 ${{ github.sha }}），一有改动就自动替换。刷机方法见 docs/INSTALL.md。
 
-            - `treaderos-${{ steps.pkg.outputs.version }}-full.bin`：全量包，从 0x0 写入。第一次装 TreaderOS 用；会清空整片 NVS 和两个程序槽（原来的 Treader 也会被覆盖）。
-            - `treaderos-${{ steps.pkg.outputs.version }}-upgrade.bin` + `-otadata.bin`：升级包，主程序写到 0x10000、启动记录写到 0xE10000；设置、Wi-Fi 和卡上数据都保留。
+            - `treaderos-${{ steps.pkg.outputs.version }}-full.bin`：全量包。**第一次装 TreaderOS 必须擦除设备后写全量包**（网页刷机选“完整安装”并勾“擦除设备”），TreaderOS 的分区表和其他固件不同。
+            - `treaderos-${{ steps.pkg.outputs.version }}-upgrade.bin`：升级包，写到 0x10000；设置、Wi-Fi 和卡上数据都保留。
             - `treaderos-${{ steps.pkg.outputs.version }}-sdcard.zip`：TF 卡文件（字体、拼音词库、自带应用）。第一次装解压到 FAT32 TF 卡根目录。
-            - `treaderos-${{ steps.pkg.outputs.version }}-apps.zip`：官方应用的最新安装包，在宿主面板上传。
+            - `treaderos-${{ steps.pkg.outputs.version }}-apps.zip`：官方应用包，每个应用最新的 `.tpk`（宿主和设备用同一个包）：在宿主面板上传，或拷进 TF 卡 `Apps/.inbox/`。
 
-            The latest TreaderOS on main, replaced on every change; see docs/INSTALL.md. `-full.bin`: first install from
-            0x0, wipes NVS and both app slots. `-upgrade.bin` at 0x10000 plus `-otadata.bin` at 0xE10000: upgrade, keeping
-            settings and data. `-sdcard.zip`: unzip to the root of a FAT32 TF card on first install. `-apps.zip`: the
-            official app packages for the host panel.
+            The latest TreaderOS on main, replaced on every change; see docs/INSTALL.md. `-full.bin`: the first install must
+            erase the device, then write the full image (TreaderOS has its own partition table). `-upgrade.bin` at
+            0x10000: upgrade, keeping settings and data. `-sdcard.zip`: unzip to the root of a FAT32 TF card on first install. `-apps.zip`: the
+            official app packages (one `.tpk` serves host and device), uploaded in the host panel or copied into Apps/.inbox/.
           files: out/*
           make_latest: true
 

@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#eeeee8">
+<meta name="description" content="TreaderOS — 小纸 Pico 墨水屏阅读器的开放应用系统，在线刷机。">
+<link rel="icon" href="img/icon.png">
+<title>TreaderOS — A quieter kind of OS</title>
+<style>
+:root{--paper:#eeeee8;--ink:#181916;--muted:#666b63;--line:#c9cbc2;--green:#c9d6b3;--green-strong:#71845b;--white:#fafaf6;--warn:#8a4b2a;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman","Songti SC","STSong",serif}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+html[data-lang=zh] [lang=en],html[data-lang=en] [lang=zh]{display:none!important}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer}
+.wrap{width:min(1180px,calc(100% - 48px));margin:auto}
+.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.04em;font-size:19px}
+.brand img{width:26px;height:26px;border-radius:6px}
+.navlinks{display:flex;gap:26px;align-items:center;font-size:13px;color:#4c5049}
+.navlinks a:hover{color:var(--green-strong)}
+.nav-cta{border:1px solid var(--ink);padding:10px 15px;border-radius:2px;color:var(--ink)}
+.lang{border:1px solid var(--line);background:none;padding:8px 11px;font:11px var(--mono);letter-spacing:.08em}
+.menu-btn{display:none;background:none;border:1px solid var(--line);padding:8px 10px}
+.hero{min-height:650px;display:grid;grid-template-columns:1.05fr .95fr;align-items:center;padding:62px 0 78px;gap:32px;overflow:hidden}
+.eyebrow{font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:10px}
+.eyebrow:before{content:"";width:22px;height:1px;background:var(--green-strong)}
+h1{font:clamp(56px,7.4vw,104px)/.94 var(--serif);letter-spacing:-.065em;margin:25px 0 24px;font-weight:500}
+h1 em{font-style:normal;color:#69775b}
+.hero-copy{max-width:520px;color:#555b52;line-height:1.75;font-size:16px}
+.hero-note{max-width:520px;margin:16px 0 0;font-size:12.5px;line-height:1.7;color:#7b8077;border-left:2px solid var(--green-strong);padding-left:12px}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
+.btn{display:inline-flex;align-items:center;gap:12px;padding:14px 18px;border:1px solid var(--ink);font-size:13px;transition:.2s;background:none}
+.btn.primary{background:var(--ink);color:var(--white)}
+.btn:hover{transform:translateY(-2px)}
+.btn.secondary:hover{background:#e1e2d9}
+.btn[disabled]{opacity:.4;transform:none;cursor:not-allowed}
+.meta-line{display:flex;gap:20px;align-items:center;margin-top:30px;font:10px var(--mono);color:#777c73;letter-spacing:.08em;flex-wrap:wrap}
+.hero-art{position:relative;min-height:520px;display:grid;place-items:center}
+.halo{position:absolute;width:min(480px,100%);aspect-ratio:1;border-radius:50%;background:#e3e4dc}
+.device{position:relative;width:280px;padding:13px 13px 18px;border-radius:28px;background:#242624;box-shadow:0 30px 70px #25282124,0 4px 10px #0002;transform:rotate(5deg);transition:transform .5s}
+.device:hover{transform:rotate(0deg) translateY(-5px)}
+.screen{aspect-ratio:684/1216;background:#e6e6df;border-radius:15px;overflow:hidden;border:1px solid #555}
+.screen img{width:100%;height:100%;object-fit:cover;display:block;filter:contrast(.96) sepia(.06)}
+.device-key{height:7px;width:7px;border-radius:50%;background:#555;margin:8px auto 0;box-shadow:0 0 0 2px #333}
+.device-caption{position:absolute;bottom:12px;right:5px;font:10px var(--mono);letter-spacing:.08em;color:#858980}
+section{padding:110px 0;border-top:1px solid var(--line)}
+.section-head{display:flex;justify-content:space-between;gap:30px;align-items:flex-end;margin-bottom:52px}
+.section-num{font:11px var(--mono);color:var(--muted);letter-spacing:.06em}
+h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:500;margin:14px 0 0}
+.section-intro{max-width:410px;color:var(--muted);font-size:14px;line-height:1.8}
+.philosophy{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.philo-card{border:1px solid var(--line);padding:26px;min-height:220px;display:flex;flex-direction:column;justify-content:space-between;transition:.2s}
+.philo-card:hover{background:#e4e6dc;transform:translateY(-3px)}
+.philo-card .num{font:11px var(--mono);color:#78806f}
+.philo-card h3{font:26px var(--serif);margin:20px 0 10px;letter-spacing:-.03em}
+.philo-card p{font-size:13px;line-height:1.65;color:var(--muted);margin:0}
+.arch{background:#222521;color:#f1f1e9;padding:70px 6vw;border-radius:4px}
+.arch .section-num{color:#a8b89a}
+.arch h2{margin-bottom:22px}
+.arch-copy{max-width:660px;color:#bfc2b9;line-height:1.8;font-size:14px}
+.arch-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:45px}
+.arch-item{border:1px solid #50534b;padding:20px 17px;min-height:140px}
+.arch-item small{font:10px var(--mono);color:#a6b692}
+.arch-item strong{display:block;margin:17px 0 7px;font-size:15px}
+.arch-item span{font-size:12px;color:#aeb1a7;line-height:1.6}
+.shots{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-bottom:34px}
+.shot{border:1px solid var(--line);background:#e4e5dd;padding:12px 12px 14px}
+.shot img{width:100%;aspect-ratio:684/1216;object-fit:cover;display:block;border:1px solid #bfc1b8;filter:sepia(.05)}
+.shot figcaption{font:11px var(--mono);color:var(--muted);margin-top:10px;letter-spacing:.04em}
+.apps{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.app-card{border:1px solid var(--line);padding:20px;min-height:150px;display:flex;flex-direction:column;justify-content:space-between}
+.app-card:nth-child(4n+2){background:#e0e5d6}.app-card:nth-child(4n+3){background:#e3e2dc}.app-card:nth-child(4n+4){background:#d8dcd0}
+.app-top{display:flex;justify-content:space-between;font:10px var(--mono);color:#73776e}
+.app-card h3{font:24px var(--serif);margin:16px 0 6px;letter-spacing:-.03em}
+.app-card p{font-size:12px;line-height:1.6;color:#596057;margin:0}
+.offline{display:grid;grid-template-columns:.9fr 1.1fr;gap:60px;align-items:center}
+.offline-visual{background:#dfe2d7;padding:40px;min-height:330px;display:grid;place-items:center;position:relative;overflow:hidden}
+.sd-card{width:160px;height:240px;border-radius:12px;background:#30342d;color:#d9e2ca;padding:18px;font:11px var(--mono);transform:rotate(-9deg);box-shadow:15px 22px 35px #2223;line-height:1.6}
+.sd-card .chip{border:1px solid #a4b28c;width:55px;height:45px;margin-top:26px}
+.offline h2{margin-bottom:20px}
+.offline p{color:var(--muted);font-size:14px;line-height:1.8}
+.offline-list{list-style:none;padding:0;margin:25px 0}
+.offline-list li{border-top:1px solid var(--line);padding:13px 0;font:12px var(--mono);display:flex;gap:13px}
+.offline-list b{color:var(--green-strong)}
+/* 刷机 / Flasher */
+.flash{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.step{border:1px solid var(--line);padding:26px;background:var(--paper)}
+.step.dark{background:#222521;color:#eef0e6;border-color:#222521}
+.step .num{font:11px var(--mono);color:#78806f;letter-spacing:.06em}
+.step.dark .num{color:#a8b89a}
+.step h3{font:26px var(--serif);margin:14px 0 10px;letter-spacing:-.03em}
+.step p,.step li{font-size:13px;line-height:1.7;color:var(--muted)}
+.step.dark p,.step.dark li{color:#bfc2b9}
+.dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.dl a{border:1px solid var(--ink);padding:12px 12px;font-size:12px;display:flex;flex-direction:column;gap:4px;transition:.2s}
+.dl a:hover{background:#e1e2d9}
+.dl a small{font:10px var(--mono);color:var(--muted)}
+.dl a.main{background:var(--ink);color:var(--white)}.dl a.main small{color:#bfc2b9}
+.modes{display:grid;gap:8px;margin-top:14px}
+.mode{border:1px solid var(--line);padding:14px;display:flex;gap:12px;align-items:flex-start;cursor:pointer;transition:.2s}
+.mode:hover{background:#e4e6dc}
+.mode input{margin-top:3px;accent-color:var(--ink)}
+.mode b{display:block;font-size:14px;margin-bottom:3px}
+.mode span{font-size:12px;color:var(--muted);line-height:1.6}
+.mode.on{border-color:var(--ink);background:#e4e6dc}
+.confirm{display:none;margin-top:10px;font-size:12px;color:var(--warn);gap:8px;align-items:flex-start}
+.confirm.show{display:flex}
+.drop{margin-top:14px;border:1px dashed #8d917f;padding:26px;text-align:center;font-size:13px;color:var(--muted);transition:.2s;cursor:pointer}
+.drop.over{background:#e1e5d6;border-color:var(--green-strong)}
+.drop.ok{border-style:solid;border-color:var(--green-strong);color:var(--ink)}
+.drop.bad{border-style:solid;border-color:var(--warn);color:var(--warn)}
+.drop b{color:var(--ink)}
+.bar{height:6px;background:#3a3e37;margin:18px 0 10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--green);transition:width .3s}
+.log{background:#171916;font:11px/1.8 var(--mono);color:#cfd3c6;padding:14px;height:150px;overflow:auto;white-space:pre-wrap}
+.first{border:1.5px solid #c4572e;background:#c4572e14;color:#7a3015;border-radius:10px;padding:12px 14px;margin:14px 0 0;font-size:14px;line-height:1.6}
+.first b{color:#a3401c}
+.note{font:11px var(--mono);color:#8f9487;margin-top:12px;line-height:1.7}
+.developer{background:#cbd6b8;padding:65px 6vw;border-radius:4px;color:#232620}
+.developer h2{max-width:750px}
+.developer p{max-width:600px;color:#535b4b;line-height:1.8;font-size:14px}
+.terminal{margin-top:32px;background:#242723;color:#e7e9df;padding:24px;font:12px/2 var(--mono);border-radius:3px;overflow:auto}
+.terminal .prompt{color:#b8c99d}.terminal .comment{color:#91978b}
+.footer{padding:40px 0 28px}
+.footer-top{display:flex;justify-content:space-between;gap:30px;align-items:center;padding-bottom:30px;border-bottom:1px solid var(--line)}
+.footer-brand{font:32px var(--serif);letter-spacing:-.04em}
+.footer-links{display:flex;gap:20px;font:12px var(--mono);flex-wrap:wrap}
+.footer-bottom{display:flex;justify-content:space-between;padding-top:18px;font:10px var(--mono);color:#7b8077;gap:10px}
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .65s ease,transform .65s ease}
+.reveal.visible{opacity:1;transform:none}
+@media(max-width:900px){.philosophy,.shots,.apps{grid-template-columns:1fr 1fr}.flash{grid-template-columns:1fr}}
+@media(max-width:800px){.hero{grid-template-columns:1fr;padding:60px 0 45px;min-height:auto}.hero-art{min-height:420px}.section-head{align-items:flex-start;flex-direction:column}.arch-grid{grid-template-columns:1fr 1fr}.offline{grid-template-columns:1fr;gap:32px}.navlinks{display:none;position:absolute;top:76px;left:24px;right:24px;background:var(--paper);border:1px solid var(--line);padding:18px;flex-direction:column;align-items:flex-start;z-index:10}.navlinks.open{display:flex}.menu-btn{display:block}}
+@media(max-width:460px){.wrap{width:calc(100% - 32px)}h1{font-size:56px}.hero-art{min-height:380px}.device{width:240px}.arch{padding:42px 22px}.arch-grid,.philosophy,.apps,.dl{grid-template-columns:1fr}.shots{grid-template-columns:1fr 1fr}.footer-top{align-items:flex-start;flex-direction:column}.footer-bottom{flex-direction:column}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal{transition:none}.device{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="nav">
+  <a class="brand" href="#"><img src="img/icon.png" alt="">TreaderOS</a>
+  <nav class="navlinks" id="navlinks">
+    <a href="#idea"><span lang="zh">理念</span><span lang="en">Philosophy</span></a>
+    <a href="#system"><span lang="zh">系统</span><span lang="en">System</span></a>
+    <a href="#apps"><span lang="zh">应用</span><span lang="en">Apps</span></a>
+    <a href="#developer"><span lang="zh">开发</span><span lang="en">Develop</span></a>
+    <a href="#flash"><span lang="zh">在线刷机</span><span lang="en">Flash</span></a>
+    <button class="lang" id="langBtn" type="button">EN</button>
+    <a class="nav-cta" href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a>
+  </nav>
+  <button class="menu-btn" id="menuBtn" aria-label="Menu">Menu +</button>
+</header>
+
+<main>
+<section class="hero">
+  <div class="hero-text reveal">
+    <div class="eyebrow">OPEN SOURCE · E-INK · ESP32-S3</div>
+    <h1>A quieter<br>kind of <em>OS.</em></h1>
+    <p class="hero-copy" lang="zh">给小纸 Pico 的开放应用系统。系统只管显示、触摸和阅读这些底层能力，书、漫画、番茄、微信读书、小红书、微博……每个功能都是能单独安装、更新、卸载的应用。</p>
+    <p class="hero-copy" lang="en">An open app system for Read Pico. The system handles the display, touch and reading; books, comics, Tomato, WeRead, Xiaohongshu, Weibo and the rest are apps you install, update and remove on their own.</p>
+    <p class="hero-note" lang="zh">适合有自己私人服务器（比如 NAS）的用户：番茄、微信读书、小红书、微博、X、WEBTOON 这些联网应用，要在你自己的服务器上跑一个宿主（Docker 一键部署）。只看本地书和漫画不需要。</p>
+    <p class="hero-note" lang="en">Best for people with their own server (a NAS, say): the online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON) need a host running on it, one Docker deploy. Local books and comics need none.</p>
+    <div class="actions">
+      <a class="btn primary" href="#flash"><span lang="zh">在线刷机</span><span lang="en">Flash in your browser</span> <span>↓</span></a>
+      <a class="btn secondary" href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer"><span lang="zh">查看源码</span><span lang="en">Explore the source</span> <span>↗</span></a>
+    </div>
+    <div class="meta-line"><span>MADE FOR READ PICO</span><span>684 × 1216 E-PAPER</span><span id="verLine">LATEST BUILD</span></div>
+  </div>
+  <div class="hero-art reveal" aria-label="TreaderOS on Read Pico">
+    <div class="halo"></div>
+    <div class="device"><div class="screen"><img src="img/home.png" alt="TreaderOS launcher"></div><div class="device-key"></div></div>
+    <div class="device-caption">TREADEROS / LAUNCHER</div>
+  </div>
+</section>
+
+<section id="idea" class="reveal">
+  <div class="section-head">
+    <div><div class="section-num">01 — PHILOSOPHY</div><h2>Less system.<br>More possibility.</h2></div>
+    <p class="section-intro" lang="zh">阅读器不该只有一种用法。TreaderOS 把系统做小，把空间留给应用。</p>
+    <p class="section-intro" lang="en">A reading device shouldn't be locked to one way of reading. TreaderOS keeps the core small and gives the rest to apps.</p>
+  </div>
+  <div class="philosophy">
+    <article class="philo-card"><span class="num">01 / SMALL</span><div><h3 lang="zh">系统小，应用多</h3><h3 lang="en">Keep it lean.</h3><p lang="zh">固件只提供渲染、触摸、阅读页、存储和联网，功能都在应用里，加功能不用重刷固件。</p><p lang="en">The firmware offers rendering, touch, the reader, storage and networking; features live in apps.</p></div></article>
+    <article class="philo-card"><span class="num">02 / TWO HALVES</span><div><h3 lang="zh">一个应用，两半</h3><h3 lang="en">One app, two halves.</h3><p lang="zh">设备上管界面和离线，宿主上干重活：抓取、登录、转图、打包。两半同一个包，版本永远一致。</p><p lang="en">The device runs the UI and offline logic; the host fetches, signs in, converts and packs. One package, never out of step.</p></div></article>
+    <article class="philo-card"><span class="num">03 / E-INK</span><div><h3 lang="zh">为墨水屏设计</h3><h3 lang="en">Built for e-ink.</h3><p lang="zh">应用只描述界面，排版、分页、三档显示大小和刷新方式由系统决定。</p><p lang="en">Apps describe the UI; the system handles layout, paging, three display sizes and refreshes.</p></div></article>
+    <article class="philo-card"><span class="num">04 / OFFLINE</span><div><h3 lang="zh">离线优先</h3><h3 lang="en">Offline first.</h3><p lang="zh">内容先存到 TF 卡，断网照样看；缓存写成大文件，不写内部 flash。</p><p lang="en">Content lands on the TF card and stays readable offline; caches are large files.</p></div></article>
+  </div>
+</section>
+
+<section id="system" class="reveal">
+  <div class="arch">
+    <div class="section-num">02 — SYSTEM ARCHITECTURE</div>
+    <h2>One core.<br>Many directions.</h2>
+    <p class="arch-copy" lang="zh">设备提供墨水屏需要的一切基础能力，应用带来具体的体验；放在 NAS 上的宿主处理重活，让阅读器保持专注、省电、响应快。</p>
+    <p class="arch-copy" lang="en">The device provides what an e-ink reader needs, apps bring the experiences, and a host on your NAS handles the heavy lifting so the reader stays focused, frugal and responsive.</p>
+    <div class="arch-grid">
+      <div class="arch-item"><small>01 / DEVICE</small><strong>System Core</strong><span lang="zh">显示、触摸、阅读页、睡眠唤醒</span><span lang="en">Display, touch, reader, sleep</span></div>
+      <div class="arch-item"><small>02 / RUNTIME</small><strong>JavaScript Apps</strong><span lang="zh">可安装的应用包，不用编译</span><span lang="en">Installable packages, no compiling</span></div>
+      <div class="arch-item"><small>03 / STORAGE</small><strong>TF Card</strong><span lang="zh">内容和缓存都在卡上</span><span lang="en">Content and caches on the card</span></div>
+      <div class="arch-item"><small>04 / HOST</small><strong>Companion Host</strong><span lang="zh">Docker 一键部署：抓取、登录、转图</span><span lang="en">One Docker deploy: fetch, sign in, convert</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="apps" class="reveal">
+  <div class="section-head">
+    <div><div class="section-num">03 — APPS</div><h2>Make reading<br>your own.</h2></div>
+    <p class="section-intro" lang="zh">官方应用就是完整的示例；社区也可以把自己的应用提交进来。</p>
+    <p class="section-intro" lang="en">The official apps are complete examples, and the community can contribute its own.</p>
+  </div>
+  <div class="shots">
+    <figure class="shot" style="margin:0"><img src="img/reader.png" alt=""><figcaption lang="zh">阅读页</figcaption><figcaption lang="en">Reader</figcaption></figure>
+    <figure class="shot" style="margin:0"><img src="img/feed.png" alt=""><figcaption lang="zh">内容流卡片</figcaption><figcaption lang="en">Feed cards</figcaption></figure>
+    <figure class="shot" style="margin:0"><img src="img/weibo.png" alt=""><figcaption lang="zh">微博</figcaption><figcaption lang="en">Weibo</figcaption></figure>
+    <figure class="shot" style="margin:0"><img src="img/settings.png" alt=""><figcaption lang="zh">设置</figcaption><figcaption lang="en">Settings</figcaption></figure>
+  </div>
+  <div class="apps">
+    <article class="app-card"><div class="app-top"><span>READ / 01</span><span>DEVICE</span></div><div><h3 lang="zh">书架</h3><h3 lang="en">Books</h3><p lang="zh">TXT、EPUB，目录、字号、排版</p><p lang="en">TXT and EPUB, contents, type settings</p></div></article>
+    <article class="app-card"><div class="app-top"><span>READ / 02</span><span>DEVICE</span></div><div><h3 lang="zh">漫画</h3><h3 lang="en">Comics</h3><p lang="zh">CBZ 系列，逐话进度</p><p lang="en">CBZ series, per-episode progress</p></div></article>
+    <article class="app-card"><div class="app-top"><span>STORE / 03</span><span>HOST</span></div><div><h3 lang="zh">番茄书库</h3><h3 lang="en">Tomato</h3><p lang="zh">书城、榜单、搜索、追更</p><p lang="en">Store, ranks, search, updates</p></div></article>
+    <article class="app-card"><div class="app-top"><span>STORE / 04</span><span>HOST</span></div><div><h3 lang="zh">微信读书</h3><h3 lang="en">WeRead</h3><p lang="zh">扫码登录、整本下载</p><p lang="en">QR sign-in, whole books</p></div></article>
+    <article class="app-card"><div class="app-top"><span>COMIC / 05</span><span>HOST</span></div><div><h3>WEBTOON</h3><p lang="zh">发现、订阅、按屏切页</p><p lang="en">Discover, subscribe, paged strips</p></div></article>
+    <article class="app-card"><div class="app-top"><span>FEED / 06</span><span>HOST</span></div><div><h3 lang="zh">小红书</h3><h3 lang="en">Xiaohongshu</h3><p lang="zh">关注、推荐、看图、评论</p><p lang="en">Following, picks, pictures, comments</p></div></article>
+    <article class="app-card"><div class="app-top"><span>FEED / 07</span><span>HOST</span></div><div><h3 lang="zh">微博 · X</h3><h3 lang="en">Weibo · X</h3><p lang="zh">关注、热门、为你推荐</p><p lang="en">Following, hot, For You</p></div></article>
+    <article class="app-card"><div class="app-top"><span>COMMUNITY / 08</span><span>PR</span></div><div><h3 lang="zh">你的应用</h3><h3 lang="en">Your app</h3><p lang="zh">放进 community/，提交 PR</p><p lang="en">Add it to community/ and open a PR</p></div></article>
+  </div>
+</section>
+
+<section class="reveal">
+  <div class="offline">
+    <div class="offline-visual"><div class="sd-card">TREADEROS<br><br>Apps/<br>books/<br>comics/<br>pictures/<div class="chip"></div></div></div>
+    <div><div class="section-num">04 — OFFLINE BY DESIGN</div><h2>Take your library<br>with you.</h2>
+      <p lang="zh">内容存在卡上，不依赖一直联网。让网络帮你收集，让设备只用来读。</p>
+      <p lang="en">Content lives on the card, not on a constant connection. Let the network collect, and let the device be a place to read.</p>
+      <ul class="offline-list"><li><b>→</b> <span lang="zh">正文、图片、封面都存在卡上</span><span lang="en">Text, pictures and covers kept on the card</span></li><li><b>→</b> <span lang="zh">缓存写成大文件，不拖慢 TF 卡</span><span lang="en">Caches as large files, easy on the card</span></li><li><b>→</b> <span lang="zh">重活交给宿主，设备省电</span><span lang="en">Heavy work on the host, less on the device</span></li></ul>
+    </div>
+  </div>
+</section>
+
+<section id="developer" class="reveal">
+  <div class="developer">
+    <div class="section-num">05 — FOR DEVELOPERS</div>
+    <h2>Build an app.<br>Not another firmware.</h2>
+    <p lang="zh">用 JavaScript 写应用：设备端描述界面，需要联网的部分写在宿主端。打包、上传、同步，不用重刷固件。从官方应用开始改起最快。</p>
+    <p lang="en">Write apps in JavaScript: describe the UI on the device and put the online work on the host. Pack, upload and sync without reflashing. Starting from an official app is quickest.</p>
+    <div class="terminal"><div class="comment"># Get TreaderOS</div><div><span class="prompt">$</span> git clone https://github.com/bidabrain/treaderos</div><div><span class="prompt">$</span> cd treaderos</div><div class="comment"># Copy an example, make it yours, pack it</div><div><span class="prompt">$</span> cp -r apps/library.todo community/yourname.app</div><div><span class="prompt">$</span> python tools/tpk.py pack community/yourname.app</div></div>
+    <div class="actions"><a class="btn primary" href="https://github.com/bidabrain/treaderos/blob/main/docs/APP_GUIDE.md" target="_blank" rel="noreferrer"><span lang="zh">应用开发指南</span><span lang="en">App guide</span> ↗</a><a class="btn secondary" href="https://github.com/bidabrain/treaderos/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer"><span lang="zh">提交应用</span><span lang="en">Contribute</span> ↗</a></div>
+  </div>
+</section>
+
+<section id="flash" class="reveal">
+  <div class="section-head">
+    <div><div class="section-num">06 — FLASH</div><h2>Flash in<br>your browser.</h2></div>
+    <p class="section-intro" lang="zh">用电脑上的 Chrome 或 Edge，通过 USB 直接把 TreaderOS 刷进小纸 Pico，不用装任何软件。</p>
+    <p class="section-intro" lang="en">Use Chrome or Edge on a computer to flash TreaderOS over USB, with nothing to install.</p>
+  </div>
+  <div class="flash">
+    <div class="step">
+      <span class="num">STEP 01 — DOWNLOAD</span>
+      <h3 lang="zh">下载固件</h3><h3 lang="en">Download</h3>
+      <p lang="zh">从最新构建下载。第一次装用全量包，之后用升级包；TF 卡文件第一次要解压到卡的根目录。</p>
+      <p lang="en">From the latest build. Use the full image the first time and the upgrade afterwards; unzip the card files to the card root on a first install.</p>
+      <p class="first" lang="zh"><b>第一次刷 TreaderOS：</b>必须用全量包，选“完整安装”并勾选“擦除设备”。TreaderOS 有自己的分区表，和 Treader 等其他固件不一样，不擦除直接刷可能起不来。以后升级只用升级包。</p>
+      <p class="first" lang="en"><b>First time flashing TreaderOS:</b> use the full image, choose Full install and tick Erase the device. TreaderOS has its own partition table, different from Treader and other firmware, and may not boot without erasing. Later upgrades use the upgrade file only.</p>
+      <div class="dl" id="dl">
+        <a class="main" data-suffix="-full.bin" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">全量包</span><span lang="en">Full image</span><small>-full.bin</small></a>
+        <a data-suffix="-upgrade.bin" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">升级包</span><span lang="en">Upgrade</span><small>-upgrade.bin</small></a>
+        <a data-suffix="-sdcard.zip" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">TF 卡文件</span><span lang="en">Card files</span><small>-sdcard.zip</small></a>
+        <a data-suffix="-apps.zip" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">官方应用包</span><span lang="en">Official apps</span><small>-apps.zip</small></a>
+      </div>
+    </div>
+    <div class="step">
+      <span class="num">STEP 02 — MODE</span>
+      <h3 lang="zh">选择方式</h3><h3 lang="en">Choose a mode</h3>
+      <div class="modes">
+        <label class="mode on"><input type="radio" name="mode" value="upgrade" checked><div><b lang="zh">升级（推荐）</b><b lang="en">Upgrade (recommended)</b><span lang="zh">只写主程序，最快。设置、Wi-Fi、配对都保留。升级包和全量包都能用。</span><span lang="en">Writes the app only, fastest; settings, Wi-Fi and pairing stay. Works with either file.</span></div></label>
+        <label class="mode"><input type="radio" name="mode" value="full"><div><b lang="zh">完整安装</b><b lang="en">Full install</b><span lang="zh">写入引导程序、分区表和主程序，跳过设置区，设置仍保留。用全量包。第一次刷 TreaderOS 要同时勾选下面的“擦除设备”。</span><span lang="en">Writes the bootloader, partition table and app, skipping the settings area, so settings stay. Needs the full image. The first time, also tick Erase the device below.</span></div></label>
+      </div>
+      <label class="mode" id="eraseRow" style="margin-top:8px"><input type="checkbox" id="erase"><div><b lang="zh">擦除设备</b><b lang="en">Erase the device</b><span lang="zh">先清空整片 Flash 再写全量包，Wi-Fi、配对等所有设置和原来的固件都会删掉（TF 卡不受影响）。第一次刷 TreaderOS 必须勾选；系统出问题时也可以用。</span><span lang="en">Clears the whole flash, then writes the full image: all settings and the old firmware are removed (the TF card is untouched). Required the first time you flash TreaderOS; also fixes a broken system.</span></div></label>
+      <label class="confirm" id="confirm"><input type="checkbox" id="confirmBox"><span lang="zh">我知道擦除后设备上的设置都找不回来，建议先在下面备份。</span><span lang="en">I understand erased settings cannot be recovered; back up first below.</span></label>
+    </div>
+    <div class="step">
+      <span class="num">STEP 03 — FILE</span>
+      <h3 lang="zh">选择固件文件</h3><h3 lang="en">Pick the file</h3>
+      <div class="drop" id="drop"><span lang="zh">把固件文件拖到这里，或<b>点击选择</b></span><span lang="en">Drop the firmware here, or <b>click to choose</b></span></div>
+      <input type="file" id="file" accept=".bin" hidden>
+      <p class="note" lang="zh">页面会检查文件和所选方式是否对得上，选错会提示。</p>
+      <p class="note" lang="en">The page checks that the file matches the chosen mode.</p>
+    </div>
+    <div class="step dark">
+      <span class="num">STEP 04 — FLASH</span>
+      <h3 lang="zh">连接并刷写</h3><h3 lang="en">Connect and flash</h3>
+      <p lang="zh">用 USB-C 连接设备，<b>保持亮屏</b>（深睡时电脑看不到设备），点下面的按钮选择串口。</p>
+      <p lang="en">Connect over USB-C and <b>keep the screen awake</b> (the computer can't see a sleeping device), then pick its serial port.</p>
+      <div class="actions" style="margin-top:16px">
+        <button class="btn primary" id="flashBtn" style="background:#c9d6b3;color:#181916;border-color:#c9d6b3" disabled><span lang="zh">连接并刷写</span><span lang="en">Connect and flash</span></button>
+        <button class="btn secondary" id="backupBtn" style="color:#eef0e6;border-color:#6b6f66" disabled><span lang="zh">先备份整片</span><span lang="en">Back up first</span></button>
+      </div>
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="log" id="log"></div>
+      <p class="note" lang="zh">需要电脑上的 Chrome 或 Edge。刷写由 Espressif 的 esptool-js 完成；刷完设备会自己重启。</p>
+      <p class="note" lang="en">Needs desktop Chrome or Edge. Flashing is done by Espressif's esptool-js; the device restarts by itself.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="footer">
+  <div class="footer-top"><a class="footer-brand" href="#">TreaderOS<span style="color:#73845c">.</span></a><div class="footer-links"><a href="#idea">Philosophy</a><a href="#apps">Apps</a><a href="#flash">Flash</a><a href="https://github.com/bidabrain/treaderos/blob/main/docs/INSTALL.md" target="_blank" rel="noreferrer">Docs ↗</a><a href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a></div></div>
+  <div class="footer-bottom"><span>OPEN SOURCE FIRMWARE FOR READ PICO · APACHE-2.0</span><span lang="zh">刷写由 Espressif esptool-js 完成</span><span lang="en">FLASHING BY ESPRESSIF ESPTOOL-JS</span></div>
+</footer>
+</div>
+<script type="module">
+// 刷机由 Espressif 的 esptool-js 完成（照 Treader 网页刷机，那边已在真机上验证）。/ Flashing uses Espressif's esptool-js
+// (after Treader's web flasher, tested on devices).
+import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.7.0/bundle.js";
+
+const $ = (id) => document.getElementById(id);
+const zh = () => document.documentElement.dataset.lang === "zh";
+const T = (a, b) => (zh() ? a : b);
+
+/* ---- 语言、导航、渐入 / Language, navigation, reveal ---- */
+function setLang(l) {
+  document.documentElement.dataset.lang = l;
+  document.documentElement.lang = l === "zh" ? "zh-CN" : "en";
+  $("langBtn").textContent = l === "zh" ? "EN" : "中文";
+  try { localStorage.setItem("tos-lang", l); } catch {}
+}
+let saved = null;
+try { saved = localStorage.getItem("tos-lang"); } catch {}
+setLang(saved || ((navigator.language || "zh").startsWith("zh") ? "zh" : "en"));
+$("langBtn").addEventListener("click", () => setLang(zh() ? "en" : "zh"));
+$("menuBtn").addEventListener("click", () => $("navlinks").classList.toggle("open"));
+document.querySelectorAll("#navlinks a").forEach((a) => a.addEventListener("click", () => $("navlinks").classList.remove("open")));
+const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("visible"); io.unobserve(e.target); } }), { threshold: 0.12 });
+document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+
+/* ---- 最新构建 / Latest build ---- */
+fetch("https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-latest")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((rel) => {
+    if (!rel) return;
+    document.querySelectorAll("#dl a").forEach((a) => {
+      const f = rel.assets.find((x) => x.name.endsWith(a.dataset.suffix));
+      if (f) { a.href = f.browser_download_url; a.querySelector("small").textContent = f.name; }
+    });
+    const m = /TreaderOS ([\w.]+)/.exec(rel.name || "");
+    if (m) $("verLine").textContent = "LATEST " + m[1];
+  })
+  .catch(() => {});
+
+/* ---- 镜像 / Images ---- */
+// TreaderOS 的分区表：NVS 在 0x9000，唯一的主程序在 0x10000。/ TreaderOS's partition table: NVS at 0x9000 and the
+// only app at 0x10000.
+const PT_OFFSET = 0x8000, NVS_OFFSET = 0x9000, APP_OFFSET = 0x10000;
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+const cstr = (b, o, n) => { let e = o; while (e < o + n && b[e]) e++; return new TextDecoder().decode(b.subarray(o, e)); };
+
+// ESP-IDF 应用描述（镜像头和第一个段头之后）。/ The ESP-IDF app description after the image and segment headers.
+function readApp(b, base) {
+  if (b.length < base + 0x100 || b[base] !== 0xe9) return null;
+  const d = base + 0x20;
+  if (u32(b, d) !== 0xabcd5432) return null;
+  return { chipId: b[base + 12] | (b[base + 13] << 8), version: cstr(b, d + 16, 32), project: cstr(b, d + 48, 32),
+    time: cstr(b, d + 80, 16), date: cstr(b, d + 96, 16) };
+}
+
+function readPartitions(b) {
+  const out = [];
+  for (let o = PT_OFFSET; o + 32 <= Math.min(b.length, PT_OFFSET + 0xc00); o += 32) {
+    if (b[o] !== 0xaa || b[o + 1] !== 0x50) break;
+    out.push({ type: b[o + 2], subtype: b[o + 3], offset: u32(b, o + 4), size: u32(b, o + 8), label: cstr(b, o + 12, 16) });
+  }
+  return out;
+}
+
+// 去掉末尾的 0xFF 填充，按 4 KB 对齐（全量包里程序后面跟着十几 MB 空白）。/ Drop trailing 0xFF padding, 4 KB aligned
+// (the full image follows the app with megabytes of blank space).
+function trimFF(b) {
+  let n = b.length;
+  while (n > 0 && b[n - 1] === 0xff) n--;
+  n = Math.min(b.length, Math.ceil(n / 4096) * 4096);
+  return b.subarray(0, n);
+}
+
+function analyse(bytes) {
+  const appOnly = readApp(bytes, 0);
+  if (appOnly) return { kind: "app", app: appOnly, appBytes: bytes };
+  if (bytes[0] !== 0xe9) throw new Error(T("不是 ESP32 固件文件。", "Not an ESP32 firmware file."));
+  const parts = readPartitions(bytes);
+  if (!parts.length) throw new Error(T("没找到分区表，请选 -full.bin 或 -upgrade.bin。", "No partition table; pick -full.bin or -upgrade.bin."));
+  const nvs = parts.find((p) => p.type === 1 && p.subtype === 2);
+  const app = parts.find((p) => p.type === 0 && p.offset === APP_OFFSET);
+  if (!nvs || nvs.offset !== NVS_OFFSET || !app)
+    throw new Error(T("分区布局和 TreaderOS 不一样，为安全起见不刷。", "The partition layout differs from TreaderOS; not flashing to be safe."));
+  const desc = readApp(bytes, APP_OFFSET);
+  if (!desc) throw new Error(T("0x10000 处不是有效的主程序。", "No valid app at 0x10000."));
+  return { kind: "full", app: desc, appBytes: trimFF(bytes.subarray(APP_OFFSET, APP_OFFSET + app.size)) };
+}
+
+/* ---- 方式和文件 / Mode and file ---- */
+let mode = "upgrade", image = null, busy = false;
+function log(s) { $("log").textContent += s + "\n"; $("log").scrollTop = 1e9; }
+function want() { return $("erase").checked ? "erase" : mode; }
+
+function refresh() {
+  document.querySelectorAll(".mode").forEach((m) => m.classList.toggle("on", m.querySelector("input").checked));
+  $("confirm").classList.toggle("show", $("erase").checked);
+  const ok = image && !image.error && (want() === "upgrade" || image.kind === "full") && image.app.chipId === 9;
+  $("flashBtn").disabled = busy || !ok || !("serial" in navigator) || ($("erase").checked && !$("confirmBox").checked);
+  $("backupBtn").disabled = busy || !("serial" in navigator);
+}
+
+function describe() {
+  const d = $("drop");
+  d.classList.remove("ok", "bad");
+  if (!image) return;
+  let msg, ok = false;
+  if (image.error) msg = image.error;
+  else if (image.app.chipId !== 9) msg = T("这个文件不是给 ESP32-S3 的，不能刷。", "This file is not for the ESP32-S3.");
+  else if (want() !== "upgrade" && image.kind !== "full") msg = T("完整安装和擦除设备要用全量包（-full.bin）。", "Full install and erasing need the full image (-full.bin).");
+  else {
+    ok = true;
+    const how = want() === "erase" ? T("擦除后写入全量包", "erase, then the full image")
+      : want() === "full" ? T("完整安装，保留设置", "full install, settings kept")
+      : image.kind === "full" ? T("升级：从全量包里只取主程序", "upgrade: the app from the full image") : T("升级主程序", "upgrade the app");
+    const proj = image.app.project && image.app.project !== "TreaderOS" ? T("  ⚠ 工程名不是 TreaderOS", "  ⚠ not a TreaderOS build") : "";
+    msg = `${image.name} · ${image.app.version || "?"} · ${how}${proj}`;
+  }
+  d.classList.add(ok ? "ok" : "bad");
+  d.textContent = msg;
+}
+
+async function loadFile(file) {
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    image = { name: file.name, bytes, ...analyse(bytes) };
+  } catch (e) {
+    image = { name: file.name, error: e.message };
+  }
+  describe();
+  log((image.error ? "× " : "✓ ") + $("drop").textContent);
+  refresh();
+}
+
+document.querySelectorAll("input[name=mode]").forEach((r) => r.addEventListener("change", () => {
+  mode = r.value;
+  if (mode === "upgrade") $("erase").checked = false;
+  describe(); refresh();
+}));
+$("erase").addEventListener("change", () => {
+  if ($("erase").checked) { mode = "full"; document.querySelector("input[name=mode][value=full]").checked = true; }
+  describe(); refresh();
+});
+$("confirmBox").addEventListener("change", refresh);
+const drop = $("drop");
+drop.addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", (e) => e.target.files[0] && loadFile(e.target.files[0]));
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]); });
+
+/* ---- 刷写 / Flashing ---- */
+// 按方式切出要写的段；除了擦除设备，绝不碰 0x9000～0x10000 的设置区。只有一个程序分区，没有启动记录要清。
+// Slice what to write; only erasing touches the settings area at 0x9000-0x10000. There is one app partition and no boot
+// record to blank.
+function plan() {
+  if (want() === "erase") return { erase: true, files: [{ data: image.bytes, address: 0 }], label: T("擦除后写入全量包", "Erasing, then writing the full image") };
+  if (want() === "full") return { erase: false, label: T("完整安装（保留设置）", "Full install (settings kept)"),
+    files: [{ data: image.bytes.subarray(0, NVS_OFFSET), address: 0 }, { data: image.appBytes, address: APP_OFFSET }] };
+  return { erase: false, label: T("升级主程序", "Upgrading the app"), files: [{ data: image.appBytes, address: APP_OFFSET }] };
+}
+
+async function connect() {
+  const port = await navigator.serial.requestPort();
+  const transport = new Transport(port, true);
+  const terminal = { clean() {}, writeLine: (s) => log(s), write: (s) => log(s) };
+  const loader = new ESPLoader({ transport, baudrate: 921600, terminal });
+  const chip = await loader.main();
+  log(T("芯片：", "Chip: ") + chip);
+  if (!/ESP32-S3/i.test(chip)) throw new Error(T("连接的不是 ESP32-S3（" + chip + "），已停止。", "Not an ESP32-S3 (" + chip + "); stopped."));
+  return { transport, loader };
+}
+
+// esptool-js 0.7.0 的 hard_reset 只把 RTS 拉低、不先拉高，连接后 RTS 已经是低的，芯片收不到复位脉冲。自己给一个完整脉冲：
+// DTR 低（不进下载模式），RTS 高 200 ms 再放开（照 Treader）。/ esptool-js 0.7.0's hard_reset only drops RTS, which is
+// already low after connecting, so the chip gets no reset. Send a full pulse: DTR low (no download mode), RTS high for
+// 200 ms, then released (as Treader).
+const reboot = (loader) => loader.after("custom_reset", undefined, "D0|R1|W200|R0|W200");
+
+function failed(e) {
+  const msg = e && e.message ? e.message : String(e);
+  log(T("错误：", "Error: ") + msg);
+  if (!/No port selected|requestPort/i.test(msg))
+    log(T("换根能传数据的线、关掉其他占用串口的程序、确认设备亮屏，再试一次。", "Try a data cable, close other serial programs, keep the screen awake, and retry."));
+}
+
+$("flashBtn").addEventListener("click", async () => {
+  const p = plan();
+  if (p.erase && !confirm(T("会清空设备上的所有设置和原来的 Treader，确定继续？", "This removes all settings and any Treader on the device. Continue?"))) return;
+  busy = true; refresh();
+  $("log").textContent = "";
+  $("barFill").style.width = "0";
+  let link = null;
+  try {
+    link = await connect();
+    const total = p.files.reduce((n, f) => n + f.data.length, 0);
+    log(p.label + T("，请勿拔线…", ", do not unplug…"));
+    await link.loader.writeFlash({
+      fileArray: p.files, flashSize: "keep", flashMode: "keep", flashFreq: "keep", eraseAll: p.erase, compress: true,
+      reportProgress: (i, written) => {
+        const done = p.files.slice(0, i).reduce((n, f) => n + f.data.length, 0) + written;
+        $("barFill").style.width = Math.min(100, (done / total) * 100).toFixed(1) + "%";
+      },
+    });
+    $("barFill").style.width = "100%";
+    log(T("写入完成，正在重启设备…", "Written; restarting the device…"));
+    await reboot(link.loader);
+    log(T("完成。屏幕出现 TreaderOS 后就可以拔线。", "Done. Unplug once TreaderOS appears on the screen."));
+  } catch (e) {
+    failed(e);
+  } finally {
+    try { if (link) await link.transport.disconnect(); } catch {}
+    busy = false; refresh();
+  }
+});
+
+// 整片备份：16 MB 分段读（一次读太大 esptool-js 会越拷越慢），存成文件。/ Whole-flash backup: read 16 MB in pieces (one
+// huge read gets slower and slower inside esptool-js) and save it as a file.
+$("backupBtn").addEventListener("click", async () => {
+  busy = true; refresh();
+  $("log").textContent = "";
+  $("barFill").style.width = "0";
+  let link = null;
+  try {
+    link = await connect();
+    const SIZE = 0x1000000, STEP = 0x40000, out = new Uint8Array(SIZE);
+    log(T("正在备份整片 Flash（16 MB，约几分钟）…", "Backing up the whole flash (16 MB, a few minutes)…"));
+    for (let at = 0; at < SIZE; at += STEP) {
+      const part = await link.loader.readFlash(at, STEP);
+      out.set(part.subarray(0, STEP), at);
+      $("barFill").style.width = (((at + STEP) / SIZE) * 100).toFixed(1) + "%";
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([out], { type: "application/octet-stream" }));
+    a.download = "read-pico-backup-" + new Date().toISOString().slice(0, 10) + ".bin";
+    a.click();
+    log(T("备份好了：" + a.download + "。要恢复时用 esptool 从 0x0 写回。", "Saved " + a.download + ". Restore by writing it from 0x0 with esptool."));
+    await reboot(link.loader);
+  } catch (e) {
+    failed(e);
+  } finally {
+    try { if (link) await link.transport.disconnect(); } catch {}
+    busy = false; refresh();
+  }
+});
+
+if (!("serial" in navigator)) log(T("这个浏览器不支持网页串口，请用电脑上的 Chrome 或 Edge。", "This browser has no Web Serial; use desktop Chrome or Edge."));
+refresh();
+</script>
+</body>
+</html>

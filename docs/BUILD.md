@@ -28,12 +28,12 @@ idf.py build
 
 `sdkconfig.defaults` is the product configuration (120 MHz flash, PSRAM timing) for the board's flash part; leave it be.
 
-开发时只写主程序和启动记录（设置和数据保留）：
+开发时只写主程序（设置和数据保留）：
 
-During development, write only the app and the boot record (settings and data stay):
+During development, write only the app (settings and data stay):
 
 ```
-python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x10000 build/TreaderOS.bin 0xE10000 build/ota_data_initial.bin
+python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x10000 build/TreaderOS.bin
 ```
 
 发布由 CI 做（`.github/workflows/firmware.yml`）：main 上固件或应用有改动就更新“最新构建”，版本号（`CMakeLists.txt` 的

@@ -253,6 +253,9 @@ int main(int argc, char** argv) {
     s_out = out;
     ttf_set_base_weight(500);
     ttf_font_init();
+    // 设了 TOS_FONT 就换用这份完整字体（出网页截图用，内置字体缺字）。/ With TOS_FONT set, use that full font
+    // (for website screenshots; the built-in one lacks glyphs).
+    if (getenv("TOS_FONT")) ttf_font_open(getenv("TOS_FONT"));
     tos_ui_init(s_fb, W, H);
     static const int scales[] = {100, 115, 130};
     for (int i = 0; i < 3; i++) {

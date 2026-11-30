@@ -27,7 +27,6 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
-#include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -422,8 +421,6 @@ static void lock_or_off(int mode) {
 // 开机和唤醒各步的耗时（看唤醒慢在哪）。/ Timing of boot and wake steps (to see where waking is slow).
 static void mark(const char* what) { ESP_LOGI(TAG, "time %s: %lld ms", what, (long long)(esp_timer_get_time() / 1000)); }
 
-static void ota_mark_valid(void* unused) { esp_ota_mark_app_valid_cancel_rollback(); }
-
 static void ui_run(void) {
     read_pico_handle_t hw;
     if (read_pico_init(&hw) != ESP_OK) return;
@@ -537,8 +534,6 @@ static void ui_run(void) {
         }
     }
 
-    // 屏幕和字体都起来了才算这版可用，否则下次复位回滚。/ Only valid once display and font are up; else roll back.
-    tos_internal_call(ota_mark_valid, NULL);
     if (!hw.touch_ready) ESP_LOGE(TAG, "no touch controller");
 
     bool down = false, on_key_strip = false, key_held = false;

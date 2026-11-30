@@ -13,55 +13,72 @@ online apps: Tomato, WeRead, Xiaohongshu, Weibo, X and WEBTOON).
 | 文件 / File | 用途 / Use |
 | --- | --- |
 | `treaderos-<版本>-full.bin` | 全量包，第一次装用 / Full image for a first install |
-| `treaderos-<版本>-upgrade.bin` + `-otadata.bin` | 升级包 / Upgrade |
+| `treaderos-<版本>-upgrade.bin` | 升级包 / Upgrade |
 | `treaderos-<版本>-sdcard.zip` | TF 卡文件 / TF card files |
-| `treaderos-<版本>-apps.zip` | 官方应用安装包，传到宿主 / Official app packages for the host |
+| `treaderos-<版本>-apps.zip` | 官方应用包（宿主和设备用同一个 `.tpk`）/ Official app packages (one `.tpk` serves host and device) |
 
 ## 2. 刷固件 / Flash the firmware
 
-设备用 USB-C 连电脑，**保持亮屏**（深睡时 USB 是断开的，电脑看不到设备）。刷机工具用 Espressif 的
-[esptool](https://docs.espressif.com/projects/esptool/)（`pip install esptool`），也可以用网页版
-[ESP Tool](https://espressif.github.io/esptool-js/)，按下面的地址填文件。`COM6` 换成你电脑上的串口。
+设备用 USB-C 连电脑，**保持亮屏**（深睡时 USB 是断开的，电脑看不到设备）。
 
-Connect over USB-C and **keep the screen awake** (USB is off in deep sleep). Use Espressif's
-[esptool](https://docs.espressif.com/projects/esptool/) (`pip install esptool`) or the web
-[ESP Tool](https://espressif.github.io/esptool-js/) with the addresses below. Replace `COM6` with your port.
+Connect over USB-C and **keep the screen awake** (USB is off in deep sleep).
 
+### 网页刷机（推荐）/ In the browser (recommended)
+
+用电脑上的 Chrome 或 Edge 打开 [项目主页](https://bidabrain.github.io/treaderos/#flash)，拖入下载的固件，选一种方式：
+
+| 方式 / Mode | 写什么 / Writes | 设置 / Settings | 用全量包还是升级包 / File |
+| --- | --- | --- | --- |
+| 升级 / Upgrade | 只有主程序 / The app only | 保留 / Kept | 两个都行 / Either |
+| 完整安装 / Full install | 引导程序、分区表、主程序，跳过设置区 / Bootloader, partition table, app; skips settings | 保留 / Kept | 全量包 / Full image |
+| 擦除设备 / Erase the device | 先清空整片 Flash，再写全量包 / Clears the whole flash, then the full image | **全部删除** / **All removed** | 全量包 / Full image |
+
+**第一次刷 TreaderOS 必须用全量包、选“完整安装”并勾选“擦除设备”。** TreaderOS 有自己的分区表（见下），和 Treader 等其他
+固件不一样，不擦除直接刷可能起不来。以后升级只用升级包；系统出问题时也可以再擦除重装。TF 卡上的文件都不受影响。
+
+**The first time you flash TreaderOS, use the full image, choose "Full install" and tick "Erase the device".**
+TreaderOS has its own partition table (below), different from Treader and other firmware, and may not boot without
+erasing. Later upgrades use the upgrade file only; erasing and reinstalling also fixes a broken system. Files on the TF
+card are never touched.
+
+| 地址 / Offset | 大小 / Size | 内容 / Contents |
+| --- | --- | --- |
+| 0x0 | 32 KB | 引导程序 / Bootloader |
+| 0x8000 | 4 KB | 分区表 / Partition table |
+| 0x9000 | 28 KB | NVS：配对令牌、Wi-Fi 钥匙等设置 / NVS: settings such as the pairing token and Wi-Fi key |
+| 0x10000 | 到 16 MB 末尾 / to the end | 主程序（唯一的程序分区）/ The app (the only app partition) |
+
+### 用 esptool / With esptool
+
+[esptool](https://docs.espressif.com/projects/esptool/)（`pip install esptool`），`COM6` 换成你电脑上的串口。
 **建议先整片备份一次**（16 MB，几分钟），出了问题可以整片写回：
 
-**Back up the whole flash first** (16 MB, a few minutes) so you can always write it back:
+With [esptool](https://docs.espressif.com/projects/esptool/) (`pip install esptool`); replace `COM6` with your port.
+**Back up the whole flash first** (16 MB, a few minutes):
 
 ```
 python -m esptool --chip esp32s3 -p COM6 read-flash 0 0x1000000 backup.bin
 ```
 
-### 第一次装 / First install
+第一次安装：擦除设备后写全量包（所有设置和原来的固件都会删掉）/ First install: erase, then write the full image (removes all settings and the old firmware):
 
 ```
-python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x0 treaderos-<版本>-full.bin
+python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash --erase-all 0x0 treaderos-<版本>-full.bin
 ```
 
-全量包会清空整片 NVS 和两个程序槽：原来的 Treader 和它存在 NVS 里的设置都会没掉，TreaderOS 从干净的状态开始。TF 卡上的
-文件不受影响。
-
-The full image wipes all of NVS and both app slots: Treader and its NVS settings are gone and TreaderOS starts clean.
-Files on the TF card are untouched.
-
-### 升级 / Upgrade
+升级（设置、Wi-Fi、配对都保留）/ Upgrade (settings, Wi-Fi and pairing stay):
 
 ```
-python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x10000 treaderos-<版本>-upgrade.bin 0xE10000 treaderos-<版本>-otadata.bin
+python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x10000 treaderos-<版本>-upgrade.bin
 ```
 
-只换主程序：设置、保存的 Wi-Fi、配对和卡上的数据都保留。**不要**把全量包当升级用，那样会清空设置。
+用 esptool 时不要把全量包当升级写：全量包里设置区是空白，从 0x0 整个写进去等于清空设置。
 
-Replaces the app only: settings, saved Wi-Fi, pairing and card data stay. **Do not** use the full image to upgrade; it
-wipes the settings.
+Do not write the full image from 0x0 to upgrade with esptool: its settings area is blank, so writing it whole clears
+the settings.
 
-> 从 Treader 换过来、又想以后能换回 Treader 并保留它的设置：第一次也用“升级”的方式写（NVS 不动），TreaderOS 只读
-> Treader 的设置、不改它们。换回时用 Treader 自己的刷机方式。
-> Coming from Treader and want to go back later with its settings intact: use the upgrade commands for the first
-> install too (NVS untouched); TreaderOS only reads Treader's settings. Go back with Treader's own flasher.
+> 想换回 Treader：用 Treader 自己的刷机方式擦除后重装，它的分区表会一起写回。
+> To go back to Treader, erase and reinstall with Treader's own flasher, which writes its partition table back.
 
 ## 3. TF 卡 / TF card
 
@@ -87,6 +104,7 @@ address under **Settings › Host** on the device, pair and approve it in the ho
 
 - **电脑看不到串口**：设备睡着了，短按电源键唤醒到桌面再刷；换一根能传数据的线。/ No serial port: wake the device to the
   desktop first; try a data-capable cable.
-- **刷完还是旧固件**：用的是升级包但漏了 `-otadata.bin`，补写一次。/ Still the old firmware: write `-otadata.bin` too.
+- **刷完起不来或还是旧固件**：第一次安装没擦除。用全量包、勾“擦除设备”重刷一次。/ Does not boot, or still the old
+  firmware: the first install was not erased. Flash the full image again with "Erase the device" ticked.
 - **缺字、不能输入中文**：TF 卡文件没复制，或复制的是 `sdcard` 文件夹本身而不是里面的内容。/ Missing glyphs or no
   Chinese input: the card files are missing or nested one folder too deep.
