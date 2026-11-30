@@ -113,6 +113,9 @@ void tread_position(size_t* chapter, size_t* offset, int* pct, int* px);
 /// 翻页；*settle 为真时该整屏 GC16。/ Turn a page; *settle asks for a full GC16.
 tread_result_t tread_turn(int dir, bool* settle);
 tread_result_t tread_tap(int x, int y, bool* settle);
+/// 返回键：开着工具条、目录、菜单这些就先收起，已经在正文就退出。/ The Back key: close an open toolbar, contents or
+/// menu first; from the text itself, exit.
+tread_result_t tread_back(void);
 /// 该给应用报进度了（换章或翻了几页）。/ Time to report progress to the app (a new chapter or a few turns).
 bool tread_take_report(void);
 /// 长按：pictures/ 里的图片弹出菜单（删除 / 设为壁纸）。/ Long press: a picture in pictures/ raises the menu (delete /

@@ -230,7 +230,15 @@ async function showImages(b) {
     busy = "";
   }
   const r = await ui.read({ src: file, saveTo: "pictures:" + APP.title });
-  if (r.error) note = "打不开：" + r.error;
+  if (r.error) {
+    // 打不开就删掉卡上这份图包，下次点开重新向宿主要（宿主改了转图方式后旧包也能这样换掉）。/ When it will not open,
+    // drop this pack from the card so the next open asks the host again (also replaces old packs after the host changes
+    // how it converts pictures).
+    fs.remove(file);
+    cached = cached.filter((x) => x !== b.id);
+    save();
+    note = "打不开：" + r.error + "（再点一次会重新取）";
+  }
   draw();
 }
 

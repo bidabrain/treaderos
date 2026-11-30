@@ -889,6 +889,13 @@ static void set_px(int px) {
     }
 }
 
+tread_result_t tread_back(void) {
+    if (R.view == V_PAGE) return TREAD_EXIT;
+    R.view = V_PAGE;
+    tread_draw();
+    return TREAD_REDRAW;
+}
+
 tread_result_t tread_tap(int x, int y, bool* settle) {
     *settle = false;
     if (R.view == V_MENU) {

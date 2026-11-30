@@ -15,11 +15,15 @@ const SEARCH_FROM = 0.6;
 const TOP_KEEP = 20;
 const TOP_TRIM_FROM = 40;
 
-// 任意图片转成灰度 JPEG；fit 是 sharp 的 cover / inside。/ Any image to a gray JPEG; fit is sharp's cover / inside.
+// 任意图片转成灰度 JPEG；fit 是 sharp 的 cover / inside。输出单通道（真正的灰度）基准 JPEG：只 grayscale() 的话 sharp
+// 仍写三个分量（4:4:4），设备的快速解码器（JPEGDEC、tjpgd）不接，大图只能整张解、内存不够就打不开。
+// Any image to a gray JPEG; fit is sharp's cover / inside. The output is a single-channel (true gray) baseline JPEG:
+// with grayscale() alone sharp still writes three components (4:4:4), which the device's fast decoders (JPEGDEC,
+// tjpgd) refuse, so a large picture can only be decoded whole and fails when memory runs short.
 export async function grayJpeg(data, { width, height, fit = "inside", quality = 85 } = {}) {
   let img = sharp(Buffer.from(data), { failOn: "none" }).rotate().flatten({ background: "#ffffff" }).grayscale();
   if (width || height) img = img.resize(width || null, height || null, { fit, withoutEnlargement: fit === "inside" });
-  return img.jpeg({ quality, progressive: false, chromaSubsampling: "4:4:4" }).toBuffer();
+  return img.toColourspace("b-w").jpeg({ quality, progressive: false }).toBuffer();
 }
 
 // 图的宽高（按 EXIF 方向转正后）。/ An image's size (after EXIF orientation).

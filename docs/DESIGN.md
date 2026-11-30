@@ -429,7 +429,7 @@ Any app can call `ui.transfer`: the system shows a full-screen page with QR code
 
 图标风格照 Firefox OS / webOS：圆形图块（上浅下深的灰，抖动成 16 级灰，下方一圈淡阴影），中间一个白色扁平图形。manifest 的 `icon` 可以是内置图形名（`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`），或照官方图标做的 `weread`（摊开的书，中灰底）、`weibo`（眼睛和信号弧，浅底深图）、`xhs`（“小红书”字标，官方图标本身就是字）、`x`（黑底）；也可以是包里的图片路径（如 `assets/icon.png`，裁成圆）；都没有就是通用的 `app` 图形，图块上不写字。画好的图块按图标和边长缓存在 PSRAM。底栏按钮只画深色图形。
 
-**屏下三键照安卓**：左键返回（键盘开着时是取消）、中键 Home（回桌面首页，按住 0.5 秒是整屏 GC16 刷新）、右键“最近”（最近打开过的应用，新的在前，点一下接着用，可以清空）。阅读页里左右键照旧上一页 / 下一页。按 Home 或右键离开阅读页时，系统先关掉阅读页、把位置交给应用（和点返回一样），再回桌面。“最近”只存在内存里、只记打开成功的应用、不含桌面；每次重读应用列表（装、卸、换卡）都去掉已经不在的，所以卸掉的应用不会出现；重新装回来的也要打开一次才回到“最近”。桌面排列里卸掉的应用一起去掉。
+**屏下三键照安卓**：左键返回（键盘开着时是取消）、中键 Home（回桌面首页，按住 0.5 秒是整屏 GC16 刷新）、右键“最近”（最近打开过的应用，新的在前，点一下接着用，可以清空）。阅读页（看书、漫画、大图）也一样：翻页靠点屏幕左右，左键返回时先收起工具条、目录、菜单，在正文就退出阅读页回到原来的应用。按 Home 或右键离开阅读页时，系统先关掉阅读页、把位置交给应用（和点返回一样），再回桌面。“最近”只存在内存里、只记打开成功的应用、不含桌面；每次重读应用列表（装、卸、换卡）都去掉已经不在的，所以卸掉的应用不会出现；重新装回来的也要打开一次才回到“最近”。桌面排列里卸掉的应用一起去掉。
 
 Keys follow Android: left is Back, middle is Home (hold 0.5 s for a full refresh), right is Recents; in the reading page left and right still turn pages, and leaving it with Home or Recents first hands the position to the app. Recents lives in memory, records only successful launches, never the launcher, and drops apps that are no longer installed on every reread of the app list.
 
@@ -441,7 +441,7 @@ The launcher follows Firefox OS: round icons four per row with names below, page
 
 | 组件 | 来源 | JS 用法 |
 | --- | --- | --- |
-| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, saveTo, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开（TXT、EPUB、CBZ 或单张 JPEG / PNG；给了 `saveTo` 目录时看图工具条有“存图”，当前这张原样存成“包名-页码”），点左边上一页、其余下一页、中间出工具条（照 Treader：第一行“上一章 / 进度条（点哪跳到那附近的章）/ 下一章”，第二行“目录 / A− / A+ / 排版”；排版面板六项：行距、段距、页边距、首行缩进、下划线、空行，改了马上按当前位置重排，所有书共用，存在卡上 `TreaderOS/reader.cfg`；漫画的工具条是“‹ 上一话 / 页码条 / 下一话 ›”，`rtl: true` 从右往左翻，`prev` / `next` 为真时那两个按钮才亮，点了 Promise 带 `action: "prev" | "next"` 结束），左右键翻页，每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。插图先显示占位，快速翻页档以后再加 |
+| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, saveTo, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开（TXT、EPUB、CBZ 或单张 JPEG / PNG；给了 `saveTo` 目录时看图工具条有“存图”，当前这张原样存成“包名-页码”），点左边上一页、其余下一页、中间出工具条（照 Treader：第一行“上一章 / 进度条（点哪跳到那附近的章）/ 下一章”，第二行“目录 / A− / A+ / 排版”；排版面板六项：行距、段距、页边距、首行缩进、下划线、空行，改了马上按当前位置重排，所有书共用，存在卡上 `TreaderOS/reader.cfg`；漫画的工具条是“‹ 上一话 / 页码条 / 下一话 ›”，`rtl: true` 从右往左翻，`prev` / `next` 为真时那两个按钮才亮，点了 Promise 带 `action: "prev" | "next"` 结束），屏下三键照安卓（左键返回），每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。插图先显示占位，快速翻页档以后再加 |
 | `comic` | Treader 的 CBZ 看图、`zip_reader`、`book_image` | `{type:"comic", src, page, onPage}` |
 | `keyboard` | `tr_kbd` + `pinyin_ime`（已做，`components/tos_ui/tos_kbd.c`） | 由 `input` 积木自动调起：`{type:"input", text:标题, value, placeholder, chinese, onSubmit(text)}`；`chinese:false` 只开英文键盘（网址、密码）。键盘盖住整页，按确定才把文字交给 `onSubmit`，返回取消、不通知应用 |
 | `qr` | 现有二维码生成 | `{type:"qr", text}` |

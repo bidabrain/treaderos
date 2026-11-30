@@ -388,6 +388,18 @@ done:
     return ok;
 }
 
+// JPEG 头里是不是渐进式（SOF2）；只读到 SOS 为止。/ Whether the JPEG header says progressive (SOF2); reads up to SOS.
+static bool jpeg_progressive(const uint8_t* d, size_t n) {
+    size_t i = 2;
+    while (i + 4 <= n && d[i] == 0xff) {
+        const uint8_t m = d[i + 1];
+        if (m == 0xc2 || m == 0xc6 || m == 0xca || m == 0xce) return true;
+        if (m == 0xda) return false;
+        i += 2 + ((size_t)d[i + 2] << 8 | d[i + 3]);
+    }
+    return false;
+}
+
 static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
                           uint8_t** pixels, uint16_t* width, uint16_t* height);
 
@@ -480,7 +492,8 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     }
     const uint64_t need = (uint64_t)w * h * (jpeg ? 11u : 10u) / 2u;
     if (need > IMAGE_HEAP_MAX) {
-        snprintf(s_why, sizeof(s_why), "图太大（%d×%d%s），要 %u KB，现在能用 %u KB", w, h, jpeg ? "，渐进式 JPEG" : "",
+        snprintf(s_why, sizeof(s_why), "图太大（%d×%d%s），要 %u KB，现在能用 %u KB", w, h,
+                 jpeg && jpeg_progressive(data, len) ? "，渐进式 JPEG" : jpeg ? "，JPEG" : "",
                  (unsigned)(need / 1024), (unsigned)(IMAGE_HEAP_MAX / 1024));
         BOOK_IMAGE_WARN("%s", s_why);
         return false;

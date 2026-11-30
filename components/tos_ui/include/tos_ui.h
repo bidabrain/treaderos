@@ -223,6 +223,10 @@ tos_present_t tos_ui_read_open(const char* path, int chapter, int offset, int px
 /// episodes (which light "‹ 上一话" / "下一话 ›").
 void tos_ui_read_comic(bool rtl, bool has_prev, bool has_next);
 bool tos_ui_read_active(void);
+/// 返回键（照安卓）：先收起工具条、目录、菜单，在正文就退出阅读页、画回下面的页面；退出时返回值的 *done 为真，调用方
+/// 再发 TOS_H_READ_DONE。/ The Back key (as Android): close the toolbar, contents or menu first; from the text, exit the
+/// reading page and draw the page beneath; *done is set on exit and the caller then sends TOS_H_READ_DONE.
+tos_present_t tos_ui_read_back(bool* done);
 /// 直接关掉阅读页（按 Home）；位置用 tos_ui_read_position 取，调用方再发 TOS_H_READ_DONE。/ Close the reading page
 /// directly (Home); the position stays readable with tos_ui_read_position and the caller sends TOS_H_READ_DONE.
 void tos_ui_read_close(void);

@@ -224,9 +224,11 @@ static void to_launcher(const char* page) {
     launch(&APPS[0], false);
 }
 
-// 屏下三键照安卓：左返回、中 Home（按住 0.5 秒整屏刷新）、右最近用过的应用；阅读页里左右键照旧翻页。
-// The keys below the panel follow Android: left is Back, middle is Home (hold 0.5 s for a full refresh), right is the
-// recent apps; in the reading page left and right still turn pages.
+// 屏下三键处处照安卓：左返回、中 Home（按住 0.5 秒整屏刷新）、右最近用过的应用。阅读页（看书、漫画、大图）也一样，
+// 翻页用点屏幕左右；返回先收起工具条，在正文就退出回到原来的应用。
+// The keys below the panel follow Android everywhere: left is Back, middle is Home (hold 0.5 s for a full refresh),
+// right is the recent apps. The reading page (books, comics, pictures) too: pages turn by tapping the screen's sides;
+// Back closes the toolbar first and from the text returns to the app.
 static void on_key(int k) {
     if (k == 0 && tos_ui_xfer_active()) {
         xfer_stop();
@@ -234,7 +236,12 @@ static void on_key(int k) {
     }
     if (k == 0) {
         if (tos_ui_read_active()) {
-            present(tos_ui_turn(-1));
+            bool done = false;
+            present(tos_ui_read_back(&done));
+            if (done) {
+                tos_js_event((tos_event_t){TOS_H_READ_DONE, 0});
+                pump(-1);
+            }
         } else if (tos_ui_kbd_active()) {
             present(tos_ui_kbd_cancel());
             tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
@@ -244,8 +251,7 @@ static void on_key(int k) {
             pump(-1);
         }
     } else if (k == 2) {
-        if (tos_ui_read_active()) present(tos_ui_turn(1));
-        else if (!tos_ui_kbd_active()) to_launcher("recents");
+        if (!tos_ui_kbd_active()) to_launcher("recents");
     }
 }
 

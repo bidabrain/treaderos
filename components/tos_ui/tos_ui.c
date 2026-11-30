@@ -1662,6 +1662,19 @@ tos_present_t tos_ui_read_hold(void) {
 }
 bool tos_ui_read_picture(char* out, size_t cap) { return tread_picture_path(out, cap); }
 
+tos_present_t tos_ui_read_back(bool* done) {
+    *done = false;
+    if (!tread_active()) return (tos_present_t){0};
+    if (tread_back() == TREAD_REDRAW) return full(TOS_REFRESH_GL16);
+    read_remember();
+    tread_close();
+    draw_frame(&s_cur);
+    s_pending = (EpdRect){0};
+    s_force_full = true;
+    *done = true;
+    return full(TOS_REFRESH_GL16);
+}
+
 void tos_ui_read_close(void) {
     if (!tread_active()) return;
     read_remember();
