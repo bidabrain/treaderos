@@ -49,6 +49,7 @@ typedef struct {
     char wallpaper[200];    ///< 锁屏壁纸，pictures/ 下的相对路径，空是不用 / Lock wallpaper under pictures/, empty for none
     int lock_idle;          ///< 不碰几分钟自动锁屏，0 从不（没设是 2）/ Minutes idle before an automatic lock, 0 never (2 when unset)
     int lock_mode;          ///< 锁屏：0 浅睡、1 关机、2 深睡 / Locking: 0 light sleep, 1 power off, 2 deep sleep
+    int text_depth;         ///< 文字深浅：0 标准、1 深、2 更深 / Text darkness: 0 standard, 1 dark, 2 darker
 } tos_net_status_t;
 void tos_net_status(tos_net_status_t* out);
 
@@ -66,6 +67,8 @@ typedef struct {
     const char* wallpaper;   ///< 锁屏壁纸（pictures/ 下的相对路径），NULL 不改，"" 不用 / Lock wallpaper under pictures/; NULL keeps, "" clears
     int lock_idle;           ///< 自动锁屏分钟数：-1 不改，0 从不 / Auto-lock minutes: -1 keeps, 0 never
     int lock_mode;           ///< 锁屏：-1 不改，0 浅睡，1 关机，2 深睡 / Locking: -1 keeps, 0 light, 1 off, 2 deep
+    int text_depth;          ///< 文字深浅：0 不改，1 标准，2 深，3 更深（存成 0～2）/ Text darkness: 0 keeps, 1 standard,
+                             ///< 2 dark, 3 darker (stored as 0-2)
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
 

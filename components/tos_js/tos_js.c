@@ -1526,6 +1526,22 @@ static JSValue js_display_set_scale(JSContext* c, JSValueConst t, int argc, JSVa
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
 }
 
+// os.display.textDepth() 读文字深浅（0 标准、1 深、2 更深）；os.display.setTextDepth(0 | 1 | 2) 改并存进
+// config.json，只有桌面能改。/ os.display.textDepth() reads text darkness (0 standard, 1 dark, 2 darker);
+// os.display.setTextDepth(0 | 1 | 2) changes it and saves it to config.json, launcher only.
+static JSValue js_display_depth(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewInt32(c, tos_ui_text_depth());
+}
+static JSValue js_display_set_depth(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t level = 0;
+    if (argc < 1 || JS_ToInt32(c, &level, argv[0])) return JS_EXCEPTION;
+    if (level < 0 || level > 2) return JS_ThrowRangeError(c, "text depth is 0, 1 or 2");
+    tos_ui_set_text_depth(level);
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .text_depth = level + 1};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
 // os.wallpaper.get() → 锁屏壁纸（pictures/ 下的相对路径，"" 是不用）；os.wallpaper.set(name) 改并存进 config.json，
 // name 要是 pictures/ 里有的 JPEG / PNG，"" 是不用。只有桌面能用。
 // os.wallpaper.get() → the lock wallpaper (relative to pictures/, "" for none); os.wallpaper.set(name) changes it and
@@ -2480,6 +2496,8 @@ static void install_api(void) {
     JSValue display = JS_NewObject(s_ctx);
     put_fn(display, "scale", js_display_scale, 0);
     put_fn(display, "setScale", js_display_set_scale, 1);
+    put_fn(display, "textDepth", js_display_depth, 0);
+    put_fn(display, "setTextDepth", js_display_set_depth, 1);
     JS_SetPropertyStr(s_ctx, os, "display", display);
     JSValue power = JS_NewObject(s_ctx);
     put_fn(power, "get", js_power_get, 0);

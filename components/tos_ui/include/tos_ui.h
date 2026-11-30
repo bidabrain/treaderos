@@ -126,6 +126,11 @@ void tos_ui_init(uint8_t* fb, int width, int height);
 /// 显示大小百分比：100 / 115 / 130。/ Display size percent: 100 / 115 / 130.
 void tos_ui_set_scale(int pct);
 int tos_ui_scale(void);
+/// 文字深浅（照 Treader）：0 标准、1 深、2 更深。次要文字 #333 / #111 / #000，正文字重 500 / 600 / 700，粗体
+/// 750 / 800 / 800。/ Text darkness (as Treader): 0 standard, 1 dark, 2 darker. Secondary text #333 / #111 / #000, body
+/// weight 500 / 600 / 700, bold 750 / 800 / 800.
+void tos_ui_set_text_depth(int level);
+int tos_ui_text_depth(void);
 
 /// 交出新的一棵树（之后归渲染层管，旧树释放），排版、画进帧缓冲，返回要刷的区域。
 /// / Hand over a new tree (owned from now on; the old one is freed), lay out, draw into the framebuffer and return

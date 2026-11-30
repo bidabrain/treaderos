@@ -332,6 +332,16 @@ function settingsPage() {
     onChange(i) { os.display.setScale(SCALES[i]); draw(); },
   });
 
+  // 文字深浅（照 Treader）：越深次要文字越黑、正文越粗。/ Text darkness (as Treader): darker makes secondary text
+  // blacker and the body bolder.
+  body.push({ type: "section", text: "文字深浅" });
+  body.push({
+    type: "tabs",
+    items: ["标准", "深", "更深"],
+    value: os.display.textDepth(),
+    onChange(i) { os.display.setTextDepth(i); draw(); },
+  });
+
   body.push({ type: "section", text: "桌面" });
   body.push({ type: "row", text: "桌面排列", value: orderedApps().length + " 个应用", chevron: true, onTap() { go("order"); } });
 

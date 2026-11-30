@@ -34,7 +34,8 @@ static const char* TAG = "tos_ui";
 // 次要文字（摘要、小标题、右边的值）用深灰，照 Treader 的 #333：中灰的小字在 16 级灰墨水屏上边缘发虚。变灰的按钮、
 // 占位提示仍用 INK_GRAY。/ Secondary text (summaries, captions, trailing values) is dark gray, as Treader's #333: small
 // mid-gray type looks blurry on a 16-level e-ink panel. Disabled buttons and placeholders keep INK_GRAY.
-#define INK_SUB 0x33
+static uint8_t s_ink_sub = 0x33;
+#define INK_SUB s_ink_sub
 #define INK_LINE 0xAA
 #define INK_LIGHT 0xDD
 #define INK_WHITE 0xFF
@@ -210,7 +211,20 @@ static void text_at(int x, int y_top, int px, const char* s, enum EpdFontFlags a
     else ttf_draw_text_px(s_fb, x, base, px, s, align, fg, bg);
 }
 
-static void bold(bool on) { ttf_set_weight(on ? ttf_base_weight() + 250 : ttf_base_weight()); }
+static int s_depth, s_bold_weight = 750;
+static void bold(bool on) { ttf_set_weight(on ? s_bold_weight : ttf_base_weight()); }
+
+void tos_ui_set_text_depth(int level) {
+    static const int BODY[3] = {500, 600, 700}, BOLD[3] = {750, 800, 800};
+    static const uint8_t SUB[3] = {0x33, 0x11, 0x00};
+    if (level < 0 || level > 2) level = 0;
+    s_depth = level;
+    s_bold_weight = BOLD[level];
+    s_ink_sub = SUB[level];
+    ttf_set_base_weight(BODY[level]);
+}
+
+int tos_ui_text_depth(void) { return s_depth; }
 
 static int utf8_len(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
 

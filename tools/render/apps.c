@@ -423,6 +423,17 @@ int main(int argc, char** argv) {
     tap_text("设置");
     shot("launcher_settings");
     check("settings page opens", on("os.launcher"));
+    // 文字深浅：点“更深”马上生效、存进设置，再点“标准”回来。/ Text darkness: "更深" applies at once and is saved; "标准"
+    // goes back.
+    tap_text("更深");
+    {
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        check("text depth applies and is saved", tos_ui_text_depth() == 2 && ttf_base_weight() == 700 && ns.text_depth == 2);
+        shot("launcher_settings_darker");
+    }
+    tap_text("标准");
+    check("text depth back to standard", tos_ui_text_depth() == 0 && ttf_base_weight() == 500);
 
     // 设置：填宿主地址（英文键盘，自动补 http://）、显示大小、Wi-Fi 搜索和保存。/ Settings: the host address (English
     // keyboard, http:// added), the display size, Wi-Fi scan and save.

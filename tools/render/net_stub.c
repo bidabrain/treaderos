@@ -78,6 +78,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->wallpaper) snprintf(s_st.wallpaper, sizeof(s_st.wallpaper), "%s", c->wallpaper);
     if (c->lock_idle >= 0) s_st.lock_idle = c->lock_idle;
     if (c->lock_mode >= 0) s_st.lock_mode = c->lock_mode;
+    if (c->text_depth > 0) s_st.text_depth = c->text_depth - 1;
     if (c->clear_wifi) {
         s_st.has_wifi = false;
         s_st.ssid[0] = 0;

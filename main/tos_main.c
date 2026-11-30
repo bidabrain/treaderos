@@ -332,7 +332,7 @@ static void lock_text(int x, int y_top, int px, const char* text) {
     const int lum = tos_ui_wallpaper_lum(x - w / 2, y_top, x + w / 2, y_top + px);
     const bool dark = lum >= 0 && lum < 128;
     const uint8_t ink = dark ? 0xFF : 0x00, halo = dark ? 0x00 : 0xFF;
-    ttf_set_weight(ttf_base_weight() + 250);
+    ttf_set_weight(ttf_base_weight() >= 600 ? 800 : 750);
     const int base = y_top + ttf_ascender_px(px), r = px >= 36 ? 3 : 2;
     if (lum >= 0)
         for (int dy = -r; dy <= r; dy += r)
@@ -479,6 +479,8 @@ static void ui_run(void) {
         tos_net_status_t ns;
         tos_net_status(&ns);
         if (ns.scale == 100 || ns.scale == 115 || ns.scale == 130) tos_ui_set_scale(ns.scale);
+        // 设置里存的文字深浅（照 Treader）。/ The text darkness saved in settings (as Treader).
+        tos_ui_set_text_depth(ns.text_depth);
         tos_js_set_info(esp_app_get_description()->version, ttf_font_display_name());
     }
     {
