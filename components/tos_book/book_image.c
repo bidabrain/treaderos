@@ -115,6 +115,45 @@ static void* image_realloc(void* ptr, size_t n) {
 static char s_why[120];
 const char* book_image_last_error(void) { return s_why; }
 
+bool book_image_probe(const uint8_t* data, size_t len, uint16_t* width, uint16_t* height) {
+    *width = *height = 0;
+    if (!data) return false;
+    // PNG：签名后第一个块就是 IHDR，宽高是大端 32 位。/ PNG: IHDR is the first chunk after the signature, with
+    // big-endian 32-bit width and height.
+    if (len >= 24 && !memcmp(data, "\x89PNG\r\n\x1a\n", 8) && !memcmp(data + 12, "IHDR", 4)) {
+        const uint32_t w = (uint32_t)data[16] << 24 | (uint32_t)data[17] << 16 | (uint32_t)data[18] << 8 | data[19];
+        const uint32_t h = (uint32_t)data[20] << 24 | (uint32_t)data[21] << 16 | (uint32_t)data[22] << 8 | data[23];
+        if (!w || !h || w > 16384 || h > 16384) return false;
+        *width = (uint16_t)w;
+        *height = (uint16_t)h;
+        return true;
+    }
+    // JPEG：逐段跳，找到 SOF（C0～CF，除了 C4 DHT、C8、CC DAC）。/ JPEG: walk the segments to an SOF marker (C0-CF
+    // except C4 DHT, C8 and CC DAC).
+    if (len < 4 || data[0] != 0xFF || data[1] != 0xD8) return false;
+    size_t p = 2;
+    while (p + 4 <= len) {
+        if (data[p] != 0xFF) return false;
+        const uint8_t m = data[p + 1];
+        if (m == 0xFF) { p++; continue; }
+        if (m == 0xD8 || m == 0x01 || (m >= 0xD0 && m <= 0xD7)) { p += 2; continue; }
+        const size_t seg = (size_t)data[p + 2] << 8 | data[p + 3];
+        if (seg < 2) return false;
+        if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            if (p + 9 > len) return false;
+            const uint16_t h = (uint16_t)(data[p + 5] << 8 | data[p + 6]);
+            const uint16_t w = (uint16_t)(data[p + 7] << 8 | data[p + 8]);
+            if (!w || !h) return false;
+            *width = w;
+            *height = h;
+            return true;
+        }
+        if (m == 0xDA || m == 0xD9) return false;
+        p += 2 + seg;
+    }
+    return false;
+}
+
 #define STBI_MALLOC(n) image_alloc(n)
 #define STBI_REALLOC(p,n) image_realloc(p,n)
 #define STBI_FREE(p) image_free(p)

@@ -6,9 +6,12 @@
  * English: Adapt the reading demo's codepoint wrapping into PSRAM chapter pagination.
  *
  * 冻结：原文由调用方持有；字体测量和绘制必须由调用方串行化。
- * 为尽早进入阅读，支持分批分页；未加载图片绘制可点击占位及已读重复提示，不在绘图时读取资源或解码。
+ * 为尽早进入阅读，支持分批分页；图片排到时经回调量原始大小（只看文件头），量好的按显示大小占位，像素由调用方在画页
+ * 之前解好挂到块上；没量出来的画占位。不在绘图时读取资源或解码。
  * Frozen: Caller owns source text and serializes all font measurement and drawing.
- * Incremental pagination enables early reading; unloaded images show clickable placeholders and visited-chapter repeat hints; never read or decode resources while drawing.
+ * Incremental pagination enables early reading; images are measured through a callback when pagination reaches them
+ * (header only) and take their display size, with pixels decoded by the caller before drawing the page; unmeasured ones
+ * show placeholders. Never read or decode resources while drawing.
  * Treader 修订：排版样式（行距、段距、首行缩进、行下虚线、忽略空行）由 book_layout_set_style 设定，分页、绘制和图片命中共用同一套行高与段距计算；
  * 改样式后调用方必须重新排版。/ Treader revision: the style (line and paragraph spacing, first-line indent, rules under
  * lines, skipped blank lines) comes from book_layout_set_style; pagination, drawing and image hits share one line-height and gap calculation;
@@ -39,6 +42,9 @@ static bool s_complete;
 
 static const blk_t* s_blocks;
 static size_t s_block_count;
+static void (*s_sizer)(blk_t* block);
+
+void book_layout_set_image_sizer(void (*sizer)(blk_t* block)) { s_sizer = sizer; }
 
 // 排版样式；默认就是原来的 1.5 倍行距、三分之一行段距。/ Style; the defaults are the old 1.5x line and 1/3-line gaps.
 static int s_line_pct = 150;
@@ -78,19 +84,40 @@ static const blk_t* block_at(size_t off) {
 // Fit illustrations proportionally without upscaling; move whole images across page boundaries.
 static void image_size(const blk_t* block, int* width, int* height) {
     *width = block->image_width; *height = block->image_height;
+    if (!*width || !*height) { *width = block->pix_width; *height = block->pix_height; }
     if (*width > s_rect.width) { *height = (int)((int64_t)*height * s_rect.width / *width); *width = s_rect.width; }
     if (*height > s_rect.height) { *width = (int)((int64_t)*width * s_rect.height / *height); *height = s_rect.height; }
     if (*width < 1) *width = 1;
     if (*height < 1) *height = 1;
 }
+// 图片块量没量好：没量过就先经回调量一次（块表由调用方持有，这里只借回调去改）。/ Whether an image block is measured:
+// measure it once through the callback first (the caller owns the blocks; only the callback changes them).
+static bool image_ready(const blk_t* block) {
+    if (!block || !block->image_src) return block && block->image && block->pix_width && block->pix_height;
+    if (!block->image_probe && s_sizer) s_sizer((blk_t*)block);
+    return block->image_width && block->image_height;
+}
 static int row_height(const blk_t* block, int px) {
-    if (block && block->image) { int width, height; image_size(block, &width, &height); return height; }
+    if (image_ready(block)) { int width, height; image_size(block, &width, &height); return height; }
     if (block && block->image_src) return 2 * s_px < s_rect.height ? 2 * s_px : s_rect.height;
     return text_line_height(px);
+}
+void book_layout_image_display_size(const blk_t* block, int* width, int* height) {
+    *width = *height = 0;
+    if (block && s_rect.width > 0 && (block->image_width || block->pix_width)) image_size(block, width, height);
 }
 static EpdRect placeholder_rect(EpdRect body, int top, int height) {
     int pad = body.width > 24 && height > 16 ? 8 : 0;
     return (EpdRect){body.x + pad, body.y + top + pad / 2, body.width - 2 * pad, height - pad};
+}
+// 浅灰细框，中间一个“图片”。/ A light gray frame with "图片" in the middle.
+static void draw_frame(uint8_t* fb, EpdRect r) {
+    for (int x = r.x; x < r.x + r.width; ++x) { epd_draw_pixel(x, r.y, 0xAA, fb); epd_draw_pixel(x, r.y + r.height - 1, 0xAA, fb); }
+    for (int y = r.y; y < r.y + r.height; ++y) { epd_draw_pixel(r.x, y, 0xAA, fb); epd_draw_pixel(r.x + r.width - 1, y, 0xAA, fb); }
+    const int px = 26;
+    if (r.height > px + 8 && ttf_text_width_px(px, "图片") < r.width - 8)
+        ttf_draw_text_px(fb, r.x + r.width / 2, r.y + (r.height - px) / 2 + ttf_ascender_px(px), px, "图片",
+                         EPD_DRAW_ALIGN_CENTER, 8, 15);
 }
 static void draw_placeholder(uint8_t* fb, const blk_t* block, EpdRect rect) {
     for (int x = rect.x; x < rect.x + rect.width; ++x) {
@@ -350,15 +377,21 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
         const blk_t* block = block_at(off);
         int line_height = row_height(block, line_px);
         int image_width = 0;
-        if (block && block->image) image_size(block, &image_width, &line_height);
+        if (image_ready(block)) image_size(block, &image_width, &line_height);
         if (used + line_height > rect.height) return;
-        if (image_width) {
+        if (image_width && block->image && block->pix_width && block->pix_height) {
+            // 像素按显示大小解好，通常一比一；尺寸差一两点时就近取样。/ Pixels are decoded at display size, normally one
+            // to one; nearest sampling covers an off-by-one.
             int left = rect.x + (rect.width - image_width) / 2;
-            for (int y = 0; y < line_height; ++y) for (int x = 0; x < image_width; ++x) {
-                size_t src = (size_t)((int64_t)y * block->image_height / line_height) * block->image_width +
-                             (size_t)((int64_t)x * block->image_width / image_width);
-                epd_draw_pixel(left + x, rect.y + (int)used + y, block->image[src], fb);
+            for (int y = 0; y < line_height; ++y) {
+                const size_t row = (size_t)((int64_t)y * block->pix_height / line_height) * block->pix_width;
+                for (int x = 0; x < image_width; ++x)
+                    epd_draw_pixel(left + x, rect.y + (int)used + y, block->image[row + (size_t)((int64_t)x * block->pix_width / image_width)], fb);
             }
+        } else if (image_width) {
+            // 量好了但没解出来（内存不够或图坏了）：按图的大小画一个框。/ Measured but not decoded (short of memory or a
+            // broken image): a frame of the image's size.
+            draw_frame(fb, (EpdRect){rect.x + (rect.width - image_width) / 2, rect.y + (int)used, image_width, line_height});
         } else if (block && block->image_src) {
             draw_placeholder(fb, block, placeholder_rect(rect, (int)used, line_height));
         } else if (s_line[0]) {
@@ -376,6 +409,18 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
         if (paragraph_end) used += para_gap(line_height, heading);
         off = next;
     }
+}
+size_t book_layout_page_images(size_t page, blk_t** out, size_t max) {
+    if (page >= book_layout_page_count() || !out) return 0;
+    size_t off = s_pages[page], end = page + 1 < s_count ? s_pages[page + 1] : s_len, n = 0;
+    while (off < end && n < max) {
+        size_t next; bool paragraph_end, heading; int px, indent;
+        if (!take_line(off, &next, &paragraph_end, &px, &heading, &indent)) break;
+        const blk_t* block = block_at(off);
+        if (block && block->image_src && image_ready(block)) out[n++] = (blk_t*)block;
+        off = next;
+    }
+    return n;
 }
 size_t book_layout_image_at(size_t page, EpdRect rect, int x, int y, EpdRect* hit) {
     if (page >= book_layout_page_count() || rect.width != s_rect.width || rect.height != s_rect.height ||

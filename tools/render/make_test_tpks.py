@@ -31,9 +31,16 @@ def manifest(app_id, version, name="Test"):
 
 # apps/ 里的应用，加上只给测试用的示例（tools/render/test-apps：计数器、限制、你好服务器）。/ The apps in apps/ plus the
 # test-only samples (tools/render/test-apps: counter, limits, hello server).
+# 先清空，免得旧版本的包留在里面被测到。/ Clear it first so packages from old versions are not tested.
+for old_pkg in OUT.glob("*.tpk"):
+    old_pkg.unlink()
 for d in sorted([*Path("apps").iterdir(), *Path("tools/render/test-apps").iterdir()]):
     if d.is_dir():
         pack(d, OUT)
+# 内容流应用另存一份不带版本号的，测试按名字取，升版本不用改测试。/ Feed apps also get a copy without the version, which
+# the test opens by name, so a version bump needs no test change.
+for app_id in ("xhs.notes", "weibo.posts", "x.posts", "hupu.bbs"):
+    (OUT / f"{app_id}-current.tpk").write_bytes(next(OUT.glob(f"{app_id}-[0-9]*.tpk")).read_bytes())
 
 todo = Path("apps/library.todo")
 m = json.loads((todo / "manifest.json").read_text(encoding="utf-8"))

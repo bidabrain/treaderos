@@ -29,6 +29,9 @@ bool book_image_decode(const uint8_t* data, size_t len, size_t budget,
 /// / Register a pool that may be borrowed (the idle part of the app area): whole-image decodes take from it when
 /// common PSRAM runs short and give it back when done.
 void book_image_set_borrow(void* (*alloc)(size_t), void (*release)(void*), size_t (*avail)(void));
+/// 只读文件头拿图的宽高（JPEG 的 SOF 段、PNG 的 IHDR），不解像素；认不出给 false。/ Read an image's width and height
+/// from its header alone (the JPEG SOF segment, the PNG IHDR) without decoding pixels; false when unrecognised.
+bool book_image_probe(const uint8_t* data, size_t len, uint16_t* width, uint16_t* height);
 /// 最近一次解不开的原因（给人看，没有失败是空串）。/ Why the last decode failed (for people; empty when it did not).
 const char* book_image_last_error(void);
 

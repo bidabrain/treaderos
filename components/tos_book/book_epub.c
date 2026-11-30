@@ -628,5 +628,34 @@ esp_err_t book_epub_load_image(book_epub_t *book, size_t i, const char *referenc
     free(data);
     return decoded ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
 }
+// 章节里的图片引用 → 包里的文件，读出来。/ Resolve a chapter's image reference to its file in the package and read it.
+static esp_err_t image_entry(book_epub_t *book, size_t i, const char *reference, char **data, size_t *size) {
+    if (!book || i >= book->count || !reference || !*reference) return ESP_ERR_INVALID_ARG;
+    const char *base = zip_entry_name(book->zip, book->chapters[i].zip_index);
+    char path[EPUB_PATH_CAP];
+    if (!base || !resolve_path(base, reference, path)) return ESP_ERR_NOT_SUPPORTED;
+    return load_entry(book, zip_find(book->zip, path), data, size);
+}
+esp_err_t book_epub_image_size(book_epub_t *book, size_t i, const char *reference, uint16_t *width, uint16_t *height) {
+    if (!width || !height) return ESP_ERR_INVALID_ARG;
+    *width = *height = 0;
+    char *data; size_t size;
+    esp_err_t err = image_entry(book, i, reference, &data, &size);
+    if (err != ESP_OK) return err;
+    const bool ok = book_image_probe((const uint8_t*)data, size, width, height);
+    free(data);
+    return ok ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+}
+esp_err_t book_epub_load_image_fit(book_epub_t *book, size_t i, const char *reference, unsigned box_w, unsigned box_h,
+                                   uint8_t **pixels, uint16_t *width, uint16_t *height) {
+    if (!pixels || !width || !height) return ESP_ERR_INVALID_ARG;
+    *pixels = NULL; *width = *height = 0;
+    char *data; size_t size;
+    esp_err_t err = image_entry(book, i, reference, &data, &size);
+    if (err != ESP_OK) return err;
+    const bool ok = book_image_decode_fit((const uint8_t*)data, size, box_w, box_h, false, pixels, width, height);
+    free(data);
+    return ok ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+}
 uint32_t book_epub_total_bytes(const book_epub_t *book) { return book ? book->total : 0; }
 uint32_t book_epub_chapter_byte_offset(const book_epub_t *book, size_t i) { return book && i < book->count ? book->chapters[i].offset : 0; }

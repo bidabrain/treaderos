@@ -257,8 +257,9 @@ static bool closing_punct(const char* p) {
     return false;
 }
 
-static int text_px(void) { return S(30); }
-static int text_lh(void) { return S(30) * 3 / 2; }
+// 正文段落和 Treader 正文一样大。/ Body paragraphs match Treader's body text.
+static int text_px(void) { return S(32); }
+static int text_lh(void) { return text_px() * 3 / 2; }
 
 // 按宽度折行：中日文任意处可断，英文尽量在空格处断。/ Wrap to the width: CJK breaks anywhere, Latin at spaces
 // when possible.
@@ -507,13 +508,17 @@ static void layout_text(cursor_t* c, const tos_node_t* n) {
 // After Treader's Xiaohongshu, Weibo and X lists: an avatar with the bold author and a gray line below; the body
 // wrapped to a few lines; the picture on the left (a Xiaohongshu cover) or below the text (Weibo, X); a gray bottom
 // line. A card always stays on one page, dropping body lines when it would not fit.
-static int post_px(void) { return S(28); }
-static int post_lh(void) { return S(42); }
+// 卡片的字比 Treader 的列表（30）再大一点，在墨水屏上看得清：正文 34、作者 32、灰字 26。/ Card text a little larger
+// than Treader's lists (30) so it reads well on e-ink: body 34, author 32, gray lines 26.
+static int post_px(void) { return S(34); }
+static int post_lh(void) { return S(50); }
+static int post_author_px(void) { return S(32); }
+static int post_meta_px(void) { return S(26); }
 static int post_head_h(const tos_node_t* n) {
-    if (!(n->flags & TOS_F_NOAVATAR)) return S(80);
-    return n->meta ? S(76) : S(46);
+    if (!(n->flags & TOS_F_NOAVATAR)) return S(90);
+    return n->meta ? S(86) : S(52);
 }
-static int post_foot_h(const tos_node_t* n) { return n->foot ? S(44) : 0; }
+static int post_foot_h(const tos_node_t* n) { return n->foot ? S(48) : 0; }
 static int post_side_w(void) { return S(200); }
 static int post_side_h(void) { return S(266); }
 static int post_img_h(void) { return S(240); }
@@ -1041,22 +1046,22 @@ static void draw_post(const box_t* b) {
     }
     int y = r.y, ax = tx, aw = tw;
     if (!(n->flags & TOS_F_NOAVATAR)) {
-        const int d = S(60);
+        const int d = S(64);
         draw_avatar(tx, y, d, n->sub);
         if (n->flags & TOS_F_DOT) {
             fill_round((EpdRect){tx + d - S(16), y - S(4), S(20), S(20)}, S(10), INK_WHITE);
             fill_round((EpdRect){tx + d - S(13), y - S(1), S(14), S(14)}, S(7), INK_BLACK);
         }
-        ax = tx + S(78);
-        aw = tw - S(78);
+        ax = tx + S(82);
+        aw = tw - S(82);
     }
     bold(true);
-    text_at(ax, y + S(2), S(28), fit(n->sub ? n->sub : "", S(28), aw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_BLACK,
-            INK_WHITE, false);
+    text_at(ax, y + S(2), post_author_px(), fit(n->sub ? n->sub : "", post_author_px(), aw, buf, sizeof(buf)),
+            EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
     bold(false);
     if (n->meta)
-        text_at(ax, y + S(40), S(22), fit(n->meta, S(22), aw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE,
-                false);
+        text_at(ax, y + S(46), post_meta_px(), fit(n->meta, post_meta_px(), aw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+                INK_SUB, INK_WHITE, false);
     y += post_head_h(n);
     const int lines = b->line1;
     if (lines > 0) {
@@ -1098,8 +1103,8 @@ static void draw_post(const box_t* b) {
     if (n->foot) {
         // 小红书的赞和评论贴着封面底边。/ Xiaohongshu likes and comments sit level with the cover's bottom.
         const int fy = side && r.y + r.height - post_foot_h(n) > y ? r.y + r.height - post_foot_h(n) : y;
-        text_at(tx, fy + S(8), S(24), fit(n->foot, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE,
-                false);
+        text_at(tx, fy + S(10), post_meta_px(), fit(n->foot, post_meta_px(), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+                INK_SUB, INK_WHITE, false);
     }
     hline(r.x, r.y + r.height + post_gap() / 2, r.width, INK_LINE);
 }

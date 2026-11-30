@@ -38,6 +38,16 @@ size_t book_layout_page_count(void);
 /// 使用建立布局时的宽高与字号绘图；不匹配或越界时不绘制。/ Draw with the built dimensions and size; mismatches or invalid pages do nothing.
 void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px);
 /// 命中本页未加载图片占位，返回块索引及可选矩形；未命中为 SIZE_MAX；与绘制使用相同锁。
+/// 量图的回调：排版排到一张还没量过的图时调一次，回调把原始宽高写进 block 的 image_width / image_height（量不出就留
+/// 0），并把 image_probe 设成 1 或 2。不设就一直画占位。/ The image sizer: called once when pagination reaches an image
+/// not yet measured; it writes the natural size into the block's image_width / image_height (leaving 0 when it cannot)
+/// and sets image_probe to 1 or 2. Without one, images stay placeholders.
+void book_layout_set_image_sizer(void (*sizer)(blk_t* block));
+/// 一张量好的图在正文区里显示多大（等比，不放大）。/ The display size of a measured image in the text area (aspect
+/// kept, never enlarged).
+void book_layout_image_display_size(const blk_t* block, int* width, int* height);
+/// 这一页上量好的图，最多 max 个，返回个数。/ The measured images on this page, at most max; returns the count.
+size_t book_layout_page_images(size_t page, blk_t** out, size_t max);
 /// Hit an unloaded image placeholder, returning its block index and optional bounds; SIZE_MAX if absent; use the drawing lock.
 size_t book_layout_image_at(size_t page, EpdRect rect, int x, int y, EpdRect* hit);
 /// 查找字节偏移所属页，越界偏移夹到末页。/ Find page containing a byte offset; excessive offsets clamp to the last page.

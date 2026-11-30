@@ -273,6 +273,24 @@ int main(int argc, char** argv) {
     if (getenv("TOS_FONT")) ttf_font_open(getenv("TOS_FONT"));
     tos_ui_init(host_fb(), W, H);
     tos_ui_set_scale(100);
+    // 预览模式：TOS_PREVIEW_READ 指向一本书时，用阅读页打开它，把前 TOS_PREVIEW_PAGES 页（默认 6）存成图片就退出。
+    // 用来看宿主做出来的 EPUB 在设备上排得怎样。/ Preview mode: with TOS_PREVIEW_READ naming a book, open it in the
+    // reader, save its first TOS_PREVIEW_PAGES pages (6 by default) as pictures and exit. For checking how a host-made
+    // EPUB lays out on the device.
+    if (getenv("TOS_PREVIEW_READ")) {
+        const int pages = getenv("TOS_PREVIEW_PAGES") ? atoi(getenv("TOS_PREVIEW_PAGES")) : 6;
+        if (tos_ui_read_open(getenv("TOS_PREVIEW_READ"), 0, 0, 40, NULL).mode == TOS_REFRESH_NONE) {
+            printf("CHECK cannot open %s\n", getenv("TOS_PREVIEW_READ"));
+            return 1;
+        }
+        for (int i = 0; i < pages; i++) {
+            char name[32];
+            snprintf(name, sizeof(name), "preview_%02d", i + 1);
+            shot(name);
+            tos_ui_turn(1);
+        }
+        return 0;
+    }
     static tos_js_app_t builtin[1];
     builtin[0] = (tos_js_app_t){"os.launcher", "桌面", slurp("main/apps/launcher.js"), 512 * 1024, NULL};
     tos_js_set_catalog(builtin, 1);
@@ -810,9 +828,9 @@ int main(int argc, char** argv) {
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
-        const char* feeds[][3] = {{"xhs.notes-0.3.11.tpk", "xhs.notes", "follow"},
-                                  {"weibo.posts-0.3.9.tpk", "weibo.posts", "follow"},
-                                  {"x.posts-0.3.9.tpk", "x.posts", "foryou"}};
+        const char* feeds[][3] = {{"xhs.notes-current.tpk", "xhs.notes", "follow"},
+                                  {"weibo.posts-current.tpk", "weibo.posts", "follow"},
+                                  {"x.posts-current.tpk", "x.posts", "foryou"}};
         for (int i = 0; i < 3; i++) {
             put_inbox(feeds[i][0]);
             // 离线时显示上次存的列表：放三条进应用数据，第一条带缩略图，看卡片画得对。/ Offline the last saved list

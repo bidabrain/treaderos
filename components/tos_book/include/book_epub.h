@@ -27,6 +27,12 @@ esp_err_t book_epub_chapter_title(const book_epub_t *book, size_t index, char *b
 esp_err_t book_epub_load(book_epub_t *book, size_t index, html_text_t *out);
 /// 明确请求后解码本章单幅本地图片；失败输出清空，成功像素由调用方 free，不修改正文或分页。
 /// Decode one local image on explicit request; clear outputs on failure, caller frees successful pixels; text and pagination stay unchanged.
+/// 只读图的宽高（读出文件、看文件头，不解像素）。/ An image's size only (reads the file and its header, no pixels).
+esp_err_t book_epub_image_size(book_epub_t *book, size_t index, const char *reference, uint16_t *width, uint16_t *height);
+/// 直接解成 box_w×box_h 以内的显示大小（不放大）。/ Decode straight to a display size within box_w x box_h (never
+/// enlarged).
+esp_err_t book_epub_load_image_fit(book_epub_t *book, size_t index, const char *reference, unsigned box_w, unsigned box_h,
+                                   uint8_t **pixels, uint16_t *width, uint16_t *height);
 esp_err_t book_epub_load_image(book_epub_t *book, size_t index, const char *reference,
                               uint8_t **pixels, uint16_t *width, uint16_t *height);
 /// spine 原始 HTML 未压缩字节总量，不等于 EPUB 文件大小。/ Total uncompressed source HTML bytes in the spine, not EPUB file size.

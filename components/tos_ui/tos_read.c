@@ -4,13 +4,16 @@
  *
  * 中文：系统阅读页（原生组件 reader）。书本层（tos_book，从 Treader 搬来）负责解析和分页，这里只管整屏显示、翻页、
  * 工具条、目录和字号。点左边三分之一上一页，其余下一页，点中间一条出工具条；章首往前翻进上一章末页。
- * 每章先排到要显示的那一页，之后翻页时再一点点排完。插图先显示占位，以后再做。
+ * 每章先排到要显示的那一页，之后翻页时再一点点排完。EPUB 插图排在文字中间：排到一张图时只读文件头量大小，画哪一页
+ * 才把这一页的图解成显示大小（别的页的图先放掉），解之前看 PSRAM 够不够，不够就画一个框，不会把内存用爆。
  *
  * English: The system reading page (native component reader). The book layer (tos_book, from Treader) parses and
  * paginates; this file only shows the full screen, turns pages and handles the toolbar, contents and font size. A tap
  * on the left third goes back, elsewhere forward, and a tap in the middle band opens the toolbar; turning back from a
  * chapter's first page opens the previous chapter's last. Each chapter is paginated up to the shown page first and the
- * rest a little at each turn. Inline images show placeholders for now.
+ * rest a little at each turn. EPUB pictures sit inline in the text: pagination reads only an image's header for its
+ * size, and drawing a page decodes just that page's pictures at display size (releasing other pages' first) after
+ * checking PSRAM; when it is short a frame is drawn instead, so memory never runs out.
  *
  * 打开 .cbz 时是看漫画：一屏一张图，图按文件名的自然顺序排；每次只解当前这一页，铺满整屏（等比，小图放大），翻页和
  * 工具条同看书，位置是第几页。
@@ -135,7 +138,95 @@ static EpdRect body_rect(void) {
     return (EpdRect){m, 24, W - 2 * m, H - footer_h() - 8 - 24};
 }
 
+/* ---- 插图 / Inline pictures ---- */
+
+// 一页上最多解几张图；每次解之前要留出的 PSRAM（解码器的工作区、别的模块）。/ Most pictures decoded for one page;
+// PSRAM kept free beyond the picture itself before each decode (decoder work area, everyone else).
+#define PAGE_PICS 6
+#define PIC_MARGIN (320 * 1024)
+
+static blk_t* s_pics[PAGE_PICS];   // 现在挂着像素的图块 / Image blocks currently holding pixels
+static size_t s_npics;
+static size_t s_size_chapter;      // 量图回调对应的章 / Chapter the sizer measures for
+
+// 量过的图记住大小（按章和引用），改字号、排版重排这一章时不再读文件。/ Remember measured sizes (by chapter and
+// reference) so re-paginating a chapter after a size or style change does not read the files again.
+#define DIM_CACHE 128
+static struct { uint32_t key; uint16_t w, h; } s_dims[DIM_CACHE];
+static size_t s_ndims;
+
+static uint32_t dim_key(size_t chapter, const char* src) {
+    uint32_t h = 2166136261u ^ (uint32_t)chapter;
+    for (const unsigned char* p = (const unsigned char*)src; *p; p++) h = (h ^ *p) * 16777619u;
+    return h ? h : 1;
+}
+
+static void measure(blk_t* b) {
+    const uint32_t key = dim_key(s_size_chapter, b->image_src);
+    for (size_t i = 0; i < s_ndims; i++) {
+        if (s_dims[i].key != key) continue;
+        b->image_width = s_dims[i].w;
+        b->image_height = s_dims[i].h;
+        b->image_probe = s_dims[i].w ? 1 : 2;
+        return;
+    }
+    uint16_t w = 0, h = 0;
+    if (book_chapter_image_size(s_size_chapter, b->image_src, &w, &h) != ESP_OK) w = h = 0;
+    b->image_width = w;
+    b->image_height = h;
+    b->image_probe = w && h ? 1 : 2;
+    s_dims[s_ndims % DIM_CACHE] = (typeof(s_dims[0])){key, w, h};
+    s_ndims++;
+    if (s_ndims > DIM_CACHE) s_ndims = DIM_CACHE;
+}
+
+static void drop_pic(blk_t* b) {
+    free(b->image);
+    b->image = NULL;
+    b->pix_width = b->pix_height = 0;
+}
+
+// 画这一页之前：放掉不在这页上的图，再把这页的图一张张解成显示大小；PSRAM 不够的那张不解（画框）。
+// Before drawing this page: release pictures not on it, then decode this page's pictures one by one at display size;
+// one that PSRAM cannot hold is skipped (drawn as a frame).
+static void prepare_pics(void) {
+    blk_t* want[PAGE_PICS];
+    const size_t n = book_layout_page_images(R.page, want, PAGE_PICS);
+    size_t keep = 0;
+    for (size_t i = 0; i < s_npics; i++) {
+        bool on = false;
+        for (size_t k = 0; k < n; k++) on |= s_pics[i] == want[k];
+        if (on) s_pics[keep++] = s_pics[i];
+        else drop_pic(s_pics[i]);
+    }
+    s_npics = keep;
+    for (size_t k = 0; k < n; k++) {
+        blk_t* b = want[k];
+        if (b->image) continue;
+        int w, h;
+        book_layout_image_display_size(b, &w, &h);
+        if (w <= 0 || h <= 0) continue;
+        const size_t need = (size_t)w * (size_t)h + PIC_MARGIN;
+        const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (largest < need) {
+            ESP_LOGW(TAG, "picture %dx%d skipped: largest PSRAM block %u KB", w, h, (unsigned)(largest / 1024));
+            continue;
+        }
+        uint8_t* px = NULL;
+        uint16_t pw = 0, ph = 0;
+        if (book_chapter_load_image_fit(R.chapter, b->image_src, (unsigned)w, (unsigned)h, &px, &pw, &ph) != ESP_OK || !px) {
+            ESP_LOGW(TAG, "picture %s: %s", b->image_src, book_image_last_error());
+            continue;
+        }
+        b->image = px;
+        b->pix_width = pw;
+        b->pix_height = ph;
+        s_pics[s_npics++] = b;
+    }
+}
+
 static void free_text(void) {
+    s_npics = 0;   // 像素随块表一起释放 / Pixels are freed with the blocks
     book_layout_free();
     html_text_free(&R.text);
 }
@@ -150,6 +241,8 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
         return false;
     }
     book_layout_free();
+    s_size_chapter = chapter;
+    book_layout_set_image_sizer(measure);
     bool ok = book_layout_begin_blocks(loaded.utf8, loaded.len, loaded.blocks, loaded.count, body_rect(), R.px);
     while (ok && !book_layout_complete() && (last || book_layout_page_start_offset(book_layout_page_count()) <= offset))
         ok = book_layout_extend(2);
@@ -158,6 +251,7 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
         snprintf(R.error, sizeof(R.error), "排版失败：内存不足或章节太长");
         return false;
     }
+    s_npics = 0;   // 旧章的像素随旧块表一起释放 / The old chapter's pixels go with its blocks
     html_text_free(&R.text);
     R.text = loaded;
     R.chapter = chapter;
@@ -469,6 +563,10 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
         return true;
     }
     R.px = px >= PX_MIN && px <= PX_MAX ? px : 40;
+    // 量图的缓存按书清空（不同的书里常有同名的图）。/ The size cache is per book (different books often reuse
+    // picture names).
+    s_ndims = 0;
+    s_npics = 0;
     // 排版样式照 Treader 的默认：行距 150%、小段距、首行缩进、忽略空行。/ Treader's default style: 150% line height,
     // small paragraph gap, first-line indent, blank lines skipped.
     style_load();
@@ -792,6 +890,7 @@ void tread_draw(void) {
     if (R.comic) comic_draw_page();
     else {
         tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
+        prepare_pics();
         book_layout_draw_page(tui_fb(), R.page, body_rect(), R.px);
     }
     draw_footer();

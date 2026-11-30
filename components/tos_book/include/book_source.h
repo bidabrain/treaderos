@@ -32,6 +32,12 @@ esp_err_t book_chapter_load_blocks(size_t i, html_text_t *out);
 /// 按需解码指定章节的单幅本地图片；失败清空输出，成功像素由调用方 free，TXT 不支持。
 /// Decode one local chapter image on demand; clear outputs on failure, caller frees successful pixels; unsupported for TXT.
 esp_err_t book_chapter_load_image(size_t i, const char *reference, uint8_t **pixels, uint16_t *width, uint16_t *height);
+/// 章节图片的原始宽高（只读文件头）；TXT 不支持。/ A chapter image's natural size (header only); unsupported for TXT.
+esp_err_t book_chapter_image_size(size_t i, const char *reference, uint16_t *width, uint16_t *height);
+/// 章节图片直接解成 box_w×box_h 以内的显示大小，调用方释放像素；TXT 不支持。/ Decode a chapter image straight to a
+/// display size within box_w x box_h; the caller frees the pixels; unsupported for TXT.
+esp_err_t book_chapter_load_image_fit(size_t i, const char *reference, unsigned box_w, unsigned box_h, uint8_t **pixels,
+                                      uint16_t *width, uint16_t *height);
 /// TXT 为源文件字节；EPUB 为 spine 原始 HTML 未压缩累计字节，不是 ZIP 文件大小。
 /// TXT uses source-file bytes; EPUB uses cumulative uncompressed spine HTML bytes, not ZIP file size.
 uint32_t book_total_bytes(void);
