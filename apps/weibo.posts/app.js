@@ -264,7 +264,8 @@ async function openPost(b) {
     try {
       post.detail = JSON.parse(kept);
       busy = "";
-      return draw();
+      draw();
+      return picturesFirst(b);
     } catch {
       post.detail = null;
     }
@@ -290,6 +291,15 @@ async function openPost(b) {
   }
   busy = "";
   draw();
+  if (post && post.brief.id === b.id && post.detail) await picturesFirst(b);
+}
+
+// 点开一条先看图（照 Treader 小红书）：有图就直接进看图，退出回到正文页；没图就停在正文。/ Opening a post shows the
+// pictures first (as Treader's Xiaohongshu): with pictures it goes straight to them and returns to the text page; without,
+// it stays on the text.
+async function picturesFirst(b) {
+  const n = (post && post.detail && post.detail.images) || b.images || 0;
+  if (n > 0 && page === "post" && post && post.brief.id === b.id) await showImages(b);
 }
 
 async function showImages(b) {
