@@ -333,11 +333,21 @@ export async function status(ctx) {
   return { paused: st.paused || "", last: st.last, running: ctx.isRunning("foryou") || ctx.isRunning("following"), asleep: asleep(), followingOn: followingOn(ctx) };
 }
 
-export async function feed(ctx, { seg = "foryou", limit = 50 } = {}) {
+
+// 从 before 那条之后接着给（照 Treader 往后拉：设备拿列表最后一条当游标）；more 表示后面还有。/ Continue after the entry
+// before (as Treader pulls older: the device uses its last entry as the cursor); more says whether more follow.
+function page(ids, before, limit) {
+  const at = before ? ids.indexOf(String(before)) : -1;
+  const from = before ? (at >= 0 ? at + 1 : ids.length) : 0;
+  return { slice: ids.slice(from, from + limit), more: from + limit < ids.length };
+}
+
+export async function feed(ctx, { seg = "foryou", limit = 50, before = "" } = {}) {
   useSettings(ctx);
   if (!OPS[seg]) throw fail("分段不对", 400);
   const st = await load(ctx);
-  return { seg, posts: st[seg].slice(0, Math.min(150, limit)).map((id) => st.posts[id]).filter(Boolean).map(brief), error: await takeError(ctx, seg) };
+  const p = page(st[seg], before, Math.min(150, limit));
+  return { seg, posts: p.slice.map((id) => st.posts[id]).filter(Boolean).map(brief), more: p.more, error: before ? "" : await takeError(ctx, seg) };
 }
 
 export async function refresh(ctx, { seg = "foryou" } = {}) {

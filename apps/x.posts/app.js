@@ -37,6 +37,11 @@ let seg = storage.get("seg", APP.segs[0][0]);
 let lists = storage.get("lists", {});   // seg → [brief]
 let cached = storage.get("cached", []); // 存在卡上的图包 id，新的在前 / image packs on the card, newest first
 let seen = storage.get("seen", []);     // 看过的帖子 id，新的在前 / posts opened, newest first
+let ended = storage.get("ended", {});   // seg → 宿主说这一条后面没有更早的了 / seg → the entry after which the host has
+                                        // nothing older
+// 每个分段在设备上最多留多少条（照 Treader：刷新把新的一批放上面，旧的接在后面）。/ Most entries kept per segment on
+// the device (as Treader: a refresh puts the new batch on top and keeps the older ones below).
+const KEEP = 300;
 // 宿主 0.4.1 起图包里是单通道灰度图；之前存在卡上的旧图包里的大图设备解不开，升级后第一次打开全部删掉，以后点开重新
 // 向宿主要。/ From host 0.4.1 the image packs hold single-channel gray pictures; older packs on the card hold large
 // pictures the device cannot decode, so the first open after upgrading deletes them all and later opens ask the host
@@ -65,6 +70,7 @@ function save() {
   storage.set("lists", lists);
   storage.set("cached", cached);
   storage.set("seen", seen);
+  storage.set("ended", ended);
 }
 
 // 今天的写时分，别的写月日（照 Treader）。/ Today shows hours and minutes; other days show month and day (as Treader).
@@ -88,12 +94,45 @@ async function loadStatus() {
 async function loadFeed() {
   try {
     const r = await remote.call("feed", { seg, limit: 50 });
-    lists[seg] = r.notes || r.posts || [];
+    const fresh = r.notes || r.posts || [];
+    const old = lists[seg] || [];
+    // 第一次取到的整批算看过，以后新来的才标黑点（照 Treader）。/ A first fetch counts as seen; only later arrivals get
+    // the dot (as Treader).
+    if (!old.length) seen = [...fresh.map((b) => b.id), ...seen].slice(0, 600);
+    const ids = new Set(fresh.map((b) => b.id));
+    lists[seg] = [...fresh, ...old.filter((b) => !ids.has(b.id))].slice(0, KEEP);
     if (r.error) note = "上次刷新失败：" + r.error;
     save();
   } catch (e) {
     note = "连不上宿主，显示的是上次的列表（" + e.message + "）";
   }
+  fetchThumbs();
+}
+
+// 往后拉（照 Treader 翻到最后的“更多”）：拿列表最后一条当游标，向宿主要更早的一批接在后面。/ Pull older (as
+// Treader's "more" on the last page): use the list's last entry as the cursor and append the earlier batch from the
+// host.
+async function loadOlder() {
+  const list = lists[seg] || [];
+  const last = list[list.length - 1];
+  if (!last) return;
+  busy = "正在向宿主要更早的…";
+  note = "";
+  draw();
+  try {
+    const r = await remote.call("feed", { seg, limit: 30, before: last.id });
+    const have = new Set(list.map((b) => b.id));
+    const got = (r.notes || r.posts || []).filter((b) => !have.has(b.id));
+    lists[seg] = [...list, ...got].slice(0, KEEP);
+    const end = lists[seg][lists[seg].length - 1];
+    if (!r.more || !got.length || lists[seg].length >= KEEP) ended[seg] = end ? end.id : "";
+    note = got.length ? "又拉到 " + got.length + " 条" : "没有更早的了";
+    save();
+  } catch (e) {
+    note = "没取到更早的：" + e.message;
+  }
+  busy = "";
+  draw();
   fetchThumbs();
 }
 
@@ -109,7 +148,8 @@ async function fetchThumbs() {
   const here = seg;
   let fresh = 0;
   try {
-    for (const b of (lists[seg] || []).slice(0, 50)) {
+    for (const b of lists[seg] || []) {
+      if (fresh >= 60) break;   // 一次最多补 60 张，下次打开接着补 / At most 60 per run; the next open continues
       if (page !== "list" || seg !== here) break;
       if (!APP.hasThumb(b) || thumbTried.has(b.id) || fs.stat(thumbPath(b.id))) continue;
       thumbTried.add(b.id);
@@ -317,6 +357,12 @@ function listPage() {
   const items = lists[seg] || [];
   if (!items.length && !busy) body.push({ type: "text", text: APP.empty[seg] || "还没有内容，点“刷新”。" });
   for (const b of items) body.push(card(b));
+  // 列表最后：向宿主要更早的（照 Treader）。/ At the end of the list: ask the host for older entries (as Treader).
+  const tail = items[items.length - 1];
+  if (tail && !busy) {
+    if (ended[seg] === tail.id) body.push({ type: "section", text: "没有更早的了" });
+    else body.push({ type: "button", text: "加载更早的", onTap: loadOlder });
+  }
   ui.render({ title: APP.title, back: true, body, dock: [{ text: "刷新", icon: "refresh", onTap: refresh }] });
 }
 
