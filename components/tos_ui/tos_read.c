@@ -57,7 +57,7 @@ static const char* TAG = "tos_read";
 #define H tui_h()
 
 #define PX_MIN 28
-#define PX_MAX 60
+#define PX_MAX 72   // 和 Treader 一样大 / As large as Treader's
 #define TOC_ROWS 12
 #define SETTLE_EVERY 10   // 翻这么多页整屏 GC16 一次清残影 / A full GC16 every this many turns to clear ghosting
 
@@ -637,9 +637,13 @@ static void draw_bar(void) {
     static const char* const LABELS[4] = {"目录", "A−", "A+", "排版"};
     for (int i = 0; i < 4; i++) {
         const EpdRect r = tool_btn(i);
-        tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), LABELS[i], EPD_DRAW_ALIGN_CENTER, TUI_BLACK,
-                 TUI_WHITE, true);
+        // 字号到头的那一边变灰，点了不动也看得出来。/ The size button at its limit turns gray, so a tap that does
+        // nothing is visibly expected.
+        const bool off = (i == 1 && R.px - 4 < PX_MIN) || (i == 2 && R.px + 4 > PX_MAX);
+        const uint8_t ink = off ? TUI_LINE : TUI_BLACK;
+        tui_stroke_round(r, r.height / 2, S(2), ink, TUI_WHITE);
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), LABELS[i], EPD_DRAW_ALIGN_CENTER,
+                 off ? TUI_GRAY : TUI_BLACK, TUI_WHITE, !off);
     }
 }
 
@@ -914,6 +918,7 @@ static void set_px(int px) {
     const int old = R.px;
     R.px = px;
     if (!load_chapter(R.chapter, off, false)) {
+        ESP_LOGW(TAG, "font size %d -> %d failed in chapter %u: %s", old, px, (unsigned)R.chapter, R.error);
         R.px = old;
         load_chapter(R.chapter, off, false);
     }
