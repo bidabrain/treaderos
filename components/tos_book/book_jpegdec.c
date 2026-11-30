@@ -146,7 +146,9 @@ static int draw_block(JPEGDRAW* dr) {
         for (unsigned x = x0; x < x1 && x < c->width; ++x) {
             const unsigned sx = (unsigned)((uint64_t)x * c->scaled_width / c->width) - left;
             if (sx > right - left) continue;
-            c->out[(size_t)y * c->width + x] = src[(size_t)sy * (unsigned)dr->iWidth + sx];
+            const uint8_t v = src[(size_t)sy * (unsigned)dr->iWidth + sx];
+            if (book_image_sink) book_image_sink(book_image_sink_user, x, y, v, c->width, c->height);
+            else c->out[(size_t)y * c->width + x] = v;
         }
     }
 #ifdef ESP_PLATFORM
@@ -176,10 +178,11 @@ bool book_jpegdec_decode(const uint8_t* data, size_t len, size_t budget,
     };
     JPEGIMAGE* jpg = heap_caps_calloc(1, sizeof(*jpg), PSRAM_CAPS);
     ctx.jpg = jpg;
-    ctx.out = heap_caps_malloc((size_t)w * h, PSRAM_CAPS);
+    // 交给 sink 时不要整张缓冲区。/ No whole-image buffer when pixels go to the sink.
+    ctx.out = book_image_sink ? NULL : heap_caps_malloc((size_t)w * h, PSRAM_CAPS);
     bool ok = false;
-    if (!jpg || !ctx.out) goto done;
-    memset(ctx.out, 255, (size_t)w * h);
+    if (!jpg || (!ctx.out && !book_image_sink)) goto done;
+    if (ctx.out) memset(ctx.out, 255, (size_t)w * h);
     if (!JPEG_openRAM(jpg, (uint8_t*)data, (int)len, draw_block)) goto done;
     // 两边读到的尺寸不一致就不信它。/ Distrust a size that disagrees with our header read.
     if (JPEG_getWidth(jpg) != (int)iw || JPEG_getHeight(jpg) != (int)ih) goto close;

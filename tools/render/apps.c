@@ -527,7 +527,7 @@ int main(int argc, char** argv) {
 
     // 番茄书库：书架打开，离线搜索给出能看懂的错误、应用不崩。/ Tomato: the shelf opens and an offline search
     // gives a readable error without crashing the app.
-    put_inbox("tomato.books-0.3.1.tpk");
+    put_inbox("tomato.books-current.tpk");
     launcher();
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
@@ -703,7 +703,7 @@ int main(int argc, char** argv) {
         while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
         if (in) fclose(in);
         if (out) fclose(out);
-        put_inbox("webtoon.comics-0.2.1.tpk");
+        put_inbox("webtoon.comics-current.tpk");
         launcher();
         open_app("webtoon.comics");
         check("webtoon opens", on("webtoon.comics"));
@@ -735,7 +735,7 @@ int main(int argc, char** argv) {
     // 微信读书：没登录时的书架页；离线点扫码登录给出能看懂的错误。二维码积木单独画一张。/ WeRead: the shelf page
     // before sign-in; signing in offline gives a readable error. The QR block is drawn on its own as well.
     {
-        put_inbox("weread.books-0.1.3.tpk");
+        put_inbox("weread.books-current.tpk");
         launcher();
         open_app("weread.books");
         check("weread opens", on("weread.books"));
@@ -904,7 +904,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.books-1.0.3.tpk");
+        put_inbox("library.books-current.tpk");
         launcher();
         open_app("library.books");
         check("books opens", on("library.books"));
@@ -964,7 +964,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.comics-1.0.3.tpk");
+        put_inbox("library.comics-current.tpk");
         launcher();
         open_app("library.comics");
         check("comics opens", on("library.comics"));
@@ -1147,7 +1147,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.pictures-1.0.2.tpk");
+        put_inbox("library.pictures-current.tpk");
         launcher();
         tap_text("知道了");
         open_app("library.pictures");
@@ -1259,7 +1259,7 @@ int main(int argc, char** argv) {
         FILE* f = fopen("/sdcard/fm/sub/b.txt", "w");
         for (int i = 0; f && i < 4000; i++) fputs("文件管理复制测试。\n", f);
         if (f) fclose(f);
-        put_inbox("library.files-1.0.1.tpk");
+        put_inbox("library.files-current.tpk");
         launcher();
         tap_text("知道了");
         open_app("library.files");

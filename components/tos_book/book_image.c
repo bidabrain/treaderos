@@ -51,6 +51,8 @@ static size_t IMAGE_HEAP_MAX = IMAGE_HEAP_MIN;
 // This decode's output box (valid under the lock): 648x1000 fit-inside by default; book_image_decode_fit swaps in the
 // caller's box and the fill rule.
 static unsigned s_box_w = 648, s_box_h = 1000;
+void (*book_image_sink)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h);
+void* book_image_sink_user;
 static bool s_cover;
 typedef union { struct { size_t size; bool borrowed; } h; max_align_t align; } allocation_t;
 static size_t allocated;
@@ -393,7 +395,9 @@ static int jpeg_write(JDEC* jd, void* bitmap, JRECT* r) {
         unsigned sx = x * io->scaled_width / io->width - r->left;
         unsigned sy = y * io->scaled_height / io->height - r->top;
         const uint8_t* color = rgb + (sy * (r->right - r->left + 1) + sx) * 3;
-        io->out[(size_t)y * io->width + x] = (uint8_t)((77u*color[0]+150u*color[1]+29u*color[2])>>8);
+        const uint8_t v = (uint8_t)((77u*color[0]+150u*color[1]+29u*color[2])>>8);
+        if (book_image_sink) book_image_sink(book_image_sink_user, x, y, v, io->width, io->height);
+        else io->out[(size_t)y * io->width + x] = v;
     }
 #ifdef ESP_PLATFORM
     // 大图也定期让出 CPU，避免空闲任务看门狗饥饿。/ Yield during large images so idle watchdog tasks can run.
@@ -416,9 +420,10 @@ static bool jpeg_decode(const uint8_t* data, size_t len, size_t budget,
     // 阅读插图允许至多两倍放大，优先在 JPEG 解码阶段降采样。/ Allow at most 2x enlargement to reduce work during JPEG decoding.
     while (scale < 3 && ((unsigned)jd.width >> (scale + 1)) >= (io.width + 1) / 2 && ((unsigned)jd.height >> (scale + 1)) >= (io.height + 1) / 2) ++scale;
     io.scaled_width = jd.width >> scale; io.scaled_height = jd.height >> scale;
-    io.out = heap_caps_malloc((size_t)io.width * io.height, PSRAM_CAPS);
-    if (!io.out) goto done;
-    memset(io.out, 255, (size_t)io.width * io.height);
+    // 交给 sink 时不要整张缓冲区。/ No whole-image buffer when pixels go to the sink.
+    io.out = book_image_sink ? NULL : heap_caps_malloc((size_t)io.width * io.height, PSRAM_CAPS);
+    if (!io.out && !book_image_sink) goto done;
+    if (io.out) memset(io.out, 255, (size_t)io.width * io.height);
     ok = jd_decomp(&jd, jpeg_write, (uint8_t)scale) == JDR_OK;
     if (ok) { *pixels = io.out; *width = (uint16_t)io.width; *height = (uint16_t)io.height; }
     else free(io.out);
@@ -441,6 +446,8 @@ static bool jpeg_progressive(const uint8_t* d, size_t n) {
 
 static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
                           uint8_t** pixels, uint16_t* width, uint16_t* height);
+static void (*s_pending_sink)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h);
+static void* s_pending_user;
 
 // 插图和封面共用全局分配计数和输出框，必须一次只解一张；加锁后从哪个任务调用都安全。
 // Illustrations and covers share the global allocation count and output box, so decode one at a time; the lock makes
@@ -460,7 +467,13 @@ static bool decode_boxed(const uint8_t* data, size_t len, size_t budget, unsigne
     s_box_w = box_w;
     s_box_h = box_h;
     s_cover = cover;
+    book_image_sink = s_pending_sink;
+    book_image_sink_user = s_pending_user;
+    s_pending_sink = NULL;
+    s_pending_user = NULL;
     bool ok = decode_locked(data, len, budget, pixels, width, height);
+    book_image_sink = NULL;
+    book_image_sink_user = NULL;
     PERF_LOG("decode %s %u B -> %ux%u: %ld ms%s", s_perf_path, (unsigned)len, ok ? (unsigned)*width : 0u,
              ok ? (unsigned)*height : 0u, PERF_US(t_decode) / 1000, ok ? "" : " FAILED");
     s_box_w = 648;
@@ -475,6 +488,21 @@ static bool decode_boxed(const uint8_t* data, size_t len, size_t budget, unsigne
 bool book_image_decode(const uint8_t* data, size_t len, size_t budget,
                        uint8_t** pixels, uint16_t* width, uint16_t* height) {
     return decode_boxed(data, len, budget, 648, 1000, false, pixels, width, height);
+}
+
+bool book_image_draw_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h,
+                         void (*put)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h), void* user,
+                         uint16_t* width, uint16_t* height) {
+    if (!put || !box_w || !box_h || box_w > 16384 || box_h > 16384) return false;
+    uint8_t* none = NULL;
+    const size_t area = (size_t)box_w * box_h;
+    // sink 在 decode_boxed 的锁里设、锁里清（解码一次只有一张）。/ The sink is set and cleared under decode_boxed's
+    // lock (one decode at a time).
+    s_pending_sink = put;
+    s_pending_user = user;
+    const bool ok = decode_boxed(data, len, area > 648u * 1000u ? area : 648u * 1000u, box_w, box_h, false, &none, width, height);
+    free(none);
+    return ok;
 }
 
 bool book_image_decode_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h, bool cover,
@@ -498,6 +526,12 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     if (!data || !len || len > IMAGE_INPUT_MAX || allocated) {
         snprintf(s_why, sizeof(s_why), len > IMAGE_INPUT_MAX ? "文件太大（超过 8 MB）" : "没有图片数据");
         return false;
+    }
+    // 交给 sink 时只走基线 JPEG 的两条路（别的要整张缓冲区）。/ With a sink only the two baseline-JPEG paths run
+    // (the others need a whole buffer).
+    if (book_image_sink) {
+        if (len < 2 || data[0] != 0xff || data[1] != 0xd8 || jpeg_progressive(data, len)) return false;
+        return book_jpegdec_decode(data, len, budget, pixels, width, height) || jpeg_decode(data, len, budget, pixels, width, height);
     }
     PERF_PATH("png");
     if (png_decode(data,len,budget,pixels,width,height)) return true;

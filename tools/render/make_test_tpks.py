@@ -37,9 +37,10 @@ for old_pkg in OUT.glob("*.tpk"):
 for d in sorted([*Path("apps").iterdir(), *Path("tools/render/test-apps").iterdir()]):
     if d.is_dir():
         pack(d, OUT)
-# 内容流应用另存一份不带版本号的，测试按名字取，升版本不用改测试。/ Feed apps also get a copy without the version, which
-# the test opens by name, so a version bump needs no test change.
-for app_id in ("xhs.notes", "weibo.posts", "x.posts", "hupu.bbs"):
+# 测试用到的官方应用另存一份不带版本号的，测试按名字取，升版本不用改测试。/ Official apps the test uses also get a copy
+# without the version, which the test opens by name, so a version bump needs no test change.
+for app_id in ("xhs.notes", "weibo.posts", "x.posts", "hupu.bbs", "tomato.books", "webtoon.comics", "weread.books",
+               "library.books", "library.comics", "library.pictures", "library.files"):
     (OUT / f"{app_id}-current.tpk").write_bytes(next(OUT.glob(f"{app_id}-[0-9]*.tpk")).read_bytes())
 
 todo = Path("apps/library.todo")

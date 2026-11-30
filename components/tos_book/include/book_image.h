@@ -32,6 +32,15 @@ void book_image_set_borrow(void* (*alloc)(size_t), void (*release)(void*), size_
 /// 只读文件头拿图的宽高（JPEG 的 SOF 段、PNG 的 IHDR），不解像素；认不出给 false。/ Read an image's width and height
 /// from its header alone (the JPEG SOF segment, the PNG IHDR) without decoding pixels; false when unrecognised.
 bool book_image_probe(const uint8_t* data, size_t len, uint16_t* width, uint16_t* height);
+/// 不要整张缓冲区，边解边把像素交给 put(user, x, y, 灰度, 输出宽, 输出高)（坐标是解出来的图里的，输出大小和
+/// book_image_decode_fit 不放大时一样）。只接基线 JPEG（解码时就缩小，用不了多少内存）；PNG、渐进 JPEG 返回 false，
+/// 调用方再走 book_image_decode_fit。/ Decode without a whole-image buffer, handing each pixel to put(user, x, y, gray,
+/// out_w, out_h) as it is decoded (coordinates within the decoded image, sized as book_image_decode_fit without
+/// enlarging). Baseline JPEG only (scaled while decoding, needing little memory); PNG and progressive JPEG return false
+/// so the caller falls back to book_image_decode_fit.
+bool book_image_draw_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h,
+                         void (*put)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h), void* user,
+                         uint16_t* width, uint16_t* height);
 /// 最近一次解不开的原因（给人看，没有失败是空串）。/ Why the last decode failed (for people; empty when it did not).
 const char* book_image_last_error(void);
 

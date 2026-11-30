@@ -339,10 +339,34 @@ static void comic_free(void) {
 // 解一张 JPEG / PNG 并铺满整屏（等比、居中，小图用最近邻放大）；解不开返回 false，屏幕已经刷白。
 // Decode a JPEG / PNG and fill the screen (aspect kept, centered, small images enlarged with nearest neighbour); false
 // when it cannot be decoded, with the screen already white.
+// 边解边画：解码器每给一个像素，就按“装进整屏、居中、小图放大”的规则画进屏幕缓冲区，不要整张图那么大的一块内存。
+// Draw while decoding: each pixel from the decoder goes straight into the framebuffer, fitted inside the screen,
+// centred and enlarged when small, so no whole-picture block of memory is needed.
+static void put_fit(void* user, unsigned x, unsigned y, uint8_t v, unsigned ow, unsigned oh) {
+    uint8_t* fb = user;
+    int dw = W, dh = (int)((int64_t)oh * W / ow);
+    if (dh > H) {
+        dh = H;
+        dw = (int)((int64_t)ow * H / oh);
+    }
+    const int x0 = (W - dw) / 2, y0 = (H - dh) / 2;
+    // 这个像素在屏幕上盖住的那一块（放大时不止一个点）。/ The screen area this pixel covers (more than one dot when
+    // enlarged).
+    const int sx0 = (int)((int64_t)x * dw / ow), sx1 = (int)((int64_t)(x + 1) * dw / ow);
+    const int sy0 = (int)((int64_t)y * dh / oh), sy1 = (int)((int64_t)(y + 1) * dh / oh);
+    for (int sy = sy0; sy < (sy1 > sy0 ? sy1 : sy0 + 1); sy++)
+        for (int sx = sx0; sx < (sx1 > sx0 ? sx1 : sx0 + 1); sx++) epd_draw_pixel(x0 + sx, y0 + sy, v, fb);
+}
+
 static bool draw_fit(const uint8_t* data, size_t len) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
-    uint8_t* px = NULL;
     uint16_t w = 0, h = 0;
+    // 普通（基线）JPEG 直接画进屏幕，几乎不占内存：Wi-Fi 传的图、宿主转好的图、漫画包都是这种。/ Plain (baseline)
+    // JPEGs draw straight to the screen with almost no memory: pictures sent over Wi-Fi, converted by the host, and
+    // comic packages are all of this kind.
+    if (data && book_image_draw_fit(data, len, (unsigned)W, (unsigned)H, put_fit, tui_fb(), &w, &h) && w && h) return true;
+    tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
+    uint8_t* px = NULL;
     bool ok = data && book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &px, &w, &h) && w && h;
     if (!ok && data) {
         // 整屏图要一大块连续 PSRAM：放掉列表缩略图缓存再试一次。/ A full-screen picture needs one large PSRAM block:
