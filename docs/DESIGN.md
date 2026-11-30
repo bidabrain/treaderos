@@ -303,7 +303,7 @@ ui.render({
 | `page` | `title`、`back`、`actions`、`body`、`footer` |
 | `tabs` / `choice` | 分段选择，`items`、`value`、`onChange` |
 | `list` | `rows`，按页显示，左右滑和翻页条翻页 |
-| `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold` |
+| `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold`；有 `icon` 时照 Treader 设置页画（浅灰圆底图标、粗体名字、灰字摘要），`pill` 是右边小胶囊 |
 | `grid` | 封面网格，`cells`（`image` 卡上图片路径、`text`、`badge`），缩略图缓存最近 12 张 |
 | `post` | 帖子卡片（照 Treader 的小红书、微博、X 列表）：`author`、`meta`、`text`（`lines` 行）、`image`（`imageLeft` 放左边，否则在正文下面）、`foot`、`dot`、`avatar: false`（评论），一张卡不跨页 |
 | `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |

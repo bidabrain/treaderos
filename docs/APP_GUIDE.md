@@ -224,7 +224,7 @@ ui.render({
 | --- | --- | --- |
 | `section` | `text` | 灰色小标题 |
 | `text` | `text` | 正文段落，自动折行、跨页 |
-| `row` | `text`、`sub`、`value`、`chevron`、`check`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`） |
+| `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边浅灰圆底黑图形（照官方配色的图标画成它的小圆图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
 | `button` | `text`、`primary`、`disabled`、`onTap` | 按钮，`primary` 是实心 |
 | `toggle` | `text`、`value`、`onChange(v)` | 开关行 |
 | `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择。一行排不下就换成几行（每行等分），再多就翻页，所以几十个分类也能全列出来；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |

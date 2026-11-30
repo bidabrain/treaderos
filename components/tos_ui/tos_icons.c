@@ -533,6 +533,24 @@ bool ticon_thumb(EpdRect r, const char* path) {
     return true;
 }
 
+void ticon_badge(int x0, int y0, int size, const char* icon) {
+    const int g = icon && icon[0] != '/' ? glyph_find(icon) : -1;
+    // 照官方做的配色、字标、图片：用它的图块；通用的深色图块图形才画成浅灰圆底黑图形。/ Official colours, wordmarks
+    // and pictures use their tile; only the plain dark-tile pictograms become a black glyph on a light gray circle.
+    if (g < 0 || GLYPHS[g].tone.word || GLYPHS[g].tone.top != 0x60) {
+        ticon_tile(x0, y0, size, icon, NULL);
+        return;
+    }
+    const int r = size / 2;
+    uint8_t* fb = tui_fb();
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            const int dx = 2 * x + 1 - size, dy = 2 * y + 1 - size;
+            if (dx * dx + dy * dy <= 4 * r * r) epd_draw_pixel(x0 + x, y0 + y, 0xDD, fb);
+        }
+    ticon_glyph(x0 + r, y0 + r, size * 52 / 100, icon, 0x00);
+}
+
 void ticon_glyph(int cx, int cy, int size, const char* icon, uint8_t ink) {
     const int g = glyph_find(icon);
     if (g < 0 || size <= 0) return;

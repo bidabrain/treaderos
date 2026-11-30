@@ -369,7 +369,7 @@ static int block_h(const tos_node_t* n) {
     switch (n->kind) {
     case TOS_SECTION: return S(60);
     case TOS_TABS: return S(72);
-    case TOS_ROW: return n->sub ? S(104) : S(80);
+    case TOS_ROW: return n->meta ? S(136) : n->sub ? S(104) : S(80);
     case TOS_BUTTON: return S(80);
     case TOS_TOGGLE: return S(88);
     case TOS_PROGRESS: return S(84);
@@ -715,11 +715,9 @@ static uint32_t box_hash(const box_t* b) {
         else if (!(n->kind == TOS_TOGGLE && b->role == BX_BLOCK)) h = mix_int(h, n->num);
         h = mix_str(h, n->sub);
         h = mix_str(h, n->value);
-        if (n->kind == TOS_POST) {
-            h = mix_str(h, n->meta);
-            h = mix_str(h, n->foot);
-            h = mix_int(h, b->line1);
-        }
+        h = mix_str(h, n->meta);
+        h = mix_str(h, n->foot);
+        if (n->kind == TOS_POST) h = mix_int(h, b->line1);
         if (b->role == BX_TAB) {
             h = mix_int(h, b->index);
             h = mix_str(h, b->index < n->item_n ? n->items[b->index] : NULL);
@@ -745,10 +743,57 @@ static const lines_t* text_lines(const frame_t* f, const tos_node_t* n) {
     return NULL;
 }
 
+// 照 Treader 设置页的一行：左边浅灰圆底图标，粗体名字，下面灰字摘要，右边灰色“›”、值或小胶囊。
+// A row as on Treader's settings: a leading icon on a light gray circle, the bold name, a gray summary below, and a
+// gray chevron, value or small capsule on the right.
+static void draw_icon_row(const box_t* b) {
+    const tos_node_t* n = b->node;
+    const EpdRect r = b->r;
+    const bool dis = n->flags & TOS_F_DISABLED;
+    const int d = S(76);
+    ticon_badge(r.x, r.y + (r.height - d) / 2, d, n->meta);
+    const int x = r.x + S(104);
+    int right = r.x + r.width;
+    char buf[256];
+    if (n->flags & TOS_F_CHEVRON) {
+        chevron(right - S(8), r.y + r.height / 2, S(24), 1, S(3), INK_GRAY);
+        right -= S(40);
+    }
+    if (n->foot) {
+        // 小胶囊：深灰细框、粗体黑字（照 Treader 设置页的“移出”“显示”）。/ Small capsule: thin dark outline and bold
+        // black text (like "移出" and "显示" on Treader's settings).
+        const int ph = S(52), pw = ttf_text_width_px(S(24), n->foot) + S(40);
+        const EpdRect pill = {right - pw, r.y + (r.height - ph) / 2, pw, ph};
+        stroke_round(pill, ph / 2, S(2), INK_DARK, INK_WHITE);
+        bold(true);
+        text_at(pill.x + pw / 2, pill.y + (ph - S(26)) / 2, S(24), n->foot, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE,
+                true);
+        bold(false);
+        right -= pw + S(20);
+    }
+    if (n->value) {
+        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_GRAY, INK_WHITE, false);
+        right -= ttf_text_width_px(S(26), n->value) + S(20);
+    }
+    const int tw = right - x;
+    bold(true);
+    text_at(x, r.y + (n->sub ? S(26) : (r.height - S(36)) / 2), S(32), fit(n->text, S(32), tw, buf, sizeof(buf)),
+            EPD_DRAW_ALIGN_LEFT, dis ? INK_GRAY : INK_BLACK, INK_WHITE, false);
+    bold(false);
+    if (n->sub)
+        text_at(x, r.y + S(80), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE,
+                false);
+    hline(r.x, r.y + r.height - HAIRLINE, r.width, INK_LINE);
+}
+
 static void draw_row(const box_t* b) {
     const tos_node_t* n = b->node;
     const EpdRect r = b->r;
     const bool dis = n->flags & TOS_F_DISABLED;
+    if (n->meta) {
+        draw_icon_row(b);
+        return;
+    }
     int x = r.x;
     if (n->flags & TOS_F_CHECK) {
         const int s = S(36), rad = S(6);

@@ -125,6 +125,7 @@ function orderPage() {
   apps.forEach((a, i) => {
     body.push({
       type: "row",
+      icon: a.icon || "app",
       text: a.name,
       sub: "第 " + (i + 1) + " 个 · 桌面第 " + (Math.floor(i / 20) + 1) + " 页",
       value: moving === a.id ? "移动中" : "",
@@ -158,14 +159,17 @@ async function wifiInstall() {
 
 function managePage() {
   const apps = os.apps().filter((a) => !a.builtin);
-  const body = [{ type: "section", text: "点一下卸载" }];
-  if (!apps.length) body.push({ type: "text", text: "TF 卡上还没有装应用。" });
+  // 照 Treader 设置页：每个应用一行，左边它的图标，粗体名字，下面灰字版本和 id，右边“卸载”小胶囊。/ As Treader's
+  // settings: one row per app with its icon, the bold name, version and id in gray below, and an "uninstall" capsule.
+  const body = [{ type: "section", text: apps.length ? "已装的应用 · " + apps.length + " 个" : "已装的应用" }];
+  if (!apps.length) body.push({ type: "text", text: "TF 卡上还没有装应用。点下面的“Wi-Fi 安装”从手机传，或者把 .tpk 放进 TF 卡的 Apps/.inbox 再点“检查收件箱”。" });
   for (const a of apps) {
     body.push({
       type: "row",
+      icon: a.icon || "app",
       text: a.name,
-      sub: a.id + "  " + (a.version || ""),
-      value: "卸载",
+      sub: [a.version ? "版本 " + a.version : "", a.id].filter(Boolean).join(" · "),
+      pill: "卸载",
       onTap() { confirming = a; draw(); },
     });
   }
@@ -200,8 +204,16 @@ function managePage() {
             { text: "卸载", primary: true, onTap() { uninstall(true); } },
           ],
         });
-  body.push({ type: "button", text: "重新检查收件箱", onTap() { results = os.install(); go("home"); } });
-  ui.render({ title: "管理应用", back: true, body, dialog, dock: [{ text: "Wi-Fi 安装", icon: "wifi", onTap: wifiInstall }] });
+  ui.render({
+    title: "管理应用",
+    back: true,
+    body,
+    dialog,
+    dock: [
+      { text: "Wi-Fi 安装", icon: "wifi", onTap: wifiInstall },
+      { text: "检查收件箱", icon: "download", onTap() { results = os.install(); go("home"); } },
+    ],
+  });
 }
 
 /* ---- 宿主 / Host ---- */

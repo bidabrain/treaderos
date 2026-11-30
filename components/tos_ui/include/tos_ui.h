@@ -32,7 +32,9 @@ typedef enum {
     TOS_ACTION,     ///< 标题栏右侧的按钮 / Header button on the right
     TOS_SECTION,    ///< 分组标题（灰字）/ Group caption (gray)
     TOS_TABS,       ///< 分段选择：items、num 选中项 / Segmented choice: items, num is the selection
-    TOS_ROW,        ///< 列表行：text、sub、value / List row: text, sub, value
+    TOS_ROW,        ///< 列表行：text、sub、value；meta 是左边的图标（有就照 Treader 设置页画），foot 是右边的小胶囊
+                    ///< / List row: text, sub, value; meta is a leading icon (drawn like Treader's settings when set),
+                    ///< foot a small capsule on the right
     TOS_TEXT,       ///< 正文段落，长了按页切 / Body text, split across pages when long
     TOS_BUTTON,     ///< 按钮 / Button
     TOS_TOGGLE,     ///< 开关行：text 标签，num 开关 / Switch row: text label, num on/off

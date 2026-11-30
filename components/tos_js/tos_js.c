@@ -495,6 +495,12 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
     switch (kind) {
     case TOS_ROW:
         n->value = prop_str(b, o, "value");
+        // icon：左边的图标（照 Treader 设置页）；图片路径只认 os.apps() 给的、只有桌面能用。pill：右边小胶囊。
+        // icon: a leading icon (as Treader's settings); picture paths (from os.apps()) for the launcher only. pill: a
+        // small capsule on the right.
+        n->meta = prop_str(b, o, "icon");
+        if (n->meta && n->meta[0] == '/' && !is_launcher()) n->meta = NULL;
+        n->foot = prop_str(b, o, "pill");
         if (prop_bool(o, "chevron")) n->flags |= TOS_F_CHEVRON;
         {
             JSValue c = JS_GetPropertyStr(s_ctx, o, "check");
