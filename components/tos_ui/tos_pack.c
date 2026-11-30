@@ -205,6 +205,13 @@ static bool rotate(pack_t* p) {
     const int next = p->end[p->cur] ? 1 - p->cur : p->cur;
     char path[220];
     seg_path(p, next, path, sizeof(path));
+    // 上级目录没有就建（逐级）。/ Create the parent folders when missing (level by level).
+    for (char* q = path + 1; *q; q++) {
+        if (*q != '/') continue;
+        *q = 0;
+        mkdir(path, 0755);
+        *q = '/';
+    }
     FILE* f = fopen(path, "wb");
     if (!f) return false;
     uint8_t h[SEG_HDR];

@@ -506,7 +506,7 @@ int main(int argc, char** argv) {
 
     // 番茄书库：书架打开，离线搜索给出能看懂的错误、应用不崩。/ Tomato: the shelf opens and an offline search
     // gives a readable error without crashing the app.
-    put_inbox("tomato.books-0.3.0.tpk");
+    put_inbox("tomato.books-0.3.1.tpk");
     launcher();
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
@@ -682,7 +682,7 @@ int main(int argc, char** argv) {
         while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
         if (in) fclose(in);
         if (out) fclose(out);
-        put_inbox("webtoon.comics-0.2.0.tpk");
+        put_inbox("webtoon.comics-0.2.1.tpk");
         launcher();
         open_app("webtoon.comics");
         check("webtoon opens", on("webtoon.comics"));

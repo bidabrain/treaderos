@@ -48,11 +48,16 @@ function subOf(id) {
 
 /* ---- 封面 / Covers ---- */
 
-// 作品封面存在应用数据 data:covers/<作品号>.jpg（宿主转好的灰度图），最多 90 张，订阅的不删。卡上只下了话、没有
-// 订阅的系列用漫画应用做的 comics/.covers/<名字>.cov。/ Title covers live in data:covers/<id>.jpg (grayed by the
-// host), at most 90, never dropping subscriptions. Series on the card without a subscription use
-// comics/.covers/<name>.cov made by the comics app.
-const coverPath = (id) => "data:covers/" + id + ".jpg";
+// 作品封面存进打包缓存（两个大段文件轮换），不一张一个小文件；以前存的小文件第一次打开时删掉。订阅的系列另有漫画
+// 应用做的 .cov，轮换掉了也有封面。/ Title covers go into a pack cache (two large segment files in turn) rather than one
+// small file each; the old small files are removed on the first open. Subscribed series also have the comics app's
+// .cov, so rotation never leaves them coverless.
+const coverPath = (id) => "data:covers.pack#" + id;
+if (covers.length) {
+  for (const id of covers) fs.remove("data:covers/" + id + ".jpg");
+  covers = [];
+  storage.set("covers", covers);
+}
 
 function titleCover(id, name) {
   if (id && fs.stat(coverPath(id))) return coverPath(id);
@@ -77,12 +82,6 @@ async function fetchCovers(items, here) {
     } catch {
       continue;
     }
-    covers = [it.id, ...covers.filter((x) => x !== it.id)];
-    const keep = [], drop = [];
-    for (const id of covers) (keep.length < 90 || subOf(id) ? keep : drop).push(id);
-    for (const id of drop) fs.remove(coverPath(id));
-    covers = keep;
-    storage.set("covers", covers);
     if (++fresh % 3 === 0 && here()) draw();
   }
   if (fresh && here()) draw();

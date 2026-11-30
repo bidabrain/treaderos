@@ -3,12 +3,13 @@
 // 番茄书库（设备部分）：书架、书城（照 Treader：男频 / 女频分类 → 榜单封面网格 → 书的详情 → 下载到书库）、番茄
 // 搜索（结果也进详情页）、检查更新和下载更新，点书用系统阅读页读（ui.read），阅读位置和字号存在应用数据里。联网的
 // 事都在宿主上的 server.js 里做；书下载好以后离线照样能读。文件名照 Treader：书名.txt，重名加书号尾号。书城的封面
-// 缓存在 data:store/<书号>.jpg，最多 60 张，旧的先删。
+// 缓存在打包缓存 data:store.pack#<书号>。
 // Tomato (device half): the shelf, the store (after Treader: male / female categories → a rank cover grid → book
 // detail → download), Tomato search (hits open the same detail), adding books downloaded to books/ on the card, update checks and
 // update downloads; a tapped book opens in the system reading page (ui.read), with the position and font size kept in
 // the app's data. Networking happens in server.js on the host; downloaded books stay readable offline. File names
-// follow Treader: <title>.txt, with a book-id suffix on a clash.
+// follow Treader: <title>.txt, with a book-id suffix on a clash. Store covers are cached in the pack cache
+// data:store.pack#<book id>.
 
 let books = storage.get("books", []);   // [{bookId, title, author, file, chapters, remote, seen, pos}]
 let page = "shelf";                     // shelf | search | book | store | rank | detail
@@ -188,7 +189,15 @@ async function doSearch() {
 
 /* ---- 书城 / The bookstore ---- */
 
-const storeCover = (id) => "data:store/" + id + ".jpg";
+// 书城封面存进打包缓存（两个大段文件轮换），不一本一个小文件；以前存的小文件第一次打开时删掉。/ Store covers go into
+// a pack cache (two large segment files in turn) rather than one small file each; the old small files are removed on
+// the first open.
+const storeCover = (id) => "data:store.pack#" + id;
+if (storeCovers.length) {
+  for (const id of storeCovers) fs.remove("data:store/" + id + ".jpg");
+  storeCovers = [];
+  storage.set("storeCovers", storeCovers);
+}
 
 async function openStore() {
   page = "store";
@@ -224,8 +233,8 @@ async function openCategory(c) {
 }
 
 // 书城、榜单和搜索结果的封面在后台一张张取（宿主转好灰度图），每取到几张重画一次；here() 不成立（离开了那一页）就停。
-// 封面缓存最多 60 张。/ Store, rank and search covers are fetched one by one in the background (grayed by the host),
-// redrawing every few; stops once here() fails (the page was left). At most 60 cached covers.
+// 封面存进打包缓存（见 storeCover）。/ Store, rank and search covers are fetched one by one in the background (grayed by the host),
+// redrawing every few; stops once here() fails (the page was left). Covers go into the pack cache (see storeCover).
 async function fetchStoreCovers(list, here) {
   let fresh = 0;
   for (const b of list.slice()) {
@@ -239,10 +248,6 @@ async function fetchStoreCovers(list, here) {
     } catch {
       continue;
     }
-    storeCovers = [b.bookId, ...storeCovers.filter((x) => x !== b.bookId)];
-    for (const old of storeCovers.slice(60)) fs.remove(storeCover(old));
-    storeCovers = storeCovers.slice(0, 60);
-    storage.set("storeCovers", storeCovers);
     if (++fresh % 3 === 0 && here()) draw();
   }
   if (fresh && here()) draw();

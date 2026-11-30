@@ -1,21 +1,58 @@
 {
   "id": "tomato.books",
-  "name": { "zh": "番茄书库", "en": "Tomato" },
-  "version": "0.3.0",
+  "name": {
+    "zh": "番茄书库",
+    "en": "Tomato"
+  },
+  "version": "0.3.1",
   "icon": "tomato",
   "runtime": 1,
-  "permissions": ["storage", "remote", "library"],
+  "permissions": [
+    "storage",
+    "remote",
+    "library"
+  ],
   "memory": "1M",
   "remote": {
-    "functions": ["search", "prepare", "status", "updates", "cover", "coverDone", "store", "rank"]
+    "functions": [
+      "search",
+      "prepare",
+      "status",
+      "updates",
+      "cover",
+      "coverDone",
+      "store",
+      "rank"
+    ]
   },
   "server": {
-    "hosts": ["byteimg.com", "fanqienovel.com", "github.io", "jsdelivr.net"],
-    "settingHosts": ["server"]
+    "hosts": [
+      "byteimg.com",
+      "fanqienovel.com",
+      "github.io",
+      "jsdelivr.net"
+    ],
+    "settingHosts": [
+      "server"
+    ]
   },
   "settings": [
-    { "key": "server", "type": "string", "label": "番茄下载器地址（同一个 compose 里起的就填 http://tomato-downloader:18423）", "default": "http://tomato-downloader:18423" },
-    { "key": "password", "type": "secret", "label": "番茄下载器密码（连 Treader 那套的 hub 时填，直连下载器留空）" },
-    { "key": "store", "type": "string", "label": "书城榜单地址（FanqieRankTracker 网站，和 Treader 一样）", "default": "https://bidabrain.github.io/FanqieRankTracker" }
+    {
+      "key": "server",
+      "type": "string",
+      "label": "番茄下载器地址（同一个 compose 里起的就填 http://tomato-downloader:18423）",
+      "default": "http://tomato-downloader:18423"
+    },
+    {
+      "key": "password",
+      "type": "secret",
+      "label": "番茄下载器密码（连 Treader 那套的 hub 时填，直连下载器留空）"
+    },
+    {
+      "key": "store",
+      "type": "string",
+      "label": "书城榜单地址（FanqieRankTracker 网站，和 Treader 一样）",
+      "default": "https://bidabrain.github.io/FanqieRankTracker"
+    }
   ]
 }

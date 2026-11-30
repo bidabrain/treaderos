@@ -20,6 +20,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -1097,27 +1098,6 @@ static char* read_text(const char* path, size_t max) {
     return buf;
 }
 
-static void write_text(const char* path, const char* data, size_t len) {
-    char dir[270];
-    snprintf(dir, sizeof(dir), "%s", path);
-    char* slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = 0;
-        mkdirs(dir);
-    }
-    char tmp[280];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE* f = fopen(tmp, "wb");
-    if (!f) return;
-    const bool ok = fwrite(data, 1, len, f) == len;
-    if (fclose(f) == 0 && ok) {
-        remove(path);
-        rename(tmp, path);
-    } else {
-        remove(tmp);
-    }
-}
-
 // remote.call(fn, args)：调本应用 server.js 里的函数；manifest 的 remote.cache 里列了的函数，成功结果存起来，
 // 连不上时拿缓存（结果上带 $cachedAt）。/ remote.call(fn, args): call a function of this app's server.js; for
 // functions listed in manifest remote.cache, successful results are stored and served when the host is unreachable
@@ -1150,7 +1130,9 @@ static JSValue js_remote_call(JSContext* c, JSValueConst t, int argc, JSValueCon
     if (cache_list && *cache_list == '{' && tos_json_find(cache_list, fn)) {
         uint32_t h = 2166136261u;
         for (const char* q = body; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
-        snprintf(cache, sizeof(cache), "%s/%s/cache/call/%s-%08x.json", s_data_root, pkg->id, fn, (unsigned)h);
+        // 离线缓存存进打包缓存（一个应用两个段文件），不一次调用一个小文件。/ The offline cache goes into a pack
+        // cache (two segment files per app), not one small file per call.
+        snprintf(cache, sizeof(cache), "%s/%s/cache/call.pack#%.30s-%08x", s_data_root, pkg->id, fn, (unsigned)h);
     }
     const tos_net_req_t req = {.path = path, .body = body, .app_hash = pkg->hash};
     const int job = tos_net_submit(&req);
@@ -1804,7 +1786,20 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             if (!JS_IsException(parsed)) {
                 v = JS_GetPropertyStr(c, parsed, "result");
                 ok = true;
-                if (q->cache[0]) write_text(q->cache, r->body, r->len);
+                if (q->cache[0]) {
+                    // 记录开头一行是存的时间（毫秒，没对时为 0），后面是原样的回复。/ The record starts with a line
+                    // holding when it was stored (ms, 0 before the clock is set), then the reply as received.
+                    const time_t now = time(NULL);
+                    char head[24];
+                    const int hn = snprintf(head, sizeof(head), "%lld\n", now > 1735689600 ? (long long)now * 1000 : 0LL);
+                    uint8_t* rec = heap_caps_malloc((size_t)hn + r->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                    if (rec) {
+                        memcpy(rec, head, (size_t)hn);
+                        memcpy(rec + hn, r->body, r->len);
+                        tos_pack_put(q->cache, rec, (size_t)hn + r->len);
+                        heap_caps_free(rec);
+                    }
+                }
             } else {
                 JS_FreeValue(c, JS_GetException(c));
                 v = error_value(c, "宿主的回复看不懂");
@@ -1812,14 +1807,15 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             JS_FreeValue(c, parsed);
         } else if (r->err != ESP_OK && q->cache[0]) {
             // 连不上：有缓存就用缓存。/ Unreachable: fall back to the cache.
-            char* cached = read_text(q->cache, 256 * 1024);
-            JSValue parsed = cached ? JS_ParseJSON(c, cached, strlen(cached), "cache") : JS_UNDEFINED;
+            size_t clen = 0;
+            uint8_t* cached = tos_pack_read(q->cache, &clen);
+            const char* nl = cached ? memchr(cached, '\n', clen) : NULL;
+            const double at = nl ? atof((const char*)cached) : 0;
+            JSValue parsed = nl ? JS_ParseJSON(c, nl + 1, clen - (size_t)(nl + 1 - (const char*)cached), "cache") : JS_UNDEFINED;
             heap_caps_free(cached);
             if (JS_IsObject(parsed)) {
                 v = JS_GetPropertyStr(c, parsed, "result");
-                struct stat st;
-                if (JS_IsObject(v) && stat(q->cache, &st) == 0)
-                    JS_SetPropertyStr(c, v, "$cachedAt", JS_NewFloat64(c, (double)st.st_mtime * 1000.0));
+                if (JS_IsObject(v) && at > 0) JS_SetPropertyStr(c, v, "$cachedAt", JS_NewFloat64(c, at));
                 ok = true;
             } else {
                 if (JS_IsException(parsed)) JS_FreeValue(c, JS_GetException(c));
