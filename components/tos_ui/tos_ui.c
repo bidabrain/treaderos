@@ -31,6 +31,10 @@ static const char* TAG = "tos_ui";
 #define INK_BLACK 0x00
 #define INK_DARK 0x44
 #define INK_GRAY 0x77
+// 次要文字（摘要、小标题、右边的值）用深灰，照 Treader 的 #333：中灰的小字在 16 级灰墨水屏上边缘发虚。变灰的按钮、
+// 占位提示仍用 INK_GRAY。/ Secondary text (summaries, captions, trailing values) is dark gray, as Treader's #333: small
+// mid-gray type looks blurry on a 16-level e-ink panel. Disabled buttons and placeholders keep INK_GRAY.
+#define INK_SUB 0x33
 #define INK_LINE 0xAA
 #define INK_LIGHT 0xDD
 #define INK_WHITE 0xFF
@@ -806,7 +810,7 @@ static void draw_icon_row(const box_t* b) {
         right -= pw + S(20);
     }
     if (n->value) {
-        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_GRAY, INK_WHITE, false);
+        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_SUB, INK_WHITE, false);
         right -= ttf_text_width_px(S(26), n->value) + S(20);
     }
     const int tw = right - x;
@@ -815,7 +819,7 @@ static void draw_icon_row(const box_t* b) {
             EPD_DRAW_ALIGN_LEFT, dis ? INK_GRAY : INK_BLACK, INK_WHITE, false);
     bold(false);
     if (n->sub)
-        text_at(x, r.y + S(80), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE,
+        text_at(x, r.y + S(80), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE,
                 false);
     hline(r.x, r.y + r.height - HAIRLINE, r.width, INK_LINE);
 }
@@ -847,7 +851,7 @@ static void draw_row(const box_t* b) {
     }
     char buf[256];
     if (n->value) {
-        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_GRAY, INK_WHITE, false);
+        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_SUB, INK_WHITE, false);
         right -= ttf_text_width_px(S(26), n->value) + S(20);
     }
     const int tw = right - x;
@@ -855,7 +859,7 @@ static void draw_row(const box_t* b) {
     if (n->sub) {
         text_at(x, r.y + S(16), S(32), fit(n->text, S(32), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, ink, INK_WHITE,
                 false);
-        text_at(x, r.y + S(60), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY,
+        text_at(x, r.y + S(60), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB,
                 INK_WHITE, false);
     } else {
         text_at(x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
@@ -910,7 +914,7 @@ static void draw_post(const box_t* b) {
             INK_WHITE, false);
     bold(false);
     if (n->meta)
-        text_at(ax, y + S(40), S(22), fit(n->meta, S(22), aw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE,
+        text_at(ax, y + S(40), S(22), fit(n->meta, S(22), aw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE,
                 false);
     y += post_head_h(n);
     const int lines = b->line1;
@@ -953,7 +957,7 @@ static void draw_post(const box_t* b) {
     if (n->foot) {
         // 小红书的赞和评论贴着封面底边。/ Xiaohongshu likes and comments sit level with the cover's bottom.
         const int fy = side && r.y + r.height - post_foot_h(n) > y ? r.y + r.height - post_foot_h(n) : y;
-        text_at(tx, fy + S(8), S(24), fit(n->foot, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE,
+        text_at(tx, fy + S(8), S(24), fit(n->foot, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE,
                 false);
     }
     hline(r.x, r.y + r.height + post_gap() / 2, r.width, INK_LINE);
@@ -1082,7 +1086,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
     }
     switch (n->kind) {
     case TOS_SECTION:
-        text_at(r.x, r.y + S(22), S(24), n->text, EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE, false);
+        text_at(r.x, r.y + S(20), S(26), n->text, EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE, false);
         return;
     case TOS_ROW: draw_row(b); return;
     case TOS_POST: draw_post(b); return;
@@ -1105,7 +1109,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
         char pct[16];
         snprintf(pct, sizeof(pct), "%d%%", n->num);
         text_at(r.x, r.y + S(6), S(28), n->text, EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
-        text_at(r.x + r.width, r.y + S(6), S(26), pct, EPD_DRAW_ALIGN_RIGHT, INK_GRAY, INK_WHITE, false);
+        text_at(r.x + r.width, r.y + S(6), S(26), pct, EPD_DRAW_ALIGN_RIGHT, INK_SUB, INK_WHITE, false);
         const EpdRect track = {r.x, r.y + S(52), r.width, S(14)};
         const int rad = track.height / 2;
         fill_round(track, rad, INK_LIGHT);

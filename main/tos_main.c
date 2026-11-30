@@ -455,6 +455,9 @@ static void ui_run(void) {
     if (!deep_wake) epd_clear();
     epd_hl_set_all_white(&s_hl);
     mark("display up");
+    // 正文字重照 Treader 标准档（500，粗体 750）：400 的细字在墨水屏上偏淡。/ Body weight as Treader's standard level
+    // (500, bold 750): 400 looks faint on e-ink.
+    ttf_set_base_weight(500);
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
     tos_transfer_set_screen(s_w, s_h);

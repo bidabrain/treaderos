@@ -235,6 +235,7 @@ int main(int argc, char** argv) {
     mkdir("build", 0755);
     mkdir(out, 0755);
     s_out = out;
+    ttf_set_base_weight(500);
     ttf_font_init();
     tos_ui_init(s_fb, W, H);
     static const int scales[] = {100, 115, 130};

@@ -266,6 +266,7 @@ int main(int argc, char** argv) {
     mkdir("build", 0755);
     mkdir(s_out, 0755);
     system("rm -rf " ROOT);
+    ttf_set_base_weight(500);
     ttf_font_init();
     tos_ui_init(host_fb(), W, H);
     tos_ui_set_scale(100);
