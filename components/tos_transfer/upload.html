@@ -40,6 +40,7 @@
     <div class="msg" id="msg"></div>
   </div>
   <div class="card"><ul id="list"></ul></div>
+  <p class="sub">页面版本 5</p>
 </main>
 <script>
 let info = null, cur = null, busy = false;
@@ -48,7 +49,7 @@ const size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1
 
 async function load() {
   info = await (await fetch("/api/info", { cache: "no-store" })).json();
-  $("free").textContent = "TF 卡剩余 " + size(info.free) + "。传完在设备上点“停止”。";
+  $("free").textContent = "选好文件就开始传。传完在设备上点“停止”。";
   if (!cur || !info.targets.some((t) => t.key === cur)) cur = info.targets[0].key;
   $("tabs").innerHTML = "";
   $("tabs").style.display = info.targets.length > 1 ? "flex" : "none";
@@ -65,7 +66,9 @@ async function load() {
 function render() {
   const t = info.targets.find((x) => x.key === cur);
   [...$("tabs").children].forEach((b, i) => (b.className = info.targets[i].key === cur ? "on" : ""));
-  $("file").accept = t.exts.split(" ").join(",");
+  // 要转图的目录也收手机相册里的 HEIC、WebP 这类，先在手机上转成 JPEG。/ Folders that convert pictures also take
+  // HEIC, WebP and the like from the phone's album, converted to JPEG on the phone first.
+  $("file").accept = t.exts.split(" ").join(",") + (t.convert ? ",image/*" : "");
   $("pick").textContent = "点这里选" + t.label + "（" + t.exts.split(" ").join(" ") + "）";
   $("list").innerHTML = t.files.length ? "" : "<li><span>还没有文件</span><span></span></li>";
   for (const f of t.files.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -81,7 +84,7 @@ function render() {
 // 不会因为图太大或是渐进式 JPEG 打不开。/ Pictures are first shrunk on the phone to the device screen (aspect kept,
 // small ones not enlarged), turned gray and saved as JPEG (PNG only when the folder does not take .jpg): fast to decode
 // on the device, and never too large or progressive to open.
-const PIC = /\.(jpe?g|png)$/i;
+const PIC = /\.(jpe?g|png|heic|heif|webp|gif|bmp|avif)$/i;
 
 async function decode(file) {
   try {
@@ -113,12 +116,26 @@ async function shrink(file, t) {
   const jpg = t.exts.split(" ").includes(".jpg");
   const blob = await new Promise((r) => cv.toBlob(r, jpg ? "image/jpeg" : "image/png", 0.85));
   if (!blob) throw new Error("转不了这张图");
-  return { blob, name: jpg ? file.name.replace(PIC, ".jpg") : file.name };
+  const base = file.name.replace(/\.[^.]*$/, "") || "图片";
+  return { blob, name: base + (jpg ? ".jpg" : ".png") };
 }
 
 // 传一个文件。进度条跟着走，旁边写百分比；60 秒没有进展（设备没回应、手机断网）就停下报错，可以再试。
 // Send one file. The bar follows along with a percentage beside the message; 60 s without progress (the device not
 // answering, the phone off the network) stops with an error so it can be retried.
+// 文件名截到 90 字节以内（保留扩展名），去掉设备不收的字符：名字会写进上传地址，中文编码后很长，太长设备收不了。
+// Trim the file name to 90 bytes (keeping the extension) and drop characters the device refuses: the name goes into
+// the upload address, and encoded Chinese is long enough to exceed what the device accepts.
+function shortName(name, max = 90) {
+  const enc = new TextEncoder();
+  name = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^\.+/, "");
+  const m = /(\.[A-Za-z0-9]{1,8})$/.exec(name);
+  const ext = m ? m[1] : "";
+  const base = [...name.slice(0, name.length - ext.length)];
+  while (base.length && enc.encode(base.join("") + ext).length > max) base.pop();
+  return (base.join("").trim() || "file") + ext;
+}
+
 function send(file, name, label) {
   return new Promise((resolve) => {
     const x = new XMLHttpRequest();
@@ -150,6 +167,14 @@ function send(file, name, label) {
 
 $("file").onchange = async (e) => {
   if (busy) return;
+  if (!info) {
+    // 设备信息还没拿到：先别传，再要一次。/ No device info yet: hold off and ask again.
+    e.target.value = "";
+    $("msg").className = "msg err";
+    $("msg").textContent = "还没连上设备，等几秒再选文件。";
+    load().catch(() => {});
+    return;
+  }
   const files = [...e.target.files];
   e.target.value = "";
   busy = true;
@@ -160,7 +185,8 @@ $("file").onchange = async (e) => {
     $("bar").style.width = "0";
     let body = files[i], name = files[i].name, err = null;
     const t = info.targets.find((x) => x.key === cur);
-    if (t.convert && PIC.test(name)) {
+    if (t.convert && (PIC.test(name) || (files[i].type || "").startsWith("image/"))) {
+      if (!PIC.test(name)) name = name + ".jpg";
       $("msg").textContent = "正在缩小（" + (i + 1) + "/" + files.length + "）" + name;
       try {
         ({ blob: body, name } = await shrink(files[i], t));
@@ -169,6 +195,7 @@ $("file").onchange = async (e) => {
       }
       $("msg").textContent = "正在传（" + (i + 1) + "/" + files.length + "）" + name + "（" + size(body.size) + "）";
     }
+    name = shortName(name);
     if (!err) err = await send(body, name, $("msg").textContent);
     if (err) {
       $("msg").className = "msg err";

@@ -43,6 +43,7 @@
 #include "tos_js.h"
 #include "tos_net.h"
 #include "tos_pkg.h"
+#include "tos_crash.h"
 #include "tos_power.h"
 #include "book_image.h"
 #include "tos_transfer.h"
@@ -159,6 +160,7 @@ static void xfer_stop(void) {
 }
 
 static void launch(const tos_js_app_t* app, bool boot) {
+    tos_crash_note_app(app->id);
     ESP_LOGI(TAG, "open %s (PSRAM free %u KB, largest %u KB)", app->id,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
@@ -400,6 +402,9 @@ void app_main(void) {
     // Switch to the full card font (needs NVS initialized and the card mounted), before carving the app area so the
     // font tables count against the system share.
     if (card_ready()) tos_fonts_open_card();
+    // 上次是崩溃、看门狗或电压不足重启的，记到卡上 TreaderOS/crash.log。/ A crash, watchdog or brownout last time is
+    // recorded in TreaderOS/crash.log on the card.
+    tos_crash_report(card_ready());
     {
         // 设置里存的显示大小。/ The display size saved in settings.
         tos_net_status_t ns;

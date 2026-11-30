@@ -413,8 +413,8 @@ Files (`files` permission) browses the card from its root, opens books, comics a
 系统接口，任何应用都能用：`ui.transfer({title, folders: [{path, label, exts}], network})` → `Promise<{count}>`。系统盖上一整屏的传文件页（标题、怎么连、二维码、网址、收哪些目录、状态和进度条、“停止”），手机或电脑用浏览器打开设备地址，在网页上把文件传进给的目录；点“停止”（或返回键、Home）后页面关掉、服务停掉，Promise 交回这次收了几个。
 
 - `path` 和读写文件一样查权限：`books:`（`library`）、`comics:`（`comics`）、`pictures:`（`pictures`）、`data:`（应用自己的）；`inbox:`（`Apps/.inbox`，装应用）和 `fonts:` 只有桌面能用。最多 6 个目录。
-- `exts` 是扩展名数组（如 `[".txt", ".epub"]`），点开头、2～6 个小写字母或数字；网页上只收这些。文件名不许带路径、不以点开头、最多 120 字节；同名覆盖；先写 `.part` 收完再改名；一次只收一个；卡上至少留 8 MB。
-- 图片（`.jpg` / `.jpeg` / `.png`）默认在手机浏览器里先等比缩到设备屏幕大小（小图不放大，屏幕尺寸由设备通过 `/api/info` 告诉网页）、转灰度，存成**基准 JPEG**（目录不收 `.jpg` 才用 PNG）再传：设备解码快，不会因为图太大或是渐进式 JPEG 打不开。目录里写 `convert: false` 就传原图。
+- `exts` 是扩展名数组（如 `[".txt", ".epub"]`），点开头、2～6 个小写字母或数字；网页上只收这些。文件名不许带路径、不以点开头、最多 120 字节；同名覆盖；先写 `.part` 收完再改名；一次只收一个。手机网页上传前把文件名截到 90 字节以内（保留扩展名，名字会写进上传地址，中文编码后很长）。不事先算剩余空间（大卡第一次算要扫整张分配表，很慢），卡写满就删掉半个文件、报“TF 卡空间不够”。手机约 60 秒不发数据，设备就放弃这个文件（服务一次只处理一个请求，不能一直等）；地址或请求头太长马上回错误。
+- 图片（`.jpg` / `.jpeg` / `.png`，相册里的 HEIC、WebP 这类也收）默认在手机浏览器里先等比缩到设备屏幕大小（小图不放大，屏幕尺寸由设备通过 `/api/info` 告诉网页）、转灰度，存成**基准 JPEG**（目录不收 `.jpg` 才用 PNG）再传：设备解码快，不会因为图太大或是渐进式 JPEG 打不开。目录里写 `convert: false` 就传原图。
 - `network`：默认 `"auto"`，有保存的 Wi-Fi 先连，连不上自动开设备热点（`ReadPico-XXXX`，口令 `readpico`，地址 `http://192.168.4.1`，页面上多一个连热点的码）；`"wifi"` / `"hotspot"` 只用那一种。
 - 传的时候 Wi-Fi 不省电、不按空闲断开，电源键短按不锁屏（锁屏会关 Wi-Fi）；应用退出、切走时传文件一起停。
 - 实现：`components/tos_transfer`（esp_http_server，网页 `upload.html`），联网由 `tos_net_submit_link` 负责（1 连 Wi-Fi 并保持、2 开热点、0 放开），页面在 `components/tos_ui/tos_xfer.c`。

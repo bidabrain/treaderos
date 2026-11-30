@@ -3,13 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * 中文：Wi-Fi 传文件的 HTTP 服务（esp_http_server）。GET / 给上传网页；GET /api/info 列出开着的目录（键是序号）、
- * 各收什么、里面已有的文件和卡上剩余空间；POST /api/upload?to=<序号>&name=<文件名> 把请求体写进那个目录（先
- * .part，收完改名，同名覆盖）。一次只收一个，卡上至少留 8 MB。
+ * 各收什么和里面已有的文件；POST /api/upload?to=<序号>&name=<文件名> 把请求体写进那个目录（先
+ * .part，收完改名，同名覆盖）。一次只收一个；卡写满就放弃这个文件并报错（不事先算剩余空间）。
  *
  * English: The Wi-Fi transfer HTTP service (esp_http_server). GET / serves the upload page; GET /api/info lists the
- * open folders (keyed by index), what each takes, the files already there and the free space on the card; POST
+ * open folders (keyed by index), what each takes, and the files already there; POST
  * /api/upload?to=<index>&name=<file name> writes the body into that folder (.part first, renamed when complete,
- * replacing a file of the same name). One upload at a time, keeping at least 8 MB free on the card.
+ * replacing a file of the same name). One upload at a time; a full card abandons the file with an error (free space is not counted beforehand).
  *
  * 冻结：不碰 NVS 和 Wi-Fi；只写开着的目录。/ Frozen: never touches NVS or Wi-Fi; writes only the open folders.
  */
@@ -23,7 +23,6 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
-#include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "transfer_rules.h"
@@ -34,7 +33,6 @@ extern const char upload_html_start[] asm("_binary_upload_html_start");
 extern const char upload_html_end[] asm("_binary_upload_html_end");
 
 #define CHUNK (16 * 1024)
-#define KEEP_FREE (8ULL * 1024 * 1024)
 #define PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 
 static httpd_handle_t s_server;
@@ -63,12 +61,6 @@ static const tos_transfer_folder_t* open_folder(const char* key) {
     return i >= 0 && i < s_folder_n ? &s_folders[i] : NULL;
 }
 
-static uint64_t card_free(void) {
-    uint64_t total = 0, free_bytes = 0;
-    if (esp_vfs_fat_info("/sdcard", &total, &free_bytes) != ESP_OK) return 0;
-    return free_bytes;
-}
-
 static void mkdirs(const char* dir) {
     char p[200];
     snprintf(p, sizeof(p), "%s", dir);
@@ -92,12 +84,14 @@ static esp_err_t reply_error(httpd_req_t* req, const char* status, const char* m
     char body[200];
     snprintf(body, sizeof(body), "{\"error\":\"%s\"}", msg);
     set_error(msg);
+    ESP_LOGW(TAG, "%s %s: %s", req->uri, status, msg);
     return reply_json(req, status, body);
 }
 
 /* ---- 网页 / Page ---- */
 
 static esp_err_t on_index(httpd_req_t* req) {
+    ESP_LOGI(TAG, "page requested");
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, upload_html_start, upload_html_end - upload_html_start);
@@ -126,8 +120,8 @@ static esp_err_t on_info(httpd_req_t* req) {
     httpd_resp_set_type(req, "application/json; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     char num[48];
-    snprintf(num, sizeof(num), "{\"free\":%llu,\"screen\":[%d,%d],\"targets\":[", (unsigned long long)card_free(),
-             s_screen_w, s_screen_h);
+    ESP_LOGI(TAG, "info requested");
+    snprintf(num, sizeof(num), "{\"screen\":[%d,%d],\"targets\":[", s_screen_w, s_screen_h);
     httpd_resp_sendstr_chunk(req, num);
     for (int i = 0; i < s_folder_n; i++) {
         const tos_transfer_folder_t* t = &s_folders[i];
@@ -166,6 +160,9 @@ static esp_err_t on_info(httpd_req_t* req) {
 
 static esp_err_t on_upload(httpd_req_t* req) {
     char query[400], key[16], raw[300], name[122];
+    // 每个上传请求都记一笔（收到没有、多大），卡住时看得出是手机没发过来还是设备没收完。/ Log every upload request
+    // (arrived or not, how large), so a stall shows whether the phone never sent it or the device never finished.
+    ESP_LOGI(TAG, "upload request %.120s, %u bytes", req->uri, (unsigned)req->content_len);
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
         httpd_query_key_value(query, "to", key, sizeof(key)) != ESP_OK ||
         httpd_query_key_value(query, "name", raw, sizeof(raw)) != ESP_OK || !transfer_url_decode(raw, name, sizeof(name)))
@@ -175,7 +172,6 @@ static esp_err_t on_upload(httpd_req_t* req) {
     if (!transfer_name_ok(name, t->exts)) return reply_error(req, "400 Bad Request", "文件名或类型不对");
     const uint64_t total = req->content_len;
     if (!total) return reply_error(req, "400 Bad Request", "文件是空的");
-    if (total + KEEP_FREE > card_free()) return reply_error(req, "507 Insufficient Storage", "TF 卡空间不够");
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool busy = s_st.uploading || s_stopping;
@@ -199,6 +195,7 @@ static esp_err_t on_upload(httpd_req_t* req) {
     bool ok = f && buf;
     uint64_t got = 0;
     int idle = 0;
+    bool full = false;
     while (ok && got < total && !s_stopping) {
         const int n = httpd_req_recv(req, buf, (size_t)(total - got < CHUNK ? total - got : CHUNK));
         // 手机那边停了（锁屏、切走、断网）：连续 4 次超时（约 60 秒）就放弃这个文件。服务一次只处理一个请求，
@@ -210,7 +207,13 @@ static esp_err_t on_upload(httpd_req_t* req) {
             continue;
         }
         idle = 0;
-        if (n <= 0 || fwrite(buf, 1, (size_t)n, f) != (size_t)n) ok = false;
+        if (n <= 0) ok = false;
+        else if (fwrite(buf, 1, (size_t)n, f) != (size_t)n) {
+            // 写不进去多半是卡满了：不事先算剩余空间，写满了就放弃这个文件。/ A failed write almost always means the
+            // card is full: free space is not counted beforehand; a full card abandons the file.
+            ok = false;
+            full = true;
+        }
         else {
             got += (uint64_t)n;
             xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -234,8 +237,19 @@ static esp_err_t on_upload(httpd_req_t* req) {
     }
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "upload %s: %s (%llu bytes)", path, ok ? "ok" : "failed", (unsigned long long)got);
+    if (!ok && full) return reply_error(req, "507 Insufficient Storage", "TF 卡空间不够，这个文件没存");
     if (!ok) return reply_error(req, "500 Internal Server Error", "没收完或写不进 TF 卡");
     return reply_json(req, "200 OK", "{\"ok\":true}");
+}
+
+// 地址或请求头太长（多半是文件名太长）：记一笔、回错误并断开，手机那边马上知道，不会一直等。
+// The address or headers are too long (almost always a long file name): log it, answer with the error and close, so
+// the phone learns at once instead of waiting.
+static esp_err_t on_too_long(httpd_req_t* req, httpd_err_code_t err) {
+    ESP_LOGW(TAG, "request refused: %s", err == HTTPD_414_URI_TOO_LONG ? "address too long" : "headers too long");
+    set_error("文件名太长");
+    httpd_resp_send_err(req, err, "文件名太长");
+    return ESP_FAIL;
 }
 
 /* ---- 开关 / Start and stop ---- */
@@ -264,6 +278,8 @@ esp_err_t tos_transfer_start(const tos_transfer_folder_t* folders, int count) {
         {.uri = "/api/upload", .method = HTTP_POST, .handler = on_upload},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
+    httpd_register_err_handler(s_server, HTTPD_414_URI_TOO_LONG, on_too_long);
+    httpd_register_err_handler(s_server, HTTPD_431_REQ_HDR_FIELDS_TOO_LARGE, on_too_long);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_st.on = true;
     xSemaphoreGive(s_lock);

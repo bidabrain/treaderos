@@ -177,7 +177,7 @@ python tools/tpk.py pack apps/my.hello -o build/tpk
 
 三种装法：
 
-1. **Wi-Fi 安装**：设备桌面底栏中间“应用” › 右上角“Wi-Fi 安装”，手机扫码打开网页把 `.tpk` 传上去，点“停止”就装好。
+1. **Wi-Fi 安装**：设备桌面底栏中间“应用” › 底栏“Wi-Fi 安装”，手机扫码打开网页把 `.tpk` 传上去，点“停止”就装好。
 2. **宿主面板**：面板“应用”页上传 `.tpk`，设备“设置 › 从宿主同步应用”。有 `server.js` 的应用必须走这条（宿主要装它的服务器端）。
 3. **TF 卡**：把 `.tpk` 拷进卡上的 `Apps/.inbox/`，回到桌面自动安装。
 
@@ -259,7 +259,7 @@ const r = await ui.transfer({
 // r.count：这次收了几个 / how many arrived
 ```
 
-手机或电脑用浏览器打开设备地址上传；图片（JPEG / PNG）默认在手机上先缩到屏幕大小、转成灰度基准 JPEG 再传（`convert: false` 传原图）。网络默认先连保存的 Wi-Fi，连不上开设备热点（`network: "wifi" | "hotspot"` 只用一种）。传的时候不锁屏；应用退出传文件也停。目录按第 4 节的权限检查，最多 6 个。
+手机或电脑用浏览器打开设备地址上传；图片（JPEG / PNG）默认在手机上先缩到屏幕大小、转成灰度基准 JPEG 再传（`convert: false` 传原图）。网络默认先连保存的 Wi-Fi，连不上开设备热点（`network: "wifi" | "hotspot"` 只用一种）。传的时候不锁屏；应用退出传文件也停。文件名太长会在手机上先截短（保留扩展名）；不事先检查剩余空间，卡写满了就放弃那个文件并报错。目录按第 4 节的权限检查，最多 6 个。
 
 ### 3.4 数据：`storage`
 
@@ -487,7 +487,7 @@ TF 卡根目录/
 │   └── .covers/             ← 漫画封面 <系列或单本名>.cov
 ├── pictures/                ← 共享图片：每个应用存图用自己的子文件夹（如 pictures/小红书/）
 ├── fonts/  ime/             ← 字体、拼音词库（系统用）
-└── TreaderOS/               ← 系统设置（config.json、wifi.bin、reader.cfg），应用碰不到
+└── TreaderOS/               ← 系统设置（config.json、wifi.bin、reader.cfg）和崩溃记录 crash.log，应用碰不到
 ```
 
 书的封面按完整文件名找：`books/三体.txt` 的封面是 `books/.covers/三体.txt.jpg`（基准 JPEG，3:4，比如 300×400；灰度最好）。自己拷进去的 TXT 想要封面，就照这个名字放一张；没有封面的显示文字封面。EPUB 自带的封面书架会自己做成 `.cov`。

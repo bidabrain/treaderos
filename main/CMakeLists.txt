@@ -5,6 +5,7 @@ idf_component_register(
         "display.c"
         "app_touch.c"
         "tos_fonts.c"
+        "tos_crash.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES
         "apps/launcher.js"

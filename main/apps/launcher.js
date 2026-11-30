@@ -201,7 +201,7 @@ function managePage() {
           ],
         });
   body.push({ type: "button", text: "重新检查收件箱", onTap() { results = os.install(); go("home"); } });
-  ui.render({ title: "管理应用", back: true, actions: [{ text: "Wi-Fi 安装", onTap: wifiInstall }], body, dialog });
+  ui.render({ title: "管理应用", back: true, body, dialog, dock: [{ text: "Wi-Fi 安装", icon: "wifi", onTap: wifiInstall }] });
 }
 
 /* ---- 宿主 / Host ---- */
