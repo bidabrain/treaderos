@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Treader contributors
 # SPDX-License-Identifier: Apache-2.0
 """检查 apps/ 和 community/ 里的每个应用：文件夹名和 manifest 的 id 一致、id 不重复、能打包、JS 语法没错（要装 node）。
-PR 的自动检查跑它；本地也可以跑：python tools/check_apps.py
+PR 的自动检查跑它；本地也可以跑：python tools/check_apps.py（给文件夹名就只查那些，比如 local_app）
 Check every app in apps/ and community/: the folder matches the manifest id, ids are unique, it packs, and the JS
-parses (needs node). The PR check runs it; run it locally with: python tools/check_apps.py
+parses (needs node). The PR check runs it; run it locally with: python tools/check_apps.py (name folders, such as
+local_app, to check only those)
 """
 import contextlib
 import io
@@ -21,7 +22,10 @@ import tpk  # noqa: E402
 
 
 def main():
-    dirs = [d for base in ("apps", "community") if (ROOT / base).is_dir()
+    # 可以给别的文件夹，比如本地的 local_app：python tools/check_apps.py local_app。/ Other folders can be given, such
+    # as the local local_app: python tools/check_apps.py local_app.
+    bases = sys.argv[1:] or ["apps", "community"]
+    dirs = [d for base in bases if (ROOT / base).is_dir()
             for d in sorted((ROOT / base).iterdir()) if d.is_dir() and not d.name.startswith(".")]
     node = shutil.which("node")
     seen, bad = {}, 0

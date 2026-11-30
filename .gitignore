@@ -10,3 +10,5 @@ __pycache__/
 .vscode/
 docs/local/
 !sdcard/ime/*.bin
+# 自己本地做的应用，不上传 GitHub。/ Apps made locally for yourself; never pushed to GitHub.
+local_app/

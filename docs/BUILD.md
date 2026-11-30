@@ -79,6 +79,12 @@ docker run --rm -v "$PWD/..:/w" -w /w/host node:22-slim node --test --test-timeo
 python tools/check_apps.py
 ```
 
+只给自己用、不上传的应用放在仓库根目录的 `local_app/`（已在 `.gitignore` 里），查它们用
+`python tools/check_apps.py local_app`，打包用 `python tools/tpk.py pack local_app/<文件夹> -o local_app`。
+
+Apps for yourself that are never pushed go in `local_app/` at the repository root (it is in `.gitignore`); check them
+with `python tools/check_apps.py local_app` and pack with `python tools/tpk.py pack local_app/<folder> -o local_app`.
+
 ## 打包应用 / Pack an app
 
 ```
