@@ -381,6 +381,7 @@ static void lock_and_sleep(void) {
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
     tos_power_light_sleep();
+    const int64_t woke = esp_timer_get_time();
     epd_poweron();
     epd_clear();
     epd_hl_set_all_white(&s_hl);
@@ -389,6 +390,7 @@ static void lock_and_sleep(void) {
         tos_ui_set_status(&st);
     }
     present(tos_ui_redraw(TOS_REFRESH_GC16));
+    ESP_LOGI(TAG, "time wake redraw: %lld ms after waking", (long long)((esp_timer_get_time() - woke) / 1000));
     app_touch_flush();
     app_touch_resume();
 }
@@ -408,6 +410,9 @@ static void lock_or_off(int mode) {
     }
     lock_and_sleep();
 }
+
+// 开机和唤醒各步的耗时（看唤醒慢在哪）。/ Timing of boot and wake steps (to see where waking is slow).
+static void mark(const char* what) { ESP_LOGI(TAG, "time %s: %lld ms", what, (long long)(esp_timer_get_time() / 1000)); }
 
 static void ota_mark_valid(void* unused) { esp_ota_mark_app_valid_cancel_rollback(); }
 
@@ -436,6 +441,7 @@ static void ui_run(void) {
     read_pico_i2c_census_take();
     epd_clear();
     epd_hl_set_all_white(&s_hl);
+    mark("display up");
     ttf_font_init();
     tos_ui_init(s_fb, s_w, s_h);
     tos_transfer_set_screen(s_w, s_h);
@@ -450,6 +456,7 @@ static void ui_run(void) {
     // Switch to the full card font (needs NVS initialized and the card mounted), before carving the app area so the
     // font tables count against the system share.
     if (card_ready()) tos_fonts_open_card();
+    mark("card font");
     // 上次是崩溃、看门狗或电压不足重启的，记到卡上 TreaderOS/crash.log。/ A crash, watchdog or brownout last time is
     // recorded in TreaderOS/crash.log on the card.
     tos_crash_report(card_ready());
@@ -489,8 +496,11 @@ static void ui_run(void) {
     tos_js_set_data_root("/sdcard/Apps");
     tos_pkg_set_root("/sdcard/Apps");
     tos_pkg_set_card_check(card_ready);
+    mark("before apps");
     tos_js_refresh_apps();
+    mark("apps listed");
     launch(&APPS[0], true);
+    mark("launcher shown");
     {
         // 壁纸缓存不在（刚升级、换了卡、在电脑上换了图）就现在补做，锁屏时只画不解码。/ Build a missing wallpaper
         // cache now (just upgraded, card swapped, picture replaced on a computer); locking only draws.
