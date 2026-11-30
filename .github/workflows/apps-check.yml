@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Treader contributors
+# SPDX-License-Identifier: Apache-2.0
+# 应用检查：apps/ 和 community/ 里的每个应用都能打包、文件夹名和 id 一致、id 不重复、JS 语法没错。PR 和推送都跑。
+# App check: every app in apps/ and community/ packs, matches its folder, has a unique id and parses. Runs on PRs and
+# pushes.
+name: app check
+
+on:
+  pull_request:
+    paths: ["apps/**", "community/**", "tools/tpk.py", "tools/check_apps.py", ".github/workflows/apps-check.yml"]
+  push:
+    branches: [main]
+    paths: ["apps/**", "community/**", "tools/tpk.py", "tools/check_apps.py", ".github/workflows/apps-check.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: check apps
+        run: python tools/check_apps.py

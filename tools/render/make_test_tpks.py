@@ -29,9 +29,9 @@ def manifest(app_id, version, name="Test"):
     return json.dumps({"id": app_id, "name": name, "version": version, "runtime": 1}).encode()
 
 
-# apps/ 里的应用，加上只给测试用的示例（tools/test-apps：计数器、限制、你好服务器）。/ The apps in apps/ plus the
-# test-only samples (tools/test-apps: counter, limits, hello server).
-for d in sorted([*Path("apps").iterdir(), *Path("tools/test-apps").iterdir()]):
+# apps/ 里的应用，加上只给测试用的示例（tools/render/test-apps：计数器、限制、你好服务器）。/ The apps in apps/ plus the
+# test-only samples (tools/render/test-apps: counter, limits, hello server).
+for d in sorted([*Path("apps").iterdir(), *Path("tools/render/test-apps").iterdir()]):
     if d.is_dir():
         pack(d, OUT)
 

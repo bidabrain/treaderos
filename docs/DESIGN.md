@@ -2,8 +2,9 @@
 
 > 做应用的人先看 [APP_GUIDE.md](APP_GUIDE.md)（应用开发指南）；这里是系统设计和取舍。/ App developers start with [APP_GUIDE.md](APP_GUIDE.md); this file is the system design.
 
-状态：草案 v0.1（2026-11-29），等确认后进入原型。
-Status: draft v0.1, prototype starts after sign-off.
+状态：在用。本文写系统设计和取舍；安装见 [INSTALL.md](INSTALL.md)，编译和测试见 [BUILD.md](BUILD.md)。各阶段做到哪见第 15 节。
+Status: in use. This file covers the system design and trade-offs; see [INSTALL.md](INSTALL.md) to install and
+[BUILD.md](BUILD.md) to build and test. Section 15 shows where each phase stands.
 
 TreaderOS 是给小纸 Pico（Read Pico）做的全新固件：系统只提供硬件、渲染和运行时，所有功能都是 JS 应用。
 同一个应用包同时放在服务器和设备上：设备跑界面和本地逻辑，服务器跑重活；包版本一样时只传内容，不一样时自动更新；离线时用设备上已装的版本继续跑。
@@ -632,7 +633,7 @@ export async function feed(ctx) {
 
 **一个地址、一个端口**：设备只连宿主这一个地址（一个端口，或一条 cloudflared 隧道），所有应用按路径 `/v1/apps/<id>/…` 区分。新增应用只是在面板里装一个包，不开新端口、不改设备设置；设备里也只需要填一次宿主地址并配对。
 
-Docker 一键部署：宿主 + 面板（安装 / 升级 / 删除应用包、看日志、填密钥、配对设备）+ 可选 cloudflared。现有的 rednote / weibo / x / webtoon 服务器可以先原样保留，对应应用的 `server.js` 只做转发和格式转换，以后再逐步并进宿主。它们的端口只在服务器内部（同一台机器或同一个 Docker 网络）互通，不再暴露给设备。
+Docker 一键部署：宿主 + 面板（安装 / 升级 / 删除应用包、看日志、填密钥、配对设备）+ 可选 cloudflared，见 [host/README.md](../host/README.md)。小红书、微博、X、WEBTOON、微信读书的抓取都在各自应用的 `server.js` 里直接做，不再需要 Treader 的 rednote / weibo / x / webtoon 服务器；番茄书库调用户自己部署的 Tomato-Novel-Downloader（地址填在应用设置里）。
 
 ---
 
@@ -707,16 +708,18 @@ Docker 一键部署：宿主 + 面板（安装 / 升级 / 删除应用包、看�
 | **P6 系统应用与迁移** | 设置、Wi-Fi、商店、系统更新；迁移番茄、漫画、小红书、微博 | 日常使用可替代 Treader |
 | **P7 发布** | CI、文档、英文、示例应用、开发工具 | 公开发布第一个版本 |
 
+**现状**：P0–P5 已完成；P6 除了设备上的固件在线更新，其余都已完成（番茄、微信读书、WEBTOON、小红书、微博、X 和书架、漫画、图库、文件管理都是应用）；P7 的 CI 发布、文档和示例应用已做，英文界面和应用签名校验还没做。
+
 P0–P2 是可行性验证：如果 P2 实测 JS 堆和原生组件在 8 MB PSRAM 里放不下，回到本文档调整（缩小积木集、改用更小的引擎或减少常驻缓存）再往下走。
 
 ---
 
 ## 16. 待定问题 / Open questions
 
-1. **服务器跑 `server.js` 用什么**：建议 Node.js（生态大、`sharp` 处理图片），每个应用一个 worker；备选 QuickJS（和设备完全同一引擎）。
-2. **签名是否必须**：建议从服务器来的包必须签名，侧载可选。
-3. **分区表是否保持和 Treader 一致**：建议一致，方便两个固件互相 OTA 切换。
+1. **服务器跑 `server.js` 用什么**：已定 Node.js，每个应用一个 worker（见 §11）。
+2. **签名是否必须**：包里预留了 `signature`，设备和宿主暂时都不校验；社区应用靠审 PR 和“只装信得过的”来把关。
+3. **分区表是否保持和 Treader 一致**：已定一致（§3.1）。
 4. **语言**：Treader 是中英文两版固件；TreaderOS 建议做成一个固件、设置里切换语言（内置字体已覆盖中英文），应用用 `i18n/` 自带翻译。
 5. **验证器这类需要硬件密钥的应用**：是否开放 `keystore` 权限，还是做成系统功能。
-6. **许可证**：系统代码沿用 Apache-2.0；应用包的许可证由作者自定。
+6. **许可证**：系统代码和官方应用 Apache-2.0；社区应用随仓库也用 Apache-2.0（见 CONTRIBUTING.md）。
 7. **项目名**：TreaderOS 暂作仓库名；对外产品文案仍用“小纸 Pico / Read Pico”。

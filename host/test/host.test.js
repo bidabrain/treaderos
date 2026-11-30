@@ -35,7 +35,7 @@ function tpk(files) {
 }
 
 function helloPkg(patch = (f) => f) {
-  return tpk(patch(appFiles(join(REPO, "tools", "test-apps", "demo.hello"))));
+  return tpk(patch(appFiles(join(REPO, "tools", "render", "test-apps", "demo.hello"))));
 }
 
 async function panel(method, path, body, raw) {
@@ -73,7 +73,7 @@ after(async () => {
 
 test("content hash matches the device and the packer", () => {
   // tools/tpk.py 给 demo.counter 算出的哈希前 16 位。/ First 16 hex the packer computes for demo.counter.
-  const files = appFiles(join(REPO, "tools", "test-apps", "demo.counter"));
+  const files = appFiles(join(REPO, "tools", "render", "test-apps", "demo.counter"));
   assert.equal(contentHash(files).slice(0, 16), "4583a472102b8057");
   assert.deepEqual([...unzip(tpk(files)).keys()].sort(), [...files.keys()].sort());
 });

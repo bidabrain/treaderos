@@ -1,0 +1,42 @@
+# 官方应用 / Official apps
+
+这里是 TreaderOS 的官方应用，也是写应用时最好的参考：每个都是完整、在真机上用着的应用。接口说明见
+[应用开发指南](../docs/APP_GUIDE.md)，想把自己的应用放进仓库见 [community/](../community/README.md)。
+
+These are TreaderOS's official apps and the best references for writing your own: each is complete and in daily use
+on real devices. The API reference is the [app guide](../docs/APP_GUIDE.md); to contribute an app, see
+[community/](../community/README.md).
+
+## 只在设备上跑 / Device only
+
+不需要宿主，装上就能用；`library.*` 五个也随 [TF 卡模板](../sdcard/README.md) 自带。
+
+No host needed. The five `library.*` apps also ship with the [TF card template](../sdcard/README.md).
+
+| 应用 / App | 做什么 / What it does | 可以参考 / Good reference for |
+| --- | --- | --- |
+| [library.todo](library.todo) 待办 | 记待办事项 / A to-do list | 最小的应用：`storage`、`input`、`tabs`、`row` / The smallest app |
+| [library.books](library.books) 书架 | `books/` 里的 TXT、EPUB / TXT and EPUB in `books/` | 封面网格和列表切换、`ui.read` 阅读页、`fs.makeCover`、底栏 / Cover grid, reader, dock |
+| [library.comics](library.comics) 漫画 | `comics/` 里的系列和 CBZ / Series and CBZ in `comics/` | 漫画阅读、逐话进度、后台做封面 / Comic reading, per-episode progress |
+| [library.pictures](library.pictures) 图库 | 看 `pictures/` 里的图、设锁屏壁纸 / Pictures and the lock wallpaper | 图片阅读、长按菜单、`pictures:` 权限 / Picture viewing |
+| [library.files](library.files) 文件管理 | 整张卡的文件 / Files on the whole card | `card:` 权限、`fs.copy` / `fs.removeTree` 后台进度 / Background file jobs |
+
+## 设备 + 宿主 / Device and host
+
+设备端是 `app.js`，宿主端是 `server.js`（宿主部署见 [host/](../host/README.md)）。
+
+`app.js` runs on the device and `server.js` on the host (deployment: [host/](../host/README.md)).
+
+| 应用 / App | 做什么 / What it does | 可以参考 / Good reference for |
+| --- | --- | --- |
+| [tomato.books](tomato.books) 番茄书库 | 书城、榜单、搜索、下载和追更 / Store, ranks, search, downloads, updates | `server.settingHosts`（调用户自己的下载器）、`remote.save` 下载大文件、封面打包缓存 / A user-supplied server, big downloads |
+| [weread.books](weread.books) 微信读书 | 扫码登录、书架、整本下载成 TXT / QR sign-in, shelf, whole-book TXT | 二维码积木、宿主后台任务拼文件、登录信息只留在宿主 / QR, background jobs |
+| [webtoon.comics](webtoon.comics) WEBTOON | 发现、订阅、追更下载 / Discover, subscribe, follow along | 长条图按屏切页（`ctx.image.stripPager`）、两行胶囊标签 / Strip paging, many tabs |
+| [xhs.notes](xhs.notes) 小红书 | 关注和推荐、看图、正文和评论 / Following, recommendations, pictures, comments | 共享浏览器、定时拉取、面板页、WebDAV 备份、`post` 卡片、打包缓存 / The fullest example |
+| [weibo.posts](weibo.posts) 微博 | 关注和热门 / Following and hot | 用浏览器拿游客身份再走普通请求、特别关注 / Visitor cookies |
+| [x.posts](x.posts) X | 为你推荐、正在关注 / For You, Following | 远程画面手动登录、两个定时任务、睡眠时段 / Manual sign-in, schedules |
+
+内容类应用都只读：不发帖、不点赞、不改云端数据；请求少而慢，碰到登录、验证码、限流就停下等人处理。
+
+The content apps are read only: no posting, liking or cloud changes; requests are few and slow, and they pause for a
+person on sign-ins, CAPTCHAs or rate limits.

@@ -1,8 +1,8 @@
 # TreaderOS 应用宿主 / App host
 
-给 TreaderOS 设备装应用、跑应用服务器部分的宿主，设计见 [docs/DESIGN.md](../docs/DESIGN.md) §11。一个端口同时提供设备接口 `/v1` 和管理面板 `/panel`，只用 Node 自带模块，没有 npm 依赖。
+给 TreaderOS 设备装应用、跑应用服务器部分的宿主，设计见 [docs/DESIGN.md](../docs/DESIGN.md) §11。一个端口同时提供设备接口 `/v1` 和管理面板 `/panel`；依赖只有 sharp（转图）、playwright-core（共享浏览器）和 noVNC（远程画面），都打在镜像里。
 
-The host that installs apps for TreaderOS devices and runs their server parts; design in [docs/DESIGN.md](../docs/DESIGN.md) §11. One port serves the device API `/v1` and the panel `/panel`, using Node built-ins only.
+The host that installs apps for TreaderOS devices and runs their server parts; design in [docs/DESIGN.md](../docs/DESIGN.md) §11. One port serves the device API `/v1` and the panel `/panel`; the only dependencies are sharp (images), playwright-core (the shared browser) and noVNC (the remote screen), all inside the image.
 
 ## 在 NAS 上部署 / Deploy on a NAS (x86_64)
 
@@ -78,11 +78,11 @@ device API.
 
 ## 面板能做什么 / What the panel does
 
-- **应用**：上传 `.tpk` 安装或升级（同一个 id 的新版本就是升级，保留最近 3 个版本）；回退、停用、卸载（可选保留数据）；按 manifest 的 `settings` 声明填设置（`secret` 类型只存在宿主、不发给设备）；看每个应用的日志。
+- **应用**：上传 `.tpk` 安装或升级（同一个 id 的新版本就是升级，保留最近 3 个版本）；回退、停用、卸载（可选保留数据）；按 manifest 的 `settings` 声明填设置（`secret` 类型只存在宿主、不发给设备）；看每个应用的日志。 官方应用的最新安装包在 [Releases](https://github.com/bidabrain/treaderos/releases) 的 `-apps.zip` 里。
 - **设备**：设备发起配对后，面板里出现 6 位配对码，核对一致再批准；已配对的设备可以改名、解除配对（令牌立即失效）。
 - **日志**：宿主自己的日志和每个应用的日志。
 
-- **Apps**: upload `.tpk` to install or upgrade (same id = upgrade, last 3 versions kept); roll back, disable, uninstall (optionally keeping data); fill settings declared in the manifest (`secret` values stay on the host); per-app logs.
+- **Apps**: upload `.tpk` to install or upgrade (same id = upgrade, last 3 versions kept); roll back, disable, uninstall (optionally keeping data); fill settings declared in the manifest (`secret` values stay on the host); per-app logs. The latest official packages are in `-apps.zip` on [Releases](https://github.com/bidabrain/treaderos/releases).
 - **Devices**: approve pairing requests after checking the 6-digit code; rename or unpair (the token stops working at once).
 - **Logs**: the host's own log and each app's log.
 

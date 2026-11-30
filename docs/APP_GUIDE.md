@@ -4,6 +4,11 @@
 
 This guide is for anyone building apps for TreaderOS on Read Pico, from scratch: what an app consists of, the UI blocks and device APIs, what the host (Docker on a NAS) provides, where files live on the TF card and the host and how to read and write them, and how to package and install. The reasoning behind the design is in [DESIGN.md](DESIGN.md). The guide is written in Chinese; the code samples and API names read the same in any language.
 
+完整的例子看 [官方应用](../apps/README.md)（每个都标了适合参考哪方面）；写好了想放进仓库，见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+
+For complete examples see the [official apps](../apps/README.md), each marked with what it is a good reference for; to
+contribute yours, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
 ---
 
 ## 1. 先弄清几件事 / The basics
@@ -190,7 +195,7 @@ python tools/tpk.py pack apps/my.hello -o build/tpk
 
 ```
 python tools/render/make_test_tpks.py
-docker run --rm -v "$PWD:/w" -w /w gcc:14 bash tools/render/run.sh
+docker run --rm -v "$PWD:/w" -w /w -v "$PWD/sdcard/ime:/sdcard/ime:ro" gcc:14 bash tools/render/run.sh
 ```
 
 截图在 `build/render/app_*.png`。宿主端的 `server.js` 用 Node 的测试跑（`host/test/*.test.js`，可以像 `covers.test.js` 那样给一个假的 `ctx`）。
