@@ -2,14 +2,14 @@
   <img src="Treaderos.png" alt="TreaderOS" width="420">
 </p>
 
-<p align="center"><b>给墨水屏阅读器的应用系统 · An app system for e-ink readers</b></p>
+<p align="center"><b>墨水屏阅读器的嵌入式开放应用系统 · An embedded open app system for e-ink readers</b></p>
 
-TreaderOS 是给小纸 Pico（Read Pico）做的固件。系统本身只管硬件、显示和应用运行，**看书、漫画、番茄、微信读书、小红书、
-微博、X……每个功能都是一个可以单独安装、更新、卸载的应用**。
+TreaderOS 是运行在小纸 Pico（Read Pico）上的嵌入式开放应用系统：直接跑在 ESP32-S3 微控制器上，系统本身只管硬件、显示和
+应用运行，**看书、漫画、番茄、微信读书、小红书、微博、X……每个功能都是一个可以单独安装、更新、卸载的应用**。
 
-TreaderOS is firmware for Read Pico. The system only handles the hardware, the display and running apps; **books,
-comics, Tomato, WeRead, Xiaohongshu, Weibo, X and everything else are apps you install, update and remove on their
-own**.
+TreaderOS is an embedded open app system for Read Pico, running directly on its ESP32-S3 microcontroller. The system
+only handles the hardware, the display and running apps; **books, comics, Tomato, WeRead, Xiaohongshu, Weibo, X and
+everything else are apps you install, update and remove on their own**.
 
 ## 设计理念 / Design
 
