@@ -13,6 +13,7 @@
  */
 
 #include "tos_power.h"
+#include "tos_net.h"
 
 #include "driver/gpio.h"
 #include "epdiy.h"
@@ -152,6 +153,8 @@ static void ensure_panel_off(void) {
     if (read_pico_epd_verify_poweroff() != ESP_OK) ESP_LOGE(TAG, "panel power-off not confirmed before sleep");
 }
 
+static void light_sleep_call(void* unused) { esp_light_sleep_start(); }
+
 void tos_power_light_sleep(void) {
     wait_key_idle(800);
     epd_poweroff();
@@ -191,7 +194,9 @@ void tos_power_light_sleep(void) {
             }
             continue;
         }
-        esp_light_sleep_start();
+        // 浅睡会暂停缓存，主循环的栈在 PSRAM 里，交给内部内存栈上的帮手去睡。/ Light sleep suspends the cache and
+        // the loop's stack is in PSRAM, so the helper on an internal stack does the sleeping.
+        tos_internal_call(light_sleep_call, NULL);
         slept = true;
         const bool by_timer = (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_TIMER)) != 0;
         if (by_timer && ioe_stuck) {

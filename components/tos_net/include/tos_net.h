@@ -130,6 +130,16 @@ int tos_net_submit(const tos_net_req_t* req);
 bool tos_net_take(tos_net_result_t* out);
 void tos_net_free(tos_net_result_t* r);
 
+/// 在栈放内部内存的小任务里跑 fn(arg) 并等它跑完；本来就在内部内存栈上就直接调。读写 NVS、进浅睡这类会暂停 flash 缓存的
+/// 事，栈在 PSRAM 里的任务（桌面和应用的主循环）不能自己做，要经过这里。开机先调 tos_internal_start()。
+/// Run fn(arg) on a small task whose stack is in internal memory and wait for it; called directly when already on an
+/// internal stack. Things that suspend the flash cache, such as NVS reads and writes or light sleep, cannot be done by
+/// a task whose stack is in PSRAM (the launcher and app loop), so they go through here. Call tos_internal_start() at
+/// boot first.
+void tos_internal_call(void (*fn)(void* arg), void* arg);
+/// 起帮手任务（开机调一次）。/ Start the helper task (once at boot).
+esp_err_t tos_internal_start(void);
+
 #ifdef __cplusplus
 }
 #endif

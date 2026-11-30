@@ -26,6 +26,7 @@
 #include "esp_http_client.h"
 #include "esp_tls_errors.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -80,6 +81,45 @@ static char* load_file(const char* path, size_t max) {
     return buf;
 }
 
+typedef struct {
+    char* token;
+    size_t cap;
+    const char* host;
+    esp_err_t err;
+} token_arg_t;
+
+// 读配对令牌（经 tos_internal_call，NVS）。/ Read the pairing token (through tos_internal_call; NVS).
+static void token_read(void* p) {
+    token_arg_t* a = p;
+    nvs_handle_t h;
+    if (nvs_open("tos", NVS_READONLY, &h) != ESP_OK) return;
+    size_t n = a->cap;
+    if (nvs_get_str(h, "token", a->token, &n) != ESP_OK) a->token[0] = 0;
+    // 令牌只对配对时的宿主有效；换了地址就当没配对。/ A token is valid only for the host it was paired with; a
+    // different address counts as unpaired.
+    char paired_host[160] = "";
+    n = sizeof(paired_host);
+    if (nvs_get_str(h, "host", paired_host, &n) != ESP_OK || strcmp(paired_host, a->host)) a->token[0] = 0;
+    nvs_close(h);
+}
+
+// 写或清配对令牌（经 tos_internal_call，NVS）。/ Write or clear the pairing token (through tos_internal_call; NVS).
+static void token_write(void* p) {
+    token_arg_t* a = p;
+    nvs_handle_t h;
+    a->err = nvs_open("tos", NVS_READWRITE, &h);
+    if (a->err != ESP_OK) return;
+    if (a->token && a->token[0]) {
+        a->err = nvs_set_str(h, "token", a->token);
+        if (a->err == ESP_OK) a->err = nvs_set_str(h, "host", a->host);
+    } else {
+        nvs_erase_key(h, "token");
+        nvs_erase_key(h, "host");
+    }
+    if (a->err == ESP_OK) a->err = nvs_commit(h);
+    nvs_close(h);
+}
+
 void tos_net_reload(void) {
     if (!s_lock) return;
     char ssid[33] = "", host[160] = "", token[96] = "";
@@ -113,17 +153,8 @@ void tos_net_reload(void) {
     // 地址末尾的 / 去掉，路径都以 / 开头。/ Drop a trailing / from the address; paths start with one.
     size_t hl = strlen(host);
     while (hl && host[hl - 1] == '/') host[--hl] = 0;
-    nvs_handle_t h;
-    if (nvs_open("tos", NVS_READONLY, &h) == ESP_OK) {
-        size_t n = sizeof(token);
-        if (nvs_get_str(h, "token", token, &n) != ESP_OK) token[0] = 0;
-        // 令牌只对配对时的宿主有效；换了地址就当没配对。/ A token is valid only for the host it was paired with; a
-        // different address counts as unpaired.
-        char paired_host[160] = "";
-        n = sizeof(paired_host);
-        if (nvs_get_str(h, "host", paired_host, &n) != ESP_OK || strcmp(paired_host, host)) token[0] = 0;
-        nvs_close(h);
-    }
+    token_arg_t ta = {.token = token, .cap = sizeof(token), .host = host};
+    tos_internal_call(token_read, &ta);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (!s_online) memcpy(s_ssid, ssid, sizeof(s_ssid));
     memcpy(s_host, host, sizeof(s_host));
@@ -263,22 +294,13 @@ void tos_net_status(tos_net_status_t* out) {
 
 esp_err_t tos_net_set_token(const char* token) {
     if (!s_lock) return ESP_ERR_INVALID_STATE;
-    nvs_handle_t h;
-    esp_err_t err = nvs_open("tos", NVS_READWRITE, &h);
-    if (err != ESP_OK) return err;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     char host[160];
     memcpy(host, s_host, sizeof(host));
     xSemaphoreGive(s_lock);
-    if (token && token[0]) {
-        err = nvs_set_str(h, "token", token);
-        if (err == ESP_OK) err = nvs_set_str(h, "host", host);
-    } else {
-        nvs_erase_key(h, "token");
-        nvs_erase_key(h, "host");
-    }
-    if (err == ESP_OK) err = nvs_commit(h);
-    nvs_close(h);
+    token_arg_t ta = {.token = (char*)token, .host = host};
+    tos_internal_call(token_write, &ta);
+    const esp_err_t err = ta.err;
     if (err == ESP_OK) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         snprintf(s_token, sizeof(s_token), "%s", token ? token : "");
@@ -320,10 +342,10 @@ static void keep_drop(void) {
 }
 
 static void wifi_down(void) {
-    // 网断了连接一定死了，只留 TLS 会话。/ With the network down the connection is surely dead; keep only the TLS
-    // session.
-    if (s_keep && s_keep_live) esp_http_client_close(s_keep);
-    s_keep_live = false;
+    // 网断了连接一定死了；句柄的收发缓冲在内部内存里，整个放掉（TF 卡 DMA 也要用内部内存）。/ With the network
+    // down the connection is surely dead; the handle's buffers live in internal memory, so free it all (TF-card DMA
+    // needs internal memory too).
+    keep_drop();
     if (s_wifi_started) {
         if (s_activity && !s_online) s_activity(false);
         esp_wifi_disconnect();
@@ -886,6 +908,15 @@ static void run(job_t* j, tos_net_result_t* r) {
         snprintf(r->error, sizeof(r->error), "传到一半断了");
     }
     ESP_LOGI(TAG, "%s %s -> %d, %u bytes", j->method, j->path, r->status, (unsigned)len);
+    {
+        // 内部内存（TF 卡 DMA、Wi-Fi 要用）和主任务栈的余量。/ Headroom of internal memory (needed by TF-card DMA
+        // and Wi-Fi) and of the main task's stack.
+        TaskHandle_t m = xTaskGetHandle("tos_ui");
+        ESP_LOGI(TAG, "mem: internal free %u, dma largest %u, main stack min free %u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+                 m ? (unsigned)uxTaskGetStackHighWaterMark(m) : 0);
+    }
 }
 
 static void task(void* arg) {
@@ -907,6 +938,8 @@ static void task(void* arg) {
     }
 }
 
+static void nvs_init_call(void* p) { *(esp_err_t*)p = nvs_flash_init(); }
+
 esp_err_t tos_net_start(void (*activity)(bool online)) {
     if (s_jobs) return ESP_OK;
     s_activity = activity;
@@ -914,7 +947,8 @@ esp_err_t tos_net_start(void (*activity)(bool online)) {
     s_bits = xEventGroupCreate();
     // 只读也要先初始化 NVS；分区有问题就算了，绝不擦。/ NVS must be initialised even to read; if the partition is in a
     // bad state, give up — never erase it.
-    const esp_err_t nv = nvs_flash_init();
+    esp_err_t nv = ESP_OK;
+    tos_internal_call(nvs_init_call, &nv);
     if (nv != ESP_OK) ESP_LOGW(TAG, "nvs not usable (%s); Treader Wi-Fi and pairing unavailable", esp_err_to_name(nv));
     tos_net_reload();
     // 出错只是不能联网，不能让整机重启。/ A failure only means no networking; it must never reboot the device.
@@ -981,4 +1015,47 @@ bool tos_net_take(tos_net_result_t* out) { return s_done && xQueueReceive(s_done
 void tos_net_free(tos_net_result_t* r) {
     heap_caps_free(r->body);
     r->body = NULL;
+}
+
+/* ---- 内部内存栈上的帮手 / Helper on an internal-memory stack ---- */
+
+typedef struct {
+    void (*fn)(void*);
+    void* arg;
+} ic_job_t;
+
+static QueueHandle_t s_ic_jobs;
+static SemaphoreHandle_t s_ic_done, s_ic_lock;
+
+static void ic_task(void* unused) {
+    ic_job_t j;
+    for (;;) {
+        if (xQueueReceive(s_ic_jobs, &j, portMAX_DELAY) != pdTRUE) continue;
+        j.fn(j.arg);
+        xSemaphoreGive(s_ic_done);
+    }
+}
+
+esp_err_t tos_internal_start(void) {
+    if (s_ic_jobs) return ESP_OK;
+    s_ic_jobs = xQueueCreate(1, sizeof(ic_job_t));
+    s_ic_done = xSemaphoreCreateBinary();
+    s_ic_lock = xSemaphoreCreateMutex();
+    if (!s_ic_jobs || !s_ic_done || !s_ic_lock) return ESP_ERR_NO_MEM;
+    // 栈要够 NVS、PSA 派生钥匙和浅睡用。/ The stack must cover NVS, PSA key derivation and light sleep.
+    if (xTaskCreatePinnedToCore(ic_task, "tos_internal", 6144, NULL, 6, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
+    return ESP_OK;
+}
+
+void tos_internal_call(void (*fn)(void*), void* arg) {
+    int probe = 0;
+    if (!s_ic_jobs || esp_ptr_internal(&probe)) {
+        fn(arg);
+        return;
+    }
+    xSemaphoreTake(s_ic_lock, portMAX_DELAY);
+    const ic_job_t j = {fn, arg};
+    xQueueSend(s_ic_jobs, &j, portMAX_DELAY);
+    xSemaphoreTake(s_ic_done, portMAX_DELAY);
+    xSemaphoreGive(s_ic_lock);
 }

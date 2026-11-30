@@ -60,7 +60,7 @@ static uint32_t now_or_zero(void) {
 
 // 取一个命名空间里的设备钥匙并派生文件钥匙；create 时没有就新建（只对 tos）。/ Get the device key from a namespace and
 // derive the file key; with create, make one when missing (tos only).
-static bool key_get(const char* ns, const char* name, uint8_t key[WIFI_VAULT_KEY_LEN], bool create) {
+static bool key_get_direct(const char* ns, const char* name, uint8_t key[WIFI_VAULT_KEY_LEN], bool create) {
     uint8_t dev[WIFI_VAULT_KEY_LEN];
     nvs_handle_t h;
     size_t n = sizeof(dev);
@@ -88,6 +88,25 @@ static bool key_get(const char* ns, const char* name, uint8_t key[WIFI_VAULT_KEY
     return ok;
 }
 
+typedef struct {
+    const char* ns;
+    const char* name;
+    uint8_t* key;
+    bool create, ok;
+} key_arg_t;
+
+static void key_get_call(void* p) {
+    key_arg_t* a = p;
+    a->ok = key_get_direct(a->ns, a->name, a->key, a->create);
+}
+
+// 碰 NVS，经 tos_internal_call。/ Touches NVS, so it goes through tos_internal_call.
+static bool key_get(const char* ns, const char* name, uint8_t key[WIFI_VAULT_KEY_LEN], bool create) {
+    key_arg_t a = {ns, name, key, create, false};
+    tos_internal_call(key_get_call, &a);
+    return a.ok;
+}
+
 // 读一个加密列表；读不开当空列表。IO 失败返回 false（这时不能覆盖）。/ Read an encrypted list; an unreadable one is
 // empty. false on an I/O failure (then it must not be overwritten).
 static bool vault_read(const char* path, const char* ns, const char* name, wifi_vault_t* v) {
@@ -113,7 +132,7 @@ static esp_err_t own_write(const wifi_vault_t* v) {
 
 // Treader 当前的网络：rp_wifi/credentials，99 字节（版本 1、网络名、密码）。/ Treader's current network:
 // rp_wifi/credentials, 99 bytes (version 1, name, password).
-static bool treader_current(char ssid[33], char pass[65]) {
+static bool treader_current_direct(char ssid[33], char pass[65]) {
     struct {
         uint8_t version;
         char ssid[33];
@@ -132,6 +151,24 @@ static bool treader_current(char ssid[33], char pass[65]) {
     }
     wifi_vault_wipe(&c, sizeof(c));
     return ok;
+}
+
+typedef struct {
+    char* ssid;
+    char* pass;
+    bool ok;
+} cur_arg_t;
+
+static void treader_current_call(void* p) {
+    cur_arg_t* a = p;
+    a->ok = treader_current_direct(a->ssid, a->pass);
+}
+
+// 碰 NVS，经 tos_internal_call。/ Touches NVS, so it goes through tos_internal_call.
+static bool treader_current(char ssid[33], char pass[65]) {
+    cur_arg_t a = {ssid, pass, false};
+    tos_internal_call(treader_current_call, &a);
+    return a.ok;
 }
 
 // config.json 里手写的 "wifi": {"ssid", "password"}。/ A hand-written "wifi": {"ssid", "password"} in config.json.

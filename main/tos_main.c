@@ -31,6 +31,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "read_pico_board.h"
 #include "read_pico_init.h"
 #include "read_pico_pmu.h"
@@ -408,7 +409,9 @@ static void lock_or_off(int mode) {
     lock_and_sleep();
 }
 
-void app_main(void) {
+static void ota_mark_valid(void* unused) { esp_ota_mark_app_valid_cancel_rollback(); }
+
+static void ui_run(void) {
     read_pico_handle_t hw;
     if (read_pico_init(&hw) != ESP_OK) return;
     int vcom = 0;
@@ -501,7 +504,7 @@ void app_main(void) {
     }
 
     // 屏幕和字体都起来了才算这版可用，否则下次复位回滚。/ Only valid once display and font are up; else roll back.
-    esp_ota_mark_app_valid_cancel_rollback();
+    tos_internal_call(ota_mark_valid, NULL);
     if (!hw.touch_ready) ESP_LOGE(TAG, "no touch controller");
 
     bool down = false, on_key_strip = false, key_held = false;
@@ -622,5 +625,28 @@ void app_main(void) {
             }
         }
         vTaskDelay(pdMS_TO_TICKS(LOOP_MS));
+    }
+}
+
+// 桌面和应用的主循环跑在栈放 PSRAM 的任务上：QuickJS 和解图要 48 KB 栈，放内部内存会挤掉 Wi-Fi 和 TF 卡 DMA
+// 要用的那点内部内存（Wi-Fi 开着时读卡报 allocate_dma_buf 失败）。会暂停 flash 缓存的事（NVS、浅睡、OTA 标记）经
+// tos_internal_call 交给内部内存栈上的帮手。/ The launcher and app loop run on a task whose stack is in PSRAM:
+// QuickJS and image decoding need a 48 KB stack, and in internal memory it crowds out the little Wi-Fi and TF-card DMA
+// need (card reads failed allocate_dma_buf with Wi-Fi on). Anything that suspends the flash cache (NVS, light sleep,
+// the OTA mark) goes through tos_internal_call to the helper on an internal stack.
+#define UI_STACK (48 * 1024)
+
+static void ui_task(void* unused) {
+    ui_run();
+    vTaskDelete(NULL);
+}
+
+void app_main(void) {
+    if (tos_internal_start() != ESP_OK) ESP_LOGE(TAG, "internal helper did not start");
+    if (xTaskCreatePinnedToCoreWithCaps(ui_task, "tos_ui", UI_STACK, NULL, 1, NULL, 0,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        // PSRAM 不够就照旧在主任务上跑。/ Without PSRAM, run on the main task as before.
+        ESP_LOGE(TAG, "ui task in PSRAM did not start, running on main");
+        ui_run();
     }
 }

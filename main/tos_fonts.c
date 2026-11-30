@@ -21,18 +21,34 @@
 
 #include "esp_log.h"
 #include "nvs.h"
+#include "tos_net.h"
 #include "ttf_font.h"
 
 static const char* TAG = "tos_fonts";
 
 // Treader 设置里存的字体路径；没设或文件不在返回 false。/ The font path saved in Treader's settings; false when unset
 // or the file is gone.
-static bool treader_font(char* out, size_t cap) {
+typedef struct {
+    char* out;
+    size_t cap;
+    esp_err_t err;
+} font_arg_t;
+
+static void font_read(void* p) {
+    font_arg_t* a = p;
     nvs_handle_t h;
-    if (nvs_open("read_pico", NVS_READONLY, &h) != ESP_OK) return false;
-    size_t n = cap;
-    const esp_err_t err = nvs_get_str(h, "font", out, &n);
+    a->err = nvs_open("read_pico", NVS_READONLY, &h);
+    if (a->err != ESP_OK) return;
+    size_t n = a->cap;
+    a->err = nvs_get_str(h, "font", a->out, &n);
     nvs_close(h);
+}
+
+static bool treader_font(char* out, size_t cap) {
+    // 碰 NVS，经 tos_internal_call。/ Touches NVS, so it goes through tos_internal_call.
+    font_arg_t a = {out, cap, ESP_FAIL};
+    tos_internal_call(font_read, &a);
+    const esp_err_t err = a.err;
     struct stat st;
     return err == ESP_OK && !ttf_font_path_is_builtin(out) && stat(out, &st) == 0 && S_ISREG(st.st_mode);
 }
