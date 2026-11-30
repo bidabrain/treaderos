@@ -14,7 +14,7 @@ import { Settings } from "./settings.js";
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const ID = "(?<id>[a-z0-9_.-]{3,64})";
 
-export function panelApi({ store, devices, runner, settings, logs, adminPassword, browser, tunnel }) {
+export function panelApi({ store, devices, runner, settings, logs, adminPassword, browser, tunnel, scheduler }) {
   const sessions = new Map();
   const pwHash = createHash("sha256").update(adminPassword || "").digest();
 
@@ -117,6 +117,7 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
           permissions: store.current(a.id)?.manifest.permissions || [],
           hosts: store.current(a.id)?.manifest.server?.hosts || [],
           functions: store.current(a.id)?.manifest.remote?.functions || [],
+          panel: !!store.current(a.id)?.manifest.panel || scheduler.jobs(a.id).length > 0,
         })),
       });
     }],
@@ -166,6 +167,40 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
       settings.update(p.id, m, await readJson(req));
       runner.pushSettings(p.id);
       json(res, 200, { fields: settings.forPanel(p.id, m) });
+    }],
+    // 应用的面板页：应用导出的 panel(ctx) 给出积木，按钮调 manifest.panel.functions 里的函数（带上页上所有输入框的值）。
+    // An app's panel page: the app's panel(ctx) gives the blocks; buttons call functions in manifest.panel.functions
+    // (with the values of every input on the page).
+    ["GET", new RegExp(`^/panel/api/apps/${ID}/page$`), async (req, res, p) => {
+      auth(req);
+      const cur = store.current(p.id);
+      if (!cur) throw new HttpError(404, "没有这个应用 / no such app");
+      const schedule = scheduler.status(p.id);
+      if (!cur.manifest.panel) return json(res, 200, { blocks: [], schedule });
+      try {
+        const v = await runner.call(p.id, cur.short, "panel", {}, null, "panel");
+        json(res, 200, { blocks: Array.isArray(v?.blocks) ? v.blocks : [], schedule });
+      } catch (e) {
+        json(res, 200, { blocks: [{ type: "notice", text: "面板页出错：" + e.message }], schedule });
+      }
+    }],
+    ["POST", new RegExp(`^/panel/api/apps/${ID}/page/(?<fn>[A-Za-z_$][\\w$]{0,63})$`), async (req, res, p) => {
+      auth(req);
+      const cur = store.current(p.id);
+      if (!cur) throw new HttpError(404, "没有这个应用 / no such app");
+      const body = await readJson(req, 256 * 1024);
+      const args = { ...(body.args && typeof body.args === "object" ? body.args : {}), values: body.values && typeof body.values === "object" ? body.values : {} };
+      try {
+        const v = await runner.call(p.id, cur.short, p.fn, args, null, "panel");
+        json(res, 200, { message: v && typeof v === "object" && v.message ? String(v.message) : "", ok: !(v && v.ok === false) });
+      } catch (e) {
+        throw new HttpError(e.status && e.status < 500 ? e.status : 502, e.message);
+      }
+    }],
+    ["POST", new RegExp(`^/panel/api/apps/${ID}/schedule/(?<n>\\d{1,2})/run$`), async (req, res, p) => {
+      auth(req);
+      if (!store.current(p.id)) throw new HttpError(404, "没有这个应用 / no such app");
+      json(res, 200, await scheduler.run(p.id, Number(p.n)));
     }],
     ["GET", new RegExp(`^/panel/api/apps/(?<id>[a-z0-9_.-]{3,64}|_host)/logs$`), async (req, res, p) => {
       auth(req);

@@ -11,6 +11,25 @@ import { Worker } from "node:worker_threads";
 const WORKER = fileURLToPath(new URL("./app-worker.js", import.meta.url));
 const IDLE_MS = 10 * 60 * 1000;
 
+// manifest.panel.functions：面板页能调的函数，panel 本身总在里面。/ manifest.panel.functions: what the panel page may
+// call; panel itself is always included.
+export function panelFunctions(manifest) {
+  const p = manifest?.panel;
+  if (!p) return [];
+  const list = Array.isArray(p.functions) ? p.functions.filter((f) => typeof f === "string" && /^[A-Za-z_$][\w$]{0,63}$/.test(f)) : [];
+  return ["panel", ...list.filter((f) => f !== "panel")];
+}
+
+// manifest.schedule：定时任务列表，每项 {fn, args, label, every, on, sleep}。/ manifest.schedule: the scheduled jobs,
+// each {fn, args, label, every, on, sleep}.
+export function scheduleJobs(manifest) {
+  const s = Array.isArray(manifest?.schedule) ? manifest.schedule : [];
+  return s
+    .filter((j) => j && typeof j.fn === "string" && /^[A-Za-z_$][\w$]{0,63}$/.test(j.fn) && j.every !== undefined)
+    .slice(0, 8)
+    .map((j) => ({ fn: j.fn, args: j.args && typeof j.args === "object" ? j.args : {}, label: String(j.label || j.fn), every: j.every, on: j.on, sleep: j.sleep }));
+}
+
 export class Runner {
   constructor(store, settings, logs, browser) {
     this.store = store;
@@ -39,6 +58,8 @@ export class Runner {
         hosts: Array.isArray(v.manifest.server?.hosts) ? v.manifest.server.hosts : [],
         settingHosts: Array.isArray(v.manifest.server?.settingHosts) ? v.manifest.server.settingHosts : [],
         functions: v.manifest.remote?.functions || [],
+        panelFunctions: panelFunctions(v.manifest),
+        scheduleFunctions: scheduleJobs(v.manifest).map((j) => j.fn),
         settings: this.settings.values(id, v.manifest),
       },
       resourceLimits: { maxOldGenerationSizeMb: Number(process.env.APP_HEAP_MB || 256) },
@@ -89,7 +110,9 @@ export class Runner {
     return entry;
   }
 
-  call(id, short, fn, args, device) {
+  // via：device（设备）、panel（面板）、schedule（定时任务），决定能调哪些函数。/ via: device, panel or schedule,
+  // deciding which functions may be called.
+  call(id, short, fn, args, device, via = "device") {
     const k = this.key(id, short);
     const entry = this.workers.get(k) || this.spawn(id, short);
     entry.last = Date.now();
@@ -102,7 +125,7 @@ export class Runner {
         reject(Object.assign(new Error("app server timed out"), { status: 504 }));
       }, this.timeoutMs);
       entry.pending.set(callId, { resolve, reject, timer });
-      entry.w.postMessage({ type: "call", callId, fn, args, device });
+      entry.w.postMessage({ type: "call", callId, fn, args, device, via });
     });
   }
 

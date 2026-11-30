@@ -32,6 +32,20 @@
 
   <main>
     <section id="tab-apps">
+      <div id="app-page" hidden>
+        <div class="card">
+          <div class="app-head">
+            <h2 id="page-title"></h2>
+            <div class="row">
+              <button id="page-refresh">刷新</button>
+              <button id="page-back">返回应用列表</button>
+            </div>
+          </div>
+          <p id="page-msg" class="muted"></p>
+          <div id="page-body"></div>
+        </div>
+      </div>
+      <div id="app-home">
       <div class="card upload">
         <div>
           <h2>安装或升级应用</h2>
@@ -41,6 +55,7 @@
       </div>
       <p id="upload-msg"></p>
       <div id="app-list"></div>
+      </div>
     </section>
 
     <section id="tab-devices" hidden>

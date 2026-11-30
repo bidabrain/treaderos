@@ -13,7 +13,7 @@ const APP = {
   title: "X",
   segs: [["foryou", "为你推荐"], ["following", "正在关注"]],
   item: "帖子",
-  empty: { foryou: "点“刷新”。第一次要先在宿主面板“远程画面”里登录 X。", following: "点“刷新”。第一次要先在宿主面板“远程画面”里登录 X。" },
+  empty: { foryou: "点“刷新”。第一次要先在宿主面板 › 应用 › X › 面板里登录。", following: "点“刷新”。第一次要先在宿主面板 › 应用 › X › 面板里登录。" },
 };
 
 let seg = storage.get("seg", APP.segs[0][0]);

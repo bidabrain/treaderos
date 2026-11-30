@@ -1,19 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // 小红书（宿主部分）：用宿主的共享浏览器（真浏览器、长期保存的登录）打开网页，读页面自己带的数据
-// （window.__INITIAL_STATE__），不伪造签名——做法照 xiaohongshu-mcp。关注的作者在宿主面板的应用设置里填主页链接；
-// 推荐只在设备要的时候刷。防风控照 Treader 的 rednote 服务器：关注每轮至少隔 120 分钟、作者之间随机等 15～30 秒、
-// 每个作者最多取 5 条新的；推荐 10 分钟内重复要给缓存；一天最多 200 次（推荐另限 60 次）；页面出现验证、登录、
-// 频繁这类情况就暂停，在面板远程画面上提示人来处理，处理好在设备或面板上继续。只读：不点赞、不评论、不发。
+// （window.__INITIAL_STATE__），不伪造签名——做法照 xiaohongshu-mcp。关注的作者在宿主面板的应用面板页里管理（加链接、
+// 从推荐里挑、删除、WebDAV 备份）；宿主按定时任务自动拉关注（默认 120～180 分钟一轮，1:00～8:00 不拉），推荐只在
+// 设备要的时候刷。防风控照 Treader 的 rednote 服务器，数值都能在设置里改：作者之间随机等 15～30 秒、每个作者最多
+// 取 5 条新的；推荐 10 分钟内重复要给缓存；一天最多 200 次（推荐另限 60 次）；页面出现验证、登录、频繁这类情况就
+// 暂停，在面板上提示人来处理，处理好在设备或面板上继续。只读：不点赞、不评论、不发。
 // Xiaohongshu (host half): opens pages in the host's shared browser (a real browser with a lasting sign-in) and reads
 // the page's own data (window.__INITIAL_STATE__) without forging signatures, as xiaohongshu-mcp does. Followed
-// creators are profile links in the app settings on the host panel; recommendations refresh only when the device
-// asks. Anti-risk measures follow Treader's rednote server: follow rounds at least 120 minutes apart, a random 15-30 s
+// creators are managed on the app's panel page (add links, pick from recommendations, remove, WebDAV backup); the host
+// pulls them on a schedule (every 120-180 minutes by default, not 1:00-8:00) and recommendations refresh only when
+// the device asks. Anti-risk measures follow Treader's rednote server, all adjustable in settings: a random 15-30 s
 // between creators and at most five new notes each; a recommendation refresh within 10 minutes gets the cache; at
 // most 200 requests a day (60 of them for recommendations); a page showing verification, sign-in or rate warnings
-// pauses everything and asks for a person on the panel's remote screen, resumed from the device or panel afterwards.
+// pauses everything and asks for a person on the panel, resumed from the device or panel afterwards.
 // Read only: no likes, comments or posts.
 
+import { davConfigured, davGet, davPut } from "./dav.js";
 import { packImages } from "./pack.js";
 
 const BASE = "https://www.xiaohongshu.com";
@@ -30,6 +33,17 @@ const CFG = {
   keep: 300,
   comments: 20,
 };
+// 设置里能改的数值（manifest 的 settings 同名）；每次调用先读一遍。/ Numbers adjustable in settings (same keys in
+// the manifest's settings); read at the start of every call.
+const TUNABLE = ["everyMin", "gapMin", "gapMax", "perCreator", "dailyCap", "recCacheMin", "recMax", "recDailyCap", "maxImages", "keep"];
+function useSettings(ctx) {
+  const s = (ctx.settings && ctx.settings()) || {};
+  for (const k of TUNABLE) {
+    const v = Number(s[k]);
+    if (s[k] !== undefined && s[k] !== "" && Number.isFinite(v) && v >= 0) CFG[k === "everyMin" ? "intervalMin" : k] = v;
+  }
+}
+
 const PAUSE_WORDS = ["验证", "captcha", "未登录", "登录", "login", "频繁", "安全"];
 // 测试时把等待缩成 0。/ Tests shrink the waits to zero.
 let timeScale = 1;
@@ -97,6 +111,7 @@ async function visit(ctx, url, pick, arg) {
       const v = u && u.loggedIn;
       return !!(v && typeof v === "object" ? (v._value ?? v.value) : v);
     });
+    await ctx.kv.set("login", { ok: loggedIn, t: Date.now() });
     if (!loggedIn) throw new Pause("小红书没登录");
     await page.mouse.wheel(0, rand(300, 900));
     await sleep(rand(800, 2000));
@@ -135,6 +150,8 @@ function noteOf(item, source) {
   const user = card.user || {};
   return {
     id: String(id),
+    authorId: /^[0-9a-f]{24}$/.test(String(user.userId || "")) ? String(user.userId) : "",
+    authorToken: String(user.xsecToken || ""),
     token: String(item.xsecToken || card.xsecToken || ""),
     title: String(card.displayTitle || card.title || "").slice(0, 120),
     author: String(user.nickname || user.nickName || ""),
@@ -144,22 +161,41 @@ function noteOf(item, source) {
   };
 }
 
-function creators(ctx) {
-  const out = [];
-  for (const line of String(ctx.settings().creators || "").split(/[\s,]+/)) {
-    const m = /user\/profile\/([0-9a-f]{24})/.exec(line);
-    if (!m) continue;
-    const tok = /xsec_token=([^&\s]+)/.exec(line);
-    out.push({ id: m[1], token: tok ? decodeURIComponent(tok[1]) : "" });
+// 主页链接里的作者号和 xsec_token。/ The creator id and xsec_token in a profile link.
+export function parseCreator(line) {
+  const s = String(line || "").trim();
+  const m = /user\/profile\/([0-9a-f]{24})/.exec(s) || /^([0-9a-f]{24})$/.exec(s);
+  if (!m) return null;
+  const tok = /xsec_token=([^&\s]+)/.exec(s);
+  return { id: m[1], token: tok ? decodeURIComponent(tok[1]) : "", name: "" };
+}
+
+// 关注的作者存在 kv（面板里管理）；设置里的“批量导入”框内容一变就并进来一次。/ Followed creators live in kv (managed
+// on the panel); the "bulk import" box in settings is merged in once whenever its content changes.
+async function creatorList(ctx) {
+  let list = (await ctx.kv.get("creators")) || [];
+  const text = String((ctx.settings() || {}).creators || "");
+  const seen = await ctx.kv.get("importedText");
+  if (text.trim() && text !== seen) {
+    for (const line of text.split(/[\s,]+/)) {
+      const c = parseCreator(line);
+      if (c && !list.some((x) => x.id === c.id)) list.push({ ...c, added: Date.now() });
+    }
+    await ctx.kv.set("creators", list);
+    await ctx.kv.set("importedText", text);
   }
-  return out;
+  return list;
+}
+
+async function creators(ctx) {
+  return creatorList(ctx);
 }
 
 /* ---- 后台：一轮关注、推荐、详情 / Background: a follow round, recommendations, details ---- */
 
 async function followRound(ctx) {
   const st = await load(ctx);
-  const list = creators(ctx);
+  const list = await creators(ctx);
   for (let i = 0; i < list.length; i++) {
     const c = list[i];
     if (i) await sleep(rand(CFG.gapMin, CFG.gapMax) * 1000);
@@ -169,6 +205,15 @@ async function followRound(ctx) {
       visit(ctx, url, new Function(`const u=${UNWRAP};const a=u(window.__INITIAL_STATE__.user.notes)||[];return JSON.parse(JSON.stringify(a.flat().map(u)));`)),
     );
     let added = 0;
+    const name = ((notes || []).map((it) => noteOf(it, "follow")).find((n) => n && n.author) || {}).author;
+    if (name && !c.name) {
+      const all = await creatorList(ctx);
+      const me = all.find((x) => x.id === c.id);
+      if (me) {
+        me.name = name;
+        await ctx.kv.set("creators", all);
+      }
+    }
     for (const item of notes || []) {
       if (added >= CFG.perCreator) break;
       const n = noteOf(item, "follow");
@@ -279,11 +324,12 @@ function brief(n) {
 }
 
 export async function status(ctx) {
+  useSettings(ctx);
   const st = await load(ctx);
   const left = st.count.day === today() ? CFG.dailyCap - st.count.total : CFG.dailyCap;
   return {
     paused: st.paused || "",
-    creators: creators(ctx).length,
+    creators: (await creators(ctx)).length,
     lastRound: st.lastRound || 0,
     nextRound: st.lastRound ? st.lastRound + CFG.intervalMin * 60000 : 0,
     recAt: st.recAt || 0,
@@ -293,6 +339,7 @@ export async function status(ctx) {
 }
 
 export async function feed(ctx, { seg = "follow", limit = 40 } = {}) {
+  useSettings(ctx);
   const st = await load(ctx);
   const ids = seg === "rec" ? st.rec : st.follow;
   return { seg, notes: ids.slice(0, Math.min(100, limit)).map((id) => st.notes[id]).filter(Boolean).map(brief), error: await takeError(ctx, seg) };
@@ -301,6 +348,7 @@ export async function feed(ctx, { seg = "follow", limit = 40 } = {}) {
 // 刷新：关注按间隔，推荐按缓存时间；都在后台跑，设备随后再拿 feed。/ Refresh: follow by interval, recommendations by
 // cache age; both run in the background and the device fetches the feed afterwards.
 export async function refresh(ctx, { seg = "follow" } = {}) {
+  useSettings(ctx);
   const st = await load(ctx);
   if (st.paused) return { started: false, message: "已暂停：" + st.paused };
   if (seg === "rec") {
@@ -308,7 +356,7 @@ export async function refresh(ctx, { seg = "follow" } = {}) {
     job(ctx, "rec", () => recRound(ctx));
     return { started: true };
   }
-  if (!creators(ctx).length) return { started: false, message: "还没有关注的作者：在宿主面板的应用设置里填作者主页链接" };
+  if (!(await creators(ctx)).length) return { started: false, message: "还没有关注的作者：在宿主面板 › 应用 › 小红书 › 面板里添加" };
   if (st.lastRound && Date.now() - st.lastRound < CFG.intervalMin * 60000) {
     const min = Math.ceil((st.lastRound + CFG.intervalMin * 60000 - Date.now()) / 60000);
     return { started: false, message: "离上一轮太近，" + min + " 分钟后再刷（防风控）" };
@@ -319,6 +367,7 @@ export async function refresh(ctx, { seg = "follow" } = {}) {
 
 // 笔记详情：有就给，没有就在后台去取。/ Note details: given when cached, fetched in the background otherwise.
 export async function note(ctx, { id } = {}) {
+  useSettings(ctx);
   if (!/^[0-9a-f]{24}$/.test(String(id))) throw fail("笔记编号不对", 400);
   const st = await load(ctx);
   const n = st.notes[id];
@@ -346,6 +395,7 @@ async function sweepReady(ctx) {
 }
 
 export async function images(ctx, { id } = {}) {
+  useSettings(ctx);
   await sweepReady(ctx);
   const ready = ((await ctx.kv.get("ready")) || {})[id];
   if (ready) return { state: "done", blob: ready.blob, pages: ready.pages };
@@ -372,4 +422,150 @@ export async function resume(ctx) {
   await save(ctx, st);
   ctx.browser.done();
   return { ok: true };
+}
+
+/* ---- 定时任务 / Scheduled ---- */
+
+// 宿主按 manifest.schedule 调：拉一轮关注。间隔和睡眠时段由宿主管，这里只挡暂停、没人可拉和正在跑。
+// Called by the host per manifest.schedule: one follow round. The host keeps the interval and sleep window; this only
+// stops on a pause, nobody to pull, or a round already running.
+export async function pull(ctx) {
+  useSettings(ctx);
+  const st = await load(ctx);
+  if (st.paused) return { started: false, message: "已暂停：" + st.paused };
+  const list = await creators(ctx);
+  if (!list.length) return { started: false, message: "还没有关注的作者" };
+  if (ctx.isRunning("follow")) return { started: false, message: "上一轮还在拉" };
+  job(ctx, "follow", () => followRound(ctx));
+  return { started: true, message: "开始拉 " + list.length + " 个作者" };
+}
+
+/* ---- 面板页 / Panel page ---- */
+
+const when = (t) => (t ? new Date(t).toLocaleString("zh-CN", { hour12: false }) : "从没有");
+
+export async function panel(ctx) {
+  useSettings(ctx);
+  const st = await load(ctx);
+  const list = await creators(ctx);
+  const login = (await ctx.kv.get("login")) || null;
+  const blocks = [];
+  blocks.push({ type: "section", text: "登录" });
+  if (st.paused) {
+    blocks.push({ type: "notice", text: "已暂停：" + st.paused + "。在远程画面里登录或过验证后点“继续”。" });
+    blocks.push({ type: "button", text: "继续", primary: true, fn: "resume" });
+  }
+  blocks.push({
+    type: "text",
+    text: login ? (login.ok ? "已登录" : "没登录") + "（" + when(login.t) + " 看到的）" : "还没检查过。点“检查登录”，或者直接“去登录”。",
+  });
+  blocks.push({
+    type: "buttons",
+    items: [
+      { text: "去登录（扫码）", login: BASE + "/explore", primary: !login || !login.ok },
+      { text: "检查登录", fn: "checkLogin" },
+    ],
+  });
+  blocks.push({ type: "text", muted: true, text: "“去登录”在远程画面里打开小红书，用手机小红书扫屏幕上的二维码，好了点“登录好了”。登录一直留在宿主的浏览器里。" });
+
+  blocks.push({ type: "section", text: "关注的作者（" + list.length + "）" });
+  blocks.push({ type: "input", key: "link", label: "作者主页链接（https://www.xiaohongshu.com/user/profile/…，带 xsec_token 更稳）", placeholder: "粘贴链接" });
+  blocks.push({ type: "button", text: "添加", primary: true, fn: "addCreator" });
+  for (const c of list) {
+    blocks.push({
+      type: "row",
+      text: c.name || c.id,
+      sub: c.name ? c.id : "名字会在下一轮拉取后显示",
+      buttons: [{ text: "删除", danger: true, fn: "removeCreator", args: { id: c.id }, confirm: "不再关注" + (c.name || c.id) + "？已经拉到的笔记留着。" }],
+    });
+  }
+
+  // 从推荐里挑：最近一批推荐的作者（还没关注的）。/ Pick from recommendations: authors of the latest batch not yet
+  // followed.
+  const picks = [];
+  for (const id of st.rec) {
+    const n = st.notes[id];
+    if (!n || !n.authorId || list.some((c) => c.id === n.authorId) || picks.some((p) => p.authorId === n.authorId)) continue;
+    picks.push(n);
+  }
+  blocks.push({ type: "section", text: "从推荐里挑" });
+  if (!picks.length) blocks.push({ type: "text", muted: true, text: "最近的推荐里没有新作者。在设备上刷一下“推荐”再来看。" });
+  for (const n of picks.slice(0, 20)) {
+    blocks.push({
+      type: "row",
+      text: n.author || n.authorId,
+      sub: n.title,
+      buttons: [{ text: "关注", fn: "addCreator", args: { id: n.authorId, token: n.authorToken, name: n.author } }],
+    });
+  }
+
+  blocks.push({ type: "section", text: "今天的用量" });
+  const c = st.count.day === today() ? st.count : { total: 0, rec: 0 };
+  blocks.push({ type: "text", text: `请求 ${c.total} / ${CFG.dailyCap}，其中推荐 ${c.rec} / ${CFG.recDailyCap}。上一轮关注：${when(st.lastRound)}。` });
+
+  blocks.push({ type: "section", text: "备份关注列表（WebDAV）" });
+  if (!davConfigured(ctx)) blocks.push({ type: "text", muted: true, text: "在“设置”里填 WebDAV 地址、用户名和密码后可以备份和恢复。" });
+  else
+    blocks.push({
+      type: "buttons",
+      items: [
+        { text: "备份到 WebDAV", fn: "backup" },
+        { text: "从 WebDAV 恢复", fn: "restore", confirm: "用 WebDAV 上的备份合并进现在的关注列表？" },
+      ],
+    });
+  return { blocks };
+}
+
+export async function addCreator(ctx, { id, token, name, values } = {}) {
+  const c = id ? { id: String(id), token: String(token || ""), name: String(name || "").slice(0, 60) } : parseCreator(values && values.link);
+  if (!c || !/^[0-9a-f]{24}$/.test(c.id)) return { ok: false, message: "看不懂这个链接：要 https://www.xiaohongshu.com/user/profile/ 开头的作者主页" };
+  const list = await creatorList(ctx);
+  const old = list.find((x) => x.id === c.id);
+  if (old) {
+    if (c.token) old.token = c.token;
+    await ctx.kv.set("creators", list);
+    return { message: "已经关注了" + (old.name || c.id) };
+  }
+  list.push({ ...c, added: Date.now() });
+  await ctx.kv.set("creators", list);
+  return { message: "已添加 " + (c.name || c.id) + "，下一轮拉取时取他的笔记" };
+}
+
+export async function removeCreator(ctx, { id } = {}) {
+  const list = await creatorList(ctx);
+  await ctx.kv.set("creators", list.filter((x) => x.id !== String(id)));
+  return { message: "已删除" };
+}
+
+// 检查登录：后台打开一次首页（算一次请求），结果下次刷新面板时看到。/ Check the sign-in: open the home page once in
+// the background (one request); the result shows on the next panel refresh.
+export async function checkLogin(ctx) {
+  useSettings(ctx);
+  const st = await load(ctx);
+  if (ctx.isRunning("login")) return { message: "正在检查" };
+  job(ctx, "login", async () => {
+    spend(st, false);
+    await save(ctx, st);
+    await visit(ctx, BASE + "/explore", () => true).catch(() => {});
+  });
+  return { message: "正在检查，过半分钟点“刷新”看结果" };
+}
+
+export async function backup(ctx) {
+  const list = await creatorList(ctx);
+  await davPut(ctx, "xhs-creators.json", { app: "xhs.notes", at: Date.now(), creators: list });
+  return { message: "已备份 " + list.length + " 个作者" };
+}
+
+export async function restore(ctx) {
+  const data = await davGet(ctx, "xhs-creators.json");
+  const list = await creatorList(ctx);
+  let n = 0;
+  for (const c of (data && data.creators) || []) {
+    if (!c || !/^[0-9a-f]{24}$/.test(String(c.id)) || list.some((x) => x.id === c.id)) continue;
+    list.push({ id: String(c.id), token: String(c.token || ""), name: String(c.name || "").slice(0, 60), added: Date.now() });
+    n++;
+  }
+  await ctx.kv.set("creators", list);
+  return { message: "恢复了 " + n + " 个作者（已有的不重复）" };
 }

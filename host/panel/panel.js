@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 管理面板前端：登录、应用（上传、设置、回退、停用、卸载）、设备（批准配对、改名、解除）、远程画面（共享浏览器，
-// noVNC 按需加载）、日志。
-// Panel front end: login, apps (upload, settings, roll back, disable, uninstall), devices (approve pairing, rename,
-// unpair), the remote screen (the shared browser; noVNC loaded on demand) and logs.
+// 管理面板前端：登录、应用（上传、设置、应用自己的面板页和定时任务、回退、停用、卸载）、设备（批准配对、改名、
+// 解除）、远程画面（共享浏览器，noVNC 按需加载）、日志。应用给的文字一律当纯文本放进页面，不当 HTML。
+// Panel front end: login, apps (upload, settings, the app's own panel page and scheduled jobs, roll back, disable,
+// uninstall), devices (approve pairing, rename, unpair), the remote screen (the shared browser; noVNC loaded on demand)
+// and logs. Text from apps always goes in as plain text, never as HTML.
 
 const $ = (id) => document.getElementById(id);
 
@@ -83,7 +84,7 @@ for (const b of document.querySelectorAll(".tab")) {
 
 function refresh() {
   clearInterval(poll);
-  if (current === "apps") loadApps();
+  if (current === "apps") pageApp ? loadPage() : loadApps();
   if (current === "devices") {
     loadDevices();
     poll = setInterval(loadDevices, 3000);
@@ -241,6 +242,7 @@ async function loadApps() {
         el("div", { class: "app-head" },
           el("div", {}, el("h2", {}, a.name), el("span", { class: "muted" }, `${a.id} · ${a.version} · ${a.short}`)),
           el("div", { class: "row" },
+            a.panel && el("button", { class: "primary", onclick: () => openPage(a) }, "面板"),
             el("button", { onclick: () => editSettings(a) }, "设置"),
             el("button", { onclick: () => showLogs(a.id) }, "日志"),
             a.versions.length > 1 && el("button", { onclick: () => rollback(a) }, "回退"),
@@ -260,9 +262,24 @@ async function editSettings(a) {
   const { fields } = await api("GET", `/apps/${a.id}/settings`);
   if (!fields.length) return dialog(a.name + " 的设置", el("p", { class: "muted" }, "这个应用没有可以设置的项目。"), "好");
   const inputs = fields.map((f) => {
-    const input = el("input", { name: f.key });
-    if (f.type === "number") input.type = "number";
-    if (f.type === "bool") {
+    if (f.type === "section") return { f, node: el("h3", { class: "section" }, f.label) };
+    let input;
+    if (f.type === "text") {
+      input = el("textarea", { name: f.key, rows: "5" });
+      input.value = f.value ?? "";
+    } else if (f.type === "select") {
+      input = el("select", { name: f.key }, ...(f.options || []).map((o) => el("option", { value: o.value }, o.label)));
+      input.value = f.value ?? "";
+    } else input = el("input", { name: f.key });
+    if (f.type === "number") {
+      input.type = "number";
+      if (f.min !== undefined) input.min = f.min;
+      if (f.max !== undefined) input.max = f.max;
+    }
+    if (f.type === "time") input.type = "time";
+    if (f.type === "text" || f.type === "select") {
+      // 上面已经填好。/ Already filled above.
+    } else if (f.type === "bool") {
       input.type = "checkbox";
       input.checked = !!f.value;
       input.style.width = "auto";
@@ -273,13 +290,168 @@ async function editSettings(a) {
     } else {
       input.value = f.value ?? "";
     }
-    return { f, input, node: el("label", { class: "field" }, f.label, input) };
+    return { f, input, node: el("label", { class: "field" }, f.label, input, f.help && el("small", { class: "muted" }, f.help)) };
   });
   if (!(await dialog(a.name + " 的设置", inputs.map((i) => i.node), "保存"))) return;
   const values = {};
-  for (const { f, input } of inputs) values[f.key] = f.type === "bool" ? input.checked : input.value;
+  for (const { f, input } of inputs) if (input) values[f.key] = f.type === "bool" ? input.checked : input.value;
   await api("PUT", `/apps/${a.id}/settings`, values);
 }
+
+/* ---- 应用面板页 / App panel pages ---- */
+
+// 应用的面板页：上面是定时任务（下次、上次结果、立即运行），下面是应用自己 panel() 给的积木。
+// An app's panel page: the scheduled jobs first (next run, last result, run now), then the blocks from the app's
+// own panel().
+let pageApp = null;
+let pageFields = [];
+
+function closePage() {
+  pageApp = null;
+  $("app-page").hidden = true;
+  $("app-home").hidden = false;
+  loadApps();
+}
+
+async function openPage(a) {
+  pageApp = a;
+  $("app-home").hidden = true;
+  $("app-page").hidden = false;
+  $("page-title").textContent = a.name;
+  $("page-msg").textContent = "";
+  await loadPage();
+}
+
+function since(t) {
+  return t ? new Date(t).toLocaleString() : "—";
+}
+
+async function runJob(a, j, btn) {
+  btn.disabled = true;
+  try {
+    const r = await api("POST", `/apps/${a.id}/schedule/${j.index}/run`);
+    $("page-msg").textContent = r.result || "";
+  } catch (err) {
+    $("page-msg").textContent = err.message;
+  }
+  loadPage();
+}
+
+async function loadPage() {
+  const a = pageApp;
+  if (!a) return;
+  let data;
+  try {
+    data = await api("GET", `/apps/${a.id}/page`);
+  } catch (e) {
+    $("page-body").replaceChildren(el("p", { class: "error" }, e.message));
+    return;
+  }
+  const nodes = [];
+  if (data.schedule.length) {
+    nodes.push(el("h3", { class: "section" }, "定时任务"));
+    for (const j of data.schedule) {
+      const run = el("button", {}, j.running ? "运行中…" : "立即运行");
+      run.addEventListener("click", () => runJob(a, j, run));
+      const when = j.on ? `每 ${j.every}` + (j.sleep ? "，" + j.sleep : "") + (j.asleep ? "（现在在睡眠时段）" : "") : "已关闭（在“设置”里打开）";
+      const last = `下次：${j.on ? since(j.next) : "—"} · 上次：${since(j.last)}` + (j.result ? ` · ${j.ok ? "" : "出错："}${j.result}` : "");
+      nodes.push(el("div", { class: "item" },
+        el("div", {}, el("strong", {}, j.label), el("div", { class: "muted" }, when), el("div", { class: "muted" }, last)),
+        el("div", { class: "row" }, run)));
+    }
+  }
+  const fields = [];
+  for (const b of data.blocks) {
+    const n = block(b, fields);
+    if (n) nodes.push(n);
+  }
+  pageFields = fields;
+  $("page-body").replaceChildren(...nodes);
+}
+
+function values() {
+  const out = {};
+  for (const { key, input, type } of pageFields) out[key] = type === "toggle" ? input.checked : input.value;
+  return out;
+}
+
+async function press(b, btn) {
+  const a = pageApp;
+  if (b.login) {
+    // 去登录：远程画面里用登录模式打开这个网址。/ Sign in: open the address in login mode on the remote screen.
+    document.querySelector('[data-tab="screen"]').click();
+    startLogin(a.id, String(b.login));
+    return;
+  }
+  if (b.confirm && !(await dialog(String(b.text || ""), el("p", {}, String(b.confirm)), String(b.text || "确定")))) return;
+  btn.disabled = true;
+  $("page-msg").textContent = "…";
+  try {
+    const r = await api("POST", `/apps/${a.id}/page/${encodeURIComponent(b.fn)}`, { args: b.args || {}, values: values() });
+    $("page-msg").textContent = r.message || "好了";
+  } catch (e) {
+    $("page-msg").textContent = e.message;
+  }
+  loadPage();
+}
+
+function buttonOf(b) {
+  const btn = el("button", { class: b.primary ? "primary" : b.danger ? "danger" : "" }, String(b.text || ""));
+  btn.addEventListener("click", () => press(b, btn));
+  return btn;
+}
+
+const str = (x) => (x === undefined || x === null ? "" : String(x));
+
+// 一个积木变成页面元素；输入类的记进 fields，按钮调用时一起交上去。/ One block to page elements; inputs are kept in
+// fields and sent along with any button press.
+function block(b, fields) {
+  if (!b || typeof b !== "object") return null;
+  switch (b.type) {
+    case "section": return el("h3", { class: "section" }, str(b.text));
+    case "text": return el("p", { class: b.muted ? "muted" : "" }, str(b.text));
+    case "notice": return el("p", { class: "notice" }, str(b.text));
+    case "row":
+      return el("div", { class: "item" },
+        el("div", {}, el("strong", {}, str(b.text)), b.sub && el("div", { class: "muted" }, str(b.sub))),
+        el("div", { class: "row" }, b.value !== undefined && b.value !== "" && el("span", { class: "muted" }, str(b.value)), ...(b.buttons || []).map(buttonOf)));
+    case "buttons": return el("div", { class: "row" }, ...(b.items || []).map(buttonOf));
+    case "button": return el("div", { class: "row" }, buttonOf(b));
+    case "input": {
+      const input = b.multiline ? el("textarea", { rows: "4" }) : el("input", { type: b.secret ? "password" : "text" });
+      input.value = str(b.value);
+      if (b.placeholder) input.placeholder = str(b.placeholder);
+      fields.push({ key: str(b.key), input, type: "input" });
+      return el("label", { class: "field" }, str(b.label), input);
+    }
+    case "select": {
+      const input = el("select", {}, ...(b.options || []).map((o) =>
+        o && typeof o === "object" ? el("option", { value: str(o.value) }, str(o.label ?? o.value)) : el("option", { value: str(o) }, str(o))));
+      input.value = str(b.value);
+      fields.push({ key: str(b.key), input, type: "select" });
+      return el("label", { class: "field" }, str(b.label), input);
+    }
+    case "toggle": {
+      const input = el("input", { type: "checkbox" });
+      input.checked = !!b.value;
+      input.style.width = "auto";
+      fields.push({ key: str(b.key), input, type: "toggle" });
+      return el("label", { class: "row" }, input, str(b.label));
+    }
+    case "image": {
+      // 只认 data:image/ 开头的图（比如二维码截图）。/ Only data:image/ pictures (a QR screenshot, say).
+      if (!/^data:image\/(png|jpeg|gif|webp);base64,/.test(str(b.src))) return null;
+      const img = el("img", { src: b.src, alt: str(b.alt) });
+      img.style.maxWidth = (Number(b.width) || 280) + "px";
+      return el("p", {}, img);
+    }
+    case "divider": return el("hr");
+    default: return null;
+  }
+}
+
+$("page-back").addEventListener("click", closePage);
+$("page-refresh").addEventListener("click", loadPage);
 
 async function rollback(a) {
   if (!(await dialog("回退 " + a.name + "？", el("p", {}, "退回上一个保留的版本。设备下次联网会自动换回那个版本。"), "回退"))) return;

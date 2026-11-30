@@ -29,6 +29,8 @@ The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`
 
 5. 浏览器打开 `http://<NAS 地址>:8090/panel/`，用 `ADMIN_PASSWORD` 登录。/ Open the panel and sign in.
 
+应用的设置在面板“应用 › 设置”；有自己面板页的应用（小红书、微博、X）点“面板”：登录、关注列表、用量、备份，以及宿主按时自动拉内容的定时任务（下次时间、上次结果、立即运行）。定时任务和睡眠时段按 `.env` 里的 `TZ` 算。/ App settings are under Apps › Settings; apps with their own page (Xiaohongshu, Weibo, X) have a Panel button for sign-in, follows, usage, backup and the scheduled pulls (next run, last result, run now). Schedules and sleep windows follow `TZ` in `.env`.
+
 升级宿主：再执行一次 `docker compose pull` 和 `docker compose up -d`，`data` 和 `.env` 不动。/ To upgrade, run the same two commands again; `data` and `.env` stay.
 
 ## 外网访问（可选）/ Outside access (optional)

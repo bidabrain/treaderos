@@ -193,13 +193,23 @@ static esp_err_t on_upload(httpd_req_t* req) {
     char path[400], part[410];
     snprintf(path, sizeof(path), "%s/%s", t->dir, name);
     snprintf(part, sizeof(part), "%s.part", path);
+    ESP_LOGI(TAG, "upload %s: start, %llu bytes", path, (unsigned long long)total);
     FILE* f = fopen(part, "wb");
     char* buf = heap_caps_malloc(CHUNK, PSRAM);
     bool ok = f && buf;
     uint64_t got = 0;
+    int idle = 0;
     while (ok && got < total && !s_stopping) {
         const int n = httpd_req_recv(req, buf, (size_t)(total - got < CHUNK ? total - got : CHUNK));
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        // 手机那边停了（锁屏、切走、断网）：连续 4 次超时（约 60 秒）就放弃这个文件。服务一次只处理一个请求，
+        // 一直等下去后面的请求也全堵住。/ The phone stopped (screen locked, switched away, network lost): give up
+        // after four timeouts in a row (about 60 s). The server handles one request at a time, so waiting forever
+        // would block every later request too.
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++idle >= 4) ok = false;
+            continue;
+        }
+        idle = 0;
         if (n <= 0 || fwrite(buf, 1, (size_t)n, f) != (size_t)n) ok = false;
         else {
             got += (uint64_t)n;

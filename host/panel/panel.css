@@ -58,3 +58,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 label.field { display: grid; gap: 4px; margin-top: 10px; font-size: 13px; color: var(--muted); }
 input[type=radio] { width: auto; margin-right: 6px; }
 #tab-tunnel .row { flex-wrap: wrap; gap: 12px; }
+h3.section { font-size: 14px; margin: 18px 0 4px; }
+textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
+label.field small { font-size: 12px; }
+#page-body .item { gap: 12px; }

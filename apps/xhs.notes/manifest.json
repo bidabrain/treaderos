@@ -1,18 +1,214 @@
 {
   "id": "xhs.notes",
-  "name": { "zh": "小红书", "en": "Xiaohongshu" },
-  "version": "0.1.3",
+  "name": {
+    "zh": "小红书",
+    "en": "Xiaohongshu"
+  },
+  "version": "0.2.0",
   "icon": "xhs",
   "runtime": 1,
-  "permissions": ["storage", "remote", "pictures"],
+  "permissions": [
+    "storage",
+    "remote",
+    "pictures"
+  ],
   "memory": "1M",
   "remote": {
-    "functions": ["status", "feed", "refresh", "note", "images", "release", "resume"]
+    "functions": [
+      "status",
+      "feed",
+      "refresh",
+      "note",
+      "images",
+      "release",
+      "resume"
+    ]
   },
   "server": {
-    "hosts": ["xhscdn.com", "xiaohongshu.com"]
+    "hosts": [
+      "xhscdn.com",
+      "xiaohongshu.com"
+    ],
+    "settingHosts": [
+      "davUrl"
+    ]
   },
   "settings": [
-    { "key": "creators", "type": "string", "label": "关注的作者：每行一个主页链接（https://www.xiaohongshu.com/user/profile/…，带 xsec_token 更稳）" }
+    {
+      "key": "s1",
+      "type": "section",
+      "label": "自动拉取"
+    },
+    {
+      "key": "auto",
+      "type": "bool",
+      "label": "宿主按时自动拉关注的作者",
+      "default": true
+    },
+    {
+      "key": "everyMin",
+      "type": "number",
+      "label": "间隔下限（分钟）",
+      "default": 120,
+      "min": 30
+    },
+    {
+      "key": "everyMax",
+      "type": "number",
+      "label": "间隔上限（分钟，每轮在上下限之间随机）",
+      "default": 180,
+      "min": 30
+    },
+    {
+      "key": "sleepOn",
+      "type": "bool",
+      "label": "夜里不拉",
+      "default": true
+    },
+    {
+      "key": "sleepStart",
+      "type": "time",
+      "label": "从",
+      "default": "01:00"
+    },
+    {
+      "key": "sleepEnd",
+      "type": "time",
+      "label": "到",
+      "default": "08:00"
+    },
+    {
+      "key": "s2",
+      "type": "section",
+      "label": "防风控"
+    },
+    {
+      "key": "gapMin",
+      "type": "number",
+      "label": "作者之间至少等（秒）",
+      "default": 15,
+      "min": 5
+    },
+    {
+      "key": "gapMax",
+      "type": "number",
+      "label": "作者之间最多等（秒）",
+      "default": 30,
+      "min": 5
+    },
+    {
+      "key": "perCreator",
+      "type": "number",
+      "label": "每个作者每轮最多取几条新的",
+      "default": 5,
+      "min": 1,
+      "max": 30
+    },
+    {
+      "key": "dailyCap",
+      "type": "number",
+      "label": "每天最多请求几次",
+      "default": 200,
+      "min": 10
+    },
+    {
+      "key": "s3",
+      "type": "section",
+      "label": "推荐"
+    },
+    {
+      "key": "recMax",
+      "type": "number",
+      "label": "推荐每次取几条",
+      "default": 12,
+      "min": 1,
+      "max": 40
+    },
+    {
+      "key": "recCacheMin",
+      "type": "number",
+      "label": "推荐几分钟内重复刷给同一批",
+      "default": 10,
+      "min": 0
+    },
+    {
+      "key": "recDailyCap",
+      "type": "number",
+      "label": "推荐每天最多刷几次",
+      "default": 60,
+      "min": 1
+    },
+    {
+      "key": "s4",
+      "type": "section",
+      "label": "内容和存储"
+    },
+    {
+      "key": "maxImages",
+      "type": "number",
+      "label": "每条笔记最多几张图",
+      "default": 18,
+      "min": 1,
+      "max": 40
+    },
+    {
+      "key": "keep",
+      "type": "number",
+      "label": "宿主上最多留几条笔记",
+      "default": 300,
+      "min": 50
+    },
+    {
+      "key": "creators",
+      "type": "text",
+      "label": "批量导入作者",
+      "help": "每行一个作者主页链接，保存后并进面板里的关注列表（以后在面板里管理）"
+    },
+    {
+      "key": "s5",
+      "type": "section",
+      "label": "WebDAV 备份"
+    },
+    {
+      "key": "davUrl",
+      "type": "string",
+      "label": "WebDAV 地址（比如 https://dav.jianguoyun.com/dav）"
+    },
+    {
+      "key": "davUser",
+      "type": "string",
+      "label": "用户名"
+    },
+    {
+      "key": "davPass",
+      "type": "secret",
+      "label": "密码（坚果云填应用密码）"
+    }
+  ],
+  "panel": {
+    "functions": [
+      "addCreator",
+      "removeCreator",
+      "checkLogin",
+      "resume",
+      "backup",
+      "restore"
+    ]
+  },
+  "schedule": [
+    {
+      "fn": "pull",
+      "label": "拉关注的作者",
+      "every": {
+        "min": "everyMin",
+        "max": "everyMax"
+      },
+      "on": "auto",
+      "sleep": {
+        "on": "sleepOn",
+        "start": "sleepStart",
+        "end": "sleepEnd"
+      }
+    }
   ]
 }

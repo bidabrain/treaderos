@@ -13,7 +13,7 @@ const APP = {
   title: "小红书",
   segs: [["follow", "关注"], ["rec", "推荐"]],
   item: "笔记",
-  empty: { follow: "还没有关注的笔记。在宿主面板的应用设置里填作者主页链接，再点“刷新”。", rec: "点“刷新”看推荐。" },
+  empty: { follow: "还没有关注的笔记。在宿主面板 › 应用 › 小红书 › 面板里添加作者，宿主会按时自动拉，也可以点“刷新”。", rec: "点“刷新”看推荐。" },
 };
 
 let seg = storage.get("seg", APP.segs[0][0]);

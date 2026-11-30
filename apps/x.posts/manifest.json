@@ -1,15 +1,201 @@
 {
   "id": "x.posts",
-  "name": { "zh": "X", "en": "X" },
-  "version": "0.1.3",
+  "name": {
+    "zh": "X",
+    "en": "X"
+  },
+  "version": "0.2.0",
   "icon": "x",
   "runtime": 1,
-  "permissions": ["storage", "remote", "pictures"],
+  "permissions": [
+    "storage",
+    "remote",
+    "pictures"
+  ],
   "memory": "1M",
   "remote": {
-    "functions": ["status", "feed", "refresh", "note", "images", "release", "resume"]
+    "functions": [
+      "status",
+      "feed",
+      "refresh",
+      "note",
+      "images",
+      "release",
+      "resume"
+    ]
   },
   "server": {
-    "hosts": ["twimg.com"]
-  }
+    "hosts": [
+      "twimg.com"
+    ]
+  },
+  "panel": {
+    "functions": [
+      "importCookies",
+      "signOut",
+      "checkLogin",
+      "resume"
+    ]
+  },
+  "schedule": [
+    {
+      "fn": "pull",
+      "args": {
+        "seg": "foryou"
+      },
+      "label": "拉为你推荐",
+      "every": {
+        "min": "foryouMin",
+        "max": "foryouMax"
+      },
+      "on": "autoForyou",
+      "sleep": {
+        "on": "sleepOn",
+        "start": "sleepStart",
+        "end": "sleepEnd"
+      }
+    },
+    {
+      "fn": "pull",
+      "args": {
+        "seg": "following"
+      },
+      "label": "拉正在关注",
+      "every": {
+        "min": "followingMin",
+        "max": "followingMax"
+      },
+      "on": "autoFollowing",
+      "sleep": {
+        "on": "sleepOn",
+        "start": "sleepStart",
+        "end": "sleepEnd"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "key": "s1",
+      "type": "section",
+      "label": "分段"
+    },
+    {
+      "key": "followingOn",
+      "type": "bool",
+      "label": "要“正在关注”（关掉后设备上这一段不刷，也不自动拉）",
+      "default": true
+    },
+    {
+      "key": "s2",
+      "type": "section",
+      "label": "自动拉取"
+    },
+    {
+      "key": "autoForyou",
+      "type": "bool",
+      "label": "自动拉为你推荐",
+      "default": true
+    },
+    {
+      "key": "foryouMin",
+      "type": "number",
+      "label": "为你推荐间隔下限（分钟）",
+      "default": 120,
+      "min": 30
+    },
+    {
+      "key": "foryouMax",
+      "type": "number",
+      "label": "为你推荐间隔上限（分钟）",
+      "default": 180,
+      "min": 30
+    },
+    {
+      "key": "autoFollowing",
+      "type": "bool",
+      "label": "自动拉正在关注",
+      "default": true
+    },
+    {
+      "key": "followingMin",
+      "type": "number",
+      "label": "正在关注间隔下限（分钟）",
+      "default": 60,
+      "min": 20
+    },
+    {
+      "key": "followingMax",
+      "type": "number",
+      "label": "正在关注间隔上限（分钟）",
+      "default": 120,
+      "min": 20
+    },
+    {
+      "key": "sleepOn",
+      "type": "bool",
+      "label": "夜里不拉（设备上手动刷也不刷）",
+      "default": true
+    },
+    {
+      "key": "sleepStart",
+      "type": "time",
+      "label": "从",
+      "default": "01:00"
+    },
+    {
+      "key": "sleepEnd",
+      "type": "time",
+      "label": "到",
+      "default": "08:00"
+    },
+    {
+      "key": "s3",
+      "type": "section",
+      "label": "像人一样看"
+    },
+    {
+      "key": "scrollMin",
+      "type": "number",
+      "label": "每次至少滚几屏",
+      "default": 2,
+      "min": 1,
+      "max": 10
+    },
+    {
+      "key": "scrollMax",
+      "type": "number",
+      "label": "每次最多滚几屏",
+      "default": 4,
+      "min": 1,
+      "max": 15
+    },
+    {
+      "key": "s4",
+      "type": "section",
+      "label": "内容和存储"
+    },
+    {
+      "key": "replies",
+      "type": "number",
+      "label": "每条帖子带几条回复",
+      "default": 30,
+      "min": 0,
+      "max": 60
+    },
+    {
+      "key": "maxImages",
+      "type": "number",
+      "label": "每条最多几张图",
+      "default": 8,
+      "min": 1,
+      "max": 20
+    },
+    {
+      "key": "keep",
+      "type": "number",
+      "label": "宿主上最多留几条",
+      "default": 600,
+      "min": 100
+    }
+  ]
 }

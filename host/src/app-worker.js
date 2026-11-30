@@ -15,7 +15,10 @@ import { parentPort, workerData } from "node:worker_threads";
 import { grayJpeg, imageSize, StripPager } from "./image.js";
 import { zipStored } from "./zip.js";
 
-const { id, codeDir, dataDir, pythonDir, hosts, settingHosts, functions } = workerData;
+const { id, codeDir, dataDir, pythonDir, hosts, settingHosts, functions, panelFunctions, scheduleFunctions } = workerData;
+// 谁能调哪些函数：设备只能调 remote.functions，面板调 panel.functions（含 panel），定时任务调 schedule 里列的。
+// Who may call what: devices only remote.functions, the panel panel.functions (with panel), the schedule its own.
+const ALLOWED = { device: functions || [], panel: panelFunctions || [], schedule: scheduleFunctions || [] };
 let settings = workerData.settings;
 
 const log = (level, args) =>
@@ -309,11 +312,12 @@ parentPort.on("message", async (m) => {
   }
   if (m.type !== "call") return;
   try {
-    if (!functions.includes(m.fn)) throw Object.assign(new Error("function not declared: " + m.fn), { code: 404 });
+    const via = m.via || "device";
+    if (!(ALLOWED[via] || []).includes(m.fn)) throw Object.assign(new Error("function not declared: " + m.fn), { code: 404 });
     const app = await load();
     const fn = app[m.fn];
     if (typeof fn !== "function") throw Object.assign(new Error("function not exported: " + m.fn), { code: 404 });
-    const value = await fn({ ...ctx, device: m.device }, m.args ?? {});
+    const value = await fn({ ...ctx, device: m.device, via }, m.args ?? {});
     parentPort.postMessage({ type: "result", callId: m.callId, ok: true, value: value === undefined ? null : value });
   } catch (e) {
     log("error", [`${m.fn}: ${e?.stack || e}`]);

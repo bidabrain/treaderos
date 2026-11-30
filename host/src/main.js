@@ -18,11 +18,12 @@ import { loadKeys } from "./keys.js";
 import { migrate } from "./layout.js";
 import { Logs } from "./logs.js";
 import { Runner } from "./runner.js";
+import { Scheduler } from "./scheduler.js";
 import { Settings } from "./settings.js";
 import { Store } from "./store.js";
 import { Tunnel, viaTunnel } from "./tunnel.js";
 
-export const VERSION = "0.3.2";
+export const VERSION = "0.4.0";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
@@ -37,7 +38,8 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
   const browser = new BrowserService(layout, logs);
   const runner = new Runner(store, settings, logs, browser);
   const tunnel = new Tunnel(layout.host, port, logs, { envToken: process.env.TUNNEL_TOKEN || "" });
-  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout, tunnel };
+  const scheduler = new Scheduler({ store, settings, runner, logs, layout, tickMs: Number(process.env.SCHEDULE_TICK_MS || 30000) });
+  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout, tunnel, scheduler };
   const device = deviceApi(ctx);
   const panel = panelApi(ctx);
 
@@ -114,6 +116,7 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
     close: () =>
       new Promise((r) => {
         browser.close();
+        scheduler.close();
         runner.close();
         tunnel.stop();
         server.close(r);

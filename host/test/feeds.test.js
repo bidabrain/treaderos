@@ -230,3 +230,59 @@ test("x: timeline from captured GraphQL, ads dropped, retweets, replies, pauses 
   x.__configure({ sleepStart: 0, sleepEnd: 24 });
   assert.match((await x.refresh(f.ctx, { seg: "foryou" })).message, /不刷/);
 });
+
+// 面板页和定时任务：小红书的作者管理（链接、从推荐里挑、删除、批量导入）、微博的关注管理、X 的 Cookie 导入格式。
+// Panel pages and scheduled pulls: Xiaohongshu creators (links, picks from recommendations, removal, bulk import),
+// Weibo follows, and the cookie formats X imports.
+test("xiaohongshu panel: creators by link, picks from recommendations, bulk import, scheduled pull", async () => {
+  const xhs = await import("../../apps/xhs.notes/server.js");
+  xhs.__setTimeScale(0);
+  const A = "c".repeat(24), B = "d".repeat(24), R = "5".repeat(24);
+  const recCard = { id: R, xsecToken: "tr", noteCard: { type: "normal", displayTitle: "推荐的", user: { nickname: "新作者", userId: B, xsecToken: "ut" }, cover: {} } };
+  const settings = { creators: "" };
+  const f = fakeCtx((url) => (url.endsWith("/explore") ? { user: { loggedIn: ref(true) }, feed: { feeds: ref([recCard]) } } : { user: { loggedIn: ref(true), notes: ref([[]]) } }), settings);
+  assert.equal(xhs.parseCreator("https://www.xiaohongshu.com/user/profile/" + A + "?xsec_token=x%3D1&xsec_source=pc").token, "x=1");
+  assert.equal((await xhs.addCreator(f.ctx, { values: { link: "随便写的" } })).ok, false);
+  assert.match((await xhs.addCreator(f.ctx, { values: { link: "https://www.xiaohongshu.com/user/profile/" + A } })).message, /已添加/);
+  assert.match((await xhs.pull(f.ctx)).message, /开始拉 1 个作者/);
+  await Promise.all(f.tasks);
+  await xhs.refresh(f.ctx, { seg: "rec" });
+  await Promise.all(f.tasks);
+  let blocks = (await xhs.panel(f.ctx)).blocks;
+  const pick = blocks.find((b) => b.type === "row" && b.text === "新作者");
+  assert.ok(pick, "a recommended author can be picked");
+  assert.deepEqual(pick.buttons[0].args, { id: B, token: "ut", name: "新作者" });
+  await xhs.addCreator(f.ctx, pick.buttons[0].args);
+  assert.equal((await f.ctx.kv.get("creators")).length, 2);
+  await xhs.removeCreator(f.ctx, { id: A });
+  settings.creators = "https://www.xiaohongshu.com/user/profile/" + "e".repeat(24) + "\nhttps://www.xiaohongshu.com/user/profile/" + B;
+  blocks = (await xhs.panel(f.ctx)).blocks;
+  assert.equal(blocks.find((b) => b.type === "section" && b.text.startsWith("关注的作者")).text, "关注的作者（2）", "bulk import merges once without duplicates");
+  await xhs.removeCreator(f.ctx, { id: B });
+  assert.equal((await f.ctx.kv.get("creators")).length, 1, "a removed creator stays removed while the import box is unchanged");
+});
+
+test("weibo panel: follows kept on the host, uids from links, bulk import", async () => {
+  const wb = await import("../../apps/weibo.posts/server.js");
+  assert.equal(wb.parseUid("https://m.weibo.cn/u/1669879400?x=1"), "1669879400");
+  assert.equal(wb.parseUid("weibo.com/u/123"), "");
+  const settings = { uids: "1111111 2222222" };
+  const f = fakeCtx(() => ({}), settings);
+  assert.match((await wb.addUser(f.ctx, { uid: "3333333", name: "小王" })).message, /小王/);
+  assert.match((await wb.addUser(f.ctx, { values: { uid: "https://weibo.com/u/3333333" } })).message, /已经关注/);
+  const blocks = (await wb.panel(f.ctx)).blocks;
+  assert.equal(blocks.find((b) => b.type === "section").text, "关注的人（3）");
+  await wb.removeUser(f.ctx, { uid: "1111111" });
+  assert.deepEqual((await f.ctx.kv.get("users")).map((u) => u.uid), ["2222222", "3333333"]);
+  assert.equal((await wb.status(f.ctx)).users, 2);
+});
+
+test("x cookies: Cookie-Editor JSON, cookies.txt and a header string; other sites dropped", async () => {
+  const x = await import("../../apps/x.posts/server.js");
+  const json = x.parseCookies(JSON.stringify([{ name: "auth_token", value: "a", domain: ".x.com", path: "/", expirationDate: 2e9, httpOnly: true }, { name: "z", value: "1", domain: ".evil.com" }]));
+  assert.deepEqual(json.map((c) => [c.name, c.domain, c.expires]), [["auth_token", ".x.com", 2e9]]);
+  const txt = x.parseCookies("# Netscape\n#HttpOnly_.x.com\tTRUE\t/\tTRUE\t2000000000\tauth_token\tb\n.x.com\tTRUE\t/\tTRUE\t0\tct0\tc");
+  assert.deepEqual(txt.map((c) => [c.name, c.value, c.httpOnly]), [["auth_token", "b", true], ["ct0", "c", false]]);
+  const hdr = x.parseCookies("auth_token=d; ct0=e");
+  assert.deepEqual(hdr.map((c) => [c.name, c.value, c.domain]), [["auth_token", "d", ".x.com"], ["ct0", "e", ".x.com"]]);
+});

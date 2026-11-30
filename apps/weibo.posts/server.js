@@ -10,12 +10,24 @@
 // apart, a random 30-60 s between users, 20 posts each; at most 150 long-text expansions a day; posts with video are
 // skipped; a captcha pauses everything and asks a person to pass it on the panel's remote screen. Read only.
 
+import { davConfigured, davGet, davPut } from "./dav.js";
 import { packImages } from "./pack.js";
 
 const M = "https://m.weibo.cn";
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
 const HOT = "102803_ctg1_8999_-_ctg1_8999_home";
 const CFG = { intervalMin: 30, gapMin: 30, gapMax: 60, perUser: 20, hot: 30, longCap: 150, maxImages: 18, keep: 600, comments: 20, cookieTtl: 30 * 60000 };
+
+// 设置里能改的数值（manifest 的 settings 同名）；每次调用先读一遍。/ Numbers adjustable in settings (same keys in
+// the manifest's settings); read at the start of every call.
+const TUNABLE = ["everyMin", "gapMin", "gapMax", "perUser", "hot", "longCap", "maxImages", "keep", "comments"];
+function useSettings(ctx) {
+  const s = (ctx.settings && ctx.settings()) || {};
+  for (const k of TUNABLE) {
+    const v = Number(s[k]);
+    if (s[k] !== undefined && s[k] !== "" && Number.isFinite(v) && v >= 0) CFG[k === "everyMin" ? "intervalMin" : k] = v;
+  }
+}
 
 let timeScale = 1;
 export function __setTimeScale(x) {
@@ -43,6 +55,10 @@ const today = () => new Date().toISOString().slice(0, 10);
 /* ---- 游客身份 / Visitor identity ---- */
 
 async function cookie(ctx, force = false) {
+  // 设置里填了登录后的 Cookie 就用它（能看到仅粉丝可见这类内容），不再要游客身份。/ A signed-in cookie in settings is
+  // used instead of the visitor identity.
+  const own = String((ctx.secret && ctx.secret("cookie")) || "").trim();
+  if (own) return own;
   const c = await ctx.kv.get("cookie");
   if (!force && c && Date.now() - c.t < CFG.cookieTtl) return c.value;
   const value = await ctx.browser.use(async (page, context) => {
@@ -148,13 +164,30 @@ function cards(data) {
   return out;
 }
 
-function users(ctx) {
-  const out = [];
-  for (const s of String(ctx.settings().uids || "").split(/[\s,]+/)) {
-    const m = /(?:\/u\/|\/profile\/|^)(\d{5,12})(?:\D|$)/.exec(s);
-    if (m && !out.includes(m[1])) out.push(m[1]);
+// uid 或主页链接里的 uid。/ The uid in a uid or a profile link.
+export function parseUid(s) {
+  const m = /(?:\/u\/|\/profile\/|uid=|^)(\d{5,12})(?:\D|$)/.exec(String(s || "").trim());
+  return m ? m[1] : "";
+}
+
+// 关注的人存在 kv（面板里管理）；设置里的“批量导入”框内容一变就并进来一次。/ Followed people live in kv (managed on the
+// panel); the "bulk import" box in settings is merged in once whenever its content changes.
+async function userList(ctx) {
+  let list = (await ctx.kv.get("users")) || [];
+  const text = String((ctx.settings() || {}).uids || "");
+  if (text.trim() && text !== (await ctx.kv.get("importedText"))) {
+    for (const part of text.split(/[\s,]+/)) {
+      const uid = parseUid(part);
+      if (uid && !list.some((u) => u.uid === uid)) list.push({ uid, name: "", added: Date.now() });
+    }
+    await ctx.kv.set("users", list);
+    await ctx.kv.set("importedText", text);
   }
-  return out;
+  return list;
+}
+
+async function users(ctx) {
+  return (await userList(ctx)).map((u) => u.uid);
 }
 
 /* ---- 后台 / Background ---- */
@@ -176,10 +209,12 @@ function prune(st) {
 
 async function followRound(ctx) {
   const st = await load(ctx);
-  const list = users(ctx);
+  const list = await users(ctx);
   for (let i = 0; i < list.length; i++) {
     if (i) await sleep(rand(CFG.gapMin, CFG.gapMax) * 1000);
     const data = await guarded(ctx, st, () => api(ctx, `/api/container/getIndex?containerid=230413${list[i]}&page=1&count=${CFG.perUser}`));
+    const who = cards(data).find((m) => m.user && String(m.user.id) === list[i]);
+    if (who) await nameUser(ctx, list[i], who.user.screen_name);
     for (const m of cards(data)) {
       if (m.isTop) continue;
       const p = parsePost(m, "follow");
@@ -281,18 +316,30 @@ async function takeError(ctx, key) {
 
 const brief = (p) => ({ id: p.id, title: p.title, author: p.user, likes: p.likes, time: p.time, images: p.images.length });
 
+async function nameUser(ctx, uid, name) {
+  const all = await userList(ctx);
+  const u = all.find((x) => x.uid === uid);
+  if (u && name && u.name !== String(name)) {
+    u.name = String(name).slice(0, 60);
+    await ctx.kv.set("users", all);
+  }
+}
+
 export async function status(ctx) {
+  useSettings(ctx);
   const st = await load(ctx);
-  return { paused: st.paused || "", users: users(ctx).length, lastRound: st.lastRound || 0, running: ctx.isRunning("follow") || ctx.isRunning("hot") };
+  return { paused: st.paused || "", users: (await users(ctx)).length, lastRound: st.lastRound || 0, running: ctx.isRunning("follow") || ctx.isRunning("hot") };
 }
 
 export async function feed(ctx, { seg = "follow", limit = 50 } = {}) {
+  useSettings(ctx);
   const st = await load(ctx);
   const ids = seg === "hot" ? st.hot : st.follow;
   return { seg, posts: ids.slice(0, Math.min(150, limit)).map((id) => st.posts[id]).filter(Boolean).map(brief), error: await takeError(ctx, seg) };
 }
 
 export async function refresh(ctx, { seg = "follow" } = {}) {
+  useSettings(ctx);
   const st = await load(ctx);
   if (st.paused) return { started: false, message: "已暂停：" + st.paused };
   if (seg === "hot") {
@@ -300,7 +347,7 @@ export async function refresh(ctx, { seg = "follow" } = {}) {
     job(ctx, "hot", () => hotRound(ctx));
     return { started: true };
   }
-  if (!users(ctx).length) return { started: false, message: "还没有关注的人：在宿主面板的应用设置里填 uid 或主页链接" };
+  if (!(await users(ctx)).length) return { started: false, message: "还没有关注的人：在宿主面板 › 应用 › 微博 › 面板里添加" };
   if (st.lastRound && Date.now() - st.lastRound < CFG.intervalMin * 60000) {
     return { started: false, message: "离上一轮太近，" + Math.ceil((st.lastRound + CFG.intervalMin * 60000 - Date.now()) / 60000) + " 分钟后再刷" };
   }
@@ -309,6 +356,7 @@ export async function refresh(ctx, { seg = "follow" } = {}) {
 }
 
 export async function note(ctx, { id } = {}) {
+  useSettings(ctx);
   if (!/^\d{6,20}$/.test(String(id))) throw fail("微博编号不对", 400);
   const st = await load(ctx);
   const p = st.posts[id];
@@ -336,6 +384,7 @@ async function sweepReady(ctx) {
 }
 
 export async function images(ctx, { id } = {}) {
+  useSettings(ctx);
   await sweepReady(ctx);
   const ready = ((await ctx.kv.get("ready")) || {})[id];
   if (ready) return { state: "done", blob: ready.blob, pages: ready.pages };
@@ -362,4 +411,148 @@ export async function resume(ctx) {
   await ctx.kv.set("cookie", null);
   ctx.browser.done();
   return { ok: true };
+}
+
+/* ---- 定时任务 / Scheduled ---- */
+
+// 宿主按 manifest.schedule 调：拉一轮关注，设置里开着热门就顺带刷热门。/ Called by the host per manifest.schedule: a
+// follow round, plus the hot list when it is on in settings.
+export async function pull(ctx) {
+  useSettings(ctx);
+  const st = await load(ctx);
+  if (st.paused) return { started: false, message: "已暂停：" + st.paused };
+  const said = [];
+  const list = await users(ctx);
+  if (list.length && !ctx.isRunning("follow")) {
+    job(ctx, "follow", () => followRound(ctx));
+    said.push("关注 " + list.length + " 人");
+  }
+  if ((ctx.settings() || {}).hotOn !== false && !ctx.isRunning("hot")) {
+    job(ctx, "hot", () => hotRound(ctx));
+    said.push("热门");
+  }
+  return said.length ? { started: true, message: "开始拉：" + said.join("、") } : { started: false, message: "没有要拉的（没关注的人，热门也关了）" };
+}
+
+/* ---- 面板页 / Panel page ---- */
+
+const when = (t) => (t ? new Date(t).toLocaleString("zh-CN", { hour12: false }) : "从没有");
+
+export async function panel(ctx) {
+  useSettings(ctx);
+  const st = await load(ctx);
+  const list = await userList(ctx);
+  const blocks = [];
+  if (st.paused) {
+    blocks.push({ type: "notice", text: "已暂停：" + st.paused + "。在远程画面里过一下验证码后点“继续”。" });
+    blocks.push({ type: "button", text: "继续", primary: true, fn: "resume" });
+  }
+  blocks.push({ type: "section", text: "关注的人（" + list.length + "）" });
+  blocks.push({ type: "input", key: "uid", label: "uid 或主页链接（m.weibo.cn/u/… 或 weibo.com/u/…）", placeholder: "比如 1669879400" });
+  blocks.push({ type: "button", text: "添加", primary: true, fn: "addUser" });
+  blocks.push({ type: "input", key: "q", label: "按昵称找人", placeholder: "昵称" });
+  blocks.push({ type: "button", text: "搜索", fn: "searchUsers" });
+  const found = (await ctx.kv.get("found")) || [];
+  if (found.length) {
+    blocks.push({ type: "text", muted: true, text: "搜索结果：" });
+    for (const u of found)
+      blocks.push({
+        type: "row",
+        text: u.name,
+        sub: u.uid + (u.followers ? " · " + u.followers + " 粉丝" : "") + (u.desc ? " · " + u.desc : ""),
+        buttons: list.some((x) => x.uid === u.uid) ? [] : [{ text: "关注", fn: "addUser", args: { uid: u.uid, name: u.name } }],
+      });
+    blocks.push({ type: "button", text: "清掉搜索结果", fn: "clearSearch" });
+  }
+  for (const u of list) {
+    blocks.push({
+      type: "row",
+      text: u.name || u.uid,
+      sub: u.name ? u.uid : "名字会在下一轮拉取后显示",
+      buttons: [{ text: "删除", danger: true, fn: "removeUser", args: { uid: u.uid }, confirm: "不再关注" + (u.name || u.uid) + "？已经拉到的微博留着。" }],
+    });
+  }
+  blocks.push({ type: "section", text: "身份" });
+  blocks.push({
+    type: "text",
+    text: (ctx.secret && ctx.secret("cookie")) ? "用设置里填的登录 Cookie。" : "用游客身份（不用登录）。想看仅粉丝可见的内容，在“设置”里填登录后的 Cookie。",
+  });
+  blocks.push({ type: "text", muted: true, text: `上一轮关注：${when(st.lastRound)}；热门：${when(st.hotAt)}；今天展开长微博 ${st.count.day === today() ? st.count.long || 0 : 0} / ${CFG.longCap} 次。` });
+  blocks.push({ type: "section", text: "备份关注列表（WebDAV）" });
+  if (!davConfigured(ctx)) blocks.push({ type: "text", muted: true, text: "在“设置”里填 WebDAV 地址、用户名和密码后可以备份和恢复。" });
+  else
+    blocks.push({
+      type: "buttons",
+      items: [
+        { text: "备份到 WebDAV", fn: "backup" },
+        { text: "从 WebDAV 恢复", fn: "restore", confirm: "用 WebDAV 上的备份合并进现在的关注列表？" },
+      ],
+    });
+  return { blocks };
+}
+
+export async function addUser(ctx, { uid, name, values } = {}) {
+  uid = parseUid(uid || (values && values.uid));
+  if (!uid) return { ok: false, message: "看不懂：填数字 uid，或 m.weibo.cn/u/… 这样的主页链接" };
+  const list = await userList(ctx);
+  if (list.some((u) => u.uid === uid)) return { message: "已经关注了" };
+  let nick = String(name || "");
+  if (!nick) {
+    // 顺便查一下名字，查不到也照样加。/ Look the name up on the way; add it anyway when that fails.
+    try {
+      const d = await api(ctx, `/api/container/getIndex?type=uid&value=${uid}`);
+      nick = String((d.data && d.data.userInfo && d.data.userInfo.screen_name) || "");
+    } catch {
+      nick = "";
+    }
+  }
+  list.push({ uid, name: nick.slice(0, 60), added: Date.now() });
+  await ctx.kv.set("users", list);
+  return { message: "已添加 " + (nick || uid) };
+}
+
+export async function removeUser(ctx, { uid } = {}) {
+  const list = await userList(ctx);
+  await ctx.kv.set("users", list.filter((u) => u.uid !== String(uid)));
+  return { message: "已删除" };
+}
+
+export async function searchUsers(ctx, { values } = {}) {
+  const q = String((values && values.q) || "").trim().slice(0, 30);
+  if (!q) return { ok: false, message: "先填昵称" };
+  const d = await api(ctx, `/api/container/getIndex?containerid=${encodeURIComponent("100103type=3&q=" + q)}&page_type=searchall`);
+  const out = [];
+  for (const c of (d.data && d.data.cards) || [])
+    for (const g of [c, ...(c.card_group || [])]) {
+      const u = g.user;
+      if (!u || !u.id || out.some((x) => x.uid === String(u.id))) continue;
+      out.push({ uid: String(u.id), name: String(u.screen_name || ""), followers: String(u.followers_count || ""), desc: String(u.description || "").slice(0, 40) });
+    }
+  await ctx.kv.set("found", out.slice(0, 20));
+  return { message: out.length ? "找到 " + out.length + " 个" : "没找到" };
+}
+
+export async function clearSearch(ctx) {
+  await ctx.kv.set("found", []);
+  return { message: "" };
+}
+
+export async function backup(ctx) {
+  const list = await userList(ctx);
+  await davPut(ctx, "weibo-follows.json", { app: "weibo.posts", at: Date.now(), users: list });
+  return { message: "已备份 " + list.length + " 人" };
+}
+
+export async function restore(ctx) {
+  const data = await davGet(ctx, "weibo-follows.json");
+  const list = await userList(ctx);
+  let n = 0;
+  for (const u of (data && data.users) || []) {
+    const uid = parseUid(u && u.uid);
+    if (!uid || list.some((x) => x.uid === uid)) continue;
+    list.push({ uid, name: String(u.name || "").slice(0, 60), added: Date.now() });
+    n++;
+  }
+  await ctx.kv.set("users", list);
+  return { message: "恢复了 " + n + " 人（已有的不重复）" };
 }

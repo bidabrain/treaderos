@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // X（宿主部分）：共享浏览器里登录过的 X，打开 x.com/home，切到“为你推荐”或“正在关注”，像人一样停顿、滚动，从页面
 // 自己收到的 GraphQL 回包（HomeTimeline / HomeLatestTimeline、回复 TweetDetail）里取帖子，不自己调接口——照 Treader
-// 的 x 服务器。去广告和推荐关注之类的条目，转推保留原帖并记下谁转的，长帖取全文。节奏：为你推荐至少隔 120 分钟、
-// 正在关注至少隔 60 分钟，凌晨 1 点到 8 点不刷（宿主时区）；账号被锁、掉登录、429 都暂停，登录走面板的登录模式
+// 的 x 服务器。去广告和推荐关注之类的条目，转推保留原帖并记下谁转的，长帖取全文。节奏（都能在设置里改）：宿主按定时
+// 任务自动拉，为你推荐 120～180 分钟一次、正在关注 60～120 分钟一次，凌晨 1 点到 8 点不刷（宿主时区）；账号被锁、掉登录、429 都暂停，登录走面板的登录模式
 // （X 看到调试端口不让登录）。只读。
 // X (host half): with X signed in in the shared browser, open x.com/home, switch to For You or Following, pause and
 // scroll like a person and take posts from the GraphQL responses the page itself receives (HomeTimeline /
 // HomeLatestTimeline, TweetDetail for replies) without calling the API directly, as Treader's x server does. Ads and
-// who-to-follow style entries go, retweets keep the original with who retweeted it, and long posts come in full. Pace:
-// For You at least 120 minutes apart, Following 60, nothing between 01:00 and 08:00 (host time zone); a locked
+// who-to-follow style entries go, retweets keep the original with who retweeted it, and long posts come in full. Pace
+// (all adjustable in settings): the host pulls on a schedule, For You every 120-180 minutes and Following every
+// 60-120, nothing between 01:00 and 08:00 (host time zone); a locked
 // account, a lost sign-in or a 429 pauses everything, and sign-in uses the panel's login mode (X refuses sign-in with a
 // debugging port open). Read only.
 
@@ -17,6 +18,9 @@ import { packImages } from "./pack.js";
 
 const OPS = { foryou: "HomeTimeline", following: "HomeLatestTimeline" };
 const GAP = { foryou: 120, following: 60 };
+// 睡眠时段（HH:MM，可以跨午夜）和开关来自设置。/ The sleep window (HH:MM, may cross midnight) and its switch come from
+// settings.
+const SLEEP = { on: true, start: "01:00", end: "08:00" };
 const SKIP = ["promoted-", "who-to-follow", "cursor-", "messageprompt", "module-", "superhero-", "trends-", "tweetdetailrelatedtweets"];
 const CFG = { scrollMin: 2, scrollMax: 4, sleepStart: 1, sleepEnd: 8, keep: 600, maxImages: 8, replies: 30 };
 const LOGIN = "https://x.com/i/flow/login";
@@ -28,7 +32,26 @@ export function __setTimeScale(x) {
 // 测试用：改睡眠时段等配置。/ For tests: change the sleep window and similar settings.
 export function __configure(o) {
   Object.assign(CFG, o);
+  if (o.sleepStart !== undefined) SLEEP.start = String(o.sleepStart).padStart(2, "0") + ":00";
+  if (o.sleepEnd !== undefined) SLEEP.end = String(o.sleepEnd).padStart(2, "0") + ":00";
 }
+
+// 设置里能改的东西；每次调用先读一遍。/ What settings can change; read at the start of every call.
+function useSettings(ctx) {
+  const s = (ctx.settings && ctx.settings()) || {};
+  const num = (k, set) => {
+    const v = Number(s[k]);
+    if (s[k] !== undefined && s[k] !== "" && Number.isFinite(v) && v >= 0) set(v);
+  };
+  num("foryouMin", (v) => (GAP.foryou = v));
+  num("followingMin", (v) => (GAP.following = v));
+  for (const k of ["scrollMin", "scrollMax", "replies", "maxImages", "keep"]) num(k, (v) => (CFG[k] = v));
+  if (typeof s.sleepOn === "boolean") SLEEP.on = s.sleepOn;
+  if (/^\d\d:\d\d$/.test(String(s.sleepStart || ""))) SLEEP.start = s.sleepStart;
+  if (/^\d\d:\d\d$/.test(String(s.sleepEnd || ""))) SLEEP.end = s.sleepEnd;
+}
+
+const followingOn = (ctx) => ((ctx.settings && ctx.settings()) || {}).followingOn !== false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms * timeScale));
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -138,14 +161,20 @@ export function parseTimeline(bodies) {
 /* ---- 浏览器 / Browser ---- */
 
 function asleep() {
-  const h = new Date().getHours();
-  return h >= CFG.sleepStart && h < CFG.sleepEnd;
+  if (!SLEEP.on) return false;
+  const mins = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const a = mins(SLEEP.start), b = mins(SLEEP.end);
+  if (a === b) return false;
+  const d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+  return a < b ? now >= a && now < b : now >= a || now < b;
 }
 
-async function check(page) {
+async function check(page, ctx) {
   const path = new URL(page.url()).pathname;
   if (path.startsWith("/account/access")) throw new Pause("X 账号被锁了，要在远程画面里处理");
-  if (/^\/(i\/flow\/login|login|logout)/.test(path) || path === "/") throw new Pause("X 没登录");
+  const out = /^\/(i\/flow\/login|login|logout)/.test(path) || path === "/";
+  if (ctx) await ctx.kv.set("login", { ok: !out, t: Date.now() });
+  if (out) throw new Pause("X 没登录");
 }
 
 // 打开页面、收 GraphQL 回包、像人一样滚动。/ Open a page, collect GraphQL responses and scroll like a person.
@@ -165,7 +194,7 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
     });
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
     await sleep(rand(1000, 2500));
-    await check(page);
+    await check(page, ctx);
     if (prepare) await prepare(page);
     await page.mouse.move(rand(200, 900), rand(200, 700));
     const started = Date.now();
@@ -296,11 +325,13 @@ async function takeError(ctx, key) {
 const brief = (p) => ({ id: p.id, title: (p.rtBy ? "🔁 " : "") + p.title, author: p.user, likes: p.likes, time: p.time, images: p.images.length });
 
 export async function status(ctx) {
+  useSettings(ctx);
   const st = await load(ctx);
-  return { paused: st.paused || "", last: st.last, running: ctx.isRunning("foryou") || ctx.isRunning("following"), asleep: asleep() };
+  return { paused: st.paused || "", last: st.last, running: ctx.isRunning("foryou") || ctx.isRunning("following"), asleep: asleep(), followingOn: followingOn(ctx) };
 }
 
 export async function feed(ctx, { seg = "foryou", limit = 50 } = {}) {
+  useSettings(ctx);
   if (!OPS[seg]) throw fail("分段不对", 400);
   const st = await load(ctx);
   return { seg, posts: st[seg].slice(0, Math.min(150, limit)).map((id) => st.posts[id]).filter(Boolean).map(brief), error: await takeError(ctx, seg) };
@@ -308,9 +339,11 @@ export async function feed(ctx, { seg = "foryou", limit = 50 } = {}) {
 
 export async function refresh(ctx, { seg = "foryou" } = {}) {
   if (!OPS[seg]) throw fail("分段不对", 400);
+  useSettings(ctx);
   const st = await load(ctx);
   if (st.paused) return { started: false, message: "已暂停：" + st.paused };
-  if (asleep()) return { started: false, message: `${CFG.sleepStart} 点到 ${CFG.sleepEnd} 点不刷（防风控）` };
+  if (seg === "following" && !followingOn(ctx)) return { started: false, message: "“正在关注”在宿主的应用设置里关掉了" };
+  if (asleep()) return { started: false, message: `${SLEEP.start} 到 ${SLEEP.end} 不刷（防风控）` };
   const last = st.last[seg] || 0;
   if (last && Date.now() - last < GAP[seg] * 60000) {
     return { started: false, message: "离上次太近，" + Math.ceil((last + GAP[seg] * 60000 - Date.now()) / 60000) + " 分钟后再刷（防风控）" };
@@ -322,6 +355,7 @@ export async function refresh(ctx, { seg = "foryou" } = {}) {
 }
 
 export async function note(ctx, { id } = {}) {
+  useSettings(ctx);
   if (!/^\d{1,25}$/.test(String(id))) throw fail("帖子编号不对", 400);
   const st = await load(ctx);
   const p = st.posts[id];
@@ -351,6 +385,7 @@ async function sweepReady(ctx) {
 }
 
 export async function images(ctx, { id } = {}) {
+  useSettings(ctx);
   await sweepReady(ctx);
   const ready = ((await ctx.kv.get("ready")) || {})[id];
   if (ready) return { state: "done", blob: ready.blob, pages: ready.pages };
@@ -376,4 +411,131 @@ export async function resume(ctx) {
   await save(ctx, st);
   ctx.browser.done();
   return { ok: true };
+}
+
+/* ---- 定时任务 / Scheduled ---- */
+
+// 宿主按 manifest.schedule 调：为你推荐、正在关注各一个任务。间隔和睡眠时段由宿主管；两个分段不同时跑，撞上就等下一次。
+// Called by the host per manifest.schedule: one job each for For You and Following. The host keeps the interval and
+// sleep window; the two segments never run together, and a clash waits for the next time.
+export async function pull(ctx, { seg = "foryou" } = {}) {
+  if (!OPS[seg]) throw fail("分段不对", 400);
+  useSettings(ctx);
+  const st = await load(ctx);
+  if (st.paused) return { started: false, message: "已暂停：" + st.paused };
+  if (seg === "following" && !followingOn(ctx)) return { started: false, message: "“正在关注”关着" };
+  if (ctx.isRunning("foryou") || ctx.isRunning("following")) return { started: false, message: "另一个分段正在拉" };
+  job(ctx, seg, () => timelineRound(ctx, seg));
+  return { started: true, message: "开始拉" + (seg === "following" ? "正在关注" : "为你推荐") };
+}
+
+/* ---- 登录和 Cookie / Sign-in and cookies ---- */
+
+// 把粘贴的 Cookie 变成浏览器能用的：Cookie-Editor 导出的 JSON、cookies.txt（Netscape 格式），或 "auth_token=…; ct0=…"。
+// Turn pasted cookies into browser cookies: Cookie-Editor JSON, cookies.txt (Netscape format) or "auth_token=...;
+// ct0=...".
+export function parseCookies(text) {
+  const out = [];
+  const add = (name, value, domain, path, expires, secure, httpOnly) => {
+    name = String(name || "").trim();
+    if (!name || !/^[\w.$-]+$/.test(name)) return;
+    domain = String(domain || ".x.com").trim();
+    if (!/(^|\.)(x|twitter)\.com$/.test(domain.replace(/^\./, ""))) return;
+    const c = { name, value: String(value ?? ""), domain: domain.startsWith(".") ? domain : "." + domain, path: path || "/", secure: secure !== false, httpOnly: !!httpOnly, sameSite: "Lax" };
+    if (Number(expires) > 0) c.expires = Math.floor(Number(expires));
+    out.push(c);
+  };
+  const t = String(text || "").trim();
+  if (t.startsWith("[") || t.startsWith("{")) {
+    let j;
+    try {
+      j = JSON.parse(t);
+    } catch {
+      throw fail("JSON 看不懂", 400);
+    }
+    for (const c of Array.isArray(j) ? j : j.cookies || []) add(c.name, c.value, c.domain, c.path, c.expirationDate || c.expires, c.secure, c.httpOnly);
+  } else if (/\t/.test(t)) {
+    for (const line of t.split(/\r?\n/)) {
+      if (!line || line.startsWith("#") && !line.startsWith("#HttpOnly_")) continue;
+      const f = line.replace(/^#HttpOnly_/, "").split("\t");
+      if (f.length >= 7) add(f[5], f[6], f[0], f[2], f[4], f[3] === "TRUE", line.startsWith("#HttpOnly_"));
+    }
+  } else {
+    for (const part of t.split(";")) {
+      const i = part.indexOf("=");
+      if (i > 0) add(part.slice(0, i), part.slice(i + 1).trim(), ".x.com", "/", 0, true, part.slice(0, i).trim() === "auth_token");
+    }
+  }
+  return out;
+}
+
+export async function importCookies(ctx, { values } = {}) {
+  const list = parseCookies(values && values.cookies);
+  if (!list.some((c) => c.name === "auth_token")) return { ok: false, message: "里面没有 auth_token，登录 Cookie 不全" };
+  await ctx.browser.use(async (page, context) => {
+    await context.addCookies(list);
+  });
+  await ctx.kv.set("login", { ok: true, t: Date.now(), imported: true });
+  const st = await load(ctx);
+  if (st.paused && /没登录/.test(st.paused)) {
+    st.paused = "";
+    await save(ctx, st);
+    ctx.browser.done();
+  }
+  return { message: "导入了 " + list.length + " 个 Cookie" };
+}
+
+export async function signOut(ctx) {
+  await ctx.browser.use(async (page, context) => {
+    for (const domain of [".x.com", "x.com", ".twitter.com", "twitter.com"]) await context.clearCookies({ domain }).catch(() => {});
+  });
+  await ctx.kv.set("login", { ok: false, t: Date.now() });
+  return { message: "已清掉宿主浏览器里的 X 登录" };
+}
+
+export async function checkLogin(ctx) {
+  if (ctx.isRunning("login")) return { message: "正在检查" };
+  job(ctx, "login", () =>
+    ctx.browser.use(async (page) => {
+      await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 45000 });
+      await sleep(rand(2000, 4000));
+      await check(page, ctx).catch(() => {});
+      await page.goto("about:blank").catch(() => {});
+    }),
+  );
+  return { message: "正在检查，过半分钟点“刷新”看结果" };
+}
+
+/* ---- 面板页 / Panel page ---- */
+
+const when = (t) => (t ? new Date(t).toLocaleString("zh-CN", { hour12: false }) : "从没有");
+
+export async function panel(ctx) {
+  useSettings(ctx);
+  const st = await load(ctx);
+  const login = (await ctx.kv.get("login")) || null;
+  const blocks = [];
+  blocks.push({ type: "section", text: "登录" });
+  if (st.paused) {
+    blocks.push({ type: "notice", text: "已暂停：" + st.paused + "。处理好后点“继续”。" });
+    blocks.push({ type: "button", text: "继续", primary: true, fn: "resume" });
+  }
+  blocks.push({ type: "text", text: login ? (login.ok ? "已登录" : "没登录") + "（" + when(login.t) + " 看到的）" : "还没检查过。" });
+  blocks.push({
+    type: "buttons",
+    items: [
+      { text: "去登录", login: LOGIN, primary: !login || !login.ok },
+      { text: "检查登录", fn: "checkLogin" },
+      { text: "退出登录", danger: true, fn: "signOut", confirm: "清掉宿主浏览器里的 X 登录？以后要重新登录或导入 Cookie。" },
+    ],
+  });
+  blocks.push({ type: "text", muted: true, text: "“去登录”在远程画面里打开 X 登录页，登录好点“登录好了”。登录不了（比如要手机验证）可以在电脑浏览器登录 X，用 Cookie-Editor 导出 Cookie 贴在下面。" });
+  blocks.push({ type: "input", key: "cookies", label: "导入 Cookie（Cookie-Editor 的 JSON、cookies.txt，或 auth_token=…; ct0=…）", multiline: true, secret: false });
+  blocks.push({ type: "button", text: "导入", fn: "importCookies" });
+  blocks.push({ type: "section", text: "状态" });
+  blocks.push({
+    type: "text",
+    text: `为你推荐上次：${when(st.last.foryou)}；正在关注上次：${when(st.last.following)}` + (followingOn(ctx) ? "" : "（正在关注已关）") + (asleep() ? `。现在是睡眠时段（${SLEEP.start}～${SLEEP.end}）。` : "。"),
+  });
+  return { blocks };
 }

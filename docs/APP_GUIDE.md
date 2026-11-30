@@ -18,6 +18,50 @@ Key ideas: one `.tpk` per app, installed on both device and host (device runs `a
 
 ---
 
+## 积木总表 / Block index
+
+做应用能用的全部积木和接口，一张表查完；每一项的细节在后面对应的小节。
+
+Every block and API an app can use, in one table; details follow in the sections named.
+
+| 在哪 / Where | 名字 / Name | 做什么 / What | 见 / See |
+| --- | --- | --- | --- |
+| 设备页面 | `title`、`back` | 标题、左上角返回箭头 | 3.1 |
+| 设备页面 | `dock` | 底部胶囊栏，最多 5 个 `{text, icon, onTap}`；**应用的操作按钮都放这里** | 3.1 |
+| 设备页面 | `dialog` | 确认框，最多 3 个按钮 | 3.1 |
+| 设备页面 | `actions` | 右上角文字按钮（旧写法，新应用用 `dock`） | 3.1 |
+| 设备积木 | `section` | 小标题 | 3.2 |
+| 设备积木 | `text` | 正文段落，自动折行、跨页 | 3.2 |
+| 设备积木 | `row` | 列表行（标题、小字、右边的值、箭头、勾选） | 3.2 |
+| 设备积木 | `button` | 按钮（`primary` 实心、`disabled`） | 3.2 |
+| 设备积木 | `toggle` | 开关行 | 3.2 |
+| 设备积木 | `tabs` | 胶囊选择，多了自动换行、翻页；`value: -1` 当一排可点的标签用 | 3.2 |
+| 设备积木 | `progress` | 进度条 | 3.2 |
+| 设备积木 | `input` | 点了打开系统键盘 | 3.2 |
+| 设备积木 | `grid` | 三列封面网格（图片或文字封面、角标） | 3.2 |
+| 设备积木 | `apps` | 四列圆形图标 | 3.2 |
+| 设备积木 | `stack` | 一行并排几个积木 | 3.2 |
+| 设备积木 | `qr` | 二维码 | 3.2 |
+| 设备积木 | `divider`、`spacer` | 分隔线、空白 | 3.2 |
+| 系统页面 | `ui.keyboard` | 系统键盘（含拼音） | 3.3 |
+| 系统页面 | `ui.read` | 看书、看漫画、看图 | 3.3 |
+| 系统页面 | `ui.transfer` | Wi-Fi 传文件到指定目录 | 3.3 |
+| 设备数据 | `storage` | 应用自己的小 JSON | 3.4 |
+| 设备文件 | `fs.list / stat / remove / copy / removeTree / makeCover` | 卡上文件 | 3.5 |
+| 设备联网 | `remote.call / save` | 调自己的 `server.js`、下载它给的文件 | 3.7 |
+| 设备其它 | `app.onBack / exit / id`、定时器、`os.now / info / open` | | 3.8 |
+| 宿主 `ctx` | `fetch`、`settings / secret`、`kv`、`files`、`blob` | 联网、设置、存储 | 5 |
+| 宿主 `ctx` | `image.gray / size / stripPager`、`zip` | 转灰度图、切长图、打包 CBZ | 5 |
+| 宿主 `ctx` | `background / isRunning` | 后台任务 | 5 |
+| 宿主 `ctx` | `browser.use / needHuman / done` | 共享浏览器、请人登录 | 5 |
+| 宿主 `ctx` | `python.run / json`、`log / warn`、`via` | Python、日志、谁在调用 | 5 |
+| 宿主面板 | manifest `settings` | 应用设置表单：`section`、`string`、`text`、`number`、`bool`、`secret`、`select`、`time` | 2.2、5.1 |
+| 宿主面板 | `panel(ctx)` 积木 | 应用自己的面板页：`section`、`text`、`notice`、`row`、`button`、`buttons`、`input`、`select`、`toggle`、`image`、`divider` | 5.2 |
+| 宿主面板 | 按钮的 `login` | 在远程画面里打开网址让人登录 | 5.2 |
+| 宿主定时 | manifest `schedule` | 宿主按时调 `server.js` 的函数（间隔、开关、睡眠时段） | 5.3 |
+
+---
+
 ## 2. 从零做一个应用 / Your first app
 
 ### 2.1 文件夹
@@ -61,33 +105,69 @@ apps/my.hello/
 | `remote.cache` | `{"函数名": "7d"}`：这些函数的结果在设备上缓存，离线时 `remote.call` 用缓存回答 |
 | `server.hosts` | `server.js` 能访问的外网域名（含子域名），其它一律拦住 |
 | `server.settingHosts` | 设置里填地址的键名：那个地址的主机也放行（比如用户自己的下载器地址） |
-| `settings` | 宿主面板“应用设置”里的字段：`{key, type, label, default}`，`type` 是 `string` / `number` / `bool` / `secret`（密码类，面板不回显） |
+| `settings` | 宿主面板“设置”里的字段：`{key, type, label, default, help}`，类型见 5.1 |
+| `panel.functions` | 应用在宿主面板上有自己的一页：`server.js` 导出 `panel(ctx)` 给积木，这里列按钮能调的函数（见 5.2） |
+| `schedule` | 宿主按时调的函数（见 5.3） |
 
 ### 2.3 内置图标名
 
-`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。图标是 Firefox OS 风格的圆形灰色图块加白色扁平图形；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
+`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格），也可以用上面任意一个。图标是 Firefox OS 风格的圆形灰色图块加白色扁平图形；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
 
-### 2.4 最小的 app.js
+### 2.4 最小的 app.js（官方样板）
 
 ```js
-// 记一个数字，退出再进还在。/ A number that survives leaving and coming back.
-let n = storage.get("n", 0);
+// 一个小书签本：列表或封面网格，操作都在底栏。/ A small bookmark list: a list or a cover grid, actions in the dock.
+let items = storage.get("items", []);
+let grid = storage.get("grid", false);
+let manage = false;
+
+async function add() {
+  const t = await ui.keyboard({ title: "加一条", placeholder: "写点什么" });
+  if (t && t.trim()) {
+    items.unshift({ text: t.trim(), at: os.now() });
+    storage.set("items", items);
+  }
+  draw();
+}
+
+function tap(it) {
+  if (!manage) return;
+  items = items.filter((x) => x !== it);
+  storage.set("items", items);
+  draw();
+}
 
 function draw() {
+  const body = [{ type: "section", text: (manage ? "点一条删掉 · " : "") + items.length + " 条" }];
+  if (!items.length) body.push({ type: "text", text: "还没有。点下面的“添加”。" });
+  if (grid) body.push({ type: "grid", cells: items.map((it) => ({ text: it.text, badge: manage ? "删除" : "", onTap() { tap(it); } })) });
+  else for (const it of items) body.push({ type: "row", text: it.text, value: manage ? "删除" : "", onTap() { tap(it); } });
   ui.render({
-    title: "你好",
+    title: "书签",
     back: true,
-    body: [
-      { type: "text", text: "点下面的按钮加一。" },
-      { type: "row", text: "现在", value: String(n) },
-      { type: "button", text: "加一", primary: true, onTap() { n++; storage.set("n", n); draw(); } },
+    body,
+    dock: [
+      { text: "添加", icon: "plus", onTap: add },
+      { text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; storage.set("grid", grid); draw(); } },
+      { text: manage ? "完成" : "删除", icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
     ],
   });
 }
 
-app.onBack(() => app.exit());
+app.onBack(() => {
+  if (manage) { manage = false; return draw(); }
+  app.exit();
+});
 draw();
 ```
+
+样板的规矩，所有官方应用都照这个来：
+
+- **操作按钮放底栏 `dock`**（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传、书城 / 发现），最多 5 个，每个配一个图标；标题栏只留返回和标题，右上角不放按钮。
+- **正文只放内容**：列表、网格、选项。确认用 `dialog`，详情页的主要动作（下载、阅读）用一个 `primary` 按钮。
+- **一屏放不下系统会翻页**：`text`、列表、`grid`、`tabs` 排不下都会自动分页，底栏和翻页条每页都在。不要自己截断（比如只显示前 6 个标签）。
+- **三档显示大小都要排得下**（设置 › 显示大小 100% / 115% / 130%）：长度都由系统按显示大小放大，应用不写像素；短标签、短按钮文字在 130% 也放得下。用 2.6 的电脑测试在三档各截一次图看看。
+- 返回键先退出“管理”这类模式，再退出应用。
 
 ### 2.5 打包、安装
 
@@ -128,7 +208,7 @@ docker run --rm -v "$PWD:/w" -w /w gcc:14 bash tools/render/run.sh
 ui.render({
   title: "标题",            // 空字符串且没有 back / actions 的页面（比如桌面）只留状态栏
   back: true,               // 左上角返回箭头（触发 app.onBack）
-  actions: [{ text: "搜索", onTap }],   // 右上角按钮，最多 3 个
+  actions: [{ text: "搜索", onTap }],   // 右上角文字按钮，最多 3 个（旧写法，新应用把按钮放 dock）
   body: [ /* 积木 */ ],
   dialog: { title, text, buttons: [{ text, primary, onTap }] },   // 确认框，最多 3 个按钮；出现时只有它能点
   dock: [{ text, icon, onTap }],        // 底部胶囊栏，最多 5 个（桌面那种），应用的常用操作都放这里
@@ -146,7 +226,7 @@ ui.render({
 | `row` | `text`、`sub`、`value`、`chevron`、`check`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`） |
 | `button` | `text`、`primary`、`disabled`、`onTap` | 按钮，`primary` 是实心 |
 | `toggle` | `text`、`value`、`onChange(v)` | 开关行 |
-| `tabs` | `items`、`value`、`onChange(i)` | 分段选择（最多 6 段） |
+| `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择。一行排不下就换成几行（每行等分），再多就翻页，所以几十个分类也能全列出来；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |
 | `progress` | `text`、`value` | 进度条（0～100） |
 | `input` | `text`、`value`、`placeholder`、`chinese`、`onSubmit(v)` | 点了打开系统键盘（含拼音）；`chinese: false` 只开英文键盘（网址、密码） |
 | `grid` | `cells: [{text, badge, image, onTap}]` | 三列封面网格；`image` 是卡上图片路径（见 3.6，JPEG / PNG 或 `fs.makeCover` 做的 `.cov`），没有就画文字封面；缩略图系统缓存最近 12 张 |
@@ -288,8 +368,104 @@ export async function search(ctx, { q }) {
 | `ctx.browser.needHuman(reason, {loginUrl})` / `done()` | 要人登录、过验证码时在面板“远程画面”上提示 |
 | `ctx.python.run(script, args, {input})` / `ctx.python.json(script, value)` | 跑包里的 Python 脚本；有 `requirements.txt` 就自动建这个应用自己的虚拟环境 |
 | `ctx.log` / `ctx.warn` | 写到面板“日志”里这个应用那一栏 |
+| `ctx.via` | 谁在调：`"device"`（设备）、`"panel"`（面板页按钮）、`"schedule"`（定时任务） |
+| `ctx.device` | 设备调用时是哪台设备 |
 
 外网礼节：照着现有的小红书、微博、X 应用做——请求要少、要慢（随机间隔、每天上限），碰到登录、验证码、限流就暂停等人处理，不绕过验证码，只读不写。
+
+### 5.1 应用设置 / Settings
+
+`manifest.settings` 里每一项在宿主面板“应用 › 设置”里变成一个输入框，`server.js` 用 `ctx.settings()` 读（`secret` 用 `ctx.secret(key)`）。设置只在宿主上，设备拿不到。
+
+| `type` | 面板里 | 值 |
+| --- | --- | --- |
+| `section` | 分组小标题（没有值） | — |
+| `string` | 单行输入 | 字符串，最多 4000 字 |
+| `text` | 多行输入（关注列表、批量导入） | 字符串，最多 20000 字 |
+| `number` | 数字，可带 `min` / `max`（超出按边界存） | 数字 |
+| `bool` | 勾选框 | `true` / `false` |
+| `secret` | 密码框，不回显，留空不改 | 字符串（`ctx.secret(key)`） |
+| `select` | 下拉，`options` 是字符串或 `{value, label}` | 选中的 `value` |
+| `time` | 时间 | `"HH:MM"` |
+
+每项可以加 `help`（下面一行小字）和 `default`。
+
+```json
+"settings": [
+  { "key": "s1", "type": "section", "label": "自动拉取" },
+  { "key": "auto", "type": "bool", "label": "宿主按时自动拉", "default": true },
+  { "key": "everyMin", "type": "number", "label": "间隔下限（分钟）", "default": 60, "min": 10 },
+  { "key": "sleepStart", "type": "time", "label": "夜里从", "default": "01:00" },
+  { "key": "mode", "type": "select", "label": "清晰度", "options": [{ "value": "s", "label": "省流" }, { "value": "h", "label": "高清" }], "default": "s" }
+]
+```
+
+### 5.2 面板页 / Panel page
+
+应用可以在宿主面板上有自己的一页（面板“应用”里这个应用的“面板”按钮），放登录、关注列表、用量、备份这类要在电脑上做的事。`server.js` 导出 `panel(ctx)` 返回 `{blocks: [...]}`；按钮写 `fn`（要在 `manifest.panel.functions` 里），点了宿主调这个函数，参数是按钮的 `args` 加上 `values`（这一页所有输入框的值，按 `key`）。函数返回 `{message}` 显示在页面上方，然后整页重新取一次。
+
+```js
+export async function panel(ctx) {
+  const list = (await ctx.kv.get("follows")) || [];
+  return {
+    blocks: [
+      { type: "section", text: "关注（" + list.length + "）" },
+      { type: "input", key: "uid", label: "uid 或主页链接" },
+      { type: "button", text: "添加", primary: true, fn: "addFollow" },
+      ...list.map((u) => ({ type: "row", text: u.name, sub: u.uid, buttons: [{ text: "删除", danger: true, fn: "removeFollow", args: { uid: u.uid }, confirm: "确定不再关注？" }] })),
+      { type: "button", text: "去登录", login: "https://example.com/login" },
+    ],
+  };
+}
+export async function addFollow(ctx, { values }) { /* values.uid */ return { message: "已添加" }; }
+```
+
+```json
+"panel": { "functions": ["addFollow", "removeFollow"] }
+```
+
+| 积木 | 属性 | 说明 |
+| --- | --- | --- |
+| `section` | `text` | 小标题 |
+| `text` | `text`、`muted` | 一段文字（`muted` 是灰色说明） |
+| `notice` | `text` | 醒目的提示（暂停、出错） |
+| `row` | `text`、`sub`、`value`、`buttons` | 一行，右边可以有几个按钮 |
+| `button` | `text`、`fn`、`args`、`primary`、`danger`、`confirm`、`login` | 按钮；`confirm` 给了先弹确认；`login` 是网址时不调函数，而是在“远程画面”里用登录模式打开它让人登录 |
+| `buttons` | `items: [按钮…]` | 一排按钮 |
+| `input` | `key`、`label`、`value`、`placeholder`、`multiline`、`secret` | 输入框，值随按钮交上去 |
+| `select` | `key`、`label`、`value`、`options` | 下拉 |
+| `toggle` | `key`、`label`、`value` | 勾选框 |
+| `image` | `src`、`alt`、`width` | 图片，只收 `data:image/...;base64,`（比如二维码截图） |
+| `divider` | | 分隔线 |
+
+面板页的文字一律按纯文本显示，不能塞 HTML。面板只在局域网打开，从外网隧道进不来。设备不能调面板函数，面板也不能调设备函数。
+
+### 5.3 定时任务 / Scheduled jobs
+
+宿主开着就按时调 `server.js` 的函数，不用等设备连上（比如按时拉新内容，设备打开就是新的）。在 manifest 里声明：
+
+```json
+"schedule": [
+  {
+    "fn": "pull",
+    "args": { "seg": "follow" },
+    "label": "拉关注",
+    "every": { "min": "everyMin", "max": "everyMax" },
+    "on": "auto",
+    "sleep": { "on": "sleepOn", "start": "sleepStart", "end": "sleepEnd" }
+  }
+]
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `fn`、`args` | 调哪个函数、带什么参数（这个函数只给定时任务和“立即运行”调，设备调不到，除非也列在 `remote.functions`） |
+| `label` | 面板上显示的名字 |
+| `every` | 间隔分钟：数字、设置项的 key，或 `{min, max}`（每次在中间随机取，像人）；最少 5 分钟 |
+| `on` | 设置里一个 `bool` 的 key，关了就不跑 |
+| `sleep` | 三个设置项的 key：开关和起止时间（`time` 类型，可以跨午夜，按宿主的 `TZ`）；这段时间不跑，睡醒后随机 0～15 分钟再跑 |
+
+最多 8 个任务。同一个任务不会重叠；函数要很快返回（把活交给 `ctx.background`，返回 `{started, message}`），一次调用最多 60 秒。面板页上方自动列出每个任务的间隔、下次时间、上次结果，带“立即运行”（不看睡眠时段）。结果和下次时间存在宿主 `Apps/<id>/schedule.json`。
 
 ---
 
@@ -306,13 +482,15 @@ TF 卡根目录/
 │       ├── data/            ← 应用自己的数据：store.json（storage）和 data: 路径
 │       └── cache/           ← 系统给 remote.cache 用
 ├── books/                   ← 共享书库（TXT / EPUB）
-│   └── .covers/             ← 书的封面：<书文件名>.jpg（下载带来）或 .cov（fs.makeCover 做的）
+│   └── .covers/             ← 书的封面：<书文件名>.jpg（下载带来，或自己放）或 .cov（fs.makeCover 做的）
 ├── comics/                  ← 共享漫画：一个文件夹一个系列（每话一个 CBZ），或单本 CBZ
 │   └── .covers/             ← 漫画封面 <系列或单本名>.cov
 ├── pictures/                ← 共享图片：每个应用存图用自己的子文件夹（如 pictures/小红书/）
 ├── fonts/  ime/             ← 字体、拼音词库（系统用）
 └── TreaderOS/               ← 系统设置（config.json、wifi.bin、reader.cfg），应用碰不到
 ```
+
+书的封面按完整文件名找：`books/三体.txt` 的封面是 `books/.covers/三体.txt.jpg`（基准 JPEG，3:4，比如 300×400；灰度最好）。自己拷进去的 TXT 想要封面，就照这个名字放一张；没有封面的显示文字封面。EPUB 自带的封面书架会自己做成 `.cov`。
 
 **读写规范**：
 
@@ -334,6 +512,7 @@ data/                        ← compose 里挂进容器的 /data
 │   │   ├── files/           ← ctx.files，也是 Python 脚本的工作目录
 │   │   └── blobs/           ← ctx.blob（设备取走后要删）
 │   ├── settings.json        ← 面板里填的应用设置
+│   ├── schedule.json        ← 定时任务的上次结果和下次时间
 │   ├── logs/app.log         ← ctx.log（超过 1 MB 轮换）
 │   ├── browser/             ← 这个应用用登录模式时的浏览器资料
 │   └── python/venv/         ← 这个应用的 Python 环境
@@ -351,6 +530,8 @@ data/                        ← compose 里挂进容器的 /data
 - **图片**：宿主一律转成屏幕大小的灰度基准 JPEG（`ctx.image.gray`），设备解得快、省内存。设备看图解码时能用的内存有限，渐进式 JPEG、大 PNG 尽量别直接交给设备。
 - **进度**：看书看漫画用 `onProgress` 随时存，不要只在返回时存（应用随时可能被切走）。
 - **删东西要确认**：删书、删漫画、卸载都先弹 `dialog`，说清楚删了找不回来。
+- **按时拉内容**：放进 `schedule`，间隔、开关、睡眠时段做成设置项让用户改；设备上的“刷新”只是立刻多拉一次。
+- **关注列表、登录**：放在宿主面板页（5.2），列表存在 `ctx.kv`；用 WebDAV 备份的写法见 `apps/xhs.notes/dav.js`。
 
 ---
 
@@ -360,4 +541,4 @@ data/                        ← compose 里挂进容器的 /data
 2. 有 `server.js` 的：在宿主面板上传；设备同步。只有设备端的：也可以直接发 `.tpk`，用户 Wi-Fi 安装或拷进 `Apps/.inbox/`。
 3. 想让它出现在全新安装的卡里：把包打进仓库的 `sdcard/Apps/.inbox/`，并更新 `sdcard/README.md`。
 
-仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books` / `apps/weread.books`（宿主下载 + blob + 封面）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限）、`apps/webtoon.comics`（后台转图打包 CBZ）。
+仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books` / `apps/weread.books`（宿主下载 + blob + 封面）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）。

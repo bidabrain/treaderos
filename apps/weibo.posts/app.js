@@ -13,7 +13,7 @@ const APP = {
   title: "微博",
   segs: [["follow", "关注"], ["hot", "热门"]],
   item: "微博",
-  empty: { follow: "还没有关注的微博。在宿主面板的应用设置里填 uid 或主页链接，再点“刷新”。", hot: "点“刷新”看热门。" },
+  empty: { follow: "还没有关注的微博。在宿主面板 › 应用 › 微博 › 面板里添加关注的人，宿主会按时自动拉，也可以点“刷新”。", hot: "点“刷新”看热门。" },
 };
 
 let seg = storage.get("seg", APP.segs[0][0]);
