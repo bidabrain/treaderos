@@ -589,6 +589,30 @@ int main(int argc, char** argv) {
         remove("/sdcard/TreaderOS/reader.cfg");
         tap_xy(40, 50);      // 工具条还开着：左上返回 / Toolbar still open: back at the top left
         check("back leaves the reader", !tos_ui_read_active());
+        // 目录跳转（照 Treader）：40 章的书目录有好几页，右上角“最后一章”翻到最后一页，再点“第一章”回第一页。
+        // TOC jump (as Treader): a 40-chapter book has several TOC pages; "最后一章" at the top right turns to the last
+        // page and "第一章" goes back to page one.
+        {
+            const char* many = "/tmp/tos-read-many.txt";
+            FILE* m = fopen(many, "w");
+            for (int ch = 1; ch <= 40; ch++) fprintf(m, "第%d章 目录测试\n这是第%d章。\n", ch, ch);
+            fclose(m);
+            tos_ui_read_open(many, 0, 0, 40, NULL);
+            tap_xy(W / 2, H / 2);
+            tap_xy(104, 1152);   // 目录 / Contents
+            tap_xy(W - 90, 58);  // 最后一章 / Last chapter
+            shot("reader_toc_last");
+            tap_xy(200, 141);    // 这一页第一行 / First row on this page
+            const int last_page_first = (int)tos_ui_read_position().chapter;
+            check("TOC jumps to its last page", last_page_first > 0 && last_page_first < 40);
+            tap_xy(W / 2, H / 2);
+            tap_xy(104, 1152);
+            tap_xy(W - 90, 58);  // 第一章 / First chapter
+            tap_xy(200, 141);
+            check("TOC jumps back to its first page", tos_ui_read_position().chapter == 0);
+            tap_xy(W / 2, H / 2);
+            tap_xy(40, 50);
+        }
         const tos_present_t bad = tos_ui_read_open("/tmp/no-such-book.txt", 0, 0, 40, NULL);
         check("a missing book fails with a reason", bad.mode == TOS_REFRESH_NONE && tos_ui_read_error()[0]);
         remove(txt);

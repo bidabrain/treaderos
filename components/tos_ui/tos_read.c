@@ -679,6 +679,17 @@ static void draw_typeset(void) {
 
 static int toc_row_h(void) { return (H - S(110) - S(110)) / TOC_ROWS; }
 
+// 目录右上角的跳转按钮（照 Treader 1.2.2）：不在最后一页写“最后一章”、点了翻到最后一页；在最后一页写“第一章”、点了
+// 回第一页；目录只有一页时没有。/ The TOC jump button at the top right (as Treader 1.2.2): "最后一章" before the last
+// page turns to it, "第一章" on the last page goes back to page one; absent for a one-page TOC.
+static int toc_pages(void) { return (int)((R.chapters + TOC_ROWS - 1) / TOC_ROWS); }
+static bool toc_on_last(void) { return R.toc_first / TOC_ROWS + 1 >= toc_pages(); }
+static const char* toc_jump_label(void) { return toc_on_last() ? "第一章" : "最后一章"; }
+static EpdRect toc_jump_rect(void) {
+    const int w = ttf_text_width_px(S(26), "最后一章") + S(40), h = S(56);
+    return (EpdRect){W - 32 - w, S(30), w, h};
+}
+
 static void draw_toc(void) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
     const EpdRect back = tui_back_rect();
@@ -686,6 +697,14 @@ static void draw_toc(void) {
     tui_bold(true);
     tui_text(back.x + back.width + S(4), S(36), S(36), "目录", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
+    if (toc_pages() > 1) {
+        const EpdRect j = toc_jump_rect();
+        tui_stroke_round(j, j.height / 2, S(2), TUI_BLACK, TUI_WHITE);
+        tui_bold(true);
+        tui_text(j.x + j.width / 2, j.y + (j.height - S(28)) / 2, S(26), toc_jump_label(), EPD_DRAW_ALIGN_CENTER, TUI_BLACK,
+                 TUI_WHITE, true);
+        tui_bold(false);
+    }
     const int rh = toc_row_h(), top = S(110);
     char title[96], buf[160];
     for (int i = 0; i < TOC_ROWS && R.toc_first + i < (int)R.chapters; i++) {
@@ -943,6 +962,12 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
             if (x < W / 3) {
                 R.view = V_PAGE;
                 tread_draw();
+                return TREAD_REDRAW;
+            }
+            const EpdRect j = toc_jump_rect();
+            if (toc_pages() > 1 && x >= j.x - S(16) && y < j.y + j.height + S(16)) {
+                R.toc_first = toc_on_last() ? 0 : (toc_pages() - 1) * TOC_ROWS;
+                draw_toc();
                 return TREAD_REDRAW;
             }
             return TREAD_NONE;
