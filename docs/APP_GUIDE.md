@@ -274,10 +274,10 @@ const r = await ui.transfer({
 
 ```js
 const list = storage.get("list", []);   // 没有时给默认值 / default when missing
-storage.set("list", list);              // 立刻写卡 / written to the card at once
+storage.set("list", list);              // 这次回调结束时写卡 / written to the card when this callback ends
 ```
 
-整个 `storage` 是一个 JSON 文件（`Apps/<id>/data/store.json`），适合放设置、列表、进度这类**小而结构化**的数据（几十 KB 以内）。大东西（下载的书、图包、缓存）放文件（3.5）。每次 `set` 都会写卡，别在循环里频繁 `set`。
+整个 `storage` 是一个 JSON 文件（`Apps/<id>/data/store.json`），适合放设置、列表、进度这类**小而结构化**的数据（几十 KB 以内）。大东西（下载的书、图包、缓存）放文件（3.5）。一次回调（启动、点按、定时器、一个 Promise 接着跑）里不管 `set` 几次，结束时只整份写一次卡，写卡的时间不算进 2 秒限制；文件超过 1 MB 下次打开读不出来。
 
 ### 3.5 文件：`fs`
 

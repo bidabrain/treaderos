@@ -333,8 +333,11 @@ static int on_interrupt(JSContext* c, void* opaque) {
     return 0;
 }
 
+static int64_t s_entered;
+
 static void enter(void) {
-    s_deadline = now_ms() + TOS_JS_SLICE_MS;
+    s_entered = now_ms();
+    s_deadline = s_entered + TOS_JS_SLICE_MS;
     s_timed_out = false;
 }
 
@@ -368,6 +371,8 @@ static void run_jobs(void) {
     }
 }
 
+static void store_flush(void);
+
 // 结束一次进入：处理异常、超时、Promise。返回 false 表示应用已经被结束。/ Finish one entry: exceptions, timeouts
 // and Promise jobs. False means the app has been ended.
 static bool leave(JSValue result) {
@@ -379,6 +384,13 @@ static bool leave(JSValue result) {
     JS_FreeValue(s_ctx, result);
     if (ok) run_jobs();
     s_deadline = 0;
+    // 用了一半以上时限的记一行，查哪个应用快超时。/ Log entries that used over half the limit, to spot apps close to
+    // timing out.
+    const int64_t used = now_ms() - s_entered;
+    if (used > TOS_JS_SLICE_MS / 2) ESP_LOGW(TAG, "%s: one entry took %lld ms", s_app ? s_app->id : "?", (long long)used);
+    // 这次进入里 storage.set 过的，在这里一次写卡，不算进应用的执行时间。/ Whatever storage.set changed during this
+    // entry goes to the card once here, outside the app's time limit.
+    store_flush();
     if (s_timed_out) {
         quit_to_launcher("no response within the time limit");
         return false;
@@ -805,7 +817,7 @@ static void store_load(void) {
         fseek(f, 0, SEEK_END);
         const long n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        char* buf = n > 0 && n < 256 * 1024 ? malloc(n + 1) : NULL;
+        char* buf = n > 0 && n < 1024 * 1024 ? heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
         if (buf && fread(buf, 1, n, f) == (size_t)n) {
             buf[n] = 0;
             s_store = JS_ParseJSON(s_ctx, buf, n, "store.json");
@@ -849,6 +861,21 @@ static bool store_save(void) {
     return ok;
 }
 
+// storage.set 只记下要写；一次进入结束时（leave）整份写一次。以前每次 set 都整份写卡，一个应用存五个键就写五遍，
+// 列表大了光写卡就超过执行时限，应用被结束。/ storage.set only marks the store dirty; it is written once when the
+// entry ends (leave). Every set used to rewrite the whole store, so an app saving five keys wrote it five times, and
+// with big lists the card writes alone ran past the time limit and the app was ended.
+static bool s_store_dirty;
+
+static void store_flush(void) {
+    if (!s_store_dirty || !s_ctx || !JS_IsObject(s_store)) return;
+    s_store_dirty = false;
+    const int64_t t0 = now_ms();
+    store_save();
+    const int64_t ms = now_ms() - t0;
+    if (ms > 300) ESP_LOGI(TAG, "storage written in %lld ms", (long long)ms);
+}
+
 static JSValue js_storage_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_UNDEFINED;
     const char* k = JS_ToCString(c, argv[0]);
@@ -865,7 +892,8 @@ static JSValue js_storage_set(JSContext* c, JSValueConst t, int argc, JSValueCon
     if (!k) return JS_EXCEPTION;
     JS_SetPropertyStr(c, s_store, k, JS_DupValue(c, argv[1]));
     JS_FreeCString(c, k);
-    return JS_NewBool(c, store_save());
+    s_store_dirty = true;
+    return JS_NewBool(c, true);
 }
 
 /* ---- os、app、console ---- */
@@ -2720,6 +2748,8 @@ void tos_js_stop(void) {
     memset(s_timers, 0, sizeof(s_timers));
     handlers_free(s_handlers, &s_handler_n);
     handlers_free(s_next_handlers, &s_next_handler_n);
+    store_flush();
+    s_store_dirty = false;
     JS_FreeValue(s_ctx, s_store);
     JS_FreeValue(s_ctx, s_on_back);
     JS_FreeValue(s_ctx, s_kbd_fn);
