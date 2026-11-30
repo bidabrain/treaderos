@@ -178,6 +178,29 @@ static void scenes(void) {
     demo_set_screen(DEMO_GRID);
     commit(TOS_COMMIT_NAV);
     shot("grid");
+    // 标签多的一页：每个标签都能在某一页找到，最后一个也能点上。/ Many labels: every label is on some page and the
+    // last one can be tapped.
+    demo_set_screen(DEMO_CHIPS);
+    commit(TOS_COMMIT_NAV);
+    shot("chips");
+    {
+        static const char* const want[] = {"类型一", "超能力", "最后一个", "作品 9", "检查更新"};
+        for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+            int x, y, pg;
+            bool found = false;
+            while (tos_ui_page() > 0) tos_ui_turn(-1);
+            for (pg = 0; pg < 6 && !(found = tos_ui_find_text(want[i], &x, &y)); pg++) tos_ui_turn(1);
+            if (!found || x < 0 || x >= W || y < 0 || y >= H) {
+                printf("CHECK %3d%% chip \"%s\" not reachable\n", tos_ui_scale(), want[i]);
+                s_bad++;
+            }
+        }
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        if (tos_ui_pages() > 1) {
+            tos_ui_turn(1);
+            shot("chips_p2");
+        }
+    }
     demo_set_screen(DEMO_SETTINGS);
     commit(TOS_COMMIT_NAV);
     shot("settings");

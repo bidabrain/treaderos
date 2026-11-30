@@ -22,6 +22,8 @@ let note = "";
 let queue = [];                              // [{id, title, no, epTitle}]
 let working = false;
 let confirm = null;
+let grid = storage.get("grid", true);        // 封面网格还是列表 / Cover grid or list
+let covers = storage.get("covers", []);      // 封面缓存的作品号（新的在前）/ Cached cover ids, newest first
 
 const SEGS = [["rank", "排行"], ["day", "星期"], ["done", "完结"], ["genre", "类型"]];
 const MAX_PER_CHECK = 10;
@@ -43,6 +45,51 @@ function epFile(no, title) {
 function subOf(id) {
   return subs.find((s) => s.id === id);
 }
+
+/* ---- 封面 / Covers ---- */
+
+// 作品封面存在应用数据 data:covers/<作品号>.jpg（宿主转好的灰度图），最多 90 张，订阅的不删。卡上只下了话、没有
+// 订阅的系列用漫画应用做的 comics/.covers/<名字>.cov。/ Title covers live in data:covers/<id>.jpg (grayed by the
+// host), at most 90, never dropping subscriptions. Series on the card without a subscription use
+// comics/.covers/<name>.cov made by the comics app.
+const coverPath = (id) => "data:covers/" + id + ".jpg";
+
+function titleCover(id, name) {
+  if (id && fs.stat(coverPath(id))) return coverPath(id);
+  if (name && fs.stat("comics:.covers/" + name + ".cov")) return "comics:.covers/" + name + ".cov";
+  return undefined;
+}
+
+// 后台一张张取封面，每到几张重画；here() 不成立（离开了那一页）就停。/ Fetch covers one by one in the background,
+// redrawing every few; stop once here() fails (the page was left).
+const coverTried = new Set();   // 这次打开试过的，不再重试 / Tried during this run; not retried
+async function fetchCovers(items, here) {
+  let fresh = 0;
+  for (const it of items.slice()) {
+    if (!here()) return;
+    if (!it.id || coverTried.has(it.id) || fs.stat(coverPath(it.id))) continue;
+    coverTried.add(it.id);
+    try {
+      const r = await remote.call("cover", { id: it.id, thumb: it.thumb || "" });
+      if (!r.blob) continue;
+      await remote.save(r.blob, coverPath(it.id));
+      await remote.call("coverDone", { id: it.id });
+    } catch {
+      continue;
+    }
+    covers = [it.id, ...covers.filter((x) => x !== it.id)];
+    const keep = [], drop = [];
+    for (const id of covers) (keep.length < 90 || subOf(id) ? keep : drop).push(id);
+    for (const id of drop) fs.remove(coverPath(id));
+    covers = keep;
+    storage.set("covers", covers);
+    if (++fresh % 3 === 0 && here()) draw();
+  }
+  if (fresh && here()) draw();
+}
+
+// 底栏里的封面 / 列表切换，我的漫画和发现共用。/ The dock's cover / list switch, shared by my comics and the store.
+const viewButton = () => ({ text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; storage.set("grid", grid); draw(); } });
 
 /* ---- 下载 / Downloading ---- */
 
@@ -136,6 +183,8 @@ async function loadStore(seg, key) {
   draw();
   try {
     storeData = await remote.call("store", { seg, key: key || "" });
+    const d = storeData;
+    fetchCovers(d.items || [], () => page === "store" && storeData === d);
   } catch (e) {
     note = "读不到：" + e.message;
   }
@@ -154,6 +203,8 @@ async function doSearch() {
   try {
     const r = await remote.call("search", { q: storeQuery });
     storeData = { seg: "search", keys: [], items: r.items };
+    const d = storeData;
+    fetchCovers(d.items, () => page === "store" && storeData === d);
     if (!r.items.length) note = "没有找到（繁中版可以试试繁体字或英文名）";
   } catch (e) {
     note = "搜索失败：" + e.message;
@@ -170,6 +221,8 @@ async function openTitle(id) {
   draw();
   try {
     detail = await remote.call("title", { id });
+    const d = detail;
+    fetchCovers([d], () => page === "title" && detail === d);
   } catch (e) {
     note = "读不到：" + e.message;
   }
@@ -195,7 +248,7 @@ function subscribe(from) {
 /* ---- 我的漫画 / My comics ---- */
 
 function localSeries() {
-  return fs.list("comics:").filter((e) => e.dir).map((e) => e.name);
+  return fs.list("comics:").filter((e) => e.dir && !e.name.startsWith(".")).map((e) => e.name);
 }
 
 function seriesFiles(title) {
@@ -223,43 +276,75 @@ async function readFile(title, name) {
 
 /* ---- 页面 / Pages ---- */
 
+function openSeries(t, s) {
+  if (s) s.fresh = 0;
+  save();
+  series = { title: t, id: s?.id };
+  page = "series";
+  note = "";
+  draw();
+}
+
+function openStorePage() {
+  page = "store";
+  note = "";
+  if (!storeData) loadStore("rank");
+  else draw();
+}
+
 function minePage() {
   const body = [];
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   const local = localSeries();
   const titles = [...new Set([...subs.map((s) => safe(s.title)), ...local])];
-  body.push({ type: "section", text: "我的漫画" });
-  if (!titles.length) body.push({ type: "text", text: "还没有漫画。点右上角“发现”找作品订阅，新话会下载到卡上的 comics 文件夹。" });
-  for (const t of titles) {
+  if (!titles.length) body.push({ type: "text", text: "还没有漫画。点下面的“发现”找作品订阅，新话会下载到卡上的 comics 文件夹。" });
+  else body.push({ type: "section", text: "我的漫画 · " + titles.length + " 部" });
+  const rows = titles.map((t) => {
     const s = subs.find((x) => safe(x.title) === t);
-    const files = local.includes(t) ? seriesFiles(t) : [];
+    const n = local.includes(t) ? seriesFiles(t).length : 0;
+    return { t, s, n };
+  });
+  if (grid) {
     body.push({
-      type: "row",
-      text: t,
-      sub: (s ? "订阅 · " : "") + files.length + " 话在卡上",
-      value: s && s.fresh ? s.fresh + " 话新" : "",
-      chevron: true,
-      onTap() {
-        if (s) s.fresh = 0;
-        save();
-        series = { title: t, id: s?.id };
-        page = "series";
-        note = "";
-        draw();
-      },
+      type: "grid",
+      cells: rows.map(({ t, s, n }) => ({
+        text: t,
+        badge: s && s.fresh ? s.fresh + " 话新" : n + " 话",
+        image: titleCover(s?.id, t),
+        onTap() { openSeries(t, s); },
+      })),
     });
+  } else {
+    for (const { t, s, n } of rows)
+      body.push({
+        type: "row",
+        text: t,
+        sub: (s ? "订阅 · " : "") + n + " 话在卡上",
+        value: s && s.fresh ? s.fresh + " 话新" : "",
+        chevron: true,
+        onTap() { openSeries(t, s); },
+      });
   }
   ui.render({
     title: "WEBTOON",
     back: true,
-    actions: [
-      { text: "发现", onTap() { page = "store"; if (!storeData) loadStore("rank"); else draw(); } },
-      { text: working ? "下载中" : "检查更新", onTap() { if (!working) checkUpdates(); } },
-    ],
     body,
+    dock: [
+      { text: "发现", icon: "store", onTap: openStorePage },
+      { text: "搜索", icon: "search", onTap: doSearch },
+      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
+      viewButton(),
+    ],
   });
+  // 订阅的作品没有封面就补一张。/ Fill in covers for subscriptions that lack one.
+  const missing = subs.filter((x) => !fs.stat(coverPath(x.id)));
+  if (missing.length && !working && !fillingMine) {
+    fillingMine = true;
+    fetchCovers(missing.slice(0, 12), () => page === "mine").finally(() => { fillingMine = false; });
+  }
 }
+let fillingMine = false;
 
 function storePage() {
   const body = [];
@@ -270,8 +355,10 @@ function storePage() {
     onChange(i) { loadStore(SEGS[i][0]); },
   });
   const d = storeData;
+  // 第二级（排行榜、星期、类型）全部列出，标签多了换行、翻页。/ The second level (rankings, weekdays, genres) is
+  // listed in full, wrapping and paging when there are many.
   if (d && d.keys && d.keys.length > 1 && d.seg !== "search") {
-    const keys = d.keys.slice(0, 6);
+    const keys = d.keys;
     body.push({
       type: "tabs",
       items: keys.map((k) => k.name),
@@ -282,17 +369,34 @@ function storePage() {
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   if (d && d.seg === "search") body.push({ type: "section", text: "搜索：" + storeQuery });
-  for (const it of (d && d.items) || []) {
+  const items = (d && d.items) || [];
+  if (grid) {
     body.push({
-      type: "row",
-      text: it.title,
-      sub: [it.author, it.genre, it.canvas ? "Canvas" : ""].filter(Boolean).join(" · "),
-      value: subOf(it.id) ? "已订阅" : "",
-      chevron: true,
-      onTap() { openTitle(it.id); },
+      type: "grid",
+      cells: items.map((it) => ({ text: it.title, badge: subOf(it.id) ? "已订阅" : it.genre || "", image: titleCover(it.id), onTap() { openTitle(it.id); } })),
     });
+  } else {
+    for (const it of items) {
+      body.push({
+        type: "row",
+        text: it.title,
+        sub: [it.author, it.genre, it.canvas ? "Canvas" : ""].filter(Boolean).join(" · "),
+        value: subOf(it.id) ? "已订阅" : "",
+        chevron: true,
+        onTap() { openTitle(it.id); },
+      });
+    }
   }
-  ui.render({ title: "发现", back: true, actions: [{ text: "搜索", onTap: doSearch }], body });
+  ui.render({
+    title: "发现",
+    back: true,
+    body,
+    dock: [
+      { text: "搜索", icon: "search", onTap: doSearch },
+      viewButton(),
+      { text: "我的漫画", icon: "comic", onTap() { page = "mine"; note = ""; draw(); } },
+    ],
+  });
 }
 
 function titlePage() {
@@ -301,7 +405,9 @@ function titlePage() {
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   if (d) {
+    body.push({ type: "grid", cells: [{ text: d.title, image: titleCover(d.id, safe(d.title)) }] });
     body.push({ type: "row", text: "作者", value: d.author || "—" });
+    if (d.genre) body.push({ type: "row", text: "类型", value: d.genre });
     body.push({ type: "row", text: "免费话数", value: d.count + " 话" + (d.done ? "（完结）" : "") });
     if (d.summary) body.push({ type: "text", text: d.summary });
     const s = subOf(d.id);
@@ -342,8 +448,8 @@ function seriesPage() {
       onTap() { readFile(t, f); },
     });
   }
-  const actions = series.id ? [{ text: "作品页", onTap() { openTitle(series.id); } }] : [];
-  ui.render({ title: t, back: true, actions, body });
+  const dock = series.id ? [{ text: "作品页", icon: "scroll", onTap() { openTitle(series.id); } }] : undefined;
+  ui.render({ title: t, back: true, body, dock });
 }
 
 function draw() {

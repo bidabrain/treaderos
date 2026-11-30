@@ -1,13 +1,13 @@
 {
   "id": "webtoon.comics",
   "name": { "zh": "WEBTOON", "en": "WEBTOON" },
-  "version": "0.1.1",
+  "version": "0.2.0",
   "icon": "scroll",
   "runtime": 1,
   "permissions": ["storage", "remote", "comics"],
   "memory": "1M",
   "remote": {
-    "functions": ["store", "search", "title", "check", "episode", "release"]
+    "functions": ["store", "search", "title", "check", "episode", "release", "cover", "coverDone"]
   },
   "server": {
     "hosts": ["webtoons.com", "pstatic.net"]

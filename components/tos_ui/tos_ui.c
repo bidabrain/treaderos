@@ -477,19 +477,42 @@ static void layout_block(cursor_t* c, const tos_node_t* n) {
     default: break;
     }
     const int h = block_h(n);
-    need(c, h);
-    const EpdRect r = {MARGIN, c->y, content_w(), h};
     if (n->kind == TOS_TABS) {
+        // 一行排得下最长的标签几个就排几个，排不下换行（标签多时是几行胶囊），每行等分；翻页照常。
+        // As many per row as fit the longest label, wrapping into more rows (many labels make several rows of
+        // capsules), each row split evenly; paging as usual.
         const int count = n->item_n > 0 ? n->item_n : 1;
-        const int seg = content_w() / count;
+        int widest = 0;
         for (int i = 0; i < n->item_n; i++) {
-            box_t* b = place(c, n, BX_TAB, (EpdRect){MARGIN + i * seg, c->y + S(4), seg, h - S(8)});
+            const int w = ttf_text_width_px(S(28), n->items[i] ? n->items[i] : "") + S(40);
+            if (w > widest) widest = w;
+        }
+        int per = widest > 0 ? content_w() / widest : count;
+        if (per < 1) per = 1;
+        if (per > count) per = count;
+        // 行数一定时尽量每行一样多。/ For a given row count, keep rows as even as possible.
+        const int rows = (count + per - 1) / per;
+        per = (count + rows - 1) / rows;
+        const int seg = content_w() / per, gap = rows > 1 ? S(8) : 0;
+        for (int i = 0; i < n->item_n; i++) {
+            if (i % per == 0) {
+                if (i) c->y += h - S(8) + gap;
+                need(c, h);
+            }
+            const int col = i % per;
+            box_t* b = place(c, n, BX_TAB, (EpdRect){MARGIN + col * seg + (rows > 1 ? S(4) : 0), c->y + S(4),
+                                                    seg - (rows > 1 ? S(8) : 0), h - S(8)});
             if (b) {
                 b->index = i;
                 b->bw = true;
             }
         }
-    } else if (n->kind == TOS_TOGGLE) {
+        c->y += h;
+        return;
+    }
+    need(c, h);
+    const EpdRect r = {MARGIN, c->y, content_w(), h};
+    if (n->kind == TOS_TOGGLE) {
         place(c, n, BX_BLOCK, (EpdRect){r.x, r.y, r.width - S(120), h});
         box_t* b = place(c, n, BX_SWITCH, (EpdRect){r.x + r.width - S(96), r.y + (h - S(52)) / 2, S(96), S(52)});
         if (b) b->bw = true;

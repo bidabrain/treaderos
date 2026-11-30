@@ -199,7 +199,7 @@ function listPage() {
       onTap() { openPost(b); },
     });
   }
-  ui.render({ title: APP.title, back: true, actions: [{ text: "刷新", onTap: refresh }], body });
+  ui.render({ title: APP.title, back: true, body, dock: [{ text: "刷新", icon: "refresh", onTap: refresh }] });
 }
 
 function postPage() {

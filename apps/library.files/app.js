@@ -163,8 +163,8 @@ function draw() {
   ui.render({
     title: dir ? "/" + dir : "TF 卡",
     back: true,
-    actions: [{ text: select ? "完成" : "选择", onTap() { select = !select; picked = null; draw(); } }],
     body,
+    dock: [{ text: select ? "完成" : "选择", icon: select ? "check" : "list", onTap() { select = !select; picked = null; draw(); } }],
     dialog,
   });
 }

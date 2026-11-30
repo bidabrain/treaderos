@@ -92,7 +92,7 @@ function draw() {
       onTap() { album = a; note = ""; draw(); },
     })),
   });
-  ui.render({ title: "图库", back: true, actions: [{ text: "Wi-Fi 传图", onTap: wifi }], body });
+  ui.render({ title: "图库", back: true, body, dock: [{ text: "Wi-Fi 传图", icon: "wifi", onTap: wifi }] });
 }
 
 app.onBack(() => {

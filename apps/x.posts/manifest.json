@@ -1,7 +1,7 @@
 {
   "id": "x.posts",
   "name": { "zh": "X", "en": "X" },
-  "version": "0.1.2",
+  "version": "0.1.3",
   "icon": "x",
   "runtime": 1,
   "permissions": ["storage", "remote", "pictures"],

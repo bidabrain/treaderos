@@ -29,6 +29,7 @@ let working = false;
 let nowId = null;                       // 正在下载的书号 / The book id downloading now
 let confirmDelete = false;
 let manage = false;                     // 管理书架：点书进详情页 / Managing: a tap opens the detail page
+let grid = storage.get("grid", true);   // 封面网格还是列表 / Cover grid or list
 
 function save() {
   storage.set("books", books);
@@ -176,6 +177,8 @@ async function doSearch() {
   try {
     hits = (await remote.call("search", { q: query })).items;
     if (!hits.length) note = "没有找到";
+    const mine = hits;
+    fetchStoreCovers(mine, () => page === "search" && hits === mine);
   } catch (e) {
     note = "搜索失败：" + e.message;
   }
@@ -217,16 +220,16 @@ async function openCategory(c) {
   }
   busy = "";
   draw();
-  fetchStoreCovers(c);
+  fetchStoreCovers(rankBooks, () => page === "rank" && cat === c);
 }
 
-// 榜单网格的封面在后台一张张取（宿主转好灰度图），每取到几张重画一次；离开这个分类就停。封面缓存最多 60 张。
-// Rank grid covers are fetched one by one in the background (grayed by the host), redrawing every few; leaving the
-// category stops it. At most 60 cached covers.
-async function fetchStoreCovers(c) {
+// 书城、榜单和搜索结果的封面在后台一张张取（宿主转好灰度图），每取到几张重画一次；here() 不成立（离开了那一页）就停。
+// 封面缓存最多 60 张。/ Store, rank and search covers are fetched one by one in the background (grayed by the host),
+// redrawing every few; stops once here() fails (the page was left). At most 60 cached covers.
+async function fetchStoreCovers(list, here) {
   let fresh = 0;
-  for (const b of rankBooks.slice()) {
-    if (page !== "rank" || cat !== c) return;
+  for (const b of list.slice()) {
+    if (!here()) return;
     if (fs.stat(storeCover(b.bookId))) continue;
     try {
       const r = await remote.call("cover", { bookId: b.bookId, thumb: b.thumb || "" });
@@ -240,9 +243,9 @@ async function fetchStoreCovers(c) {
     for (const old of storeCovers.slice(60)) fs.remove(storeCover(old));
     storeCovers = storeCovers.slice(0, 60);
     storage.set("storeCovers", storeCovers);
-    if (++fresh % 3 === 0 && page === "rank" && cat === c) draw();
+    if (++fresh % 3 === 0 && here()) draw();
   }
-  if (fresh && page === "rank" && cat === c) draw();
+  if (fresh && here()) draw();
 }
 
 function showDetail(h, from) {
@@ -252,19 +255,7 @@ function showDetail(h, from) {
   note = "";
   draw();
   // 详情页的封面：没有就取一张（搜索结果进来的也一样）。/ The detail cover: fetch one when missing (from search too).
-  if (!fs.stat(storeCover(h.bookId))) {
-    (async () => {
-      try {
-        const r = await remote.call("cover", { bookId: h.bookId, thumb: h.thumb || "" });
-        if (!r.blob) return;
-        await remote.save(r.blob, storeCover(h.bookId));
-        await remote.call("coverDone", { bookId: h.bookId });
-        storeCovers = [h.bookId, ...storeCovers.filter((x) => x !== h.bookId)].slice(0, 60);
-        storage.set("storeCovers", storeCovers);
-        if (page === "detail" && detail === h) draw();
-      } catch {}
-    })();
-  }
+  fetchStoreCovers([h], () => page === "detail" && detail === h);
 }
 
 function addBook(h) {
@@ -309,6 +300,31 @@ function status(b) {
   return b.pos ? b.pos.pct + "%" : "未读";
 }
 
+// 书的封面：下载时宿主带来的 books/.covers/<文件名>.jpg，没有就用书城缓存的那张，都没有画文字封面。
+// A book's cover: books/.covers/<file>.jpg brought by the host when downloading, else the store's cached one, else a
+// text cover.
+function shelfCover(b) {
+  if (b.file && fs.stat(coverOf(b))) return coverOf(b);
+  return fs.stat(storeCover(b.bookId)) ? storeCover(b.bookId) : undefined;
+}
+
+function hitCover(h) {
+  return fs.stat(storeCover(h.bookId)) ? storeCover(h.bookId) : undefined;
+}
+
+// 底栏里的封面 / 列表切换，书架和搜索结果共用一个选择。/ The dock's cover / list switch, shared by the shelf and
+// search results.
+const viewButton = () => ({ text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; storage.set("grid", grid); draw(); } });
+
+function tapShelf(b) {
+  if (b.file && !manage) return openBook(b);
+  current = b;
+  confirmDelete = false;
+  page = "book";
+  note = "";
+  draw();
+}
+
 function shelfPage() {
   const body = [];
   if (busy) body.push({ type: "text", text: busy });
@@ -322,38 +338,28 @@ function shelfPage() {
       onTap() { enqueue(pending.map((b) => b.bookId)); },
     });
   }
-  body.push({ type: "section", text: "书架" });
-  if (!books.length) body.push({ type: "text", text: "书架是空的。点右上角“书城”看榜单，或者“搜索”找书，在详情页点“下载到书库”。" });
-  else if (manage) body.push({ type: "text", text: "点一本书看详情、重新下载或删除。" });
-  for (const b of books) {
+  if (!books.length) body.push({ type: "text", text: "书架是空的。点下面的“书城”看榜单，或者“搜索”找书，在详情页点“下载到书库”。" });
+  else body.push({ type: "section", text: (manage ? "点一本看详情、重新下载或删除 · " : "") + books.length + " 本" });
+  if (grid) {
     body.push({
-      type: "row",
-      text: b.title,
-      sub: b.author,
-      value: status(b),
-      chevron: manage || !b.file,
-      onTap() {
-        if (b.file && !manage) return openBook(b);
-        current = b;
-        confirmDelete = false;
-        page = "book";
-        note = "";
-        draw();
-      },
+      type: "grid",
+      cells: books.map((b) => ({ text: b.title, badge: manage ? "管理" : status(b), image: shelfCover(b), onTap() { tapShelf(b); } })),
     });
-  }
-  if (books.length) {
-    body.push({ type: "button", text: manage ? "管理完了" : "管理书架", onTap() { manage = !manage; draw(); } });
+  } else {
+    for (const b of books)
+      body.push({ type: "row", text: b.title, sub: b.author, value: manage ? "管理" : status(b), chevron: manage || !b.file, onTap() { tapShelf(b); } });
   }
   ui.render({
     title: "番茄书库",
     back: true,
-    actions: [
-      { text: "书城", onTap: openStore },
-      { text: "搜索", onTap: doSearch },
-      { text: "检查更新", onTap: checkUpdates },
-    ],
     body,
+    dock: [
+      { text: "书城", icon: "store", onTap: openStore },
+      { text: "搜索", icon: "search", onTap: doSearch },
+      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
+      viewButton(),
+      { text: manage ? "管理完了" : "管理书架", icon: manage ? "check" : "gear", onTap() { manage = !manage; draw(); } },
+    ],
   });
 }
 
@@ -361,18 +367,34 @@ function searchPage() {
   const body = [];
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
-  for (const h of hits) {
-    const have = find(h.bookId);
+  if (grid) {
     body.push({
-      type: "row",
-      text: h.title,
-      sub: [h.author, h.category, h.chapters + " 章", h.finished ? "完结" : "连载"].filter(Boolean).join(" · "),
-      value: have ? "已在书架" : "",
-      chevron: true,
-      onTap() { showDetail(h, "search"); },
+      type: "grid",
+      cells: hits.map((h) => ({ text: h.title, badge: find(h.bookId) ? "书架" : h.finished ? "完结" : "连载", image: hitCover(h), onTap() { showDetail(h, "search"); } })),
     });
+  } else {
+    for (const h of hits) {
+      body.push({
+        type: "row",
+        text: h.title,
+        sub: [h.author, h.category, h.chapters + " 章", h.finished ? "完结" : "连载"].filter(Boolean).join(" · "),
+        value: find(h.bookId) ? "已在书架" : "",
+        chevron: true,
+        onTap() { showDetail(h, "search"); },
+      });
+    }
   }
-  ui.render({ title: "搜索：" + query, back: true, actions: [{ text: "再搜", onTap: doSearch }], body });
+  ui.render({
+    title: "搜索：" + query,
+    back: true,
+    body,
+    dock: [
+      { text: "再搜", icon: "search", onTap: doSearch },
+      viewButton(),
+      { text: "书城", icon: "store", onTap: openStore },
+      { text: "书架", icon: "book", onTap() { page = "shelf"; note = ""; draw(); } },
+    ],
+  });
 }
 
 function storePage() {
@@ -382,12 +404,22 @@ function storePage() {
   body.push({ type: "tabs", items: ["男频", "女频"], value: male ? 0 : 1, onChange(i) { male = i === 0; storage.set("male", male); draw(); } });
   if (storeIdx) {
     body.push({ type: "section", text: "榜单 " + storeIdx.date });
-    for (const c of storeIdx.cats.filter((x) => x.male === male))
-      body.push({ type: "row", text: c.name, value: c.count ? c.count + " 本" : "", chevron: true, onTap() { openCategory(c); } });
+    // 分类排成几行胶囊（照 Treader 书城），多了自动换行、翻页。/ Categories as rows of capsules (after Treader's
+    // store), wrapping and paging when there are many.
+    const cats = storeIdx.cats.filter((x) => x.male === male);
+    body.push({ type: "tabs", items: cats.map((c) => c.name), value: -1, onChange(i) { openCategory(cats[i]); } });
   } else if (!busy) {
     body.push({ type: "button", text: "重新打开书城", onTap() { storeIdx = null; openStore(); } });
   }
-  ui.render({ title: "书城", back: true, actions: [{ text: "搜索", onTap: doSearch }], body });
+  ui.render({
+    title: "书城",
+    back: true,
+    body,
+    dock: [
+      { text: "搜索", icon: "search", onTap: doSearch },
+      { text: "书架", icon: "book", onTap() { page = "shelf"; note = ""; draw(); } },
+    ],
+  });
 }
 
 function rankPage() {
@@ -399,7 +431,7 @@ function rankPage() {
     cells: rankBooks.map((b) => ({
       text: b.title,
       badge: find(b.bookId) ? "书架" : "第" + b.rank + "名",
-      image: fs.stat(storeCover(b.bookId)) ? storeCover(b.bookId) : undefined,
+      image: hitCover(b),
       onTap() { showDetail(b, "rank"); },
     })),
   });
@@ -416,7 +448,7 @@ function detailPage() {
   if (note) body.push({ type: "text", text: note });
   body.push({
     type: "grid",
-    cells: [{ text: h.title, image: fs.stat(storeCover(h.bookId)) ? storeCover(h.bookId) : have && have.file && fs.stat(coverOf(have)) ? coverOf(have) : undefined }],
+    cells: [{ text: h.title, image: hitCover(h) || (have ? shelfCover(have) : undefined) }],
   });
   body.push({ type: "row", text: "作者", value: h.author || "—" });
   if (h.rank) body.push({ type: "row", text: "榜单", value: (cat ? cat.name + " · " : "") + "第 " + h.rank + " 名" });

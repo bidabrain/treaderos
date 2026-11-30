@@ -134,6 +134,40 @@ static void build_grid(tos_tree_t* t) {
     }
 }
 
+// 标签很多的一页（像 WEBTOON 的类型）：标签换行成几行胶囊，下面一行分类，再加一个封面网格和底栏，看三档显示
+// 大小下都排得下、能翻页。/ A page with many labels (like WEBTOON genres): they wrap into rows of capsules, then a
+// cover grid and a dock, checking that all three display sizes fit and page.
+static const char* const GENRES[] = {"类型一", "奇幻", "动作", "日常", "超能力", "科幻", "运动", "书库", "漫画",
+                                     "全部", "设置", "同步", "列表", "文本", "网格", "显示", "关于", "最后一个"};
+static void build_chips(tos_tree_t* t) {
+    tos_node_t* page = tos_add(t, NULL, TOS_PAGE, "发现");
+    page->flags = TOS_F_BACK;
+    tos_node_t* tabs = tos_add(t, page, TOS_TABS, NULL);
+    static const char* const SEGS[] = {"排行", "星期", "完结", "类型"};
+    tabs->items = SEGS;
+    tabs->item_n = 4;
+    tabs->num = 3;
+    tabs->on_tap = H_TABS;
+    tos_node_t* g = tos_add(t, page, TOS_TABS, NULL);
+    g->items = GENRES;
+    g->item_n = sizeof(GENRES) / sizeof(GENRES[0]);
+    g->num = s_tab;
+    g->on_tap = H_TABS;
+    tos_node_t* grid = tos_add(t, page, TOS_GRID, NULL);
+    char name[32];
+    for (int i = 0; i < 9; i++) {
+        snprintf(name, sizeof(name), "作品 %d", i + 1);
+        tos_add(t, grid, TOS_CELL, name)->on_tap = H_CELL;
+    }
+    tos_node_t* dock = tos_add(t, page, TOS_DOCK, NULL);
+    const char* const dn[][2] = {{"搜索", "search"}, {"我的漫画", "comic"}, {"检查更新", "refresh"}, {"删除", "trash"}};
+    for (int i = 0; i < 4; i++) {
+        tos_node_t* b = tos_add(t, dock, TOS_BUTTON, dn[i][0]);
+        b->value = tos_str(t, dn[i][1]);
+        b->on_tap = H_SYNC;
+    }
+}
+
 tos_tree_t* demo_build(void) {
     tos_tree_t* t = tos_tree_new();
     if (!t) return NULL;
@@ -143,6 +177,7 @@ tos_tree_t* demo_build(void) {
     case DEMO_LIST: build_list(t); break;
     case DEMO_TEXT: build_text(t); break;
     case DEMO_GRID: build_grid(t); break;
+    case DEMO_CHIPS: build_chips(t); break;
     }
     return t;
 }

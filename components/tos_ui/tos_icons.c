@@ -152,6 +152,34 @@ static const prim_t G_FOLDER[] = {
     RECT(-0.86f, -0.66f, -0.10f, -0.30f, 0.10f), RECT(-0.86f, -0.46f, 0.86f, 0.66f, 0.12f),
     CUT(-0.62f, -0.20f, 0.62f, -0.20f, 0.08f),
 };
+// 应用底栏里常用的几个动作图形：搜索、刷新、删除、书城、列表、网格。
+// Common action pictograms for app docks: search, refresh, delete, store, list and grid.
+static const prim_t G_SEARCH[] = {
+    ARC(-0.16f, -0.16f, 0.46f, 0.18f, 0, 360), SEG(0.20f, 0.20f, 0.70f, 0.70f, 0.26f),
+};
+static const prim_t G_REFRESH[] = {
+    ARC(0.00f, 0.04f, 0.60f, 0.18f, 30, 320), SEG(0.46f, -0.35f, 0.50f, -0.82f, 0.20f),
+    SEG(0.46f, -0.35f, 0.02f, -0.42f, 0.20f),
+};
+static const prim_t G_TRASH[] = {
+    RECT(-0.50f, -0.40f, 0.50f, 0.82f, 0.10f), CUT(-0.18f, -0.16f, -0.18f, 0.58f, 0.10f),
+    CUT(0.18f, -0.16f, 0.18f, 0.58f, 0.10f),   SEG(-0.74f, -0.58f, 0.74f, -0.58f, 0.16f),
+    SEG(-0.20f, -0.78f, 0.20f, -0.78f, 0.16f),
+};
+static const prim_t G_STORE[] = {
+    RECT(-0.72f, -0.32f, 0.72f, 0.82f, 0.12f), ARC(0.00f, -0.30f, 0.34f, 0.16f, 180, 360),
+    HOLE(-0.32f, 0.04f, 0.09f), HOLE(0.32f, 0.04f, 0.09f),
+};
+static const prim_t G_LIST[] = {
+    DISC(-0.70f, -0.54f, 0.12f), SEG(-0.38f, -0.54f, 0.78f, -0.54f, 0.18f),
+    DISC(-0.70f, 0.00f, 0.12f),  SEG(-0.38f, 0.00f, 0.78f, 0.00f, 0.18f),
+    DISC(-0.70f, 0.54f, 0.12f),  SEG(-0.38f, 0.54f, 0.78f, 0.54f, 0.18f),
+};
+static const prim_t G_GRID[] = {
+    RECT(-0.80f, -0.80f, -0.32f, -0.08f, 0.08f), RECT(-0.24f, -0.80f, 0.24f, -0.08f, 0.08f),
+    RECT(0.32f, -0.80f, 0.80f, -0.08f, 0.08f),   RECT(-0.80f, 0.08f, -0.32f, 0.80f, 0.08f),
+    RECT(-0.24f, 0.08f, 0.24f, 0.80f, 0.08f),    RECT(0.32f, 0.08f, 0.80f, 0.80f, 0.08f),
+};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -183,6 +211,8 @@ static const struct {
     G("wifi", G_WIFI),       G("gear", G_GEAR),     G("apps", G_APPS),     G("check", G_CHECK),
     G("plus", G_PLUS),       G("bubble", G_BUBBLE), G("heart", G_HEART),   G("tomato", G_TOMATO),
     G("quote", G_QUOTE),     G("download", G_DOWNLOAD), G("app", G_APP),     G("folder", G_FOLDER),
+    G("search", G_SEARCH),   G("refresh", G_REFRESH), G("trash", G_TRASH), G("store", G_STORE),
+    G("list", G_LIST),       G("grid", G_GRID),
     GT("x", G_X, 0x30, 0x08, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x9A, 0x6A, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xFA, 0xE4, 0x30, 0x80, NULL),

@@ -306,7 +306,7 @@ ui.render({
 | `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold` |
 | `grid` | 封面网格，`cells`（`image` 卡上图片路径、`text`、`badge`），缩略图缓存最近 12 张 |
 | `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |
-| 页面的 `dock` | 底栏胶囊，`[{text, icon, onTap}]` 最多 4 个，每页都在；有底栏时翻页条在底栏上方 |
+| 页面的 `dock` | 底栏胶囊，`[{text, icon, onTap}]` 最多 5 个，每页都在；有底栏时翻页条在底栏上方。应用的常用操作（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传）都放底栏，右上角不放按钮。图标除了应用图标还有 search、refresh、trash、store、list、grid |
 | `text` | 正文，支持段落、粗体、灰字；长文按页显示 |
 | `image` | `src`（包内资源 / 远程资源 / 缓存键）、`fit` |
 | `button` / `toggle` / `progress` | 常规控件 |

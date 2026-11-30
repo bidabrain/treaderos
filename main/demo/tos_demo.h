@@ -11,7 +11,7 @@
 
 #include "tos_ui.h"
 
-typedef enum { DEMO_HOME, DEMO_SETTINGS, DEMO_LIST, DEMO_TEXT, DEMO_GRID } demo_screen_t;
+typedef enum { DEMO_HOME, DEMO_SETTINGS, DEMO_LIST, DEMO_TEXT, DEMO_GRID, DEMO_CHIPS } demo_screen_t;
 
 /// 演示里的点按编号（电脑上的渲染工具按它找位置去点）。/ Demo tap ids (the host renderer taps by them).
 enum {

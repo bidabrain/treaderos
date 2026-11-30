@@ -131,7 +131,7 @@ ui.render({
   actions: [{ text: "搜索", onTap }],   // 右上角按钮，最多 3 个
   body: [ /* 积木 */ ],
   dialog: { title, text, buttons: [{ text, primary, onTap }] },   // 确认框，最多 3 个按钮；出现时只有它能点
-  dock: [{ text, icon, onTap }],        // 底部胶囊栏，最多 4 个（桌面那种）
+  dock: [{ text, icon, onTap }],        // 底部胶囊栏，最多 5 个（桌面那种），应用的常用操作都放这里
 });
 ```
 

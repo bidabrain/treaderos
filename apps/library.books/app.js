@@ -153,7 +153,7 @@ function draw() {
   body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
   if (query) body.push({ type: "row", text: "搜索：" + query, value: "清除", onTap() { query = ""; draw(); } });
   body.push({ type: "section", text: (manage ? "点一本删除 · " : "") + list.length + " 本" });
-  if (!books.length) body.push({ type: "text", text: "卡上的 books 文件夹里还没有书。点右上角“Wi-Fi 传书”用手机传，或者用番茄书库、微信读书下载，也可以用电脑拷进去。" });
+  if (!books.length) body.push({ type: "text", text: "卡上的 books 文件夹里还没有书。点下面的“Wi-Fi 传书”用手机传，或者用番茄书库、微信读书下载，也可以用电脑拷进去。" });
   if (grid) {
     body.push({
       type: "grid",
@@ -169,7 +169,6 @@ function draw() {
         onTap() { tap(b); },
       });
   }
-  if (books.length) body.push({ type: "button", text: manage ? "删完了" : "删书", onTap() { manage = !manage; draw(); } });
   const dialog = confirm && {
     title: "删掉《" + confirm.title + "》？",
     text: "从卡上的 books 文件夹删掉这个文件和它的封面，删了找不回来。番茄书库、微信读书里还能重新下载。",
@@ -193,12 +192,13 @@ function draw() {
   ui.render({
     title: "书架",
     back: true,
-    actions: [
-      { text: "搜索", onTap: search },
-      { text: grid ? "列表" : "封面", onTap() { grid = !grid; save(); draw(); } },
-      { text: "Wi-Fi 传书", onTap: wifi },
-    ],
     body,
+    dock: [
+      { text: "搜索", icon: "search", onTap: search },
+      { text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; save(); draw(); } },
+      { text: "Wi-Fi 传书", icon: "wifi", onTap: wifi },
+      { text: manage ? "删完了" : "删书", icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
+    ],
     dialog,
   });
 }

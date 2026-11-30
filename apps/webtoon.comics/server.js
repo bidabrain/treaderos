@@ -103,6 +103,13 @@ function num(s) {
   return Math.round(parseFloat(m[1]) * mult) || 0;
 }
 
+// 卡片和作品页里的封面图（只认 pstatic.net 上的）。/ The cover picture on a card or title page (pstatic.net only).
+function thumbOf(html) {
+  const m = /<img[^>]*\ssrc="(https:\/\/[^"]+)"/.exec(html) || /<meta property="og:image" content="(https:\/\/[^"]+)"/.exec(html);
+  const u = m ? unescape(m[1]) : "";
+  return /^https:\/\/[\w.-]+\.pstatic\.net\//.test(u) ? u.slice(0, 600) : "";
+}
+
 export function parseCards(page) {
   const out = [];
   const seen = new Set();
@@ -123,6 +130,7 @@ export function parseCards(page) {
       likes: num(first(/<div class="view_count[^"]*">([\s\S]*?)<\/div>/, body)),
       canvas,
       adult: body.includes('data-title-unsuitable-for-children="true"'),
+      thumb: thumbOf(body),
     });
   }
   return out;
@@ -150,6 +158,7 @@ export function parseTitle(page) {
     author,
     genre: first(/<h2 class="genre[^"]*">([\s\S]*?)<\/h2>/, page),
     done: page.includes("ico_completed") || day.includes("完結") || day.toUpperCase().includes("COMPLETED"),
+    thumb: thumbOf((/<meta property="og:image"[^>]*>/.exec(page) || [""])[0]),
   };
 }
 
@@ -311,6 +320,50 @@ export async function episode(ctx, { id, no } = {}) {
   }
   const st = progress.get(key) || { done: 0, total: 0 };
   return { state: "working", done: st.done, total: st.total };
+}
+
+/* ---- 封面 / Covers ---- */
+
+// 封面：取卡片或作品页上的图，铺满裁成 300×400 灰度基准 JPEG 交给设备（存在应用数据里，发现页和我的漫画的封面
+// 网格用）；尽力而为，拿不到给 {blob: null}，设备画文字封面。设备存好后调 coverDone 删掉宿主那份。
+// A cover: fetch the card or title page picture, fill-crop it to a 300x400 gray baseline JPEG for the device (kept in
+// the app's data for the store and my-comics cover grids); best effort, {blob: null} when none and the device draws a
+// text cover. coverDone removes the host copy once the device saved it.
+export async function cover(ctx, { id, thumb } = {}) {
+  id = checkId(id);
+  thumb = String(thumb || "");
+  if (!/^https:\/\/[\w.-]+\.pstatic\.net\//.test(thumb)) thumb = "";
+  if (!thumb) {
+    try {
+      thumb = (await get(ctx, listUrl(lang(ctx), id), { parse: parseTitle })).thumb || "";
+    } catch {
+      thumb = "";
+    }
+  }
+  if (!thumb) return { blob: null };
+  let jpg;
+  try {
+    jpg = await ctx.image.gray(await getImage(ctx, thumb, false), { width: 300, height: 400, fit: "cover", quality: 82 });
+  } catch {
+    return { blob: null };
+  }
+  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  const covers = (await ctx.kv.get("covers")) || {};
+  if (covers[id] && covers[id] !== blob.$blob) await ctx.blob.remove(covers[id]);
+  covers[id] = blob.$blob;
+  await ctx.kv.set("covers", covers);
+  return { blob };
+}
+
+export async function coverDone(ctx, { id } = {}) {
+  id = checkId(id);
+  const covers = (await ctx.kv.get("covers")) || {};
+  if (covers[id]) {
+    await ctx.blob.remove(covers[id]);
+    delete covers[id];
+    await ctx.kv.set("covers", covers);
+  }
+  return { ok: true };
 }
 
 // 设备存好了：删掉宿主上的这份 CBZ。/ The device saved it: remove this CBZ from the host.

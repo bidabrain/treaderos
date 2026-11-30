@@ -229,7 +229,7 @@ function shelfPage() {
     body.push({ type: "button", text: "扫码登录", primary: true, onTap: startLogin });
   }
   body.push({ type: "section", text: "书架" });
-  if (signedIn && !books.length) body.push({ type: "text", text: "书架是空的，点右上角“同步”。" });
+  if (signedIn && !books.length) body.push({ type: "text", text: "书架是空的，点下面的“同步书架”。" });
   for (const b of books) {
     const have = onCard(b);
     const p = pos[b.bookId];
@@ -265,8 +265,8 @@ function shelfPage() {
   ui.render({
     title: "微信读书",
     back: true,
-    actions: signedIn ? [{ text: "同步", onTap: syncShelf }] : [],
     body,
+    dock: signedIn ? [{ text: "同步书架", icon: "refresh", onTap: syncShelf }] : undefined,
     dialog,
   });
 }

@@ -251,7 +251,7 @@ function draw() {
   if (note) body.push({ type: "text", text: note });
   body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
   if (!items.length)
-    body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点右上角“Wi-Fi 传漫画”用手机传。" });
+    body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点下面的“Wi-Fi 传漫画”用手机传。" });
   const list = items.slice().sort((a, b) => (sort === 0 ? lastTime(b) - lastTime(a) || natural(a.name, b.name) : natural(a.name, b.name)));
   body.push({ type: "section", text: (manage ? "点一个删除 · " : "") + list.length + " 部" });
   body.push({
@@ -269,8 +269,16 @@ function draw() {
       },
     })),
   });
-  if (items.length) body.push({ type: "button", text: manage ? "删完了" : "删除漫画", onTap() { manage = !manage; draw(); } });
-  ui.render({ title: "漫画", back: true, actions: [{ text: "Wi-Fi 传漫画", onTap: wifi }], body, dialog: confirmDialog() });
+  ui.render({
+    title: "漫画",
+    back: true,
+    body,
+    dialog: confirmDialog(),
+    dock: [
+      { text: "Wi-Fi 传漫画", icon: "wifi", onTap: wifi },
+      { text: manage ? "删完了" : "删除漫画", icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
+    ],
+  });
 }
 
 app.onBack(() => {

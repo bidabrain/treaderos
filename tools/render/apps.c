@@ -191,6 +191,39 @@ static bool file_has(const char* path, const char* needle) {
 
 static bool on(const char* id) { return tos_js_current() && !strcmp(tos_js_current()->id, id); }
 
+// 翻页找这段文字（不点）。/ Turn pages looking for the text (no tap).
+static bool find_any(const char* text) {
+    int x, y;
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    for (int i = 0; i < 8; i++) {
+        if (tos_ui_find_text(text, &x, &y)) return x >= 0 && x < 720 * 2 && y >= 0;
+        tos_ui_turn(1);
+    }
+    return false;
+}
+
+// 三档显示大小（115%、130%）各排一次（点两下底栏的“列表 / 封面”让应用重画），检查 want 里的字都排得下、找得到，
+// 再回到 100%。/ Lay the page out at the other display sizes (115%, 130%) by tapping the dock's list / cover switch
+// twice so the app redraws, check every text in want is placed and reachable, then return to 100%.
+static void at_scales(const char* name, const char* const* want, int n) {
+    static const int scales[] = {115, 130, 100};
+    for (int k = 0; k < 3; k++) {
+        tos_ui_set_scale(scales[k]);
+        tap_text("列表");
+        tap_text("封面");
+        if (scales[k] == 100) break;
+        for (int i = 0; i < n; i++) {
+            char what[160];
+            snprintf(what, sizeof(what), "%s at %d%%: \"%s\" is reachable", name, scales[k], want[i]);
+            check(what, find_any(want[i]));
+        }
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        char shotname[96];
+        snprintf(shotname, sizeof(shotname), "%s_%d", name, scales[k]);
+        shot(shotname);
+    }
+}
+
 static void open_app(const char* id) {
     const tos_js_app_t* a = tos_js_find(id);
     if (!a) {
@@ -461,6 +494,10 @@ int main(int argc, char** argv) {
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
     shot("tomato_shelf");
+    {
+        static const char* const want[] = {"书城", "搜索", "检查更新", "列表", "管理书架"};
+        at_scales("tomato_shelf", want, 5);
+    }
     tap_text("搜索");
     check("tomato search asks with the keyboard", tos_ui_kbd_active());
     tos_ui_kbd_cancel();
@@ -604,10 +641,14 @@ int main(int argc, char** argv) {
         while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
         if (in) fclose(in);
         if (out) fclose(out);
-        put_inbox("webtoon.comics-0.1.1.tpk");
+        put_inbox("webtoon.comics-0.2.0.tpk");
         launcher();
         open_app("webtoon.comics");
         check("webtoon opens", on("webtoon.comics"));
+        {
+            static const char* const want[] = {"发现", "搜索", "检查更新", "列表", "测试漫画"};
+            at_scales("webtoon_mine", want, 5);
+        }
         shot("webtoon_mine");
         tap_text("测试漫画");
         shot("webtoon_series");
@@ -632,7 +673,7 @@ int main(int argc, char** argv) {
     // 微信读书：没登录时的书架页；离线点扫码登录给出能看懂的错误。二维码积木单独画一张。/ WeRead: the shelf page
     // before sign-in; signing in offline gives a readable error. The QR block is drawn on its own as well.
     {
-        put_inbox("weread.books-0.1.2.tpk");
+        put_inbox("weread.books-0.1.3.tpk");
         launcher();
         open_app("weread.books");
         check("weread opens", on("weread.books"));
@@ -664,8 +705,8 @@ int main(int argc, char** argv) {
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
-        const char* feeds[][2] = {{"xhs.notes-0.1.2.tpk", "xhs.notes"}, {"weibo.posts-0.1.2.tpk", "weibo.posts"},
-                                  {"x.posts-0.1.2.tpk", "x.posts"}};
+        const char* feeds[][2] = {{"xhs.notes-0.1.3.tpk", "xhs.notes"}, {"weibo.posts-0.1.3.tpk", "weibo.posts"},
+                                  {"x.posts-0.1.3.tpk", "x.posts"}};
         for (int i = 0; i < 3; i++) {
             put_inbox(feeds[i][0]);
             launcher();
@@ -710,7 +751,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.books-1.0.2.tpk");
+        put_inbox("library.books-1.0.3.tpk");
         launcher();
         open_app("library.books");
         check("books opens", on("library.books"));
@@ -770,7 +811,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.comics-1.0.2.tpk");
+        put_inbox("library.comics-1.0.3.tpk");
         launcher();
         open_app("library.comics");
         check("comics opens", on("library.comics"));
@@ -942,7 +983,7 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
-        put_inbox("library.pictures-1.0.1.tpk");
+        put_inbox("library.pictures-1.0.2.tpk");
         launcher();
         tap_text("知道了");
         open_app("library.pictures");
@@ -1054,7 +1095,7 @@ int main(int argc, char** argv) {
         FILE* f = fopen("/sdcard/fm/sub/b.txt", "w");
         for (int i = 0; f && i < 4000; i++) fputs("文件管理复制测试。\n", f);
         if (f) fclose(f);
-        put_inbox("library.files-1.0.0.tpk");
+        put_inbox("library.files-1.0.1.tpk");
         launcher();
         tap_text("知道了");
         open_app("library.files");

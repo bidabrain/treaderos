@@ -662,14 +662,14 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
         }
     }
     JS_FreeValue(c, dlg);
-    // 底栏：dock: [{text, icon, onTap}]，最多 4 个，每页都在。/ Dock: dock: [{text, icon, onTap}], at most 4, on every
+    // 底栏：dock: [{text, icon, onTap}]，最多 5 个，每页都在。/ Dock: dock: [{text, icon, onTap}], at most 5, on every
     // page.
     JSValue dock = JS_GetPropertyStr(c, page, "dock");
     if (JS_IsArray(dock)) {
         tos_node_t* dn = tos_add(b.t, root, TOS_DOCK, NULL);
         int64_t n = 0;
         JS_GetLength(c, dock, &n);
-        for (int64_t i = 0; dn && i < n && i < 4; i++) {
+        for (int64_t i = 0; dn && i < n && i < 5; i++) {
             JSValue it = JS_GetPropertyUint32(c, dock, (uint32_t)i);
             tos_node_t* bn = tos_add(b.t, dn, TOS_BUTTON, NULL);
             if (bn) {
