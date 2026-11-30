@@ -338,6 +338,10 @@ export async function status(ctx) {
     nextRound: st.lastRound ? st.lastRound + CFG.intervalMin * 60000 : 0,
     recAt: st.recAt || 0,
     left,
+    // 各分段宿主上次拉的时间、推荐今天还剩几次（设备照 Treader 显示）。/ When the host last pulled each segment and
+    // how many recommendation refreshes are left today (shown on the device as Treader does).
+    last: { follow: st.lastRound || 0, rec: st.recAt || 0 },
+    recLeft: Math.max(0, CFG.recDailyCap - (st.count.day === today() ? st.count.rec || 0 : 0)),
     running: ctx.isRunning("follow") || ctx.isRunning("rec"),
   };
 }

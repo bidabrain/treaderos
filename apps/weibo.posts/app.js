@@ -23,6 +23,9 @@ const APP = {
   item: "微博",
   empty: { follow: "还没有关注的微博。在宿主面板 › 应用 › 微博 › 面板里添加关注的人，宿主会按时自动拉，也可以点“刷新”。", hot: "点“刷新”看热门。" },
   // 第一张图在正文下面（照 Treader 的微博卡片）。/ The first picture below the text (as Treader's Weibo cards).
+  // 设备刷新时让宿主现读网站的分段（照 Treader，只有小红书推荐）。/ Segments whose device refresh makes the host read the
+  // site now (as Treader: Xiaohongshu recommendations only).
+  live: [],
   imageLeft: false,
   lines: 4,
   titled: false,
@@ -129,7 +132,21 @@ async function fetchThumbs() {
 
 /* ---- 刷新 / Refresh ---- */
 
+// 刷新照 Treader：只有 APP.live 里的分段（小红书推荐）让宿主现去读一次网站；其他分段宿主按自己的定时任务拉，设备上
+// 刷新只取宿主缓存里最新的那份，不受防风控间隔限制。/ Refresh as Treader does: only the segments in APP.live
+// (Xiaohongshu recommendations) make the host read the site now; the host pulls the others on its own schedule and a
+// device refresh only takes the newest list from the host cache, free of the anti-risk gaps.
 async function refresh() {
+  if (!APP.live.includes(seg)) {
+    busy = "正在取宿主上的最新列表…";
+    note = "";
+    draw();
+    await loadStatus();
+    await loadFeed();
+    busy = "";
+    draw();
+    return;
+  }
   busy = "正在请宿主刷新…";
   note = "";
   draw();
@@ -292,6 +309,11 @@ function listPage() {
   }
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
+  // 宿主上次拉这个分段的时间（照 Treader 列表上方那行）。/ When the host last pulled this segment (as the line above
+  // Treader's lists).
+  const at = status && status.last ? status.last[seg] : 0;
+  const info = [at ? "宿主 " + when(at) + " 拉过" : "", seg === "rec" && status && status.recLeft != null ? "今天还能拉 " + status.recLeft + " 次" : ""];
+  if (!busy && info.some(Boolean)) body.push({ type: "section", text: join(info) });
   const items = lists[seg] || [];
   if (!items.length && !busy) body.push({ type: "text", text: APP.empty[seg] || "还没有内容，点“刷新”。" });
   for (const b of items) body.push(card(b));

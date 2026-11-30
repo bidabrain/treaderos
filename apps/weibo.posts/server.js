@@ -331,7 +331,14 @@ async function nameUser(ctx, uid, name) {
 export async function status(ctx) {
   useSettings(ctx);
   const st = await load(ctx);
-  return { paused: st.paused || "", users: (await users(ctx)).length, lastRound: st.lastRound || 0, running: ctx.isRunning("follow") || ctx.isRunning("hot") };
+  return {
+    paused: st.paused || "",
+    users: (await users(ctx)).length,
+    lastRound: st.lastRound || 0,
+    // 各分段宿主上次拉的时间（设备照 Treader 显示）。/ When the host last pulled each segment (shown on the device).
+    last: { follow: st.lastRound || 0, hot: st.hotAt || 0 },
+    running: ctx.isRunning("follow") || ctx.isRunning("hot"),
+  };
 }
 
 export async function feed(ctx, { seg = "follow", limit = 50 } = {}) {
