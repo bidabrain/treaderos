@@ -104,7 +104,7 @@ apps/my.hello/
 | `memory` | JS 堆大小，如 `"1M"`、`"1.5M"`、`"768K"`；不写是 1.5 MB。一般 1M 够用 |
 | `remote.functions` | `server.js` 里允许设备调用的函数名（不在列表里的调不到） |
 | `remote.cache` | `{"函数名": "7d"}`：这些函数的结果在设备上缓存，离线时 `remote.call` 用缓存回答 |
-| `server.hosts` | `server.js` 能访问的外网域名（含子域名），其它一律拦住 |
+| `server.hosts` | `server.js` 能访问的外网域名（含子域名），其它一律拦住；规则、换了图床怎么办、它管不到的地方见 4.1 |
 | `server.settingHosts` | 设置里填地址的键名：那个地址的主机也放行（比如用户自己的下载器地址） |
 | `settings` | 宿主面板“设置”里的字段：`{key, type, label, default, help}`，类型见 5.1 |
 | `panel.functions` | 应用在宿主面板上有自己的一页：`server.js` 导出 `panel(ctx)` 给积木，这里列按钮能调的函数（见 5.2） |
@@ -349,7 +349,41 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `pictures` | `pictures:`（存图、壁纸用） |
 | `files` | `card:`（整张卡；只给文件管理器这类应用） |
 
-没有任何接口能读到 Wi-Fi 密码、配对令牌、别的应用的数据或系统设置。设备不提供通用的 `fetch`：访问外网一律写在 `server.js` 里，受 `server.hosts` 限制。
+没有任何接口能读到 Wi-Fi 密码、配对令牌、别的应用的数据或系统设置。设备不提供通用的 `fetch`：访问外网一律写在 `server.js` 里，受 `server.hosts` 限制（见 4.1）。
+
+### 4.1 外网访问：`server.hosts` / Network access
+
+**规则**
+
+- 应用在 `manifest.json` 的 `server.hosts` 里列出宿主端要访问的外网域名，例如 `["xhscdn.com", "xiaohongshu.com"]`。写一个域名就包含它所有的子域名：写 `rednotecdn.com`，`sns-web-i10.rednotecdn.com` 也能访问。
+- `ctx.fetch` 只放行这些域名，加上 `server.settingHosts` 里列出的设置项填的地址（比如用户自己填的 WebDAV 或下载器地址）。别的一律拦住。
+- 重定向由宿主自己跟，最多 5 跳，每一跳都重新检查域名：跳到没声明的域名也会被拦。
+- 只认 `http` 和 `https`。
+
+**被拦住时**
+
+`ctx.fetch` 抛错，信息是 `fetch blocked: <域名> is not in manifest.server.hosts`。建议在 `catch` 里用 `ctx.warn` 记下来，再把原因带给设备（比如 `{ blob: null, why: e.message }`），设备上 `console.log` 一下，串口日志里就能直接看到是哪个域名。
+
+**网站换了图床、换了 CDN 域名**
+
+这是最常见的情况。比如小红书把封面从 `xhscdn.com` 换到 `rednotecdn.com` 以后，所有取图都会被拦，列表全是灰块。处理办法：
+1. 看日志里被拦的域名；
+2. 把它的主域名（不是带编号的子域名）加进 `server.hosts`；
+3. 升 `version`，重新打包，在宿主面板上传。
+
+一开始就把这个网站已知的几个图床、CDN 主域名都写上，能少踩这个坑。
+
+**为什么要有这条规则**
+
+宿主上放着各网站的登录 Cookie、用户的 WebDAV 账号，还连着用户家里的局域网。声明了域名，应用要访问哪些网站一目了然；写漏、写错的请求会马上报错，不会悄悄发到别处。
+
+**它管不到的地方（请如实了解）**
+
+这条规则只管 `ctx.fetch`，它不是沙箱：
+- `server.js` 在宿主上是普通的 Node 代码，每个应用一个 Worker 线程，技术上能直接用 Node 自带的网络和文件功能，绕过 `ctx.fetch`；
+- `ctx.python` 跑的 Python 脚本、`ctx.browser` 的共享浏览器，也不受 `server.hosts` 限制。
+
+所以它能防的是写错和漏声明，防不住故意绕过的恶意应用。**只装你信得过来源的应用**；装之前看一眼它的 `manifest.json` 和 `server.js`。写应用时，所有外网请求都请走 `ctx.fetch` 并如实声明域名。
 
 ---
 
@@ -368,7 +402,7 @@ export async function search(ctx, { q }) {
 
 | 接口 | 说明 |
 | --- | --- |
-| `ctx.fetch(url, opts)` | 和 `fetch` 一样，只许 `server.hosts` 和设置地址里的主机；重定向自己跟，每一跳都查 |
+| `ctx.fetch(url, opts)` | 和 `fetch` 一样，只许 `server.hosts` 和设置地址里的主机；重定向自己跟，每一跳都查（见 4.1） |
 | `ctx.settings()` / `ctx.secret(key)` | 面板里填的应用设置 |
 | `ctx.kv.get / set / delete / keys` | 应用自己的小 JSON 存储（`Apps/<id>/data/kv.json`） |
 | `ctx.files.read / write / list / remove` | 应用自己的文件夹 `Apps/<id>/data/files/` |

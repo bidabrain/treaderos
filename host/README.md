@@ -140,8 +140,8 @@ Put `server.js` in the package; exported functions listed in `manifest.remote.fu
 | `ctx.device` | 调用的设备：id、名字、语言、显示大小 / calling device |
 | `ctx.log(...)` / `ctx.warn(...)` | 写到面板的日志 / to the panel log |
 
-一次调用最多 60 秒；超时的 worker 会被重启。worker 不是安全沙箱：宿主只该运行你自己信任的应用包。
-A call may take 60 seconds at most; a worker that times out is restarted. Workers are not a security sandbox: install only packages you trust.
+一次调用最多 60 秒；超时的 worker 会被重启。worker 不是安全沙箱：`server.hosts` 只管 `ctx.fetch`，管不到 `server.js` 直接用 Node 联网，也管不到 Python 脚本和共享浏览器（见 docs/APP_GUIDE.md 4.1），宿主只该运行你自己信任的应用包。
+A call may take 60 seconds at most; a worker that times out is restarted. Workers are not a security sandbox: `server.hosts` only governs `ctx.fetch`, not Node networking used directly by `server.js`, Python scripts or the shared browser (see docs/APP_GUIDE.md 4.1); install only packages you trust.
 
 ## 开发 / Development
 
