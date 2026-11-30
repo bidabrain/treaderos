@@ -280,9 +280,15 @@ async function detailOf(ctx, id) {
 }
 
 async function imagesOf(ctx, id) {
-  const st = await load(ctx);
+  // 图片地址在笔记页里：还没取过详情就先取（设备点开先看图，不等正文）。/ Picture addresses live on the note page:
+  // fetch the detail first when missing (the device opens pictures first without waiting for the text).
+  let st = await load(ctx);
+  if (st.notes[id] && !st.notes[id].detail) {
+    await detailOf(ctx, id);
+    st = await load(ctx);
+  }
   const n = st.notes[id];
-  if (!n || !n.detail) throw fail("先打开这条笔记", 400);
+  if (!n || !n.detail) throw fail("没取到这条笔记", 400);
   const images = [];
   for (const url of n.detail.images) {
     const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });

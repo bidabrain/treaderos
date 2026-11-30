@@ -26,6 +26,8 @@ const APP = {
   // 设备刷新时让宿主现读网站的分段（照 Treader，只有小红书推荐）。/ Segments whose device refresh makes the host read the
   // site now (as Treader: Xiaohongshu recommendations only).
   live: [],
+  // 有没有图（决定点开先看图还是先看正文）。/ Whether it has pictures (pictures or text first on opening).
+  hasPictures: (b) => b.images > 0,
   imageLeft: false,
   lines: 4,
   titled: false,
@@ -259,13 +261,22 @@ async function openPost(b) {
   seen = [b.id, ...seen.filter((x) => x !== b.id)].slice(0, 600);
   storage.set("seen", seen);
   note = "";
+  busy = "";
+  // 先看图（照 Treader 小红书）：有图就直接进看图，不先拉正文；看完回到正文页时才拉正文。没图直接拉正文。
+  // Pictures first (as Treader's Xiaohongshu): with pictures go straight to them without fetching the text; the text is
+  // fetched on returning to the text page. Without pictures, fetch the text right away.
+  if (APP.hasPictures(b)) await showImages(b);
+  if (page === "post" && post && post.brief.id === b.id) await loadText(b);
+}
+
+// 正文和评论：卡上有就直接读，没有向宿主要并存下。/ Text and comments: read from the card when kept, else ask the host
+// and keep them.
+async function loadText(b) {
   const kept = fs.readText(postPath(b.id));
   if (kept) {
     try {
       post.detail = JSON.parse(kept);
-      busy = "";
-      draw();
-      return picturesFirst(b);
+      return draw();
     } catch {
       post.detail = null;
     }
@@ -291,15 +302,6 @@ async function openPost(b) {
   }
   busy = "";
   draw();
-  if (post && post.brief.id === b.id && post.detail) await picturesFirst(b);
-}
-
-// 点开一条先看图（照 Treader 小红书）：有图就直接进看图，退出回到正文页；没图就停在正文。/ Opening a post shows the
-// pictures first (as Treader's Xiaohongshu): with pictures it goes straight to them and returns to the text page; without,
-// it stays on the text.
-async function picturesFirst(b) {
-  const n = (post && post.detail && post.detail.images) || b.images || 0;
-  if (n > 0 && page === "post" && post && post.brief.id === b.id) await showImages(b);
 }
 
 async function showImages(b) {
@@ -420,11 +422,11 @@ function postPage() {
   // "Pictures" opens the pictures.
   body.push({
     type: "tabs",
-    items: ["图片 " + nImg, "正文", "评论 " + (d ? comments.length : (b.comments || 0))],
+    items: [nImg ? "图片 " + nImg : "图片", "正文", "评论 " + (d ? comments.length : (b.comments || 0))],
     value: tab,
     onChange(i) {
       if (i === 0) {
-        if (nImg) showImages(b);
+        if (nImg || APP.hasPictures(b)) showImages(b);
         else {
           note = "这条没有图片";
           draw();
