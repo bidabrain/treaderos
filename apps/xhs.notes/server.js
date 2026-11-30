@@ -268,7 +268,7 @@ async function detailOf(ctx, id) {
     time: Number(note.time) || 0,
     likes: String((note.interactInfo && note.interactInfo.likedCount) || n.likes || ""),
     commentCount: String((note.interactInfo && note.interactInfo.commentCount) || ""),
-    images: (note.imageList || []).slice(0, CFG.maxImages).map((im) => im.urlDefault || im.url || "").filter(Boolean),
+    images: noteImages(note, n),
     comments: ((d.comments && (d.comments.list || d.comments)) || []).slice(0, CFG.comments).map((c) => ({
       user: String((c.userInfo && (c.userInfo.nickname || c.userInfo.nickName)) || ""),
       text: String(c.content || "").slice(0, 500),
@@ -384,12 +384,35 @@ export async function refresh(ctx, { seg = "follow" } = {}) {
 }
 
 // 笔记详情：有就给，没有就在后台去取。/ Note details: given when cached, fetched in the background otherwise.
+// 一张图的地址：urlDefault、url，再到 infoList 里找（WB_DFT 优先，照 Treader 取封面的做法）。/ One picture's address:
+// urlDefault, url, then infoList (WB_DFT first, as Treader does for covers).
+function imageUrl(im) {
+  if (!im) return "";
+  if (im.urlDefault || im.url) return String(im.urlDefault || im.url);
+  const info = im.infoList || [];
+  const dft = info.find((x) => x && x.imageScene === "WB_DFT") || info.find((x) => x && x.url);
+  return String((dft && dft.url) || im.urlPre || "");
+}
+
+// 笔记的图：解析不到就至少用列表封面（图文笔记总有封面），不让设备显示“没有图片”。/ A note's pictures: when none parse,
+// fall back to the list cover (image notes always have one) rather than showing "no pictures" on the device.
+function noteImages(note, n) {
+  const urls = (note.imageList || []).map(imageUrl).filter(Boolean).slice(0, CFG.maxImages);
+  return urls.length ? urls : n.cover ? [n.cover] : [];
+}
+
 export async function note(ctx, { id } = {}) {
   useSettings(ctx);
   if (!/^[0-9a-f]{24}$/.test(String(id))) throw fail("笔记编号不对", 400);
   const st = await load(ctx);
   const n = st.notes[id];
   if (!n) throw fail("没有这条笔记", 404);
+  // 以前解析出 0 张图的详情当作过期，重新取（小红书改过数据结构）。/ A detail parsed with no pictures earlier counts as
+  // stale and is fetched again (Xiaohongshu changed its data).
+  if (n.detail && !n.detail.images.length && !ctx.isRunning("note:" + id)) {
+    delete n.detail;
+    await save(ctx, st);
+  }
   if (n.detail) return { pending: false, note: { ...brief(n), ...n.detail, images: n.detail.images.length } };
   const err = await takeError(ctx, "note:" + id);
   if (err) throw fail(err);

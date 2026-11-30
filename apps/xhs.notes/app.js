@@ -250,7 +250,9 @@ async function resume() {
 // 正文和评论取到后存进卡上的打包缓存（照 Treader 把帖子存在卡上），再点开直接读，不用等 Wi-Fi 重连和宿主。
 // Bodies and comments go into a pack cache on the card once fetched (as Treader keeps posts on the card), so opening
 // again reads them at once without waiting for Wi-Fi to reconnect and the host.
-const postPath = (id) => "data:posts.pack#" + id;
+// 小红书的 key 带 ".2"：以前存的、解析出 0 张图的正文不再用。/ Xiaohongshu keys carry ".2" so bodies stored earlier with
+// no pictures parsed are no longer used.
+const postPath = (id) => "data:posts.pack#" + id + ".2";
 
 async function openPost(b) {
   page = "post";
@@ -278,7 +280,9 @@ async function openPost(b) {
         post.detail = r.note || r.post;
         // 回复没取到的那次不存，下次再向宿主要。/ A result whose replies failed is not kept; next time asks the host again.
         const json = post.detail ? JSON.stringify(post.detail) : "";
-        if (json && !json.includes("没取到")) fs.writeText(postPath(b.id), json);
+        // 小红书图文笔记总有图：一张都没有的结果不存，下次再向宿主要。/ Xiaohongshu image notes always have pictures: a
+        // result with none is not kept, and the host is asked again next time.
+        if (json && !json.includes("没取到") && post.detail.images) fs.writeText(postPath(b.id), json);
         break;
       }
       await sleep(3000);
