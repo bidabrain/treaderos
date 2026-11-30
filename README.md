@@ -18,7 +18,6 @@ own**.
   打包。两半在同一个安装包里，版本始终一致。
 - **为墨水屏设计。** 应用只描述界面（积木），排版、分页、三档显示大小和刷新方式都由系统决定，残影和闪烁由系统统一处理。
 - **离线优先，数据在卡上。** 内容先存到 TF 卡，断网照样看；缓存写成大文件，不写内部 flash。
-- **对网站有礼貌。** 内容类应用只读、请求慢而少，碰到登录、验证码就停下来等人。
 
 - **A small system, many apps.** The firmware offers rendering, touch, the reader, storage and networking; features
   live in apps, so adding one needs no reflash.
@@ -28,8 +27,6 @@ own**.
   refresh modes, keeping ghosting and flashing in check.
 - **Offline first, data on the card.** Content lands on the TF card and stays readable offline; caches are large files,
   never written to internal flash.
-- **Polite to websites.** Content apps are read only, make few slow requests and pause for a person at sign-ins and
-  CAPTCHAs.
 
 ## 优势 / Highlights
 
