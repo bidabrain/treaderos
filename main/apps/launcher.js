@@ -365,6 +365,15 @@ function settingsPage() {
     onChange(i) { os.power.set({ mode: LOCK_MODES[i] }); draw(); },
   });
   body.push({ type: "text", text: LOCK_NOTES[Math.max(0, LOCK_MODES.indexOf(pw.mode))] + "传文件、下载的时候不会自动锁屏。" });
+  // 抬起唤醒（照 Treader，默认关）：只在浅睡锁屏时有效，深睡和关机时设备断电，拿起没反应。/ Lift to wake (after
+  // Treader, off by default): only for the light-sleep lock; in deep sleep and power-off the device has no power.
+  body.push({
+    type: "row",
+    text: "抬起唤醒",
+    sub: pw.mode === "sleep" ? "锁屏后拿起设备就亮屏，放着不动不会醒" : "只在“锁屏时”选浅睡时有效",
+    check: !!pw.pickup,
+    onTap() { os.power.set({ pickup: !pw.pickup }); draw(); },
+  });
 
   body.push({ type: "section", text: "锁屏" });
   const wp = os.wallpaper.get();

@@ -386,7 +386,11 @@ static void lock_and_sleep(void) {
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
-    tos_power_light_sleep();
+    {
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        tos_power_light_sleep(ns.pickup_wake);
+    }
     const int64_t woke = esp_timer_get_time();
     // 浅睡不重启，屏幕驱动还记得屏上是锁屏画面：不先清屏，直接全像素 GC16 刷回原来的页面，醒来没有白屏。
     // Light sleep does not restart and the driver still knows the screen shows the lock face: no clear first, a

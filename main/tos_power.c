@@ -2,11 +2,12 @@
  * SPDX-FileCopyrightText: 2026 mindreset
  * SPDX-License-Identifier: Apache-2.0
  *
- * 中文：锁屏浅睡与电源键唤醒。按键唤醒走 PMU → IO 扩展器中断 → ESP 醒来再向 PMU 确认，
- * 逻辑来自 Treader main/sleep.c（去掉了拿起唤醒、深睡关机和页面相关的部分）。
+ * 中文：锁屏浅睡与唤醒。按键唤醒走 PMU → IO 扩展器中断 → ESP 醒来再向 PMU 确认；设置里开了抬起唤醒时，加速度计的
+ * 运动中断（INT1，自己的引脚）也能叫醒。逻辑来自 Treader main/sleep.c（去掉了深睡关机和页面相关的部分）。
  *
- * English: Lock light sleep and power-key wake. Key wake goes PMU -> IO expander interrupt -> ESP wakes and confirms
- * with the PMU; the logic comes from Treader main/sleep.c without pickup wake, host power-down and page concerns.
+ * English: Lock light sleep and wake. Key wake goes PMU -> IO expander interrupt -> ESP wakes and confirms with the
+ * PMU; with lift-to-wake on in settings, the accelerometer's motion interrupt (INT1, its own pin) wakes too. The logic
+ * comes from Treader main/sleep.c without host power-down and page concerns.
  *
  * 冻结：不写 NVS、不写 PMU 里会保留的配置；只读 VCOM。
  * Frozen: no NVS writes and no persistent PMU configuration writes; VCOM is read only.
@@ -27,6 +28,7 @@
 #include "read_pico_buzzer.h"
 #include "read_pico_pmu.h"
 #include "read_pico_pmu_protocol.h"
+#include "sc7a20h_lab.h"
 
 static const char* TAG = "tos_power";
 
@@ -155,13 +157,84 @@ static void ensure_panel_off(void) {
 
 static void light_sleep_call(void* unused) { esp_light_sleep_start(); }
 
-void tos_power_light_sleep(void) {
+/* ---- 抬起唤醒（照 Treader）/ Lift to wake (after Treader) ---- */
+
+static void pickup_ack(sc7a20h_handle_t acc) {
+    sc7a20h_events_t ev;
+    sc7a20h_read_events(acc, &ev);
+    sc7a20h_ack_int(acc);
+}
+
+static bool pickup_ia(sc7a20h_handle_t acc) {
+    sc7a20h_events_t ev;
+    sc7a20h_aoi_src_t aoi;
+    if (sc7a20h_read_events(acc, &ev) != ESP_OK) return false;
+    sc7a20h_aoi_decode(ev.aoi1_src, &aoi);
+    return aoi.ia;
+}
+
+// 第一次低电平不够：高通余波还会再拉高，要连续安静一段时间。/ A first low is not enough: high-pass ringing can rise
+// again, so wait for a quiet stretch.
+static bool pickup_wait_quiet(sc7a20h_handle_t acc, int quiet_ms, int timeout_ms) {
+    const int64_t start = esp_timer_get_time() / 1000;
+    int64_t low_from = 0;
+    while (esp_timer_get_time() / 1000 - start < timeout_ms) {
+        if (sc7a20h_int1_level(acc) == 0) {
+            if (low_from == 0) low_from = esp_timer_get_time() / 1000;
+            if (esp_timer_get_time() / 1000 - low_from >= quiet_ms) return true;
+        } else {
+            pickup_ack(acc);
+            low_from = 0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return false;
+}
+
+// 设好运动中断、等它安静下来再让 INT1 当唤醒源；一直静不下来就只靠按键。返回抬起唤醒有没有生效。
+// Arm the motion interrupt and let INT1 wake only once it is quiet; if it never settles, rely on the key alone.
+// Returns whether lift-to-wake is armed.
+static bool pickup_arm(sc7a20h_handle_t acc) {
+    sc7a20h_motion_cfg_t motion = SC7A20H_MOTION_DEFAULT();
+    motion.ths_mg = 350;
+    motion.duration = 3;
+    if (sc7a20h_arm_pickup_wake(acc, &motion) != ESP_OK) {
+        ESP_LOGW(TAG, "pickup arm failed, key only");
+        return false;
+    }
+    pickup_ack(acc);
+    if (!pickup_wait_quiet(acc, 400, 2000)) {
+        ESP_LOGW(TAG, "pickup INT1 stuck high, key only");
+        return false;
+    }
+    sc7a20h_config_light_sleep_wakeup(acc);
+    if (!pickup_wait_quiet(acc, 400, 1500)) {
+        gpio_wakeup_disable(sc7a20h_int1_gpio(acc));
+        ESP_LOGW(TAG, "pickup INT1 re-asserted, key only");
+        return false;
+    }
+    // 安静窗口里 INT1 闪过的话 ESP 会留着一个高电平唤醒，关掉再打开清掉。/ If INT1 glitched in the quiet window the ESP
+    // keeps a high-level wake pending; disable then re-enable to clear it.
+    gpio_wakeup_disable(sc7a20h_int1_gpio(acc));
+    sc7a20h_config_light_sleep_wakeup(acc);
+    if (sc7a20h_int1_level(acc) > 0) {
+        gpio_wakeup_disable(sc7a20h_int1_gpio(acc));
+        ESP_LOGW(TAG, "pickup INT1 high at sleep, key only");
+        return false;
+    }
+    return true;
+}
+
+bool tos_power_light_sleep(bool pickup_wake) {
     wait_key_idle(800);
     epd_poweroff();
     ensure_panel_off();
     periph_suspend(false);
     arm_ioe_wakeup();
-    ESP_LOGI(TAG, "light sleep, wake on IOE_INT GPIO%d", READ_PICO_IOE_INT_GPIO);
+    const bool acc_armed = pickup_wake && s_acc != NULL;
+    const bool pickup = acc_armed && pickup_arm(s_acc);
+    ESP_LOGI(TAG, "light sleep, wake on IOE_INT GPIO%d%s", READ_PICO_IOE_INT_GPIO, pickup ? " or pickup" : "");
+    bool lifted = false;
 
     read_pico_pmu_drain_events();
     key_fallback_set(pmu_events_stuck());
@@ -183,6 +256,13 @@ void tos_power_light_sleep(void) {
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
+        // 睡前 INT1 又起来了：确认掉，等它落下再睡。/ INT1 rose again before sleeping: acknowledge and wait for it to
+        // fall before sleeping.
+        if (!slept && pickup && sc7a20h_int1_level(s_acc) > 0) {
+            pickup_ack(s_acc);
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
         if (slept && ioe_low) {
             if (key_wake_check("ioe low")) break;
             read_pico_clear_ioe_int();
@@ -196,8 +276,10 @@ void tos_power_light_sleep(void) {
         }
         // 浅睡会暂停缓存，主循环的栈在 PSRAM 里，交给内部内存栈上的帮手去睡。/ Light sleep suspends the cache and
         // the loop's stack is in PSRAM, so the helper on an internal stack does the sleeping.
+        const int64_t t0 = esp_timer_get_time();
         tos_internal_call(light_sleep_call, NULL);
         slept = true;
+        const int64_t dt_ms = (esp_timer_get_time() - t0) / 1000;
         const bool by_timer = (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_TIMER)) != 0;
         if (by_timer && ioe_stuck) {
             read_pico_clear_ioe_int();
@@ -209,13 +291,40 @@ void tos_power_light_sleep(void) {
         }
         read_pico_clear_ioe_int();
         if (key_wake_check(by_timer ? "timer" : "sleep")) break;
+        if (pickup && sc7a20h_int1_level(s_acc) > 0 && pickup_ia(s_acc)) {
+            // 刚睡下就醒的是放下设备时的余震，不算。/ A wake right after falling asleep is the jolt of putting the
+            // device down; ignore it.
+            if (dt_ms < 80) {
+                ESP_LOGW(TAG, "pickup ignored, slept %lld ms", (long long)dt_ms);
+                pickup_ack(s_acc);
+                pickup_wait_quiet(s_acc, 400, 1500);
+                continue;
+            }
+            lifted = true;
+            ESP_LOGI(TAG, "pickup wake");
+            break;
+        }
+        if (pickup && sc7a20h_int1_level(s_acc) > 0) {
+            pickup_ack(s_acc);
+            pickup_wait_quiet(s_acc, 400, 1500);
+        }
     }
 
     gpio_wakeup_disable((gpio_num_t)READ_PICO_IOE_INT_GPIO);
     key_fallback_set(false);
+    if (acc_armed) {
+        // 收回运动中断，加速度计回到睡前的状态（periph_resume 按睡前开没开再上电）。/ Take back the motion interrupt;
+        // the accelerometer returns to its pre-sleep state (periph_resume powers it up if it was on).
+        gpio_wakeup_disable(sc7a20h_int1_gpio(s_acc));
+        sc7a20h_events_t ev;
+        sc7a20h_read_events(s_acc, &ev);
+        sc7a20h_power_down(s_acc);
+        sc7a20h_int1_begin(s_acc);
+    }
     periph_resume();
     read_pico_pmu_drain_events();
-    ESP_LOGI(TAG, "woke");
+    ESP_LOGI(TAG, "woke%s", lifted ? " (pickup)" : "");
+    return lifted;
 }
 
 // PMU 收到关机后会拉低 EN，主机在这之前停住；等这么久还没断电就算失败。/ After the power-off command the PMU drops EN

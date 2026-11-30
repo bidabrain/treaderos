@@ -59,6 +59,7 @@ static bool s_has_wifi, s_from_treader, s_online;
 static int s_scale;
 static char s_wallpaper[200];
 static int s_lock_idle = 2, s_lock_mode, s_text_depth;
+static bool s_pickup;
 static volatile bool s_hold;      // 传文件时一直开着，不按空闲关 / Kept on for a transfer, no idle shutdown
 static volatile bool s_ap;        // 开着设备热点 / The device hotspot is on
 static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
@@ -127,12 +128,15 @@ void tos_net_reload(void) {
     int scale = 0;
     char wallpaper[200] = "";
     int lock_idle = 2, lock_mode = 0, text_depth = 0;
+    bool pickup = false;
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* sc = tos_json_find(cfg, "scale");
         scale = sc ? atoi(sc) : 0;
+        const char* pk = tos_json_find(cfg, "pickup_wake");
+        pickup = pk && atoi(pk) == 1;
         const char* td = tos_json_find(cfg, "text_depth");
         if (td) text_depth = atoi(td) >= 0 && atoi(td) <= 2 ? atoi(td) : 0;
         const char* li = tos_json_find(cfg, "lock_idle");
@@ -168,6 +172,7 @@ void tos_net_reload(void) {
     s_lock_idle = lock_idle < 0 ? 0 : lock_idle;
     s_lock_mode = lock_mode;
     s_text_depth = text_depth;
+    s_pickup = pickup;
     xSemaphoreGive(s_lock);
     memset(token, 0, sizeof(token));
     ESP_LOGI(TAG, "config: wifi %s%s, host %s, %s", has_wifi ? ssid : "none", from_treader ? " (Treader)" : "",
@@ -194,13 +199,15 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     bool wifi = false;
     int scale = 0;
     char wallpaper[200] = "";
-    int lock_idle = -1, lock_mode = -1, text_depth = -1;
+    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1;
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* td = tos_json_find(cfg, "text_depth");
         if (td) text_depth = atoi(td);
+        const char* pk = tos_json_find(cfg, "pickup_wake");
+        if (pk) pickup = atoi(pk) == 1;
         const char* li = tos_json_find(cfg, "lock_idle");
         if (li) lock_idle = atoi(li);
         const char* lm = tos_json_find(cfg, "lock_mode");
@@ -222,6 +229,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->lock_idle >= 0) lock_idle = c->lock_idle;
     if (c->lock_mode >= 0) lock_mode = c->lock_mode;
     if (c->text_depth > 0) text_depth = c->text_depth - 1;
+    if (c->pickup > 0) pickup = c->pickup == 2;
     if (c->clear_wifi) {
         wifi_changed = wifi;
         wifi = false;
@@ -250,6 +258,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (lock_idle >= 0) fprintf(f, ",\n  \"lock_idle\": %d", lock_idle);
         if (lock_mode >= 0) fprintf(f, ",\n  \"lock_mode\": %d", lock_mode);
         if (text_depth >= 0) fprintf(f, ",\n  \"text_depth\": %d", text_depth);
+        if (pickup >= 0) fprintf(f, ",\n  \"pickup_wake\": %d", pickup);
         if (wallpaper[0]) {
             fputs(",\n  \"wallpaper\": ", f);
             put_json_str(f, wallpaper);
@@ -296,6 +305,7 @@ void tos_net_status(tos_net_status_t* out) {
     memcpy(out->wallpaper, s_wallpaper, sizeof(out->wallpaper));
     out->lock_idle = s_lock_idle;
     out->lock_mode = s_lock_mode;
+    out->pickup_wake = s_pickup;
     out->text_depth = s_text_depth;
     xSemaphoreGive(s_lock);
 }
