@@ -137,6 +137,39 @@ static void build_grid(tos_tree_t* t) {
 // 标签很多的一页（像 WEBTOON 的类型）：标签换行成几行胶囊，下面一行分类，再加一个封面网格和底栏，看三档显示
 // 大小下都排得下、能翻页。/ A page with many labels (like WEBTOON genres): they wrap into rows of capsules, then a
 // cover grid and a dock, checking that all three display sizes fit and page.
+// 帖子卡片（照 Treader 的小红书、微博、X 列表）：左图、下图、没图、评论（不画头像），正文长短不一，看三档显示大小下
+// 都在一页里、能翻到。/ Post cards (after Treader's Xiaohongshu, Weibo and X lists): picture left, picture below, no
+// picture and a comment (no avatar) with bodies of different lengths, checking that each stays on one page at all three
+// display sizes and can be reached.
+static void build_posts(tos_tree_t* t) {
+    tos_node_t* page = tos_add(t, NULL, TOS_PAGE, "小红书");
+    page->flags = TOS_F_BACK;
+    static const char* const LONG = "周末去了一趟山里，空气很好，拍了好多照片。路上遇到一只很亲人的小猫，一直跟着我们走到山脚下。"
+                                    "回来的时候顺便买了当地的蜂蜜和笋干，推荐给大家。";
+    for (int i = 0; i < 9; i++) {
+        tos_node_t* p = tos_add(t, page, TOS_POST, i % 3 == 2 ? "今天天气不错" : LONG);
+        char who[32];
+        snprintf(who, sizeof(who), "作者 %d 号", i + 1);
+        p->sub = tos_str(t, who);
+        p->meta = tos_str(t, i % 2 ? "12:30 · 6 张图" : "11-28");
+        p->foot = tos_str(t, "赞 1.2万 · 评论 345");
+        p->num = i % 3 == 1 ? 6 : 3;
+        if (i % 3 == 0) {
+            p->value = tos_str(t, "tools/render/fixtures/progressive-small.jpg");
+            p->flags |= TOS_F_SIDE;
+        } else if (i % 3 == 1) {
+            p->value = tos_str(t, "tools/render/fixtures/progressive-small.jpg");
+        }
+        if (i == 0) p->flags |= TOS_F_DOT;
+        if (i == 8) {
+            p->flags |= TOS_F_NOAVATAR;
+            p->meta = NULL;
+            p->text = tos_str(t, "最后一条评论");
+        }
+        p->on_tap = H_CELL;
+    }
+}
+
 static const char* const GENRES[] = {"类型一", "奇幻", "动作", "日常", "超能力", "科幻", "运动", "书库", "漫画",
                                      "全部", "设置", "同步", "列表", "文本", "网格", "显示", "关于", "最后一个"};
 static void build_chips(tos_tree_t* t) {
@@ -178,6 +211,7 @@ tos_tree_t* demo_build(void) {
     case DEMO_TEXT: build_text(t); break;
     case DEMO_GRID: build_grid(t); break;
     case DEMO_CHIPS: build_chips(t); break;
+    case DEMO_POSTS: build_posts(t); break;
     }
     return t;
 }

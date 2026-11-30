@@ -322,7 +322,10 @@ async function takeError(ctx, key) {
 
 /* ---- 设备接口 / Device functions ---- */
 
-const brief = (p) => ({ id: p.id, title: (p.rtBy ? "🔁 " : "") + p.title, author: p.user, likes: p.likes, time: p.time, images: p.images.length });
+const brief = (p) => ({
+  id: p.id, title: (p.rtBy ? "🔁 " : "") + p.title, author: p.user, likes: p.likes, time: p.time, at: Date.parse(p.time) || 0,
+  comments: p.replies || "", reposts: p.reposts || "", images: p.images.length,
+});
 
 export async function status(ctx) {
   useSettings(ctx);
@@ -538,4 +541,51 @@ export async function panel(ctx) {
     text: `为你推荐上次：${when(st.last.foryou)}；正在关注上次：${when(st.last.following)}` + (followingOn(ctx) ? "" : "（正在关注已关）") + (asleep() ? `。现在是睡眠时段（${SLEEP.start}～${SLEEP.end}）。` : "。"),
   });
   return { blocks };
+}
+
+/* ---- 列表缩略图 / List thumbnails ---- */
+
+// X 列表卡片正文下面的图（照 Treader）：取第一张，铺满裁成 480×310 灰度基准 JPEG 交给设备，尽力而为，拿不到给
+// {blob: null}。/ The picture under an X list card's text (as Treader): fill-crop the first to a 480x310 gray baseline JPEG, best effort.
+// 设备存好后调 thumbDone 删掉宿主这份；一天没取走的下次顺手清掉。/ thumbDone removes the host copy once the device saved
+// it; copies left for a day are cleared on the next call.
+export async function thumb(ctx, { id } = {}) {
+  const st = await load(ctx);
+  const p = st.posts[String(id || "")];
+  const url = p ? (p.images[0] || "") : "";
+  const thumbs = (await ctx.kv.get("thumbs")) || {};
+  for (const [k, v] of Object.entries(thumbs)) {
+    if (Date.now() - (v.t || 0) > 86400000) {
+      await ctx.blob.remove(v.blob);
+      delete thumbs[k];
+    }
+  }
+  if (!url) {
+    await ctx.kv.set("thumbs", thumbs);
+    return { blob: null };
+  }
+  let jpg;
+  try {
+    const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0" } });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    jpg = await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { width: 480, height: 310, fit: "cover", quality: 80 });
+  } catch {
+    await ctx.kv.set("thumbs", thumbs);
+    return { blob: null };
+  }
+  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  if (thumbs[id] && thumbs[id].blob.$blob !== blob.$blob) await ctx.blob.remove(thumbs[id].blob);
+  thumbs[id] = { blob, t: Date.now() };
+  await ctx.kv.set("thumbs", thumbs);
+  return { blob };
+}
+
+export async function thumbDone(ctx, { id } = {}) {
+  const thumbs = (await ctx.kv.get("thumbs")) || {};
+  if (thumbs[id]) {
+    await ctx.blob.remove(thumbs[id].blob);
+    delete thumbs[id];
+    await ctx.kv.set("thumbs", thumbs);
+  }
+  return { ok: true };
 }

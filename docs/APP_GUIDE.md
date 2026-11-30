@@ -39,6 +39,7 @@ Every block and API an app can use, in one table; details follow in the sections
 | 设备积木 | `progress` | 进度条 | 3.2 |
 | 设备积木 | `input` | 点了打开系统键盘 | 3.2 |
 | 设备积木 | `grid` | 三列封面网格（图片或文字封面、角标） | 3.2 |
+| 设备积木 | `post` | 帖子卡片：头像、作者、时间、几行正文、缩略图（左边或正文下面）、赞和评论；也当评论用 | 3.2 |
 | 设备积木 | `apps` | 四列圆形图标 | 3.2 |
 | 设备积木 | `stack` | 一行并排几个积木 | 3.2 |
 | 设备积木 | `qr` | 二维码 | 3.2 |
@@ -232,6 +233,7 @@ ui.render({
 | `grid` | `cells: [{text, badge, image, onTap}]` | 三列封面网格；`image` 是卡上图片路径（见 3.6，JPEG / PNG 或 `fs.makeCover` 做的 `.cov`），没有就画文字封面；缩略图系统缓存最近 12 张 |
 | `apps` | `items: [{text, icon, badge, onTap}]` | 桌面那种四列圆形图标 |
 | `stack` | `items: [积木…]` | 一行里并排几个（等宽），常放两个按钮 |
+| `post` | `author`、`meta`、`text`、`lines`、`image`、`imageLeft`、`avatar`、`dot`、`foot`、`onTap` | 帖子卡片（小红书、微博、X 这类内容流）：头像（名字第一个字）加粗体 `author`，下面一行灰字 `meta`（时间、图数）；`text` 正文最多 `lines` 行（默认 4，`0` 是一页放得下的全部），多出来的用省略号；`image` 是卡上缩略图路径（见 3.6），`imageLeft: true` 放左边（3:4 封面），不写放在正文下面；还没下好的图画浅灰块；`foot` 底边灰字（赞、评论）；`dot: true` 头像上画黑点（没看过）；`avatar: false` 不画头像，当评论用。一张卡总在一页里，放不下就少画几行正文 |
 | `qr` | `value`、`size` | 二维码 |
 | `divider` / `spacer` | `height` | 分隔线 / 空白 |
 
@@ -531,6 +533,7 @@ data/                        ← compose 里挂进容器的 /data
 - **进度**：看书看漫画用 `onProgress` 随时存，不要只在返回时存（应用随时可能被切走）。
 - **删东西要确认**：删书、删漫画、卸载都先弹 `dialog`，说清楚删了找不回来。
 - **按时拉内容**：放进 `schedule`，间隔、开关、睡眠时段做成设置项让用户改；设备上的“刷新”只是立刻多拉一次。
+- **内容流列表**：用 `post` 卡片。缩略图让宿主裁好转灰度（`ctx.image.gray`，`fit: "cover"`；左边封面 300×400，正文下面的图 480×310），设备后台一张张取、存进 `data:` 下面并限制张数，每取到几张重画一次；完整写法见 `apps/xhs.notes`（`thumb` / `thumbDone`）。点开一条照样用 `tabs` 分“图片 N | 正文 | 评论 N”，评论用 `post` 加 `avatar: false`。
 - **关注列表、登录**：放在宿主面板页（5.2），列表存在 `ctx.kv`；用 WebDAV 备份的写法见 `apps/xhs.notes/dav.js`（小红书、微博的备份文件和 Treader 同名同格式，能互相恢复）。
 
 ---

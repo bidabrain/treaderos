@@ -442,7 +442,7 @@ static tos_kind_t kind_of(const char* t) {
         {"section", TOS_SECTION}, {"tabs", TOS_TABS},       {"row", TOS_ROW},         {"text", TOS_TEXT},
         {"button", TOS_BUTTON},   {"toggle", TOS_TOGGLE},   {"progress", TOS_PROGRESS}, {"input", TOS_INPUT},
         {"grid", TOS_GRID},       {"stack", TOS_STACK},     {"divider", TOS_DIVIDER}, {"spacer", TOS_SPACER},
-        {"qr", TOS_QR},           {"apps", TOS_APPS},
+        {"qr", TOS_QR},           {"apps", TOS_APPS},       {"post", TOS_POST},
     };
     for (size_t i = 0; t && i < sizeof(K) / sizeof(K[0]); i++)
         if (!strcmp(t, K[i].name)) return K[i].kind;
@@ -506,6 +506,23 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
         }
         n->on_tap = prop_fn(o, "onTap", HK_TAP, 0);
         break;
+    // 帖子卡片：{type:"post", author, meta, text, lines, image, imageLeft, avatar, dot, foot, onTap}。/ Post card.
+    case TOS_POST: {
+        n->sub = prop_str(b, o, "author");
+        n->meta = prop_str(b, o, "meta");
+        n->foot = prop_str(b, o, "foot");
+        n->value = prop_card_path(b, o, "image");
+        n->num = prop_int(o, "lines", 4);
+        if (prop_bool(o, "imageLeft")) n->flags |= TOS_F_SIDE;
+        if (prop_bool(o, "dot")) n->flags |= TOS_F_DOT;
+        {
+            JSValue a = JS_GetPropertyStr(s_ctx, o, "avatar");
+            if (JS_IsBool(a) && !JS_ToBool(s_ctx, a)) n->flags |= TOS_F_NOAVATAR;
+            JS_FreeValue(s_ctx, a);
+        }
+        n->on_tap = prop_fn(o, "onTap", HK_TAP, 0);
+        break;
+    }
     case TOS_TABS: {
         JSValue items = JS_GetPropertyStr(s_ctx, o, "items");
         int64_t count = 0;

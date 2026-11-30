@@ -157,6 +157,7 @@ function noteOf(item, source) {
     author: String(user.nickname || user.nickName || ""),
     likes: String((card.interactInfo && card.interactInfo.likedCount) || ""),
     ratio: cover.width && cover.height ? +(cover.height / cover.width).toFixed(2) : 0,
+    cover: String(cover.urlDefault || cover.urlPre || cover.url || ((cover.infoList || [])[0] || {}).url || ""),
     source,
   };
 }
@@ -320,7 +321,10 @@ async function takeError(ctx, key) {
 /* ---- 设备接口 / Device functions ---- */
 
 function brief(n) {
-  return { id: n.id, title: n.title, author: n.author, likes: n.likes, fetched: n.fetched, source: n.source, ratio: n.ratio };
+  return {
+    id: n.id, title: n.title, author: n.author, likes: n.likes, fetched: n.fetched, source: n.source, ratio: n.ratio,
+    comments: (n.detail && n.detail.commentCount) || "", images: n.detail ? n.detail.images.length : 0,
+  };
 }
 
 export async function status(ctx) {
@@ -587,4 +591,51 @@ export async function restore(ctx) {
   }
   await ctx.kv.set("creators", list);
   return { message: "恢复了 " + n + " 个作者（已有的不重复）" };
+}
+
+/* ---- 列表缩略图 / List thumbnails ---- */
+
+// 小红书列表卡片左边的封面（照 Treader）：取笔记封面，铺满裁成 300×400 灰度基准 JPEG 交给设备，尽力而为，拿不到给
+// {blob: null}。/ The cover on the left of a Xiaohongshu list card (as Treader): fill-crop it to a 300x400 gray baseline JPEG, best effort.
+// 设备存好后调 thumbDone 删掉宿主这份；一天没取走的下次顺手清掉。/ thumbDone removes the host copy once the device saved
+// it; copies left for a day are cleared on the next call.
+export async function thumb(ctx, { id } = {}) {
+  const st = await load(ctx);
+  const p = st.notes[String(id || "")];
+  const url = p ? (p.cover || (p.detail && p.detail.images[0]) || "") : "";
+  const thumbs = (await ctx.kv.get("thumbs")) || {};
+  for (const [k, v] of Object.entries(thumbs)) {
+    if (Date.now() - (v.t || 0) > 86400000) {
+      await ctx.blob.remove(v.blob);
+      delete thumbs[k];
+    }
+  }
+  if (!url) {
+    await ctx.kv.set("thumbs", thumbs);
+    return { blob: null };
+  }
+  let jpg;
+  try {
+    const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    jpg = await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { width: 300, height: 400, fit: "cover", quality: 80 });
+  } catch {
+    await ctx.kv.set("thumbs", thumbs);
+    return { blob: null };
+  }
+  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  if (thumbs[id] && thumbs[id].blob.$blob !== blob.$blob) await ctx.blob.remove(thumbs[id].blob);
+  thumbs[id] = { blob, t: Date.now() };
+  await ctx.kv.set("thumbs", thumbs);
+  return { blob };
+}
+
+export async function thumbDone(ctx, { id } = {}) {
+  const thumbs = (await ctx.kv.get("thumbs")) || {};
+  if (thumbs[id]) {
+    await ctx.blob.remove(thumbs[id].blob);
+    delete thumbs[id];
+    await ctx.kv.set("thumbs", thumbs);
+  }
+  return { ok: true };
 }

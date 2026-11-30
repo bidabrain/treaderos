@@ -4,7 +4,7 @@
     "zh": "X",
     "en": "X"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icon": "x",
   "runtime": 1,
   "permissions": [
@@ -21,7 +21,9 @@
       "note",
       "images",
       "release",
-      "resume"
+      "resume",
+      "thumb",
+      "thumbDone"
     ]
   },
   "server": {

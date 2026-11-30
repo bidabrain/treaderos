@@ -4,7 +4,7 @@
     "zh": "微博",
     "en": "Weibo"
   },
-  "version": "0.2.1",
+  "version": "0.3.0",
   "icon": "weibo",
   "runtime": 1,
   "permissions": [
@@ -21,7 +21,9 @@
       "note",
       "images",
       "release",
-      "resume"
+      "resume",
+      "thumb",
+      "thumbDone"
     ]
   },
   "server": {

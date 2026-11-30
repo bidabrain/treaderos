@@ -708,10 +708,44 @@ int main(int argc, char** argv) {
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
     // offline refresh gives a readable message without crashing.
     {
-        const char* feeds[][2] = {{"xhs.notes-0.2.1.tpk", "xhs.notes"}, {"weibo.posts-0.2.1.tpk", "weibo.posts"},
-                                  {"x.posts-0.2.0.tpk", "x.posts"}};
+        const char* feeds[][3] = {{"xhs.notes-0.3.0.tpk", "xhs.notes", "follow"},
+                                  {"weibo.posts-0.3.0.tpk", "weibo.posts", "follow"},
+                                  {"x.posts-0.3.0.tpk", "x.posts", "foryou"}};
         for (int i = 0; i < 3; i++) {
             put_inbox(feeds[i][0]);
+            // 离线时显示上次存的列表：放三条进应用数据，第一条带缩略图，看卡片画得对。/ Offline the last saved list
+            // shows: put three posts in the app's data, the first with a thumbnail, to check the cards.
+            {
+                char dir[200], path[260];
+                snprintf(dir, sizeof(dir), ROOT "/%s", feeds[i][1]);
+                mkdir(dir, 0755);
+                snprintf(dir, sizeof(dir), ROOT "/%s/data", feeds[i][1]);
+                mkdir(dir, 0755);
+                snprintf(path, sizeof(path), "%s/thumbs", dir);
+                mkdir(path, 0755);
+                snprintf(path, sizeof(path), "%s/thumbs/p1.jpg", dir);
+                FILE* src = fopen("tools/render/fixtures/progressive-small.jpg", "rb");
+                FILE* dst = fopen(path, "wb");
+                char buf[8192];
+                size_t n;
+                while (src && dst && (n = fread(buf, 1, sizeof(buf), src)) > 0) fwrite(buf, 1, n, dst);
+                if (src) fclose(src);
+                if (dst) fclose(dst);
+                snprintf(path, sizeof(path), "%s/store.json", dir);
+                FILE* f = fopen(path, "wb");
+                if (f) {
+                    fprintf(f,
+                            "{\"seg\":\"%s\",\"seen\":[\"p2\"],\"lists\":{\"%s\":["
+                            "{\"id\":\"p1\",\"title\":\"周末去山里走了走，空气很好，拍了好多照片，回来顺便买了蜂蜜\","
+                            "\"author\":\"山里人\",\"likes\":\"1.2万\",\"comments\":\"345\",\"reposts\":\"12\",\"images\":3},"
+                            "{\"id\":\"p2\",\"title\":\"今天天气不错\",\"author\":\"晴天\",\"likes\":\"8\",\"images\":0},"
+                            "{\"id\":\"p3\",\"title\":\"一条很长的正文，用来看折行和省略号。一条很长的正文，用来看折行和省略号。"
+                            "一条很长的正文，用来看折行和省略号。一条很长的正文，用来看折行和省略号。\",\"author\":\"长文作者\","
+                            "\"likes\":\"99\",\"images\":1}]}}",
+                            feeds[i][2], feeds[i][2]);
+                    fclose(f);
+                }
+            }
             launcher();
             open_app(feeds[i][1]);
             settle_net();

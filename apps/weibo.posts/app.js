@@ -1,38 +1,67 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 内容流应用的设备部分（小红书、微博、X 三个共用这一份写法，只是 APP 不同）：分段列表、刷新（宿主在后台用共享
-// 浏览器取，按它的防风控节奏）、帖子正文和评论、看图（宿主把图打成一屏一页的 CBZ，存进应用缓存，用阅读页看）。
-// 列表存在应用数据里，离线也能看上次的；看过的图只留最近 30 条。暂停时显示原因和“继续”。
-// The device half of the feed apps (Xiaohongshu, Weibo and X share this code with a different APP): segmented lists,
-// refreshes (the host fetches in the background with the shared browser at its anti-risk pace), post text and
-// comments, and images (the host packs them into a one-page-per-screen CBZ, saved in the app cache and read in the
-// reading page). Lists are kept in the app's data for offline reading; only the last 30 posts' images are kept. A
-// pause shows its reason and a "continue" button.
+// 内容流应用的设备部分（小红书、微博、X 三个共用这一份写法，只是 APP 不同），界面照 Treader 的这三个标签：
+// - 列表是帖子卡片：头像、粗体作者、时间和图数，正文几行，底边赞和评论；小红书封面在左，微博、X 的第一张图在正文
+//   下面；没看过的头像上有黑点。缩略图由宿主裁好转灰度，存在应用数据里（最多 150 张）。
+// - 点开一条：顶上分段“图片 N | 正文 | 评论 N”；图片是宿主打成一屏一页的 CBZ，用阅读页看（存在应用缓存里，只留最近
+//   30 条）；正文和评论按页翻。
+// - 刷新由宿主在后台用共享浏览器取（按它的防风控节奏）；暂停时显示原因和“继续”。列表存在应用数据里，离线也能看。
+// The device half of the feed apps (Xiaohongshu, Weibo and X share this code with a different APP), laid out after
+// Treader's three tabs:
+// - The list is post cards: avatar, bold author, time and picture count, a few lines of text, likes and comments at the
+//   bottom; the Xiaohongshu cover sits on the left, the first Weibo / X picture below the text; unseen posts have a
+//   dot on the avatar. Thumbnails are cropped and grayed by the host and kept in the app's data (at most 150).
+// - Opening one: a "Pictures N | Text | Comments N" segment on top; pictures are a one-page-per-screen CBZ from the
+//   host read in the reading page (kept in the app cache, last 30 posts only); text and comments turn by page.
+// - Refreshes are fetched by the host in the background with the shared browser (at its anti-risk pace); a pause shows
+//   its reason and "continue". Lists are kept in the app's data for offline reading.
 
 const APP = {
   title: "微博",
   segs: [["follow", "关注"], ["hot", "热门"]],
   item: "微博",
   empty: { follow: "还没有关注的微博。在宿主面板 › 应用 › 微博 › 面板里添加关注的人，宿主会按时自动拉，也可以点“刷新”。", hot: "点“刷新”看热门。" },
+  // 第一张图在正文下面（照 Treader 的微博卡片）。/ The first picture below the text (as Treader's Weibo cards).
+  imageLeft: false,
+  lines: 4,
+  titled: false,
+  hasThumb: (b) => b.images > 0,
+  foot: (b) => [b.reposts ? "转发 " + b.reposts : "", b.comments ? "评论 " + b.comments : "", b.likes ? "赞 " + b.likes : ""].filter(Boolean).join(" · ") || undefined,
 };
 
 let seg = storage.get("seg", APP.segs[0][0]);
 let lists = storage.get("lists", {});   // seg → [brief]
 let cached = storage.get("cached", []); // 存在卡上的图包 id，新的在前 / image packs on the card, newest first
+let thumbs = storage.get("thumbs", []); // 存在卡上的缩略图 id，新的在前 / thumbnails on the card, newest first
+let seen = storage.get("seen", []);     // 看过的帖子 id，新的在前 / posts opened, newest first
 let page = "list";
 let post = null;                        // {brief, detail}
+let tab = 1;                            // 帖子页：1 正文，2 评论 / Post page: 1 text, 2 comments
 let busy = "";
 let note = "";
 let status = null;
 let polling = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const thumbPath = (id) => "data:thumbs/" + id + ".jpg";
 
 function save() {
   storage.set("seg", seg);
   storage.set("lists", lists);
   storage.set("cached", cached);
+  storage.set("thumbs", thumbs);
+  storage.set("seen", seen);
 }
+
+// 今天的写时分，别的写月日（照 Treader）。/ Today shows hours and minutes; other days show month and day (as Treader).
+function when(ms) {
+  if (!ms || ms < 1e9) return "";
+  const t = new Date(ms > 1e11 ? ms : ms * 1000), now = new Date(os.now());
+  const p = (n) => String(n).padStart(2, "0");
+  return t.toDateString() === now.toDateString() ? p(t.getHours()) + ":" + p(t.getMinutes()) : p(t.getMonth() + 1) + "-" + p(t.getDate());
+}
+
+const join = (parts) => parts.filter(Boolean).join(" · ");
 
 async function loadStatus() {
   try {
@@ -51,7 +80,46 @@ async function loadFeed() {
   } catch (e) {
     note = "连不上宿主，显示的是上次的列表（" + e.message + "）";
   }
+  fetchThumbs();
 }
+
+/* ---- 缩略图 / Thumbnails ---- */
+
+// 后台一张张取列表的缩略图，每到三张重画；切走了就停。/ Fetch the list's thumbnails one by one in the background,
+// redrawing every three; stop when the list changes.
+const thumbTried = new Set();   // 这次打开试过的，不再重试 / Tried during this run; not retried
+let fetching = false;
+async function fetchThumbs() {
+  if (fetching) return;
+  fetching = true;
+  const here = seg;
+  let fresh = 0;
+  try {
+    for (const b of (lists[seg] || []).slice(0, 50)) {
+      if (page !== "list" || seg !== here) break;
+      if (!APP.hasThumb(b) || thumbTried.has(b.id) || fs.stat(thumbPath(b.id))) continue;
+      thumbTried.add(b.id);
+      try {
+        const r = await remote.call("thumb", { id: b.id });
+        if (!r.blob) continue;
+        await remote.save(r.blob, thumbPath(b.id));
+        await remote.call("thumbDone", { id: b.id });
+      } catch {
+        continue;
+      }
+      thumbs = [b.id, ...thumbs.filter((x) => x !== b.id)];
+      for (const id of thumbs.slice(150)) fs.remove(thumbPath(id));
+      thumbs = thumbs.slice(0, 150);
+      storage.set("thumbs", thumbs);
+      if (++fresh % 3 === 0) draw();
+    }
+  } finally {
+    fetching = false;
+  }
+  if (fresh % 3 && page === "list") draw();
+}
+
+/* ---- 刷新 / Refresh ---- */
 
 async function refresh() {
   busy = "正在请宿主刷新…";
@@ -100,7 +168,10 @@ async function resume() {
 
 async function openPost(b) {
   page = "post";
+  tab = 1;
   post = { brief: b, detail: null };
+  seen = [b.id, ...seen.filter((x) => x !== b.id)].slice(0, 600);
+  storage.set("seen", seen);
   busy = "正在取正文…";
   note = "";
   draw();
@@ -160,12 +231,29 @@ async function showImages(b) {
     }
     busy = "";
   }
-  const r = await ui.read({ src: file, saveTo: "pictures:微博" });
+  const r = await ui.read({ src: file, saveTo: "pictures:" + APP.title });
   if (r.error) note = "打不开：" + r.error;
   draw();
 }
 
 /* ---- 页面 / Pages ---- */
+
+function card(b) {
+  const pics = b.images ? b.images + " 张图" : "";
+  const img = APP.hasThumb(b) ? thumbPath(b.id) : undefined;
+  return {
+    type: "post",
+    author: b.author || b.user || APP.title + "用户",
+    meta: join([when(b.at || b.fetched), pics]),
+    text: b.title || b.text || "（没有文字）",
+    lines: APP.lines,
+    image: img,
+    imageLeft: APP.imageLeft,
+    dot: !seen.includes(b.id),
+    foot: APP.foot(b),
+    onTap() { openPost(b); },
+  };
+}
 
 function listPage() {
   const body = [];
@@ -190,15 +278,7 @@ function listPage() {
   if (note) body.push({ type: "text", text: note });
   const items = lists[seg] || [];
   if (!items.length && !busy) body.push({ type: "text", text: APP.empty[seg] || "还没有内容，点“刷新”。" });
-  for (const b of items) {
-    body.push({
-      type: "row",
-      text: b.title || b.text || "（没有标题）",
-      sub: [b.author || b.user, b.likes ? "赞 " + b.likes : ""].filter(Boolean).join(" · "),
-      chevron: true,
-      onTap() { openPost(b); },
-    });
-  }
+  for (const b of items) body.push(card(b));
   ui.render({ title: APP.title, back: true, body, dock: [{ text: "刷新", icon: "refresh", onTap: refresh }] });
 }
 
@@ -206,18 +286,54 @@ function postPage() {
   const b = post.brief;
   const d = post.detail;
   const body = [];
+  const nImg = (d && d.images) || b.images || 0;
+  const comments = (d && d.comments) || [];
+  // 照 Treader：图片 N | 正文 | 评论 N；点“图片”直接打开看图。/ As Treader: Pictures N | Text | Comments N; tapping
+  // "Pictures" opens the pictures.
+  body.push({
+    type: "tabs",
+    items: ["图片 " + nImg, "正文", "评论 " + (d ? comments.length : (b.comments || 0))],
+    value: tab,
+    onChange(i) {
+      if (i === 0) {
+        if (nImg) showImages(b);
+        else {
+          note = "这条没有图片";
+          draw();
+        }
+        return;
+      }
+      tab = i;
+      draw();
+    },
+  });
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
-  body.push({ type: "row", text: b.author || b.user || "", value: d && d.likes ? "赞 " + d.likes : "" });
-  if (d) {
-    if (d.images) body.push({ type: "button", text: "看图（" + d.images + " 张）", primary: true, onTap() { showImages(b); } });
-    if (d.body || d.text) body.push({ type: "text", text: d.body || d.text });
-    if (d.comments && d.comments.length) {
-      body.push({ type: "section", text: "评论" });
-      for (const c of d.comments) body.push({ type: "row", text: c.text, sub: c.user + (c.likes ? " · 赞 " + c.likes : "") });
+  if (tab === 1) {
+    body.push({
+      type: "post",
+      author: b.author || b.user || APP.title + "用户",
+      meta: join([when(b.at || b.fetched), b.likes ? "赞 " + b.likes : "", d && d.commentCount ? "评论 " + d.commentCount : ""]),
+      text: APP.titled && b.title ? b.title : "",
+      lines: 2,
+    });
+    const text = d ? d.body || d.text || "" : "";
+    if (text) body.push({ type: "text", text });
+    else if (d) body.push({ type: "text", text: "这条没有文字。" });
+  } else if (d) {
+    if (!comments.length) body.push({ type: "text", text: "宿主没有存这条的评论。" });
+    for (const c of comments) {
+      body.push({
+        type: "post",
+        avatar: false,
+        author: c.user || APP.title + "用户",
+        text: c.text || "（空）",
+        lines: 8,
+        foot: c.likes && c.likes !== "0" ? "赞 " + c.likes : undefined,
+      });
     }
   }
-  ui.render({ title: b.title || APP.item, back: true, body });
+  ui.render({ title: APP.item, back: true, body });
 }
 
 function draw() {
@@ -232,6 +348,7 @@ app.onBack(() => {
     note = "";
     busy = "";
     draw();
+    fetchThumbs();
   } else app.exit();
 });
 

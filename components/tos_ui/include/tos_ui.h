@@ -52,6 +52,10 @@ typedef enum {
     TOS_APP,        ///< 图标：text 名字，value 图标（内置图形名或图片路径），sub 角标 / Icon: text name, value icon, sub badge
     TOS_DOCK,       ///< 底栏：页面的子节点，子节点是 BUTTON（value 图标），每页都在 / Dock: a page child with BUTTON
                     ///< children (value is the icon), on every page
+    TOS_POST,       ///< 帖子卡片（照 Treader 的小红书、微博、X 列表）：sub 作者，meta 作者下的灰字，text 正文（num 行，0 是
+                    ///< 放得下的全部），value 图片的卡上路径，foot 底边灰字 / Post card (after Treader's Xiaohongshu, Weibo
+                    ///< and X lists): sub author, meta the gray line under it, text the body (num lines, 0 for all that
+                    ///< fit), value the picture's card path, foot the gray bottom line
 } tos_kind_t;
 
 #define TOS_F_BACK 0x01      ///< 页面：左上角返回 / Page: back arrow
@@ -60,6 +64,10 @@ typedef enum {
 #define TOS_F_DISABLED 0x08  ///< 变灰不响应 / Grayed and inert
 #define TOS_F_CHEVRON 0x10   ///< 行：右边“›” / Row: trailing chevron
 #define TOS_F_LATIN 0x20     ///< 输入框：只用英文键盘，不开拼音 / Input: English keyboard only, no pinyin
+#define TOS_F_DOT 0x40       ///< 帖子：头像右上角黑点（没看过）/ Post: black dot on the avatar (unseen)
+#define TOS_F_SIDE 0x80      ///< 帖子：图片在左边（小红书），不写在正文下面 / Post: picture on the left (Xiaohongshu),
+                             ///< else below the text
+#define TOS_F_NOAVATAR 0x100 ///< 帖子：不画头像（评论）/ Post: no avatar (comments)
 
 typedef struct tos_node tos_node_t;
 struct tos_node {
@@ -67,6 +75,8 @@ struct tos_node {
     const char* text;
     const char* sub;
     const char* value;
+    const char* meta;           ///< POST 作者下的灰字 / POST gray line under the author
+    const char* foot;           ///< POST 底边灰字 / POST gray bottom line
     const char* const* items;   ///< TABS 的选项 / TABS choices
     int item_n;
     int num;

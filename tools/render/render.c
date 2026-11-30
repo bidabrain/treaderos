@@ -203,6 +203,27 @@ static void scenes(void) {
             shot("chips_p2");
         }
     }
+    // 帖子卡片：每张都能翻到（最后一条评论也在），截前两页。/ Post cards: every card can be reached (the last comment
+    // too); the first two pages are shot.
+    demo_set_screen(DEMO_POSTS);
+    commit(TOS_COMMIT_NAV);
+    shot("posts");
+    {
+        static const char* const want[] = {"作者 1 号", "作者 5 号", "最后一条评论"};
+        for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+            int x, y, pg;
+            bool found = false;
+            while (tos_ui_page() > 0) tos_ui_turn(-1);
+            for (pg = 0; pg < 8 && !(found = tos_ui_find_text(want[i], &x, &y)); pg++) tos_ui_turn(1);
+            if (!found) {
+                printf("CHECK %3d%% post \"%s\" not reachable\n", tos_ui_scale(), want[i]);
+                s_bad++;
+            }
+        }
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        tos_ui_turn(1);
+        shot("posts_p2");
+    }
     demo_set_screen(DEMO_SETTINGS);
     commit(TOS_COMMIT_NAV);
     shot("settings");

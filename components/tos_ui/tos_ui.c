@@ -482,8 +482,60 @@ static void layout_text(cursor_t* c, const tos_node_t* n) {
     c->y += S(16);
 }
 
+/* ---- 帖子卡片 / Post cards ---- */
+
+// 照 Treader 的小红书、微博、X 列表：头像加粗体作者，下面一行灰字；正文折几行；图片在左（小红书封面）或在正文下面
+// （微博、X）；底边一行灰字。一张卡总在一页里，放不下就少画几行正文。
+// After Treader's Xiaohongshu, Weibo and X lists: an avatar with the bold author and a gray line below; the body
+// wrapped to a few lines; the picture on the left (a Xiaohongshu cover) or below the text (Weibo, X); a gray bottom
+// line. A card always stays on one page, dropping body lines when it would not fit.
+static int post_px(void) { return S(28); }
+static int post_lh(void) { return S(42); }
+static int post_head_h(const tos_node_t* n) {
+    if (!(n->flags & TOS_F_NOAVATAR)) return S(80);
+    return n->meta ? S(76) : S(46);
+}
+static int post_foot_h(const tos_node_t* n) { return n->foot ? S(44) : 0; }
+static int post_side_w(void) { return S(200); }
+static int post_side_h(void) { return S(266); }
+static int post_img_h(void) { return S(240); }
+static int post_img_w(void) { return content_w() * 3 / 5; }
+static int post_gap(void) { return S(28); }
+static bool post_side(const tos_node_t* n) { return n->value && (n->flags & TOS_F_SIDE); }
+static int post_text_w(const tos_node_t* n) {
+    return post_side(n) ? content_w() - post_side_w() - S(20) : content_w();
+}
+
+// 画 lines 行正文要多高（不含卡片之间的空）。/ Card height with this many body lines (without the gap between cards).
+static int post_h(const tos_node_t* n, int lines) {
+    const int text = post_head_h(n) + lines * post_lh() + (lines ? S(8) : 0) + post_foot_h(n);
+    if (post_side(n)) return text > post_side_h() ? text : post_side_h();
+    return text + (n->value ? post_img_h() + S(12) : 0);
+}
+
+static int post_lines(const tos_node_t* n) {
+    if (!n->text || !n->text[0]) return 0;
+    lines_t L = wrap(n, n->text, post_px(), post_text_w(n));
+    int lines = L.n;
+    heap_caps_free(L.starts);
+    heap_caps_free(L.ends);
+    if (n->num > 0 && lines > n->num) lines = n->num;
+    const int room = body_bottom() - body_top();
+    while (lines > 1 && post_h(n, lines) > room) lines--;
+    return lines;
+}
+
+static void layout_post(cursor_t* c, const tos_node_t* n) {
+    const int lines = post_lines(n), h = post_h(n, lines);
+    need(c, h);
+    box_t* b = place(c, n, BX_BLOCK, (EpdRect){MARGIN, c->y, content_w(), h});
+    if (b) b->line1 = lines;
+    c->y += h + post_gap();
+}
+
 static void layout_block(cursor_t* c, const tos_node_t* n) {
     switch (n->kind) {
+    case TOS_POST: layout_post(c, n); return;
     case TOS_ACTION:
     case TOS_DIALOG: return;
     case TOS_STACK: layout_stack(c, n); return;
@@ -663,6 +715,11 @@ static uint32_t box_hash(const box_t* b) {
         else if (!(n->kind == TOS_TOGGLE && b->role == BX_BLOCK)) h = mix_int(h, n->num);
         h = mix_str(h, n->sub);
         h = mix_str(h, n->value);
+        if (n->kind == TOS_POST) {
+            h = mix_str(h, n->meta);
+            h = mix_str(h, n->foot);
+            h = mix_int(h, b->line1);
+        }
         if (b->role == BX_TAB) {
             h = mix_int(h, b->index);
             h = mix_str(h, b->index < n->item_n ? n->items[b->index] : NULL);
@@ -726,6 +783,100 @@ static void draw_row(const box_t* b) {
                 ink, INK_WHITE, false);
     }
     hline(r.x, r.y + r.height - HAIRLINE, r.width, INK_LINE);
+}
+
+// 头像：浅灰圆里写名字的第一个字（照 Treader）。/ Avatar: the name's first character on a light gray circle (as
+// Treader).
+static void draw_avatar(int x, int y, int d, const char* name) {
+    fill_round((EpdRect){x, y, d, d}, d / 2, INK_LIGHT);
+    char first[8] = "·";
+    if (name && name[0]) {
+        const int l = utf8_len((unsigned char)name[0]);
+        if ((int)strlen(name) >= l) {
+            memcpy(first, name, l);
+            first[l] = 0;
+        }
+    }
+    const int px = d * 28 / 60;
+    bold(true);
+    text_at(x + d / 2, y + (d - px) / 2 - S(2), px, first, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT, false);
+    bold(false);
+}
+
+static void draw_post(const box_t* b) {
+    const tos_node_t* n = b->node;
+    const EpdRect r = b->r;
+    char buf[512];
+    const bool side = post_side(n);
+    const int tx = side ? r.x + post_side_w() + S(20) : r.x, tw = post_text_w(n);
+    if (side) {
+        const EpdRect img = {r.x, r.y, post_side_w(), post_side_h()};
+        fill_round(img, S(12), INK_LIGHT);
+        ticon_thumb(img, n->value);
+    }
+    int y = r.y, ax = tx, aw = tw;
+    if (!(n->flags & TOS_F_NOAVATAR)) {
+        const int d = S(60);
+        draw_avatar(tx, y, d, n->sub);
+        if (n->flags & TOS_F_DOT) {
+            fill_round((EpdRect){tx + d - S(16), y - S(4), S(20), S(20)}, S(10), INK_WHITE);
+            fill_round((EpdRect){tx + d - S(13), y - S(1), S(14), S(14)}, S(7), INK_BLACK);
+        }
+        ax = tx + S(78);
+        aw = tw - S(78);
+    }
+    bold(true);
+    text_at(ax, y + S(2), S(28), fit(n->sub ? n->sub : "", S(28), aw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_BLACK,
+            INK_WHITE, false);
+    bold(false);
+    if (n->meta)
+        text_at(ax, y + S(40), S(22), fit(n->meta, S(22), aw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE,
+                false);
+    y += post_head_h(n);
+    const int lines = b->line1;
+    if (lines > 0) {
+        lines_t L = wrap(n, n->text, post_px(), tw);
+        for (int i = 0; i < lines && i < L.n; i++) {
+            const char* line;
+            if (i == lines - 1 && L.n > lines) {
+                // 最后一行后面还有：剩下的并成一行，放不下用省略号。/ More follows the last line: the rest joined
+                // into one line, ending in an ellipsis.
+                char rest[512];
+                snprintf(rest, sizeof(rest), "%s", n->text + L.starts[i]);
+                for (char* p = rest; *p; p++)
+                    if (*p == '\n') *p = ' ';
+                line = fit(rest, post_px(), tw, buf, sizeof(buf));
+                if (line == rest) {
+                    snprintf(buf, sizeof(buf), "%s", rest);
+                    line = buf;
+                }
+            } else {
+                int len = L.ends[i] - L.starts[i];
+                if (len >= (int)sizeof(buf)) len = sizeof(buf) - 1;
+                memcpy(buf, n->text + L.starts[i], len);
+                buf[len] = 0;
+                line = buf;
+            }
+            text_at(tx, y + i * post_lh() + (post_lh() - post_px()) / 2, post_px(), line, EPD_DRAW_ALIGN_LEFT, INK_BLACK,
+                    INK_WHITE, false);
+        }
+        heap_caps_free(L.starts);
+        heap_caps_free(L.ends);
+        y += lines * post_lh() + S(8);
+    }
+    if (n->value && !side) {
+        const EpdRect img = {r.x, y + S(4), post_img_w(), post_img_h()};
+        fill_round(img, S(12), INK_LIGHT);
+        ticon_thumb(img, n->value);
+        y += post_img_h() + S(12);
+    }
+    if (n->foot) {
+        // 小红书的赞和评论贴着封面底边。/ Xiaohongshu likes and comments sit level with the cover's bottom.
+        const int fy = side && r.y + r.height - post_foot_h(n) > y ? r.y + r.height - post_foot_h(n) : y;
+        text_at(tx, fy + S(8), S(24), fit(n->foot, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE,
+                false);
+    }
+    hline(r.x, r.y + r.height + post_gap() / 2, r.width, INK_LINE);
 }
 
 static void draw_box(const frame_t* f, const box_t* b) {
@@ -854,6 +1005,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
         text_at(r.x, r.y + S(22), S(24), n->text, EPD_DRAW_ALIGN_LEFT, INK_GRAY, INK_WHITE, false);
         return;
     case TOS_ROW: draw_row(b); return;
+    case TOS_POST: draw_post(b); return;
     case TOS_TOGGLE:
         text_at(r.x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)),
                 EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
@@ -1244,7 +1396,9 @@ bool tos_ui_find_text(const char* text, int* x, int* y) {
         const box_t* b = &s_cur.boxes.v[i];
         if (!tappable(b, modal) || !b->node->on_tap) continue;
         const char* t = b->role == BX_TAB && b->index < b->node->item_n ? b->node->items[b->index] : b->node->text;
-        if (!t || strcmp(t, text)) continue;
+        // 帖子卡片也按作者找。/ Post cards are also found by author.
+        const bool by_author = b->node->kind == TOS_POST && b->node->sub && !strcmp(b->node->sub, text);
+        if (!by_author && (!t || strcmp(t, text))) continue;
         *x = b->r.x + b->r.width / 2;
         *y = b->r.y + b->r.height / 2;
         return true;
