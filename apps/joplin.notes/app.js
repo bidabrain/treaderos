@@ -526,8 +526,11 @@ app.onBack(() => {
 trimCache();
 draw();
 (async () => {
+  // 每次打开都先让宿主收回这台设备的解锁：开了打开密码就一定要输，不管上次解锁过了多久。/ Every open first has the
+  // host withdraw this device's unlock, so with a PIN on it is always asked, however recent the last unlock.
+  await remote.call("lock", {}).catch(() => {});
   await loadStatus(false);
-  if (status && status.configured) await loadLists();
+  if (status && status.configured && !locked) await loadLists();
   draw();
   if (status && status.syncing) watchSync();
 })();

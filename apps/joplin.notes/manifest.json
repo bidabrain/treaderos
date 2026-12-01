@@ -1,7 +1,7 @@
 {
   "id": "joplin.notes",
   "name": { "zh": "Joplin", "en": "Joplin" },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],
