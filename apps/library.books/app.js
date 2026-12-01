@@ -17,11 +17,14 @@ let sort = storage.get("sort", 0);      // 0 最近 1 书名 / 0 recent 1 title
 let grid = storage.get("grid", true);   // 封面网格 / Cover grid
 let noCover = storage.get("noCover", {}); // 做不出封面的 EPUB（不再试）/ EPUBs without a cover (not retried)
 let query = "";
-let books = [];
+// 上次扫到的书单和封面：打开时先用它画，画完再在后台扫卡核对，有变化才重画。/ The book list and covers from the
+// last scan: opening draws from them first, then checks the card in the background and redraws only on a change.
+let books = storage.get("shelf", []);
 let confirm = null;
 let manage = false;
 let note = "";
 let making = false;
+let covers = new Set(storage.get("covers", []));   // books/.covers/ 里有的文件名 / File names in books/.covers/
 
 const SORTS = ["最近读的", "书名"];
 
@@ -32,7 +35,18 @@ function save() {
   storage.set("noCover", noCover);
 }
 
+function saveShelf() {
+  storage.set("shelf", books);
+  storage.set("covers", [...covers]);
+}
+
+// 扫卡上的书和封面；返回书单或封面有没有变。/ Scan the card's books and covers; returns whether either changed.
 function scan() {
+  const before = JSON.stringify(books) + "|" + [...covers].join("/");
+  // 封面一次列出来放进集合，画网格时不用每本书去卡上查（书多时卡上一个个查要好几秒，会超时闪退）。/ List the covers
+  // once into a set so drawing the grid does not check the card book by book (with many books that took seconds and
+  // timed the app out).
+  covers = new Set(fs.list("books:.covers").filter((e) => !e.dir).map((e) => e.name));
   books = fs
     .list("books:")
     .filter((e) => !e.dir && /\.(txt|epub)$/i.test(e.name))
@@ -45,12 +59,15 @@ function scan() {
       changed = true;
     }
   if (changed) save();
+  const moved = JSON.stringify(books) + "|" + [...covers].join("/") !== before;
+  if (moved) saveShelf();
+  return moved;
 }
 
 /* ---- 封面 / Covers ---- */
 
 function coverOf(b) {
-  for (const ext of [".jpg", ".cov"]) if (fs.stat("books:.covers/" + b.file + ext)) return "books:.covers/" + b.file + ext;
+  for (const ext of [".jpg", ".cov"]) if (covers.has(b.file + ext)) return "books:.covers/" + b.file + ext;
   return undefined;
 }
 
@@ -63,7 +80,11 @@ async function makeCovers() {
   for (const b of books) {
     if (!b.epub || noCover[b.file] || coverOf(b)) continue;
     await new Promise((r) => setTimeout(r, 30));
-    if (fs.makeCover("books:" + b.file, "books:.covers/" + b.file + ".cov")) made++;
+    if (fs.makeCover("books:" + b.file, "books:.covers/" + b.file + ".cov")) {
+      covers.add(b.file + ".cov");
+      saveShelf();
+      made++;
+    }
     else noCover[b.file] = true;
   }
   making = false;
@@ -72,7 +93,10 @@ async function makeCovers() {
 }
 
 function removeCovers(b) {
-  for (const ext of [".jpg", ".cov"]) fs.remove("books:.covers/" + b.file + ext);
+  for (const ext of [".jpg", ".cov"]) {
+    fs.remove("books:.covers/" + b.file + ext);
+    covers.delete(b.file + ext);
+  }
   delete noCover[b.file];
 }
 
@@ -182,8 +206,10 @@ function draw() {
           confirm = null;
           note = fs.remove("books:" + b.file) ? "已删除《" + b.title + "》" : "没删掉";
           removeCovers(b);
+          books = books.filter((x) => x.file !== b.file);
+          delete pos[b.file];
           save();
-          scan();
+          saveShelf();
           draw();
         },
       },
@@ -211,6 +237,16 @@ app.onBack(() => {
   draw();
 });
 
-scan();
-draw();
-makeCovers();
+// 有上次的书单就先画出来，再在后台扫卡核对；第一次打开没有书单，先扫再画。/ With a list from last time, draw it
+// first and check the card in the background; the very first open has none, so it scans before drawing.
+if (books.length) {
+  draw();
+  setTimeout(() => {
+    if (scan()) draw();
+    makeCovers();
+  }, 50);
+} else {
+  scan();
+  draw();
+  makeCovers();
+}

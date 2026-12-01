@@ -42,6 +42,7 @@
 #include "zip_reader.h"
 
 #ifdef ESP_PLATFORM
+#include "ff.h"
 #include "multi_heap.h"
 #else
 #include <malloc.h>
@@ -1259,6 +1260,53 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
     return true;
 }
 
+// 读卡的时间不算进应用的执行时间：时限往后顺延读卡花掉的那么多。目录大时 FAT 上查一个文件要从目录头找起，书多的
+// 书架光列目录、查封面就能用掉好几秒，以前会超时被结束。只顺延、不重置，应用自己的死循环照样会超时。
+// Card reads do not count against the app: the deadline moves back by the time the read took. In a big FAT directory
+// each lookup walks from the start, so a large bookshelf could spend seconds just listing and checking covers and
+// used to be ended for timing out. The deadline is extended, not reset, so a runaway loop still times out.
+typedef struct {
+    int64_t saved, t0;
+} io_pause_t;
+
+static io_pause_t io_pause(void) {
+    io_pause_t p = {s_deadline, now_ms()};
+    s_deadline = 0;
+    return p;
+}
+
+static void io_resume(io_pause_t p) {
+    s_deadline = p.saved ? p.saved + (now_ms() - p.t0) : 0;
+}
+
+#ifdef ESP_PLATFORM
+// 直接用 FatFs 一遍读完目录：逐项读的时候名字、大小、是不是文件夹都在，不用再一个个 stat（FAT 上每次 stat 都从目录头
+// 找起，几百个文件就要好几秒）。只管 TF 卡（/sdcard，FatFs 0 号盘，设备上唯一的 FAT）；打不开返回 false，调用方退回
+// readdir + stat。名字编码和 readdir 给的一样（都是 FatFs 的 UTF-8）。/ Read the directory in one pass with FatFs:
+// each entry already carries the name, size and folder flag, so no stat per file (on FAT every stat walks from the
+// directory start, seconds for a few hundred files). TF card only (/sdcard, FatFs drive 0, the device's only FAT);
+// returns false when it will not open and the caller falls back to readdir + stat. Names come in the same encoding as
+// readdir's (FatFs UTF-8 in both).
+static bool fat_list(JSContext* c, const char* path, JSValue arr, uint32_t* n) {
+    if (strncmp(path, "/sdcard", 7) != 0 || (path[7] && path[7] != '/')) return false;
+    char fp[420];
+    snprintf(fp, sizeof(fp), "0:%s", path[7] ? path + 7 : "/");
+    FF_DIR dir;
+    if (f_opendir(&dir, fp) != FR_OK) return false;
+    FILINFO fi;
+    while (*n < 2000 && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
+        if (fi.fname[0] == '.') continue;
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "name", JS_NewString(c, fi.fname));
+        JS_SetPropertyStr(c, o, "size", JS_NewFloat64(c, (double)fi.fsize));
+        JS_SetPropertyStr(c, o, "dir", JS_NewBool(c, (fi.fattrib & AM_DIR) != 0));
+        JS_SetPropertyUint32(c, arr, (*n)++, o);
+    }
+    f_closedir(&dir);
+    return true;
+}
+#endif
+
 // fs.list(dir) → [{name, size, dir}]，没有这个目录给空数组。/ An empty array when the folder does not exist.
 static JSValue js_fs_list(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
@@ -1268,8 +1316,22 @@ static JSValue js_fs_list(JSContext* c, JSValueConst t, int argc, JSValueConst* 
     JS_FreeCString(c, in);
     if (!ok) return JS_EXCEPTION;
     JSValue arr = JS_NewArray(c);
-    DIR* d = opendir(path);
+    const io_pause_t io = io_pause();
     uint32_t i = 0;
+#ifdef ESP_PLATFORM
+    if (fat_list(c, path, arr, &i)) {
+        const int64_t ms = now_ms() - io.t0;
+        if (ms > 100) ESP_LOGI(TAG, "fs.list %s: %u entries in %lld ms", path, (unsigned)i, (long long)ms);
+        io_resume(io);
+        return arr;
+    }
+#endif
+    DIR* d = opendir(path);
+#ifdef ESP_PLATFORM
+    // 目录在、FatFs 却打不开：记一行（目录不存在时两种都打不开，不记）。/ The folder exists yet FatFs will not open
+    // it: log a line (a missing folder fails both ways and is not logged).
+    if (d) ESP_LOGW(TAG, "fs.list %s: FatFs listing unavailable, using readdir", path);
+#endif
     struct dirent* e;
     while (d && (e = readdir(d)) && i < 2000) {
         if (e->d_name[0] == '.') continue;
@@ -1284,6 +1346,7 @@ static JSValue js_fs_list(JSContext* c, JSValueConst t, int argc, JSValueConst* 
         JS_SetPropertyUint32(c, arr, i++, o);
     }
     if (d) closedir(d);
+    io_resume(io);
     return arr;
 }
 
@@ -1306,7 +1369,10 @@ static JSValue js_fs_stat(JSContext* c, JSValueConst t, int argc, JSValueConst* 
         return o;
     }
     struct stat st;
-    if (stat(path, &st) != 0) return JS_NULL;
+    const io_pause_t io = io_pause();
+    const int rc = stat(path, &st);
+    io_resume(io);
+    if (rc != 0) return JS_NULL;
     JSValue o = JS_NewObject(c);
     JS_SetPropertyStr(c, o, "size", JS_NewFloat64(c, (double)st.st_size));
     JS_SetPropertyStr(c, o, "dir", JS_NewBool(c, S_ISDIR(st.st_mode)));
