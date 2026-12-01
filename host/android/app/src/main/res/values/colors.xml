@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动图标底色，和其他安卓客户端一样。/ Launcher icon background, as in the other Android clients. -->
+    <color name="ic_launcher_background">#EEEEEE</color>
+</resources>

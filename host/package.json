@@ -15,6 +15,6 @@
   "dependencies": {
     "@novnc/novnc": "1.4.0",
     "playwright-core": "1.48.2",
-    "sharp": "0.33.5"
+    "sharp": "0.34.5"
   }
 }

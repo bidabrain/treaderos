@@ -11,7 +11,7 @@ name: host image
 on:
   push:
     branches: [main]
-    paths: ["host/**", "apps/**", ".github/workflows/host-image.yml"]
+    paths: ["host/**", "!host/android/**", "apps/**", ".github/workflows/host-image.yml"]
   workflow_dispatch:
 
 permissions:

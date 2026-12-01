@@ -1,0 +1,126 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+package com.treaderos.host
+
+import android.content.Context
+import java.io.File
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.security.SecureRandom
+import java.util.zip.ZipInputStream
+
+// 安卓宿主的文件和地址：宿主代码解压到哪、数据放哪、面板密码、番茄下载器的默认设置、手机在局域网里的地址。
+// 两个进程（界面和 :host 服务）都用它，所以状态只放文件，不放内存。
+// The Android host's files and addresses: where the host code unpacks, where data lives, the panel password, the
+// Tomato downloader's default setting and the phone's LAN addresses. Both processes (the UI and the :host service) use
+// it, so state lives in files only.
+object HostFiles {
+    const val PORT = 8090
+    const val TOMATO_PORT = 18423
+
+    fun data(c: Context) = File(c.filesDir, "data")
+    fun logs(c: Context) = File(c.filesDir, "logs").apply { mkdirs() }
+    fun nodeLog(c: Context) = File(logs(c), "host.log")
+    fun tomatoLog(c: Context) = File(logs(c), "tomato.log")
+    fun tomatoDir(c: Context) = File(c.filesDir, "tomato")
+    private fun passwordFile(c: Context) = File(c.filesDir, "admin-password")
+
+    /// 面板密码：第一次用时随机生成 12 位，存在 App 私有目录。/ The panel password: 12 random characters made on
+    /// first use, kept in app-private storage.
+    @Synchronized
+    fun password(c: Context): String {
+        val f = passwordFile(c)
+        if (f.exists()) f.readText().trim().takeIf { it.length >= 8 }?.let { return it }
+        return newPassword(c)
+    }
+
+    /// 换一个新密码（宿主重启后生效）。/ Make a new password (takes effect when the host restarts).
+    @Synchronized
+    fun newPassword(c: Context): String {
+        val abc = "abcdefghijkmnpqrstuvwxyz23456789"
+        val r = SecureRandom()
+        val pw = (1..12).map { abc[r.nextInt(abc.length)] }.joinToString("")
+        val f = passwordFile(c)
+        val tmp = File(f.path + ".tmp")
+        tmp.writeText(pw)
+        tmp.renameTo(f)
+        return pw
+    }
+
+    /// 把 assets/host.zip 解压到 files/host/<版本>/，版本没变就不动，旧版本删掉。返回 main.js 的路径。
+    /// Unpack assets/host.zip into files/host/<version>/, skipping it when unchanged and removing old versions.
+    /// Returns the path of main.js.
+    fun unpackHost(c: Context): File {
+        val version = c.assets.open("host.version").bufferedReader().use { it.readText().trim() }.take(16)
+        val root = File(c.filesDir, "host")
+        val dir = File(root, version)
+        val main = File(dir, "host/src/main.js")
+        if (!File(dir, ".done").exists()) {
+            dir.deleteRecursively()
+            val part = File(root, "$version.part")
+            part.deleteRecursively()
+            ZipInputStream(c.assets.open("host.zip").buffered()).use { zip ->
+                while (true) {
+                    val e = zip.nextEntry ?: break
+                    val out = File(part, e.name)
+                    if (!out.canonicalPath.startsWith(part.canonicalPath + File.separator)) continue
+                    if (e.isDirectory) {
+                        out.mkdirs()
+                    } else {
+                        out.parentFile?.mkdirs()
+                        out.outputStream().use { zip.copyTo(it) }
+                    }
+                }
+            }
+            File(part, ".done").writeText(version)
+            check(part.renameTo(dir)) { "cannot move $part" }
+        }
+        root.listFiles()?.filter { it.name != version }?.forEach { it.deleteRecursively() }
+        return main
+    }
+
+    /// 番茄书库应用的下载器地址默认是 Docker 里的 tomato-downloader；手机上换成本机的。只在还没有设置文件时写。
+    /// The Tomato app's downloader address defaults to Docker's tomato-downloader; on the phone it is the local one.
+    /// Written only when there is no settings file yet.
+    fun seedTomatoSettings(c: Context) {
+        val f = File(data(c), "Apps/tomato.books/settings.json")
+        if (f.exists()) return
+        f.parentFile?.mkdirs()
+        f.writeText("{\n  \"server\": \"http://127.0.0.1:$TOMATO_PORT\"\n}\n")
+    }
+
+    data class Address(val label: String, val ip: String) {
+        val url get() = "http://$ip:$PORT"
+    }
+
+    /// 手机在 Wi-Fi 和热点上的 IPv4 地址（设备在“设置 › 宿主”里填这个）；移动数据的地址设备连不到，不列。
+    /// The phone's IPv4 addresses on Wi-Fi and its hotspot (what the device enters in Settings › Host); mobile-data
+    /// addresses are unreachable for the device and left out.
+    fun addresses(): List<Address> {
+        val out = mutableListOf<Address>()
+        val ifaces = try {
+            NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        for (ni in ifaces) {
+            try {
+                if (!ni.isUp || ni.isLoopback) continue
+            } catch (e: Exception) {
+                continue
+            }
+            val name = ni.name.lowercase()
+            if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("dummy") || name.startsWith("tun")) continue
+            val label = when {
+                name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") || name == "wlan1" || name.startsWith("wigig") -> "热点"
+                name.startsWith("wlan") -> "Wi-Fi"
+                name.startsWith("eth") -> "有线"
+                else -> ni.name
+            }
+            for (a in ni.inetAddresses) {
+                if (a is Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress) out += Address(label, a.hostAddress ?: continue)
+            }
+        }
+        return out.sortedBy { if (it.label == "热点") 0 else if (it.label == "Wi-Fi") 1 else 2 }
+    }
+}

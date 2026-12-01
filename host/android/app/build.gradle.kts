@@ -1,0 +1,240 @@
+import java.net.URI
+import java.security.MessageDigest
+import java.util.Properties
+import java.util.zip.ZipFile
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// 独立版本号在 version.properties；CI 上 versionCode 加运行序号，保证能覆盖安装。
+// The standalone version lives in version.properties; on CI the run number is added to versionCode so each release
+// installs over the previous one.
+val versionProps = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
+val baseCode = versionProps.getProperty("versionCode").toInt()
+val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+
+// 发布版签名用安卓宿主自己的 keystore（别名 host）：CI 用环境变量 HOST_KEYSTORE 指过来（从 Secret HOST_KEYSTORE_BASE64
+// 还原），本机默认 ~/.android/treaderos-host.keystore。找不到就只能编调试版，不会悄悄换钥匙。
+// Release signing uses the Android host's own keystore (alias host): CI points HOST_KEYSTORE at the one restored from
+// the HOST_KEYSTORE_BASE64 secret; locally it defaults to ~/.android/treaderos-host.keystore. Without it only debug
+// builds work, so a release never silently changes key.
+val releaseKeystore = file(System.getenv("HOST_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/treaderos-host.keystore")
+
+/* ---- 下载的依赖 / Downloaded dependencies ---- */
+
+// nodejs-mobile（官方，Node 18）和番茄下载器安卓版（MIT），版本和 SHA-256 写死，验证过再升级。
+// nodejs-mobile (official, Node 18) and the Tomato downloader's Android build (MIT), pinned by version and SHA-256;
+// upgrade only after checking.
+val nodeMobileVersion = "18.20.4"
+val nodeMobileUrl = "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v$nodeMobileVersion/nodejs-mobile-v$nodeMobileVersion-android.zip"
+val nodeMobileSha = "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af"
+val tomatoVersion = "2.4.18"
+val tomatoUrl = "https://github.com/zhongbai2333/Tomato-Novel-Downloader/releases/download/v$tomatoVersion/TomatoNovelDownloader-Android_arm64-v$tomatoVersion"
+val tomatoSha = "a5647510ea76d3175e0f3d728b04b0aec158e124576f52508ae780a143bf7604"
+
+val downloads = layout.buildDirectory.dir("downloads")
+val nodeDir = layout.buildDirectory.dir("generated/nodejs-mobile")
+val jniDir = layout.buildDirectory.dir("generated/jniLibs")
+val hostAssets = layout.buildDirectory.dir("generated/hostAssets")
+
+fun sha256(f: File): String =
+    MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+
+// 下载到 build/downloads，校验不对就删掉并失败。/ Download into build/downloads; a wrong checksum deletes the file and
+// fails.
+fun fetch(url: String, sha: String, name: String): File {
+    val out = downloads.get().file(name).asFile
+    if (out.exists() && sha256(out) == sha) return out
+    out.parentFile.mkdirs()
+    URI(url).toURL().openStream().use { input -> out.outputStream().use { input.copyTo(it) } }
+    val got = sha256(out)
+    if (got != sha) {
+        out.delete()
+        throw GradleException("$name: SHA-256 $got, expected $sha")
+    }
+    return out
+}
+
+// 头文件给 CMake，libnode.so 按 ABI 放进 jniLibs。/ Headers for CMake; libnode.so per ABI into jniLibs.
+val nodeMobile = tasks.register("nodeMobile") {
+    outputs.dir(nodeDir)
+    outputs.dir(jniDir.map { it.dir("node") })
+    doLast {
+        val zip = fetch(nodeMobileUrl, nodeMobileSha, "nodejs-mobile-$nodeMobileVersion.zip")
+        val headers = nodeDir.get().asFile
+        val libs = jniDir.get().dir("node").asFile
+        ZipFile(zip).use { z ->
+            for (e in z.entries()) {
+                if (e.isDirectory) continue
+                val target = when {
+                    e.name.startsWith("include/") -> File(headers, e.name)
+                    e.name.startsWith("bin/") && e.name.endsWith("/libnode.so") -> File(libs, e.name.removePrefix("bin/"))
+                    else -> null
+                } ?: continue
+                if (target.exists() && target.length() == e.size) continue
+                target.parentFile.mkdirs()
+                z.getInputStream(e).use { input -> target.outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
+}
+
+// 番茄下载器是可执行文件，起名 libtomato.so 才会被装到 nativeLibraryDir（安卓 10 起只有那里能执行）。只有 arm64 版；
+// 调试版也放进 x86_64 目录，模拟器靠自带的 ARM 转译运行它。
+// The Tomato downloader is an executable named libtomato.so so it lands in nativeLibraryDir (from Android 10 the only
+// place that may execute). It exists for arm64 only; debug builds also put it in the x86_64 folder, where the
+// emulator runs it through its ARM translation.
+val tomatoBinary = tasks.register("tomatoBinary") {
+    outputs.dir(jniDir.map { it.dir("tomato") })
+    doLast {
+        val bin = fetch(tomatoUrl, tomatoSha, "tomato-$tomatoVersion")
+        for (abi in listOf("arm64-v8a", "x86_64")) {
+            val target = jniDir.get().file("tomato/$abi/libtomato.so").asFile
+            target.parentFile.mkdirs()
+            bin.copyTo(target, overwrite = true)
+        }
+    }
+}
+
+/* ---- 宿主代码 / Host code ---- */
+
+// host/src、panel 和只装安卓要的 npm 依赖（sharp 的 WebAssembly 版；不要 playwright 和 noVNC，安卓上没有浏览器）打成
+// assets/host.zip，旁边的 host.version 是它的 SHA-256，App 据此判断要不要重新解压。
+// host/src, panel and only the npm packages Android needs (sharp's WebAssembly build; no playwright or noVNC since
+// there is no browser) zipped into assets/host.zip; host.version next to it is its SHA-256, telling the app when to
+// unpack again.
+val hostRoot = rootProject.file("..")
+val npm = if (System.getProperty("os.name").lowercase().contains("windows")) "npm.cmd" else "npm"
+val stage = layout.buildDirectory.dir("hostbundle/host")
+
+val hostStage = tasks.register<Sync>("hostStage") {
+    from(hostRoot) {
+        include("src/**", "panel/**", "package.json", "package-lock.json")
+    }
+    into(stage)
+    preserve { include("node_modules/**") }
+}
+
+val hostNpm = tasks.register<Exec>("hostNpm") {
+    dependsOn(hostStage)
+    inputs.file(File(hostRoot, "package-lock.json"))
+    outputs.dir(stage.map { it.dir("node_modules") })
+    workingDir(stage)
+    // 先按锁文件装不带可选依赖的那部分，再单独补 sharp 的 WebAssembly 版。/ Install the lockfile without optional
+    // packages first, then add sharp's WebAssembly build alone.
+    commandLine(npm, "ci", "--omit=dev", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund")
+    doLast {
+        project.exec {
+            workingDir(stage)
+            commandLine(npm, "install", "--no-save", "--force", "--omit=dev", "--omit=optional", "--ignore-scripts",
+                "--no-audit", "--no-fund", "@img/sharp-wasm32@0.34.5")
+        }
+        val nm = stage.get().dir("node_modules").asFile
+        File(nm, "playwright-core").deleteRecursively()
+        File(nm, "@novnc").deleteRecursively()
+        File(nm, "@img").listFiles()?.filter { it.name.startsWith("sharp-") && it.name != "sharp-wasm32" }?.forEach { it.deleteRecursively() }
+        File(nm, ".bin").deleteRecursively()
+        check(File(nm, "@img/sharp-wasm32").isDirectory) { "sharp-wasm32 missing" }
+    }
+}
+
+val hostZip = tasks.register<Zip>("hostZip") {
+    dependsOn(hostNpm)
+    from(stage) { into("host") }
+    archiveFileName.set("host.zip")
+    destinationDirectory.set(hostAssets)
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    doLast {
+        val zip = hostAssets.get().file("host.zip").asFile
+        hostAssets.get().file("host.version").asFile.writeText(sha256(zip))
+    }
+}
+
+android {
+    namespace = "com.treaderos.host"
+    compileSdk = 35
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = "com.treaderos.host"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = baseCode + runNumber
+        versionName = versionProps.getProperty("versionName")
+        externalNativeBuild {
+            cmake {
+                // libnode.so 链接的是共享的 libc++，要一起打包。/ libnode.so links the shared libc++, which must ship too.
+                arguments("-DANDROID_STL=c++_shared", "-DNODE_DIR=${nodeDir.get().asFile.absolutePath}", "-DNODE_LIBS=${jniDir.get().dir("node").asFile.absolutePath}")
+            }
+        }
+    }
+
+    signingConfigs {
+        create("fixed") {
+            storeFile = releaseKeystore
+            storePassword = "android"
+            keyAlias = "host"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        debug {
+            // 模拟器（x86_64）也能跑。/ Runs on the x86_64 emulator too.
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
+        release {
+            ndk { abiFilters += listOf("arm64-v8a") }
+            if (releaseKeystore.exists()) signingConfig = signingConfigs.getByName("fixed")
+            isMinifyEnabled = false
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    // 解压到 nativeLibraryDir：Node 要按路径加载 libnode.so，番茄下载器要能执行。/ Extract into nativeLibraryDir:
+    // libnode.so is loaded by path and the Tomato downloader must be executable.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libtomato.so"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    sourceSets["main"].assets.srcDir(hostAssets)
+    // libnode.so 由 CMake 作为导入库一起打包。/ libnode.so is packaged by CMake as an imported library.
+    sourceSets["main"].jniLibs.srcDir(jniDir.map { it.dir("tomato") })
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+}
+
+tasks.named("preBuild") { dependsOn(nodeMobile, tomatoBinary, hostZip) }
+tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { dependsOn(nodeMobile) }
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation(composeBom)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.google.zxing:core:3.5.3")
+}

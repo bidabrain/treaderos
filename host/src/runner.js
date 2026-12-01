@@ -5,11 +5,22 @@
 // Manages the server.js workers: started lazily per "app@version", closed after 10 idle minutes (never while a
 // background task runs); one call may take at most 60 seconds, after which the worker is killed.
 
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 const WORKER = fileURLToPath(new URL("./app-worker.js", import.meta.url));
 const IDLE_MS = 10 * 60 * 1000;
+
+// 应用的 server.js 用 import / export 写。Node 22 会自己认出来，Node 18（安卓宿主用的 nodejs-mobile）只看目录里的
+// package.json，所以在代码目录里补一个；包里自己带了就不动。
+// Apps write server.js with import / export. Node 22 detects that by itself, while Node 18 (nodejs-mobile in the
+// Android host) only looks at a package.json in the folder, so add one to the code folder unless the package has one.
+export function markModule(dir) {
+  const file = join(dir, "package.json");
+  if (!existsSync(file)) writeFileSync(file, '{"type":"module"}\n');
+}
 
 // manifest.panel.functions：面板页能调的函数，panel 本身总在里面。/ manifest.panel.functions: what the panel page may
 // call; panel itself is always included.
@@ -59,6 +70,7 @@ export class Runner {
       }
     }
     const v = this.store.version(id, short);
+    markModule(this.store.versionDir(id, short));
     const w = new Worker(WORKER, {
       workerData: {
         id,

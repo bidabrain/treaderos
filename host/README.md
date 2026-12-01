@@ -37,6 +37,12 @@ ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is no
 
 升级宿主：再执行一次 `docker compose pull` 和 `docker compose up -d`，`data` 和 `.env` 不动。/ To upgrade, run the same two commands again; `data` and `.env` stay.
 
+## 在安卓手机上运行 / Run on an Android phone
+
+没有 NAS 时，也可以用安卓手机（arm64，Android 8+）当宿主：App 里跑的是同一份宿主代码，内置番茄下载器，手机开热点让设备连上就能用；没有浏览器和 Python，小红书、微博、X 用不了。见 [android/README.md](android/README.md)。
+
+Without a NAS, an Android phone (arm64, Android 8+) can be the host: the app runs the same host code with the Tomato downloader built in, and the device joins the phone's hotspot. There is no browser or Python, so Xiaohongshu, Weibo and X do not work. See [android/README.md](android/README.md).
+
 ## 外网访问（可选）/ Outside access (optional)
 
 宿主镜像自带 `cloudflared`（固定版本），在面板的“外网”页里设置，不用另起容器：
