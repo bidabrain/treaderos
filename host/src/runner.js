@@ -68,6 +68,7 @@ export class Runner {
         hosts: Array.isArray(v.manifest.server?.hosts) ? v.manifest.server.hosts : [],
         settingHosts: Array.isArray(v.manifest.server?.settingHosts) ? v.manifest.server.settingHosts : [],
         functions: v.manifest.remote?.functions || [],
+        uploadFunctions: Array.isArray(v.manifest.upload?.functions) ? v.manifest.upload.functions : [],
         panelFunctions: panelFunctions(v.manifest),
         scheduleFunctions: scheduleJobs(v.manifest).map((j) => j.fn),
         settings: this.settings.values(id, v.manifest),

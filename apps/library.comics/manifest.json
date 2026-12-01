@@ -1,9 +1,33 @@
 {
   "id": "library.comics",
   "name": { "zh": "漫画", "en": "Comics" },
-  "version": "1.0.7",
+  "version": "1.1.0",
   "icon": "comic",
   "runtime": 1,
-  "permissions": ["storage", "comics"],
-  "memory": "1M"
+  "permissions": ["storage", "comics", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["uploadStart", "jobs", "done"]
+  },
+  "upload": {
+    "functions": ["uploaded"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": "手机传来的漫画怎么优化" },
+    {
+      "key": "split",
+      "type": "select",
+      "label": "跨页（横的双页图）",
+      "options": [
+        { "value": "ltr", "label": "拆成两页，先左后右" },
+        { "value": "rtl", "label": "拆成两页，先右后左（日漫）" },
+        { "value": "none", "label": "不拆，整张缩进屏幕" }
+      ],
+      "default": "ltr"
+    },
+    { "key": "trim", "type": "bool", "label": "切掉四周白边", "default": true },
+    { "key": "s2", "type": "section", "label": "空间" },
+    { "key": "maxMB", "type": "number", "label": "一本最大多少 MB", "default": 1024, "min": 10, "max": 4096 },
+    { "key": "capMB", "type": "number", "label": "做好没取走的最多占多少 MB", "default": 2048, "min": 100, "max": 20000, "help": "超了先删最旧的；没取走的 24 小时后也会删" }
+  ]
 }

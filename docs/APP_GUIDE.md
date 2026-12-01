@@ -114,6 +114,7 @@ apps/my.hello/
 | `settings` | 宿主面板“设置”里的字段：`{key, type, label, default, help}`，类型见 5.1 |
 | `panel.functions` | 应用在宿主面板上有自己的一页：`server.js` 导出 `panel(ctx)` 给积木，这里列按钮能调的函数（见 5.2） |
 | `schedule` | 宿主按时调的函数（见 5.3） |
+| `upload.functions` | 手机上传的文件收完后宿主调的函数（见 `ctx.upload`） |
 
 ### 2.3 内置图标名
 
@@ -322,6 +323,9 @@ const r = await remote.call("search", { q: "三体" });   // 调 server.js 的 s
 await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的 blob 下载到卡上（先 .part 再改名）
 ```
 
+- `remote.save(blob, dest, { onProgress })`：下载中大约每半秒调一次 `onProgress({done, total})`（字节；宿主没给长度时 `total` 是 0），用来显示进度条。（固件 0.0.7 起）
+- 应用被结束（切到别的应用、锁屏深睡）时，它还没做完的请求全部作废：正在下的停下、临时文件删掉，网络马上让给下一个应用。下次打开要重新下。（固件 0.0.7 起）
+
 - 设备和宿主之间的地址、配对令牌由系统管，应用不用也拿不到。
 - 离线、没配对、宿主出错时 Promise 拒绝，`e.message` 是一句能给人看的中文；`remote.cache` 里的函数离线时用上次的结果（结果上带 `$cachedAt`）。
 - 一次调用最多等约 60 秒（Cloudflare 隧道约 100 秒断开）。慢活儿要拆：先调一个函数开始（`server.js` 里用 `ctx.background`），再每隔几秒调另一个函数查进度，好了再取结果。
@@ -416,14 +420,17 @@ export async function search(ctx, { q }) {
 | `ctx.blob.put(data, type)` → `{$blob}` / `ctx.blob.remove(ref)` | 存一个给设备下载的文件（按内容去重）；设备用 `remote.save` 取。**设备取走以后要删**（典型做法：设备存好再调一个 `release` 函数），没取走的也要有过期清理 |
 | `ctx.image.gray(data, {width, height, fit, quality})` | 任意图片转灰度**基准 JPEG**；`fit` 是 `inside`（装进去）或 `cover`（铺满裁边） |
 | `ctx.image.size(data)` / `ctx.image.stripPager(opts)` | 图片尺寸；长条图按屏切开（漫画、长截图） |
+| `ctx.image.comicPages(data, {width, height, split, trim})` | 一张漫画图变成设备页：灰度、切白边（`trim`）、横的双页图拆成两页（`split`：`ltr` 先左后右、`rtl` 先右后左、`none` 不拆）、缩进屏幕；返回 JPEG 数组 |
 | `ctx.zip(files)` | 打一个不压缩的 zip（比如 CBZ） |
+| `ctx.unzipFile(name)` | 按需读 `files/` 下的大 zip：`{entries: [{name, size}], read(条目), close()}`，不整个读进内存 |
+| `ctx.upload.create({fn, minutes, maxMB, exts, title})` | 手机上传链接：一次性口令（默认 30 分钟、1 GB、`.cbz`），返回 `{token, path, expires}`；设备把 `ctx.device.base + path` 做成二维码。手机传完文件在 `files/uploads/<口令><扩展名>`，宿主调 `fn(ctx, {file, name, size})`（`ctx.via` 是 `"upload"`），`fn` 要列在 `manifest.upload.functions`。从 Cloudflare 隧道传一次最多 100 MB |
 | `ctx.background(key, fn)` / `ctx.isRunning(key)` | 后台任务（同一个 key 只跑一个），配合“开始 / 查进度 / 取结果”三步 |
 | `ctx.browser.use(async (page, context) => …)` | 用宿主共享的 Chromium（Playwright 的 page），登录状态一直留着；排队使用 |
 | `ctx.browser.needHuman(reason, {loginUrl})` / `done()` | 要人登录、过验证码时在面板“远程画面”上提示 |
 | `ctx.python.run(script, args, {input})` / `ctx.python.json(script, value)` | 跑包里的 Python 脚本；有 `requirements.txt` 就自动建这个应用自己的虚拟环境 |
 | `ctx.log` / `ctx.warn` | 写到面板“日志”里这个应用那一栏 |
-| `ctx.via` | 谁在调：`"device"`（设备）、`"panel"`（面板页按钮）、`"schedule"`（定时任务） |
-| `ctx.device` | 设备调用时是哪台设备 |
+| `ctx.via` | 谁在调：`"device"`（设备）、`"panel"`（面板页按钮）、`"schedule"`（定时任务）、`"upload"`（手机上传完） |
+| `ctx.device` | 设备调用时是哪台设备；`base` 是设备连宿主用的地址（局域网或隧道），拼给手机的链接用 |
 
 外网礼节：照着现有的小红书、微博、X 应用做——请求要少、要慢（随机间隔、每天上限），碰到登录、验证码、限流就暂停等人处理，不绕过验证码，只读不写。
 

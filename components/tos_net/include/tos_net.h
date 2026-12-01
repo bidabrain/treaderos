@@ -133,6 +133,15 @@ typedef struct {
 int tos_net_submit(const tos_net_req_t* req);
 /// 取一个完成的结果；没有返回 false。/ Take one finished result; false when none.
 bool tos_net_take(tos_net_result_t* out);
+/// 取消此前排的所有宿主请求（应用被结束时调）：还在排队的不再发，正在下的停下、删掉临时文件，结果的 error 是“已取消”。
+/// 传文件的连接和 Wi-Fi 扫描不受影响。/ Cancel every host request queued so far (called when an app ends): queued
+/// ones are never sent and the one under way stops, its temporary file removed; their results say "已取消". Transfer
+/// links and Wi-Fi scans are unaffected.
+void tos_net_cancel_all(void);
+/// 正在写文件的请求的进度：已收 done 字节，共 total 字节（宿主没给长度时为 0）。不是这个请求在下返回 false。
+/// / Progress of a request writing to a file: done bytes received of total (0 when the host gave no length). False when
+/// that request is not the one downloading.
+bool tos_net_progress(int job, size_t* done, size_t* total);
 void tos_net_free(tos_net_result_t* r);
 
 /// 在栈放内部内存的小任务里跑 fn(arg) 并等它跑完；本来就在内部内存栈上就直接调。读写 NVS、进浅睡这类会暂停 flash 缓存的

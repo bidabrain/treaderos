@@ -355,16 +355,20 @@ Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`b
 
 ### 7.10 书架和漫画 / Books and Comics
 
-`apps/library.books` 和 `apps/library.comics` 只在设备上跑，没有 `server.js`，不用宿主，卡模板 `sdcard/Apps/.inbox/` 里自带。
+`apps/library.books` 和 `apps/library.comics` 看书看漫画只在设备上，不用宿主，卡模板 `sdcard/Apps/.inbox/` 里自带。漫画另带一个可选的 `server.js`，只给“传漫画”用。
 
 - 书架：列出卡上 `books/` 里所有 TXT 和 EPUB（番茄、微信读书下载的和用电脑拷进去的都算）。最上面“继续阅读”是最近读的那本；列表可按最近读的或书名排，能搜书名（系统键盘），每本显示读到的百分比、“读完”或“未读”；“删书”点一本先弹确认，确认才删文件。阅读位置按文件名存在 `data:` 里，书从卡上没了就把它的位置一起丢掉。
 - 漫画：列出卡上 `comics/` 里的系列（一个文件夹一个系列，里面每话一个 CBZ）和直接放在根上的单本 CBZ。话按自然顺序排（数字按大小比，第 2 话在第 10 话前面）。每话记看到第几页和有没有看完；系列页最上面“接着看”打开最近看的那一话，那一话看完了就接下一话。只读，不删文件。
+- 传漫画（漫画 1.1.0）：一页两种传法。经宿主优化：设备调 `uploadStart` 拿一次性上传链接（`ctx.upload.create`，30 分钟、只收 `.cbz` / `.zip`、默认最大 1 GB），把 `ctx.device.base` 加路径做成二维码；手机打开宿主给的上传页传一本，宿主存进应用的 `files/uploads/`、调 `uploaded` 排队，后台一本本转：自然顺序读包里的图（`ctx.unzipFile` 按需读，跳过 `__MACOSX` 和隐藏文件），竖长条按屏切（`stripPager`），其余用 `ctx.image.comicPages` 转灰度、切白边、双页图按设置拆成两页（默认先左后右）、缩进 684×1216，打成一个 CBZ。设备点“查看宿主上做好的漫画”才去问（做的时候每 4 秒看一次进度），点一本下载到 `comics/<书名>.cbz`（固件 0.0.7 起显示进度；切走就停，回来重新点），下好调 `done` 让宿主删掉。清理：原文件转完就删，做好没取走的 24 小时后删，失败记录 24 小时后删，做好的总量超过上限（默认 2 GB）先删最旧的。老固件上切走后下载会在后台下完，下次看列表时文件在就告诉宿主删掉。直接传：系统 `ui.transfer` 原样传进 `comics/`。
 - 两个都用 `ui.read` 打开系统阅读页；和番茄书库、微信读书、WEBTOON 各自的进度互不相通（各存各的应用数据）。
 - 照 Treader 补齐（1.0.2）：书架默认封面网格（可切列表）；封面放在 `books/.covers/<文件名>.jpg`（番茄书库、微信读书下载时由宿主取图、转成 300×400 灰度基准 JPEG 带来）或 `.cov`（EPUB 自带的封面，书架用 `fs.makeCover` 在后台一本本做）；都没有就画文字封面；删书连封面一起删。漫画是封面网格（系列用第一话第一页，存在 `comics/.covers/`），按最近 / 名字排；系列页有“接着看”、按系列记的翻页方向（从左往右 / 从右往左）、清除进度、删除系列（先确认）；阅读时工具条“‹ 上一话 / 下一话 ›”直接接着看相邻那一话，翻过最后一页会打开工具条。
 - 图库（`apps/library.pictures`）：看共享图片 `pictures/`。首页是相册（每个子文件夹一个，直接放在 `pictures/` 里的算“其它”），带封面缩略图和张数；点进去是缩略图网格；点一张用阅读页整屏看，左右翻同一相册（`ui.read` 的 `src` 给文件夹，`offset` 是第几张）；按住一张 0.6 秒，阅读页自己弹出菜单“取消 / 删除 / 设为壁纸”：“设为壁纸”由系统存进 `config.json`；“删除”再确认一次，删掉卡上文件后接着看下一张（删光了或只开了一张就关掉阅读页），删的要是当前壁纸，壁纸改成不用；只认 `pictures/` 里的单张图，漫画包里的页没有这个菜单；应用不经手，看完重新列一遍相册。
 - Gallery (`apps/library.pictures`) browses `pictures/` by album with thumbnails, views pictures full screen turning through the album, and a 0.6 s hold on a picture opens a menu in the reading page: set as wallpaper (saved by the system) or delete (confirmed, then the next picture shows; a deleted wallpaper is cleared); pictures/ files only.
 
-Books and Comics run on the device only, with no `server.js` and no host, and ship in the card template's
+Comics 1.1.0 adds an optional `server.js` for its upload page: a phone scans a one-time link, the host grays, trims,
+splits spreads (left to right by default) and fits each page, and the device downloads the result on a tap, telling
+the host to delete its copy; uploads are removed once converted and uncollected books after 24 hours or over a 2 GB cap.
+Reading needs no host. Books and Comics ship in the card template's
 `sdcard/Apps/.inbox/`. Books lists every TXT and EPUB in `books/` with a Continue row, recent or title order, title
 search, the percentage reached and deletion after a confirmation; positions are kept per file name and dropped when a
 book leaves the card. Comics lists the series folders and loose CBZ files in `comics/`, episodes in natural order,

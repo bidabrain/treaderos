@@ -110,6 +110,11 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
     });
   });
 
+  // 手机传一本几百 MB 的漫画在慢 Wi-Fi 上要十几分钟：整个请求最长 2 小时（Node 默认 5 分钟），请求头仍是 60 秒。
+  // A phone sending a comic of a few hundred MB over slow Wi-Fi takes many minutes: allow a whole request up to two
+  // hours (Node's default is five minutes); headers still get 60 seconds.
+  server.requestTimeout = 2 * 3600e3;
+
   return {
     server,
     ...ctx,

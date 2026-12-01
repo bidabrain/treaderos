@@ -3,15 +3,18 @@
 // 漫画：卡上 comics/ 里的系列（文件夹）和单本 CBZ，不管是 WEBTOON 下载的还是用电脑拷进去的，都用系统阅读页一屏一页
 // 看。照 Treader：封面网格（系列用第一话的第一页，单本用自己的第一页，fs.makeCover 在后台做，存在
 // comics/.covers/），按名字或最近排；系列页“接着看”、每话看到第几页 / 看完、翻页方向（从左往右 / 从右往左，按系列
-// 记）、清进度、删除（先确认）；阅读页工具条有“‹ 上一话 / 下一话 ›”，看完一话直接接下一话。“Wi-Fi 传漫画”传进
-// comics/。进度按路径存在应用数据里。只在设备上跑，不用宿主。
+// 记）、清进度、删除（先确认）；阅读页工具条有“‹ 上一话 / 下一话 ›”，看完一话直接接下一话。“传漫画”页两种传法：经
+// 宿主优化（手机扫码把 CBZ 传给宿主，宿主转灰度、切白边、拆双页图，做好了在这里点着下载，见 server.js），或者 Wi-Fi
+// 直接传进 comics/。进度按路径存在应用数据里。看漫画只在设备上，不用宿主。
 // Comics: series (folders) and single CBZ files in comics/ on the card, whether downloaded by WEBTOON or copied from
 // a computer, one page per screen in the system reading page. After Treader: a cover grid (a series uses its first
 // episode's first page, a single its own; made in the background with fs.makeCover into comics/.covers/), by name or
 // recent; a series page with Continue, each episode's page / finished state, the turning direction (left to right or
 // right to left, per series), clearing progress and deletion (confirmed); the reader's toolbar has "‹ 上一话 / 下一话 ›"
-// so the next episode follows directly. "Wi-Fi 传漫画" uploads into comics/. Progress is kept per path in the app's
-// data. Device only; no host.
+// so the next episode follows directly. The "传漫画" page has two ways in: through the host (a phone scans a QR code
+// and sends a CBZ to the host, which grays it, trims borders and splits spreads; it is downloaded here on a tap; see
+// server.js), or straight into comics/ over Wi-Fi. Progress is kept per path in the app's data. Reading needs no
+// host.
 
 let prog = storage.get("prog", {}); // 路径 → {page, done, t} / path → progress
 let rtl = storage.get("rtl", {}); // 系列名 → 从右往左 / series name → right to left
@@ -25,6 +28,17 @@ let note = "";
 let manage = false;
 let confirm = null; // {kind: "delete" | "clear", item}
 let making = false;
+// 传漫画页 / The upload page
+let upView = false;
+let upUrl = null; // {url, expires}
+let hostJobs = null; // 宿主上的漫画 / Comics on the host
+let hostBusy = false;
+let dl = null; // 正在下载 {id, name, dest, size} / Downloading
+let dlProg = null; // {done, total}；老固件没有 / None on older firmware
+// 下载过的：任务 id → 卡上路径。老固件切走后下载还会在后台下完，下次看列表时文件在就告诉宿主删掉。/ Downloaded: job id
+// → card path. On older firmware a download still finishes in the background after leaving; when the list is next
+// fetched and the file is there, the host is told to drop its copy.
+let got = storage.get("got", {});
 
 const CBZ = /\.(cbz|zip)$/i;
 const SORTS = ["最近看的", "名字"];
@@ -230,6 +244,126 @@ async function wifi() {
   await scan();
 }
 
+/* ---- 经宿主传 / Through the host ---- */
+
+const MB = (n) => Math.max(1, Math.round((n || 0) / 1048576)) + " MB";
+
+async function showQr() {
+  note = "正在向宿主要上传链接…";
+  draw();
+  try {
+    upUrl = await remote.call("uploadStart", {});
+    note = "";
+  } catch (e) {
+    note = "要不到上传链接：" + e.message;
+  }
+  draw();
+}
+
+// 看宿主上的漫画；已经下好的告诉宿主删掉。还有在做的就过几秒再看一次（只在这一页上）。/ List the comics on the host,
+// telling it to drop the ones already downloaded. While some are still being made, look again in a few seconds (on this
+// page only).
+async function refreshJobs(quiet) {
+  if (hostBusy) return;
+  hostBusy = true;
+  if (!quiet) {
+    note = "正在问宿主…";
+    draw();
+  }
+  try {
+    const list = (await remote.call("jobs", {})).jobs || [];
+    const keep = {};
+    hostJobs = [];
+    for (const j of list) {
+      if (j.state === "ready" && got[j.id] && tryCard(() => fs.stat(got[j.id]), null) && !(dl && dl.id === j.id)) {
+        remote.call("done", { id: j.id }).catch(() => {});
+        continue;
+      }
+      if (got[j.id]) keep[j.id] = got[j.id];
+      hostJobs.push(j);
+    }
+    got = keep;
+    storage.set("got", got);
+    if (!quiet) note = hostJobs.length ? "" : "宿主上没有等着取的漫画";
+  } catch (e) {
+    note = "问不到宿主：" + e.message;
+  }
+  hostBusy = false;
+  draw();
+  if (upView && hostJobs && hostJobs.some((j) => j.state === "queued" || j.state === "working")) setTimeout(() => upView && refreshJobs(true), 4000);
+}
+
+// 下载一本。下载时留在这一页；切到别的应用就停下（固件 0.0.7 起），回来重新点。/ Download one book. Stay on this page
+// while it runs; switching apps stops it (firmware 0.0.7 and later); tap again on return.
+async function fetchBook(j) {
+  if (dl) return;
+  let dest = got[j.id];
+  if (!dest) {
+    dest = "comics:" + j.name + ".cbz";
+    for (let n = 2; tryCard(() => fs.stat(dest), null); n++) dest = "comics:" + j.name + " (" + n + ").cbz";
+    got[j.id] = dest;
+    storage.set("got", got);
+  }
+  dl = { id: j.id, name: j.name, dest, size: j.size };
+  dlProg = null;
+  note = "";
+  draw();
+  try {
+    await remote.save(j.blob, dest, {
+      onProgress(p) {
+        dlProg = p;
+        draw();
+      },
+    });
+    await remote.call("done", { id: j.id }).catch(() => {});
+    delete got[j.id];
+    storage.set("got", got);
+    hostJobs = (hostJobs || []).filter((x) => x.id !== j.id);
+    note = "《" + j.name + "》下载好了，在漫画首页";
+  } catch (e) {
+    note = "《" + j.name + "》没下完：" + e.message;
+  }
+  dl = null;
+  dlProg = null;
+  draw();
+  scan();
+}
+
+function jobRow(j) {
+  if (j.state === "ready")
+    return { type: "row", text: j.name, sub: j.pages + " 页 · " + MB(j.size), chevron: true, onTap() { fetchBook(j); } };
+  if (j.state === "failed")
+    return { type: "row", text: j.name, sub: "没做成：" + j.error, value: "删除", onTap() { remote.call("done", { id: j.id }).catch(() => {}); hostJobs = hostJobs.filter((x) => x !== j); draw(); } };
+  return { type: "row", text: j.name, value: j.state === "queued" ? "排队中" : "优化中 " + j.pct + "%" };
+}
+
+function drawUpload() {
+  const body = [];
+  if (note) body.push({ type: "text", text: note });
+  if (dl) {
+    const t = dlProg && dlProg.total ? dlProg.total : dl.size;
+    if (dlProg) body.push({ type: "progress", text: "正在下载《" + dl.name + "》 " + MB(dlProg.done) + " / " + MB(t), value: t ? Math.floor((dlProg.done * 100) / t) : 0 });
+    else body.push({ type: "text", text: "正在下载《" + dl.name + "》（约 " + MB(dl.size) + "）…" });
+    body.push({ type: "text", text: "下载时留在这一页，切到别的应用就会停下。" });
+  }
+  body.push({ type: "section", text: "经宿主优化（推荐）" });
+  body.push({ type: "text", text: "手机扫码把 CBZ 传给宿主，宿主转灰度、切白边、把双页图拆成两页，做好了在这里下载。要先配对宿主。" });
+  if (upUrl) {
+    body.push({ type: "qr", value: upUrl.url, size: 220 });
+    body.push({ type: "text", text: "30 分钟内有效，只能传一本。" });
+    body.push({ type: "button", text: "换一个二维码", onTap: showQr });
+  } else body.push({ type: "button", text: "显示上传二维码", primary: true, onTap: showQr });
+  body.push({ type: "button", text: "查看宿主上做好的漫画", onTap() { refreshJobs(false); } });
+  if (hostJobs && hostJobs.length) {
+    body.push({ type: "section", text: "宿主上 " + hostJobs.length + " 本" });
+    for (const j of hostJobs) body.push(jobRow(j));
+  }
+  body.push({ type: "section", text: "直接传到设备" });
+  body.push({ type: "text", text: "不经宿主，手机连设备把 CBZ 原样传进卡上 comics 文件夹。" });
+  body.push({ type: "button", text: "Wi-Fi 直接传", onTap: wifi });
+  ui.render({ title: "传漫画", back: true, body });
+}
+
 /* ---- 删除和清进度 / Deleting and clearing ---- */
 
 async function remove(it) {
@@ -308,13 +442,14 @@ function drawSeries() {
 }
 
 function draw() {
+  if (upView) return drawUpload();
   if (series) return drawSeries();
   const body = [];
   if (note) body.push({ type: "text", text: note });
   body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
   if (!items.length && scanning) body.push({ type: "text", text: "正在看卡上有哪些漫画…" });
   else if (!items.length)
-    body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点下面的“Wi-Fi 传漫画”用手机传。" });
+    body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点下面的“传漫画”用手机传。" });
   const list = items.slice().sort((a, b) => (sort === 0 ? lastTime(b) - lastTime(a) || natural(a.name, b.name) : natural(a.name, b.name)));
   body.push({ type: "section", text: (manage ? "点一个删除 · " : "") + list.length + " 部" });
   body.push({
@@ -339,14 +474,15 @@ function draw() {
     body,
     dialog: confirmDialog(),
     dock: [
-      { text: "Wi-Fi 传漫画", icon: "wifi", onTap: wifi },
+      { text: "传漫画", icon: "download", onTap() { upView = true; note = ""; draw(); } },
       { text: manage ? "删完了" : "删除漫画", icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
     ],
   });
 }
 
 app.onBack(() => {
-  if (confirm) confirm = null;
+  if (upView) upView = false;
+  else if (confirm) confirm = null;
   else if (manage) manage = false;
   else if (series) series = null;
   else return app.exit();

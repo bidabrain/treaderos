@@ -17,6 +17,10 @@
 static tos_net_status_t s_st = {.lock_idle = 2};
 
 static int s_seq, s_ready[16], s_n, s_scan_job, s_link_job[16], s_link_mode[16], s_link_n;
+static char s_path[16][160];   // 排着的请求的路径 / Paths of the queued requests
+// 测试用：给了就按路径回答宿主请求（返回 NULL 仍是离线）。/ For tests: when set, answers host requests by path (NULL
+// stays offline).
+const char* (*g_net_answer)(const char* path);
 // 测试用：为真时连 Wi-Fi 失败（看会不会改开热点）。/ For tests: when true, joining Wi-Fi fails (to see the hotspot
 // fallback).
 bool g_net_wifi_fails;
@@ -93,14 +97,23 @@ esp_err_t tos_net_set_token(const char* token) { return ESP_OK; }
 
 int tos_net_submit(const tos_net_req_t* req) {
     if (s_n >= 16) return 0;
+    snprintf(s_path[s_n], sizeof(s_path[0]), "%s", req->path ? req->path : "");
     s_ready[s_n++] = ++s_seq;
     return s_seq;
 }
+
+// 电脑上的替身没有真的下载：取消和进度什么也不做。/ The desktop stand-in downloads nothing: cancelling and
+// progress do nothing.
+void tos_net_cancel_all(void) {}
+bool tos_net_progress(int job, size_t* done, size_t* total) { return false; }
 
 bool tos_net_take(tos_net_result_t* out) {
     if (!s_n) return false;
     memset(out, 0, sizeof(*out));
     out->job = s_ready[0];
+    char path[160];
+    memcpy(path, s_path[0], sizeof(path));
+    memmove(s_path, s_path + 1, sizeof(s_path[0]) * (size_t)(s_n - 1));
     memmove(s_ready, s_ready + 1, sizeof(int) * --s_n);
     for (int i = 0; i < s_link_n; i++) {
         if (s_link_job[i] != out->job) continue;
@@ -129,6 +142,13 @@ bool tos_net_take(tos_net_result_t* out) {
         out->status = 200;
         out->body = strdup(list);
         out->len = strlen(list);
+        return true;
+    }
+    const char* answer = g_net_answer && path[0] ? g_net_answer(path) : NULL;
+    if (answer) {
+        out->status = 200;
+        out->body = strdup(answer);
+        out->len = strlen(answer);
         return true;
     }
     out->err = ESP_FAIL;

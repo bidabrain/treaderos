@@ -4,6 +4,7 @@
 // Read ZIP (.tpk): central directory plus local headers, stored and deflate entries; refuses encryption, ZIP64 and
 // duplicate paths. Uses only Node's built-in zlib.
 
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 
 const MAX_ENTRIES = 256;
@@ -61,6 +62,111 @@ export function unzip(buf) {
     files.set(name, data);
   }
   return files;
+}
+
+// 按需读一个磁盘上的大 ZIP（手机传来的 CBZ）：只读中央目录，条目用到时才读、才解压，不把整个文件放进内存。支持存储
+// 和 deflate、ZIP64；加密的条目跳过。用完 close()。
+// Read a large ZIP on disk on demand (a CBZ from a phone): only the central directory is read up front and entries are
+// read and inflated when used, never the whole file in memory. Stored and deflate entries and ZIP64; encrypted entries
+// are skipped. close() when done.
+export class ZipFile {
+  constructor(path, { maxEntries = 20000, maxEntry = 256 * 1024 * 1024 } = {}) {
+    this.fd = openSync(path, "r");
+    this.maxEntry = maxEntry;
+    try {
+      this.entries = this.#directory(maxEntries);
+    } catch (e) {
+      this.close();
+      throw e;
+    }
+  }
+
+  #read(pos, len) {
+    const b = Buffer.alloc(len);
+    const n = readSync(this.fd, b, 0, len, pos);
+    return n === len ? b : b.subarray(0, n);
+  }
+
+  #directory(maxEntries) {
+    const size = fstatSync(this.fd).size;
+    const tailLen = Math.min(size, 22 + 65535 + 20);
+    const tail = this.#read(size - tailLen, tailLen);
+    let e = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50) {
+        e = i;
+        break;
+      }
+    }
+    if (e < 0) throw new ZipError("not a zip file");
+    let count = tail.readUInt16LE(e + 10);
+    let cdSize = tail.readUInt32LE(e + 12);
+    let cdOffset = tail.readUInt32LE(e + 16);
+    if (count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+      // ZIP64：前面紧挨着定位记录，指向 ZIP64 目录尾。/ ZIP64: the locator just before points at the ZIP64 end record.
+      const loc = e - 20;
+      if (loc < 0 || tail.readUInt32LE(loc) !== 0x07064b50) throw new ZipError("broken ZIP64 archive");
+      const z = this.#read(Number(tail.readBigUInt64LE(loc + 8)), 56);
+      if (z.readUInt32LE(0) !== 0x06064b50) throw new ZipError("broken ZIP64 archive");
+      count = Number(z.readBigUInt64LE(32));
+      cdSize = Number(z.readBigUInt64LE(40));
+      cdOffset = Number(z.readBigUInt64LE(48));
+    }
+    if (count > maxEntries) throw new ZipError("too many files");
+    if (cdOffset + cdSize > size) throw new ZipError("broken central directory");
+    const cd = this.#read(cdOffset, cdSize);
+    const out = [];
+    let p = 0;
+    for (let i = 0; i < count; i++) {
+      if (p + 46 > cd.length || cd.readUInt32LE(p) !== 0x02014b50) throw new ZipError("broken central directory");
+      const flags = cd.readUInt16LE(p + 8);
+      const method = cd.readUInt16LE(p + 10);
+      let packed = cd.readUInt32LE(p + 20);
+      let unpacked = cd.readUInt32LE(p + 24);
+      const nameLen = cd.readUInt16LE(p + 28);
+      const extraLen = cd.readUInt16LE(p + 30);
+      const commentLen = cd.readUInt16LE(p + 32);
+      let local = cd.readUInt32LE(p + 42);
+      // 名字不是 UTF-8 标记的老压缩包多半是 GBK，这里照 UTF-8 读，乱码也只影响排序。/ Old archives without the UTF-8
+      // flag are often GBK; read as UTF-8 anyway, garbling only affects ordering.
+      const name = cd.toString("utf8", p + 46, p + 46 + nameLen);
+      // ZIP64 扩展字段：按顺序补上 0xffffffff 的那几个值。/ ZIP64 extra field: fills in the 0xffffffff values in order.
+      let x = p + 46 + nameLen;
+      const xEnd = x + extraLen;
+      while (x + 4 <= xEnd) {
+        const id = cd.readUInt16LE(x), len = cd.readUInt16LE(x + 2);
+        if (id === 1) {
+          let q = x + 4;
+          if (unpacked === 0xffffffff) (unpacked = Number(cd.readBigUInt64LE(q))), (q += 8);
+          if (packed === 0xffffffff) (packed = Number(cd.readBigUInt64LE(q))), (q += 8);
+          if (local === 0xffffffff) local = Number(cd.readBigUInt64LE(q));
+        }
+        x += 4 + len;
+      }
+      p += 46 + nameLen + extraLen + commentLen;
+      if (name.endsWith("/") || flags & 1) continue;
+      out.push({ name, method, packed, size: unpacked, local });
+    }
+    return out;
+  }
+
+  // 读出一个条目（条目对象或名字）。/ Read one entry (an entry object or its name).
+  read(entry) {
+    const en = typeof entry === "string" ? this.entries.find((x) => x.name === entry) : entry;
+    if (!en) throw new ZipError("no such entry");
+    if (en.size > this.maxEntry) throw new ZipError("entry too large: " + en.name);
+    const h = this.#read(en.local, 30);
+    if (h.length < 30 || h.readUInt32LE(0) !== 0x04034b50) throw new ZipError("broken local header");
+    const raw = this.#read(en.local + 30 + h.readUInt16LE(26) + h.readUInt16LE(28), en.packed);
+    if (en.method === 0) return raw;
+    if (en.method === 8) return inflateRawSync(raw, { maxOutputLength: this.maxEntry });
+    throw new ZipError("unsupported compression in " + en.name);
+  }
+
+  close() {
+    if (this.fd != null) closeSync(this.fd);
+    this.fd = null;
+  }
 }
 
 // 测试和打包用：只用“存储”方式写一个 ZIP。/ For tests and packing: write a ZIP using the stored method only.

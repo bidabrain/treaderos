@@ -33,6 +33,89 @@ export async function imageSize(data) {
   return { width: turned ? m.height : m.width, height: turned ? m.width : m.height };
 }
 
+// 一张漫画图变成设备上的页：转灰度、切掉四周白边（留一点）、横的跨页按阅读方向拆成左右两页、再缩进屏幕。返回 JPEG 数组
+// （拆开的是两张，整张空白的返回空数组）。split：ltr 先左后右，rtl 先右后左，none 不拆（整张缩进屏幕）。
+// One comic image into device pages: gray, white borders trimmed (a little kept), a landscape spread split into two
+// pages in reading order, each fitted to the screen. Returns JPEGs (two for a split spread, none for an all-blank image).
+// split: ltr left then right, rtl right then left, none keeps the image whole.
+export async function comicPages(data, { width = 684, height = 1216, split = "ltr", trim = true, quality = 85 } = {}) {
+  let { data: px, info } = await sharp(Buffer.from(data), { failOn: "none" })
+    .rotate()
+    .flatten({ background: "#ffffff" })
+    .toColourspace("b-w")
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  if (info.channels !== 1) {
+    const one = Buffer.alloc(info.width * info.height);
+    for (let i = 0; i < one.length; i++) one[i] = px[i * info.channels];
+    px = one;
+  }
+  let w = info.width, h = info.height;
+  let box = { left: 0, top: 0, width: w, height: h };
+  if (trim) {
+    box = inkBox(px, w, h);
+    if (!box) return [];
+  }
+  const halves = [];
+  // 跨页：切边后明显比高还宽。/ A spread: clearly wider than tall after trimming.
+  if (split !== "none" && box.width > box.height * 1.15) {
+    const half = Math.floor(box.width / 2);
+    const left = { left: box.left, top: box.top, width: half, height: box.height };
+    const right = { left: box.left + half, top: box.top, width: box.width - half, height: box.height };
+    halves.push(...(split === "rtl" ? [right, left] : [left, right]));
+  } else halves.push(box);
+  const out = [];
+  for (const b of halves) {
+    // 拆开的半边再切一次白边（中缝那侧常有空白）。/ Trim each half again (the gutter side is often blank).
+    const t = trim && halves.length > 1 ? inkBox(px, w, h, b) : b;
+    if (!t) continue;
+    out.push(
+      await sharp(px, { raw: { width: w, height: h, channels: 1 } })
+        .extract(t)
+        .resize(width, height, { fit: "inside", withoutEnlargement: true, kernel: "lanczos3" })
+        .toColourspace("b-w")
+        .jpeg({ quality, progressive: false })
+        .toBuffer(),
+    );
+  }
+  return out;
+}
+
+// 有墨的范围：四边往里找第一行 / 列有足够多深色像素的地方，再往外留 1.5% 的边。全白返回 null。
+// The inked box: from each edge, the first row / column with enough dark pixels, then 1.5% margin added back. Null when
+// all white.
+function inkBox(px, w, h, within = { left: 0, top: 0, width: w, height: h }) {
+  const x0 = within.left, y0 = within.top, x1 = x0 + within.width, y1 = y0 + within.height;
+  const DARK = 200;
+  const rowInk = (y) => {
+    let n = 0;
+    for (let x = x0, i = y * w + x0; x < x1; x++, i++) if (px[i] < DARK) n++;
+    return n;
+  };
+  const colInk = (x, ya, yb) => {
+    let n = 0;
+    for (let y = ya, i = ya * w + x; y < yb; y++, i += w) if (px[i] < DARK) n++;
+    return n;
+  };
+  // 扫描线噪点：至少 0.4% 的像素是深的才算有内容。/ Scan noise: content needs at least 0.4% dark pixels.
+  const rowMin = Math.max(2, Math.floor(within.width * 0.004));
+  let top = y0, bottom = y1 - 1;
+  while (top <= bottom && rowInk(top) < rowMin) top++;
+  if (top > bottom) return null;
+  while (bottom > top && rowInk(bottom) < rowMin) bottom--;
+  const colMin = Math.max(2, Math.floor((bottom - top + 1) * 0.004));
+  let left = x0, right = x1 - 1;
+  while (left <= right && colInk(left, top, bottom + 1) < colMin) left++;
+  if (left > right) return null;
+  while (right > left && colInk(right, top, bottom + 1) < colMin) right--;
+  const mx = Math.round(within.width * 0.015), my = Math.round(within.height * 0.015);
+  left = Math.max(x0, left - mx);
+  right = Math.min(x1 - 1, right + mx);
+  top = Math.max(y0, top - my);
+  bottom = Math.min(y1 - 1, bottom + my);
+  return { left, top, width: right - left + 1, height: bottom - top + 1 };
+}
+
 async function grayRows(data, width) {
   const { data: px, info } = await sharp(Buffer.from(data), { failOn: "none" })
     .rotate()

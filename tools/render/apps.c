@@ -35,6 +35,21 @@
 extern tos_transfer_folder_t g_xfer_folders[];
 extern int g_xfer_n;
 extern bool g_net_wifi_fails;
+extern const char* (*g_net_answer)(const char* path);
+
+// 漫画“传漫画”页用的宿主回答。/ Host answers for the comics upload page.
+static const char* comics_host(const char* path) {
+    if (strstr(path, "/call/uploadStart"))
+        return "{\"result\":{\"url\":\"http://192.168.1.20:8090/v1/apps/library.comics/up/0123456789abcdef0123456789abcdef\","
+               "\"expires\":1,\"maxMB\":1024}}";
+    if (strstr(path, "/call/jobs"))
+        return "{\"result\":{\"jobs\":[{\"id\":\"a1\",\"name\":\"做好的本子\",\"state\":\"ready\",\"pct\":100,\"pages\":120,"
+               "\"size\":83886080,\"error\":\"\",\"blob\":{\"$blob\":\"00000000000000000000000000000000000000000000000000000000000000aa\"}},"
+               "{\"id\":\"a2\",\"name\":\"还在做的\",\"state\":\"working\",\"pct\":45,\"pages\":0,\"size\":1000,\"error\":\"\"},"
+               "{\"id\":\"a3\",\"name\":\"坏掉的\",\"state\":\"failed\",\"pct\":0,\"pages\":0,\"size\":1000,\"error\":\"包里没有图片\"}]}}";
+    if (strstr(path, "/call/done")) return "{\"result\":{\"ok\":true}}";
+    return NULL;
+}
 void xfer_stub_received(const char* name);
 
 #define W 684
@@ -1028,6 +1043,29 @@ int main(int argc, char** argv) {
         pump();
         shot("comics_list_after");
         check("back goes from the series to the list", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
+        // 传漫画：两种传法，二维码，宿主上的漫画列表；下载失败不崩。/ Upload page: both ways, the QR code, the list of
+        // comics on the host; a failed download does not crash.
+        tap_text("传漫画");
+        check("the upload page offers both ways", tos_ui_find_text("显示上传二维码", &x1, &y1) && tos_ui_find_text("Wi-Fi 直接传", &x2, &y2));
+        shot("comics_upload");
+        g_net_answer = comics_host;
+        tap_text("显示上传二维码");
+        settle_net();
+        check("the QR code is shown", tos_ui_find_text("换一个二维码", &x1, &y1));
+        shot("comics_upload_qr");
+        tap_text("查看宿主上做好的漫画");
+        settle_net();
+        check("comics on the host are listed", tos_ui_find_text("做好的本子", &x1, &y1));
+        shot("comics_upload_jobs");
+        tap_text("做好的本子");
+        settle_net();
+        settle_net();
+        shot("comics_upload_failed");
+        check("a failed download keeps the app running", on("library.comics") && tos_ui_find_text("查看宿主上做好的漫画", &x1, &y1));
+        g_net_answer = NULL;
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back leaves the upload page", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
         for (int i = 0; i < 3; i++) remove(eps[i]);
         rmdir("/sdcard/comics/自然排序");
         // 一个文件夹装几百话（照用户的“美丽新世界 CBZ”，265 个 CBZ）：应用要能打开，系列能点进去。/ One folder with

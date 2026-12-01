@@ -3,14 +3,61 @@
 // 设备接口 /v1（见 docs/DESIGN.md §11.1）。除配对外都要 Authorization: Bearer <设备令牌>。
 // Device API /v1 (see docs/DESIGN.md §11.1). Everything except pairing needs Authorization: Bearer <device token>.
 
-import { existsSync, readFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HttpError, json, readJson, router, sendFile } from "./http.js";
 
 const ID = "(?<id>[a-z0-9_.-]{3,64})";
 const SHORT = "(?<short>[0-9a-f]{16})";
 
+// 手机上传页：一个文件选择、一个进度条，传完说一句。/ The phone upload page: a file picker, a progress bar and a word
+// when done.
+function uploadPage(title, exts, maxMB) {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title || "上传")}</title><style>
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;padding:24px 18px;background:#f4f4f0;color:#1b1c19}
+h1{font-size:22px;margin:0 0 8px}p{color:#5d6159;font-size:14px;line-height:1.7}
+label{display:block;border:2px dashed #9a9d94;border-radius:10px;padding:28px 12px;text-align:center;margin:18px 0;background:#fff}
+input{display:none}button{width:100%;padding:14px;border:0;border-radius:10px;background:#1b1c19;color:#fff;font-size:16px}
+button:disabled{opacity:.4}progress{width:100%;height:14px;margin-top:16px}#msg{margin-top:12px;font-size:15px}
+</style></head><body><h1>${esc(title || "上传文件")}</h1>
+<p>选一个 ${esc(exts.join(" / "))} 文件（最大 ${maxMB} MB）传给宿主。这个页面只能用一次，传完就关掉。</p>
+<label id="pick">点这里选文件<input id="f" type="file" accept="${esc(exts.join(","))}"></label>
+<button id="go" disabled>上传</button><progress id="bar" max="100" value="0" hidden></progress><div id="msg"></div>
+<script>
+const f=document.getElementById("f"),go=document.getElementById("go"),bar=document.getElementById("bar"),msg=document.getElementById("msg");
+f.onchange=()=>{const x=f.files[0];document.getElementById("pick").firstChild.textContent=x?x.name:"点这里选文件";go.disabled=!x;};
+go.onclick=()=>{const x=f.files[0];if(!x)return;go.disabled=true;bar.hidden=false;msg.textContent="正在上传…";
+const r=new XMLHttpRequest();r.open("POST",location.pathname+"?name="+encodeURIComponent(x.name));
+r.upload.onprogress=(e)=>{if(e.lengthComputable){bar.value=e.loaded*100/e.total;msg.textContent="已上传 "+Math.round(e.loaded/1048576)+" / "+Math.round(e.total/1048576)+" MB";}};
+r.onload=()=>{let j={};try{j=JSON.parse(r.responseText)}catch(e){}msg.textContent=r.status===200?(j.message||"传好了，回到设备上看进度"):"没传成："+(j.error||(r.status===413?"文件太大。从外网（隧道）传一次最多 100 MB，连上和宿主同一个 Wi-Fi 再扫码传":r.status));};
+r.onerror=()=>{msg.textContent="网络断了，重新扫码再传";go.disabled=false;};r.send(x);};
+</script></body></html>`;
+}
+
 export function deviceApi({ store, devices, runner, keys, logs }) {
+  // 上传口令（应用的 files/uploads/tokens.json）：在、没过期就给。/ An upload token (the app's
+  // files/uploads/tokens.json): returned when present and unexpired.
+  const uploadsDir = (id) => join(store.dataDir(id), "files", "uploads");
+  function uploadToken(id, token) {
+    try {
+      const all = JSON.parse(readFileSync(join(uploadsDir(id), "tokens.json"), "utf8"));
+      const t = all[token];
+      return t && t.expires > Date.now() ? t : null;
+    } catch {
+      return null;
+    }
+  }
+  function dropToken(id, token) {
+    const file = join(uploadsDir(id), "tokens.json");
+    try {
+      const all = JSON.parse(readFileSync(file, "utf8"));
+      delete all[token];
+      writeFileSync(file, JSON.stringify(all));
+    } catch {}
+  }
+
   function auth(req) {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization || "");
     const d = m && devices.auth(m[1]);
@@ -90,9 +137,14 @@ export function deviceApi({ store, devices, runner, keys, logs }) {
       if (!v) return json(res, 409, { error: "update", current: cur.short });
       if (!v.hasServer) throw new HttpError(404, "这个应用没有服务器部分 / app has no server.js");
       const body = await readJson(req, 1024 * 1024);
+      // 设备连宿主用的地址（局域网或外网隧道），给应用拼手机能打开的链接。/ The address the device reached the host
+      // by (LAN or tunnel), for apps building links a phone can open.
+      const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() || (req.socket.encrypted ? "https" : "http");
+      const hostHdr = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
       const device = {
         id: dev.id,
         name: dev.name,
+        base: hostHdr ? proto + "://" + hostHdr : "",
         lang: String(req.headers["x-device-lang"] || "zh"),
         scale: Number(req.headers["x-device-scale"] || 100),
         screen: { width: 684, height: 1216 },
@@ -100,6 +152,66 @@ export function deviceApi({ store, devices, runner, keys, logs }) {
       try {
         const result = await runner.call(p.id, short, p.fn, body.args, device);
         json(res, 200, { result });
+      } catch (e) {
+        json(res, e.status || 500, { error: e.message });
+      }
+    }],
+
+    // 手机上传：口令就是凭证（一次性、会过期），不要设备令牌。/ Phone uploads: the token is the credential (one-time,
+    // expiring); no device token needed.
+    ["GET", new RegExp(`^/v1/apps/${ID}/up/(?<token>[0-9a-f]{32})$`), async (req, res, p) => {
+      const t = uploadToken(p.id, p.token);
+      if (!t) {
+        res.writeHead(410, { "Content-Type": "text/html; charset=utf-8" });
+        return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><p style="font:16px sans-serif;padding:24px">这个上传链接已经用过或过期了，在设备上重新打开上传页扫码。</p>');
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(uploadPage(t.title, t.exts, Math.round(t.maxBytes / 1048576)));
+    }],
+    ["POST", new RegExp(`^/v1/apps/${ID}/up/(?<token>[0-9a-f]{32})$`), async (req, res, p) => {
+      const cur = app(p.id);
+      const t = uploadToken(p.id, p.token);
+      if (!t) throw new HttpError(410, "上传链接已经用过或过期了");
+      const name = String(new URL(req.url, "http://x").searchParams.get("name") || "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 120);
+      const ext = (name.match(/\.[A-Za-z0-9]{1,8}$/) || [""])[0].toLowerCase();
+      if (!name || !t.exts.includes(ext)) throw new HttpError(400, "只能传 " + t.exts.join(" / ") + " 文件");
+      const declared = Number(req.headers["content-length"] || 0);
+      if (declared > t.maxBytes) throw new HttpError(413, "文件太大（最大 " + Math.round(t.maxBytes / 1048576) + " MB）");
+      dropToken(p.id, p.token);   // 一次性：开始收就作废 / One-time: void once receiving starts
+      mkdirSync(uploadsDir(p.id), { recursive: true });
+      const part = join(uploadsDir(p.id), p.token + ".part");
+      const done = join(uploadsDir(p.id), p.token + ext);
+      let size = 0;
+      try {
+        await new Promise((resolve, reject) => {
+          const out = createWriteStream(part);
+          req.on("data", (chunk) => {
+            size += chunk.length;
+            if (size > t.maxBytes) {
+              req.destroy();
+              out.destroy();
+              reject(new HttpError(413, "文件太大"));
+              return;
+            }
+            if (!out.write(chunk)) {
+              req.pause();
+              out.once("drain", () => req.resume());
+            }
+          });
+          req.on("end", () => out.end(resolve));
+          req.on("error", reject);
+          req.on("aborted", () => reject(new HttpError(400, "上传断了")));
+          out.on("error", reject);
+        });
+        renameSync(part, done);
+      } catch (e) {
+        rmSync(part, { force: true });
+        throw e;
+      }
+      logs.add(p.id, "info", `upload received: ${name} (${Math.round(size / 1048576)} MB)`);
+      try {
+        const result = await runner.call(p.id, cur.short, t.fn, { file: "uploads/" + p.token + ext, name, size }, { id: "upload", name: "手机" }, "upload");
+        json(res, 200, { ok: true, message: (result && result.message) || "传好了，回到设备上看进度" });
       } catch (e) {
         json(res, e.status || 500, { error: e.message });
       }

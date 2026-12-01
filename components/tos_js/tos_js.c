@@ -1089,6 +1089,9 @@ typedef struct {
     int job;
     pkind_t kind;
     JSValue resolve, reject;
+    JSValue progress;     // remote.save 的 onProgress（没有是 0 值）/ remote.save's onProgress (zero when absent)
+    int64_t progress_ms;  // 上次报进度的时间 / When progress was last reported
+    size_t progress_done;
     char cache[260];   // remote.call 的缓存文件，或 PK_PACK 要存进的打包缓存路径 / remote.call cache file, or the pack
                        // cache path a PK_PACK download goes into
 } pending_t;
@@ -1117,6 +1120,7 @@ static void pending_clear(void) {
         if (s_ctx) {
             JS_FreeValue(s_ctx, q->resolve);
             JS_FreeValue(s_ctx, q->reject);
+            if (JS_IsFunction(s_ctx, q->progress)) JS_FreeValue(s_ctx, q->progress);
         }
         *q = (pending_t){0};
     }
@@ -1499,7 +1503,20 @@ static JSValue js_remote_save(JSContext* c, JSValueConst t, int argc, JSValueCon
         return promise_for(c, tos_net_submit(&req), PK_PACK, dest);
     }
     const tos_net_req_t req = {.path = path, .save_to = dest, .app_hash = pkg->hash};
-    return promise_for(c, tos_net_submit(&req), PK_DOWNLOAD, NULL);
+    const int job = tos_net_submit(&req);
+    JSValue p = promise_for(c, job, PK_DOWNLOAD, NULL);
+    // remote.save(ref, dest, {onProgress})：下载中大约每半秒报一次 {done, total}（字节，宿主没给长度时 total 为 0）。
+    // remote.save(ref, dest, {onProgress}): about every half second while downloading, {done, total} in bytes (total 0
+    // when the host gave no length).
+    if (!JS_IsException(p) && argc > 2 && JS_IsObject(argv[2])) {
+        JSValue fn = JS_GetPropertyStr(c, argv[2], "onProgress");
+        pending_t* q = NULL;
+        for (int i = 0; i < MAX_PENDING; i++)
+            if (s_pending_calls[i].job == job) q = &s_pending_calls[i];
+        if (q && JS_IsFunction(c, fn)) q->progress = fn;
+        else JS_FreeValue(c, fn);
+    }
+    return p;
 }
 
 static int prop_int_or(JSContext* c, JSValueConst o, const char* key, int def) {
@@ -2017,6 +2034,7 @@ static void settle(pending_t* q, tos_net_result_t* r) {
     JS_FreeValue(c, v);
     JS_FreeValue(c, q->resolve);
     JS_FreeValue(c, q->reject);
+    if (JS_IsFunction(c, q->progress)) JS_FreeValue(c, q->progress);
     *q = (pending_t){0};
     leave(ret);
 }
@@ -2038,6 +2056,26 @@ static void net_tick(void) {
         // 应用已经换了：结果没人要了。/ The app changed meanwhile: nobody wants the result.
         if (q && s_ctx) settle(q, &r);
         tos_net_free(&r);
+    }
+    // 下载进度：变了、离上次报过了半秒，就调一次 onProgress。/ Download progress: once it changed and half a second
+    // passed since the last report, call onProgress.
+    for (int i = 0; s_ctx && i < MAX_PENDING; i++) {
+        pending_t* q = &s_pending_calls[i];
+        size_t done = 0, total = 0;
+        if (!q->job || !JS_IsFunction(s_ctx, q->progress) || !tos_net_progress(q->job, &done, &total)) continue;
+        const int64_t now = now_ms();
+        if (done == q->progress_done || now - q->progress_ms < 500) continue;
+        q->progress_done = done;
+        q->progress_ms = now;
+        JSValue o = JS_NewObject(s_ctx);
+        JS_SetPropertyStr(s_ctx, o, "done", JS_NewFloat64(s_ctx, (double)done));
+        JS_SetPropertyStr(s_ctx, o, "total", JS_NewFloat64(s_ctx, (double)total));
+        JSValue fn = JS_DupValue(s_ctx, q->progress);
+        enter();
+        JSValue ret = JS_Call(s_ctx, fn, JS_UNDEFINED, 1, (JSValueConst*)&o);
+        JS_FreeValue(s_ctx, fn);
+        JS_FreeValue(s_ctx, o);
+        if (!leave(ret)) return;
     }
 }
 
@@ -2826,6 +2864,10 @@ void tos_js_stop(void) {
     }
     // 键盘和词库在应用区里，先关掉。/ The keyboard and lexicon live in the app area; close them first.
     tos_ui_kbd_reset();
+    // 墓碑：这个应用排的请求一起作废，正在下的停下、删掉临时文件，网络马上让给下一个应用。/ Tombstone: this app's
+    // requests are void; the download under way stops with its temporary file removed, freeing the network for the
+    // next app at once.
+    tos_net_cancel_all();
     pending_clear();
     heap_caps_free(s_manifest);
     s_manifest = NULL;

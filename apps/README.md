@@ -17,7 +17,7 @@ No host needed. The five `library.*` apps also ship with the [TF card template](
 | --- | --- | --- |
 | [library.todo](library.todo) 待办 | 记待办事项 / A to-do list | 最小的应用：`storage`、`input`、`tabs`、`row` / The smallest app |
 | [library.books](library.books) 书架 | `books/` 里的 TXT、EPUB / TXT and EPUB in `books/` | 封面网格和列表切换、`ui.read` 阅读页、`fs.makeCover`、底栏 / Cover grid, reader, dock |
-| [library.comics](library.comics) 漫画 | `comics/` 里的系列和 CBZ / Series and CBZ in `comics/` | 漫画阅读、逐话进度、后台做封面 / Comic reading, per-episode progress |
+| [library.comics](library.comics) 漫画 | `comics/` 里的系列和 CBZ；手机扫码经宿主优化后传入 / Series and CBZ in `comics/`; phone uploads optimised by the host | 漫画阅读、逐话进度、后台做封面、`ctx.upload` 上传链接、`ctx.image.comicPages` / Comic reading, per-episode progress, upload links, comic page optimising |
 | [library.pictures](library.pictures) 图库 | 看 `pictures/` 里的图、设锁屏壁纸 / Pictures and the lock wallpaper | 图片阅读、长按菜单、`pictures:` 权限 / Picture viewing |
 | [library.files](library.files) 文件管理 | 整张卡的文件 / Files on the whole card | `card:` 权限、`fs.copy` / `fs.removeTree` 后台进度 / Background file jobs |
 

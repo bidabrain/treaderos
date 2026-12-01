@@ -7,18 +7,20 @@
 // manifest. A worker is not a security sandbox: the host runs only apps the admin installed.
 
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { grayJpeg, imageSize, StripPager } from "./image.js";
-import { zipStored } from "./zip.js";
+import { comicPages, grayJpeg, imageSize, StripPager } from "./image.js";
+import { ZipFile, zipStored } from "./zip.js";
 
-const { id, codeDir, dataDir, pythonDir, hosts, settingHosts, functions, panelFunctions, scheduleFunctions } = workerData;
+const { id, codeDir, dataDir, pythonDir, hosts, settingHosts, functions, panelFunctions, scheduleFunctions, uploadFunctions } = workerData;
 // 谁能调哪些函数：设备只能调 remote.functions，面板调 panel.functions（含 panel），定时任务调 schedule 里列的。
 // Who may call what: devices only remote.functions, the panel panel.functions (with panel), the schedule its own.
-const ALLOWED = { device: functions || [], panel: panelFunctions || [], schedule: scheduleFunctions || [] };
+// 手机上传的文件收完后，宿主调 manifest.upload.functions 里的函数。/ After a phone upload is received the host calls a
+// function listed in manifest.upload.functions.
+const ALLOWED = { device: functions || [], panel: panelFunctions || [], schedule: scheduleFunctions || [], upload: uploadFunctions || [] };
 let settings = workerData.settings;
 
 const log = (level, args) =>
@@ -214,10 +216,47 @@ const ctx = {
     gray: (data, opts) => grayJpeg(data, opts),
     size: (data) => imageSize(data),
     stripPager: (opts) => new StripPager(opts),
+    // 漫画图：灰度、切白边、拆跨页、缩进屏幕（见 image.js comicPages）。/ A comic image: gray, trimmed, spreads split,
+    // fitted to the screen (see comicPages in image.js).
+    comicPages: (data, opts) => comicPages(data, opts),
+  },
+  // 按需读 files/ 下的一个大 ZIP：{entries: [{name, size}], read(条目或名字), close()}。/ Read a large ZIP under files/
+  // on demand: {entries: [{name, size}], read(entry or name), close()}.
+  unzipFile(name) {
+    const z = new ZipFile(inside(filesDir, name));
+    return { entries: z.entries.map((e) => ({ ...e })), read: (e) => z.read(e), close: () => z.close() };
   },
   // 打一个不压缩的 ZIP（CBZ 用）：files 是 {名字: 内容} 或 [[名字, 内容]]。/ Pack an uncompressed ZIP (for CBZ):
   // files is {name: content} or [[name, content]].
   zip: (files) => zipStored(Array.isArray(files) ? files : Object.entries(files)),
+  // 手机上传链接：建一个一次性口令（默认 30 分钟、最多 1 GB、只收列出的扩展名），设备把 ctx.device.base + path 做成
+  // 二维码给手机扫。手机传完，文件放在 files/uploads/<口令><扩展名>，宿主再调 fn（须列在 manifest.upload.functions）。
+  // Phone upload links: make a one-time token (30 minutes, at most 1 GB and only the listed extensions by default); the
+  // device turns ctx.device.base + path into a QR code for a phone. Once received, the file sits at
+  // files/uploads/<token><ext> and the host calls fn (listed in manifest.upload.functions).
+  upload: {
+    async create({ fn, minutes = 30, maxMB = 1024, exts = [".cbz"], title = "" } = {}) {
+      if (!(uploadFunctions || []).includes(fn)) throw new Error("upload function not declared in manifest.upload.functions: " + fn);
+      const token = randomBytes(16).toString("hex");
+      const file = join(filesDir, "uploads", "tokens.json");
+      mkdirSync(join(filesDir, "uploads"), { recursive: true });
+      let all = {};
+      try {
+        all = JSON.parse(readFileSync(file, "utf8"));
+      } catch {}
+      const now = Date.now();
+      for (const [k, v] of Object.entries(all)) if (v.expires < now) delete all[k];
+      all[token] = {
+        fn,
+        expires: now + Math.max(1, Math.min(24 * 60, Number(minutes) || 30)) * 60e3,
+        maxBytes: Math.max(1, Math.min(8192, Number(maxMB) || 1024)) * 1048576,
+        exts: (Array.isArray(exts) ? exts : [".cbz"]).map((e) => String(e).toLowerCase()).slice(0, 8),
+        title: String(title).slice(0, 80),
+      };
+      writeAtomic(file, JSON.stringify(all));
+      return { token, path: "/v1/apps/" + id + "/up/" + token, expires: all[token].expires };
+    },
+  },
   // 后台任务：调用返回后接着跑（比如转一话漫画要几分钟），在跑的时候 worker 不会因为空闲被关掉。同一个 key 同时只跑
   // 一个，返回是否新开了。/ A background task that keeps running after the call returns (say a comic episode taking
   // minutes); the worker is not closed for idleness while it runs. One task per key at a time; returns whether a new

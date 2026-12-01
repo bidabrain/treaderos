@@ -305,3 +305,76 @@ test("tomato.books talks to a Tomato downloader set in the app settings", async 
     fake.close();
   }
 });
+
+test("phone upload: a one-time link, a comic optimised on the host and collected by the device", async () => {
+  const sharp = (await import("sharp")).default;
+  const up = await panel("POST", "/panel/api/apps", tpk(appFiles(join(REPO, "apps", "library.comics"))), true);
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  const call = async (fn, args) => {
+    const cat = (await (await dev("GET", "/v1/catalog")).json()).apps.find((a) => a.id === "library.comics");
+    const r = await dev("POST", `/v1/apps/library.comics/call/${fn}`, { args }, { "x-app-hash": cat.short });
+    return { status: r.status, body: await r.json() };
+  };
+  // 一张跨页（左半上面黑、右半下面黑，四周白边）、一张竖页（大白边）、一个 __MACOSX 垃圾。/ A spread (left half dark
+  // at the top, right half dark at the bottom, white borders), a portrait page (wide margins) and __MACOSX junk.
+  const box = (w, h, l, t, bw, bh) => ({ input: { create: { width: bw, height: bh, channels: 3, background: "#000" } }, left: l, top: t });
+  const spread = await sharp({ create: { width: 2400, height: 1700, channels: 3, background: "#fff" } })
+    .composite([box(0, 0, 100, 100, 1000, 500), box(0, 0, 1300, 1100, 1000, 500), box(0, 0, 100, 1500, 2200, 20), box(0, 0, 100, 600, 20, 900), box(0, 0, 2280, 100, 20, 1500)])
+    .jpeg().toBuffer();
+  const portrait = await sharp({ create: { width: 1400, height: 2000, channels: 3, background: "#fff" } })
+    .composite([box(0, 0, 400, 400, 600, 1000)]).png().toBuffer();
+  const cbz = zipStored([["第2页.png", portrait], ["第10页.jpg", spread], ["__MACOSX/._x.jpg", Buffer.from("junk")], ["第1页.png", portrait]]);
+
+  let r = await call("uploadStart", {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const url = r.body.result.url;
+  assert.ok(url.startsWith(base + "/v1/apps/library.comics/up/"), url);
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<input id="f" type="file"/);
+  // 扩展名不对不收，链接还能用。/ A wrong extension is refused and the link still works.
+  assert.equal((await fetch(url + "?name=a.exe", { method: "POST", body: "x" })).status, 400);
+  r = await fetch(url + "?name=" + encodeURIComponent("我的漫画.cbz"), { method: "POST", body: cbz });
+  assert.equal(r.status, 200);
+  assert.match((await r.json()).message, /我的漫画/);
+  // 一次性。/ One-time.
+  assert.equal((await fetch(url)).status, 410);
+  assert.equal((await fetch(url + "?name=b.cbz", { method: "POST", body: cbz })).status, 410);
+
+  let job;
+  for (let i = 0; i < 100; i++) {
+    job = (await call("jobs", {})).body.result.jobs[0];
+    if (job.state === "ready" || job.state === "failed") break;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  assert.equal(job.state, "ready", JSON.stringify(job));
+  assert.equal(job.name, "我的漫画");
+  assert.equal(job.pages, 4, "two portraits plus a spread split in two");
+  const got = Buffer.from(await (await dev("GET", `/v1/apps/library.comics/blob/${job.blob.$blob}`)).arrayBuffer());
+  const pages = [...unzip(got).entries()];
+  assert.deepEqual(pages.map(([n]) => n), ["001.jpg", "002.jpg", "003.jpg", "004.jpg"]);
+  const meta = await Promise.all(pages.map(([, d]) => sharp(d).metadata()));
+  for (const m of meta) assert.ok(m.width <= 684 && m.height <= 1216 && m.channels === 1, JSON.stringify(m));
+  // 竖页切掉白边：剩下的接近内容 600×1000 的比例。/ The portrait page lost its margins: close to the 600x1000 content.
+  assert.ok(Math.abs(meta[0].width / meta[0].height - 0.6) < 0.06, meta[0].width + "x" + meta[0].height);
+  // 先左后右：第 3 页（左半）上面黑，第 4 页（右半）下面黑。/ Left then right: page 3 (left half) dark at the top,
+  // page 4 (right half) dark at the bottom.
+  const topDark = async (d) => {
+    const { data, info } = await sharp(d).extractChannel(0).raw().toBuffer({ resolveWithObject: true });
+    const mean = (y0, y1) => {
+      let s = 0;
+      for (let y = y0; y < y1; y++) for (let x = 0; x < info.width; x++) s += data[y * info.width + x];
+      return s / ((y1 - y0) * info.width);
+    };
+    return mean(0, info.height >> 2) < mean(info.height - (info.height >> 2), info.height);
+  };
+  assert.equal(await topDark(pages[2][1]), true);
+  assert.equal(await topDark(pages[3][1]), false);
+
+  // 取走了：宿主删掉那份，传来的原文件早删了。/ Collected: the host's copy goes, and the upload is long gone.
+  await call("done", { id: job.id });
+  assert.deepEqual((await call("jobs", {})).body.result.jobs, []);
+  assert.equal((await dev("GET", `/v1/apps/library.comics/blob/${job.blob.$blob}`)).status, 404);
+  const left = readdirSync(join(host.store.dataDir("library.comics"), "files", "uploads"));
+  assert.deepEqual(left, ["tokens.json"]);
+});

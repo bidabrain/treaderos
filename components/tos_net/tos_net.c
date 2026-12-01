@@ -655,7 +655,27 @@ typedef struct {
     char inm[40];
     char* save_to;
     size_t max_body;
+    uint32_t gen;       // 排进来时的代数；cancel_all 之后旧代数的作废 / Generation when queued; older ones void after cancel_all
+    bool cancellable;   // 宿主请求可以取消，传文件连接和扫描不行 / Host requests cancel; links and scans do not
 } job_t;
+
+// 取消：代数加一，旧代数的请求不再发、正在下的停下。/ Cancelling bumps the generation: older requests are not sent
+// and the one under way stops.
+static volatile uint32_t s_gen;
+// 正在写文件的请求的进度。/ Progress of the request writing to a file.
+static volatile int s_prog_job;
+static volatile size_t s_prog_done, s_prog_total;
+
+void tos_net_cancel_all(void) { s_gen++; }
+
+bool tos_net_progress(int job, size_t* done, size_t* total) {
+    if (!job || s_prog_job != job) return false;
+    *done = s_prog_done;
+    *total = s_prog_total;
+    return s_prog_job == job;
+}
+
+static bool cancelled(const job_t* j) { return j->cancellable && j->gen != s_gen; }
 
 static QueueHandle_t s_jobs, s_done;
 static int s_seq;
@@ -874,9 +894,22 @@ static void run(job_t* j, tos_net_result_t* r) {
     size_t room = out ? 8192 : (max < 64 * 1024 ? max : 64 * 1024);
     char* buf = heap_caps_malloc(room + 1, PSRAM);
     size_t len = 0;
-    bool too_big = false;
+    bool too_big = false, stopped = false;
+    if (out) {
+        // 写文件的请求记进度给应用看。/ Requests writing a file record progress for the app.
+        const int64_t total = esp_http_client_get_content_length(c);
+        s_prog_done = 0;
+        s_prog_total = total > 0 ? (size_t)total : 0;
+        s_prog_job = j->job;
+    }
     if (buf) {
         for (;;) {
+            // 应用被结束了：停下，临时文件在下面删掉。/ The app was ended: stop; the temporary file is removed below.
+            if (cancelled(j)) {
+                stopped = true;
+                r->err = ESP_ERR_INVALID_STATE;
+                break;
+            }
             if (!out && len == room && room < max) {
                 const size_t more = room * 2 < max ? room * 2 : max;
                 char* nb = heap_caps_realloc(buf, more + 1, PSRAM);
@@ -905,10 +938,12 @@ static void run(job_t* j, tos_net_result_t* r) {
                 }
             }
             len += n;
+            if (out) s_prog_done = len;
         }
     } else {
         r->err = ESP_ERR_NO_MEM;
     }
+    if (out) s_prog_job = 0;
     // 读完整、服务器允许 keep-alive 就留着连接，否则关掉只留 TLS 会话。/ Keep the connection when the body was read
     // whole and the server allows keep-alive; otherwise close it and keep only the TLS session.
     const bool live = r->err == ESP_OK && !too_big && esp_http_client_is_complete_data_received(c) &&
@@ -932,7 +967,9 @@ static void run(job_t* j, tos_net_result_t* r) {
         r->body = buf;
     }
     r->len = len;
-    if (too_big) {
+    if (stopped) {
+        snprintf(r->error, sizeof(r->error), "已取消");
+    } else if (too_big) {
         r->err = ESP_ERR_INVALID_SIZE;
         snprintf(r->error, sizeof(r->error), "回复太大");
     } else if (r->err == ESP_ERR_NO_MEM) {
@@ -965,7 +1002,14 @@ static void task(void* arg) {
             wifi_down();
         }
         tos_net_result_t r;
-        run(&j, &r);
+        if (cancelled(&j)) {
+            memset(&r, 0, sizeof(r));
+            r.job = j.job;
+            r.err = ESP_ERR_INVALID_STATE;
+            snprintf(r.error, sizeof(r.error), "已取消");
+        } else {
+            run(&j, &r);
+        }
         job_free(&j);
         if (xQueueSend(s_done, &r, pdMS_TO_TICKS(5000)) != pdTRUE) tos_net_free(&r);
     }
@@ -1010,6 +1054,8 @@ int tos_net_submit(const tos_net_req_t* req) {
     if (req->app_hash) snprintf(j.app_hash, sizeof(j.app_hash), "%s", req->app_hash);
     if (req->if_none_match) snprintf(j.inm, sizeof(j.inm), "%s", req->if_none_match);
     j.max_body = req->max_body;
+    j.gen = s_gen;
+    j.cancellable = true;
     if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;
