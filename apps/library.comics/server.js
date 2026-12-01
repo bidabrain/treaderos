@@ -181,7 +181,9 @@ function kick(ctx) {
 
 // 要一个上传链接。/ Ask for an upload link.
 export async function uploadStart(ctx) {
-  if (!ctx.device?.base) throw fail("宿主不知道手机该用什么地址连它");
+  // 老宿主没有上传链接，也不给设备地址：说清楚要更新宿主。/ An older host has no upload links and no device address:
+  // say the host needs updating.
+  if (!ctx.upload || !ctx.device?.base) throw fail("宿主版本太旧，不支持手机上传。更新宿主（docker compose pull 再 docker compose up -d）后再试", 501);
   const { maxMB } = cfg(ctx);
   const u = await ctx.upload.create({ fn: "uploaded", minutes: 30, maxMB, exts: [".cbz", ".zip"], title: "传漫画给小纸 Pico" });
   return { url: ctx.device.base + u.path, expires: u.expires, maxMB };
