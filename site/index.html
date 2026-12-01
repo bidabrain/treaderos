@@ -95,6 +95,14 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .icon-grid figcaption{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .icon-count{font:10px var(--mono);letter-spacing:.1em;color:var(--muted);text-align:center}
 @media(max-width:800px){.spot{grid-template-columns:1fr;gap:28px;padding:24px}.spot h3{font-size:28px}}
+.poster{display:grid;grid-template-columns:.8fr 1.2fr;gap:60px;align-items:center}
+.poster-text h2{margin:14px 0 20px}
+.poster-text p{color:var(--muted);font-size:14px;line-height:1.8;max-width:380px}
+.poster-text .actions{flex-wrap:wrap}
+.poster-img{display:block;border:1px solid var(--line);box-shadow:0 30px 70px #25282124;transition:transform .3s}
+.poster-img:hover{transform:translateY(-4px)}
+.poster-img img{display:block;width:100%;height:auto}
+@media(max-width:800px){.poster{grid-template-columns:1fr;gap:28px}}
 .hosts{display:grid;grid-template-columns:1.15fr 1fr;gap:14px}
 .host-card{border:1px solid var(--line);padding:30px;min-height:280px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;text-decoration:none;transition:.2s}
 .host-card:hover{transform:translateY(-3px);background:#e4e6dc}
@@ -211,6 +219,25 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
     <div class="halo"></div>
     <div class="device"><div class="screen"><img src="img/home.png" alt="TreaderOS launcher"></div><div class="device-key"></div></div>
     <div class="device-caption">TREADEROS / LAUNCHER</div>
+  </div>
+</section>
+
+<section id="poster" class="reveal">
+  <div class="poster">
+    <div class="poster-text">
+      <div class="section-num">POSTER</div>
+      <h2>One reader.<br>Your own host.</h2>
+      <p lang="zh">小纸 Pico 读书，宿主放在 NAS 上，或者一台安卓手机上。欢迎转发这张海报，介绍给同样用小纸 Pico 的朋友。</p>
+      <p lang="en">Read Pico reads; the host runs on your NAS or on an Android phone. Feel free to share this poster with other Read Pico owners.</p>
+      <div class="actions">
+        <a class="btn primary" lang="zh" href="img/poster-zh.png" download>下载高清海报 <span>↓</span></a>
+        <a class="btn primary" lang="en" href="img/poster-en.png" download>Download the poster <span>↓</span></a>
+        <a class="btn secondary" lang="zh" href="img/poster-en.png" download>英文版 <span>↓</span></a>
+        <a class="btn secondary" lang="en" href="img/poster-zh.png" download>Chinese version <span>↓</span></a>
+      </div>
+    </div>
+    <a class="poster-img" lang="zh" href="img/poster-zh.png" target="_blank" rel="noreferrer"><img src="img/poster-zh.webp" width="1200" height="1300" loading="lazy" alt="TreaderOS 海报：小纸 Pico 上的开放应用系统，宿主跑在 NAS 或安卓手机上"></a>
+    <a class="poster-img" lang="en" href="img/poster-en.png" target="_blank" rel="noreferrer"><img src="img/poster-en.webp" width="1200" height="1300" loading="lazy" alt="TreaderOS poster: an open app system for your e-ink reader, with the host on a NAS or an Android phone"></a>
   </div>
 </section>
 
