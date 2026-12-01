@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#eeeee8">
+<meta name="description" content="TreaderOS 应用商店：官方和社区应用，每个都能单独下载安装包。">
+<link rel="icon" href="img/icon.png">
+<title>TreaderOS — Apps</title>
+<style>
+/* 配色和字体照主页 index.html。/ Colours and type follow the homepage index.html. */
+:root{--paper:#eeeee8;--ink:#181916;--muted:#666b63;--line:#c9cbc2;--soft:#e4e6dc;--green:#c9d6b3;--green-strong:#71845b;--white:#fafaf6;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman","Songti SC","STSong",serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+html[data-lang=zh] [lang=en],html[data-lang=en] [lang=zh]{display:none!important}
+a{color:inherit;text-decoration:none}
+button,input{font:inherit;color:inherit}
+.wrap{width:min(1180px,calc(100% - 48px));margin:auto}
+.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.04em;font-size:19px}
+.brand img{width:26px;height:26px;border-radius:6px}
+.navlinks{display:flex;gap:26px;align-items:center;font-size:13px;color:#4c5049}
+.navlinks a:hover,.navlinks a.active{color:var(--ink)}
+.navlinks a.active{font-weight:700}
+.nav-cta{border:1px solid var(--ink);padding:10px 15px;border-radius:2px;color:var(--ink)}
+.lang{border:1px solid var(--line);background:none;padding:8px 11px;font:11px var(--mono);letter-spacing:.08em;cursor:pointer}
+main{padding:72px 0 90px}
+.eyebrow{font:11px var(--mono);letter-spacing:.12em;color:var(--muted);text-transform:uppercase;display:flex;align-items:center;gap:10px}
+.eyebrow:before{content:"";width:22px;height:1px;background:var(--green-strong)}
+.hero{border-bottom:1px solid var(--line);padding-bottom:44px;display:flex;align-items:flex-end;justify-content:space-between;gap:30px}
+.hero h1{font:clamp(48px,7vw,88px)/.96 var(--serif);letter-spacing:-.065em;font-weight:500;margin:22px 0 22px}
+.hero h1 em{font-style:normal;color:#69775b}
+.hero p{color:#555b52;font-size:15px;line-height:1.75;max-width:560px;margin:0}
+.hero-note{font:11px/1.9 var(--mono);color:var(--muted);text-align:right;letter-spacing:.08em;white-space:nowrap}
+.hero-note b{color:var(--green-strong);font-weight:400}
+.toolbar{padding:26px 0;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.filters{display:flex;gap:8px;flex-wrap:wrap}
+.filter{border:1px solid var(--line);background:transparent;color:var(--muted);font:11px var(--mono);letter-spacing:.08em;padding:10px 14px;cursor:pointer;border-radius:2px;transition:.2s}
+.filter:hover{background:var(--soft)}
+.filter.selected{background:var(--ink);color:var(--white);border-color:var(--ink)}
+.search{width:min(300px,42vw);border:1px solid var(--line);background:var(--white);padding:11px 12px;font-size:13px;outline:none;border-radius:2px}
+.search:focus{border-color:var(--ink)}
+.section{margin:30px 0 56px}
+.section-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid var(--ink);padding-bottom:14px;gap:20px}
+.section-title{font:24px var(--serif);letter-spacing:-.03em}
+.section-title small{display:block;font:11px var(--mono);color:var(--muted);letter-spacing:.08em;margin-bottom:9px}
+.section-desc{color:var(--muted);font-size:12px;text-align:right}
+.app-list{display:grid;grid-template-columns:repeat(2,1fr)}
+.app{min-height:166px;border-bottom:1px solid var(--line);padding:24px 26px 20px 0;display:flex;gap:17px;transition:background .2s}
+.app:nth-child(even){padding-left:26px;padding-right:0;border-left:1px solid var(--line)}
+.app-icon{width:52px;height:52px;flex:0 0 52px;display:grid;place-items:center}
+.app-icon img{width:100%;height:100%;display:block;filter:grayscale(1)}
+.app-icon img.round{border-radius:50%;border:1px solid var(--line)}
+.app-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.app-top{display:flex;justify-content:space-between;gap:12px;align-items:center}
+.app-name{font-size:16px;font-weight:650}
+.app-name span{color:var(--muted);font-weight:400}
+.tags{display:flex;gap:6px;flex-shrink:0}
+.tag{font:10px var(--mono);letter-spacing:.07em;color:#4f5c41;border:1px solid #b9c4a6;background:#dde4cf;padding:3px 6px;white-space:nowrap}
+.tag.plain{background:none;color:var(--muted);border-color:var(--line)}
+.app-desc{font-size:13px;line-height:1.65;color:var(--muted);margin:8px 0 13px;max-width:520px;flex:1}
+.app-bottom{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.permissions{font-size:11px;color:var(--muted);line-height:1.5}
+.permissions b{font-weight:600;color:var(--ink)}
+.actions{display:flex;gap:7px;flex-shrink:0}
+.btn{display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid var(--ink);padding:8px 12px;font-size:11px;cursor:pointer;color:var(--ink);border-radius:2px;transition:.2s}
+.btn:hover{background:#e1e2d9}
+.btn.download{background:var(--ink);color:var(--white)}
+.btn.download:hover{background:#33372f}
+.empty{display:none;padding:30px 0;color:var(--muted);font-size:13px;border-bottom:1px solid var(--line)}
+.state{padding:40px 0;color:var(--muted);font-size:13px}
+.install{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:6px 0 10px}
+.install div{border:1px solid var(--line);padding:18px 20px;font-size:12.5px;line-height:1.7;color:var(--muted)}
+.install b{display:block;font:11px var(--mono);letter-spacing:.08em;color:var(--green-strong);margin-bottom:6px;font-weight:400}
+.cta{background:#cbd6b8;color:#232620;padding:40px 6vw;border-radius:4px;display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap}
+.cta .eyebrow{color:#535b4b}.cta .eyebrow:before{background:#535b4b}
+.cta h3{font:32px/1.15 var(--serif);letter-spacing:-.04em;margin:12px 0 10px;font-weight:500}
+.cta p{color:#535b4b;font-size:13.5px;line-height:1.8;margin:0;max-width:600px}
+.cta .btns{display:flex;gap:10px;flex-wrap:wrap}
+.cta .btn{padding:12px 16px;font-size:12px}
+footer{border-top:1px solid var(--line);padding:24px 0 30px;color:#7b8077;font:10px var(--mono);display:flex;justify-content:space-between;gap:15px;letter-spacing:.06em}
+.modal-back{display:none;position:fixed;inset:0;background:rgba(24,25,22,.42);align-items:center;justify-content:center;padding:20px;z-index:5}
+.modal-back.show{display:flex}
+.modal{max-width:540px;width:100%;max-height:calc(100vh - 40px);overflow:auto;background:var(--white);border:1px solid var(--line);padding:28px}
+.modal-head{display:flex;gap:16px;align-items:center;margin-top:12px}
+.modal-head .app-icon{width:60px;height:60px;flex-basis:60px}
+.modal h2{font:28px var(--serif);font-weight:500;letter-spacing:-.04em;margin:0}
+.modal h2 small{display:block;font:11px var(--mono);color:var(--muted);letter-spacing:.06em;margin-top:6px}
+.modal p{font-size:13.5px;color:var(--muted);line-height:1.7}
+.facts{background:var(--paper);padding:12px 16px;margin:18px 0;font-size:12px;line-height:1.9}
+.facts div{display:flex;justify-content:space-between;gap:14px;border-bottom:1px solid #dcded5;padding:2px 0}
+.facts div:last-child{border-bottom:0}
+.facts span{color:var(--muted);flex-shrink:0}
+.facts em{font-style:normal;text-align:right;word-break:break-all}
+.how{font-size:12px!important}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px;flex-wrap:wrap}
+@media(max-width:800px){.navlinks .hide-sm{display:none}.install{grid-template-columns:1fr}}
+@media(max-width:720px){.wrap{width:calc(100% - 32px)}.nav{height:64px}.navlinks{gap:12px}.nav-cta{display:none}.hero{align-items:flex-start;flex-direction:column}.hero-note{text-align:left}.toolbar{align-items:stretch;flex-direction:column}.search{width:100%}.app-list{grid-template-columns:1fr}.app,.app:nth-child(even){padding:20px 0;border-left:0;min-height:auto}.app-bottom{align-items:flex-start;flex-direction:column}.actions{width:100%}.actions .btn{flex:1;justify-content:center}.section-head{flex-direction:column;align-items:flex-start}.section-desc{text-align:left}footer{flex-direction:column}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="nav">
+  <a class="brand" href="index.html"><img src="img/icon.png" alt="">TreaderOS</a>
+  <nav class="navlinks">
+    <a class="hide-sm" href="index.html#idea"><span lang="zh">理念</span><span lang="en">Philosophy</span></a>
+    <a class="active" href="store.html"><span lang="zh">应用商店</span><span lang="en">App store</span></a>
+    <a class="hide-sm" href="index.html#developer"><span lang="zh">开发</span><span lang="en">Develop</span></a>
+    <a href="index.html#flash"><span lang="zh">在线刷机</span><span lang="en">Flash</span></a>
+    <button class="lang" id="langBtn" type="button">EN</button>
+    <a class="nav-cta" href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a>
+  </nav>
+</header>
+
+<main id="apps">
+  <section class="hero">
+    <div>
+      <div class="eyebrow">TreaderOS / APP STORE</div>
+      <h1>Make reading<br>your <em>own.</em></h1>
+      <p lang="zh">每个功能都是一个应用，挑你需要的装。官方应用由 TreaderOS 维护；社区应用是大家提交的，合并进仓库后自动出现在这里。</p>
+      <p lang="en">Every feature is an app; install the ones you want. Official apps are maintained by TreaderOS; community apps are contributed and appear here automatically once merged.</p>
+    </div>
+    <div class="hero-note" id="heroNote">APPS / —<br>DEVICE + HOST<br>OPEN ECOSYSTEM</div>
+  </section>
+
+  <div class="toolbar">
+    <div class="filters">
+      <button class="filter selected" data-filter="all">ALL APPS</button>
+      <button class="filter" data-filter="official">OFFICIAL</button>
+      <button class="filter" data-filter="community">COMMUNITY</button>
+      <button class="filter" data-filter="device"><span lang="zh">不用宿主</span><span lang="en">NO HOST</span></button>
+    </div>
+    <input class="search" id="search" placeholder="搜索应用…" aria-label="搜索应用">
+  </div>
+
+  <div class="install">
+    <div><b>01 / DOWNLOAD</b><span lang="zh">点应用的“下载”，得到一个 .tpk 安装包。宿主和设备用同一个包。</span><span lang="en">Tap Download for the app's .tpk package; the host and the device use the same one.</span></div>
+    <div><b>02 / INSTALL</b><span lang="zh">在宿主面板“应用”里上传；不用宿主的应用也可以拷进 TF 卡的 Apps/.inbox/，设备开机时安装。</span><span lang="en">Upload it in the host panel's Apps page; device-only apps can also go into Apps/.inbox/ on the TF card and install at boot.</span></div>
+    <div><b>03 / HOST</b><span lang="zh">标着 HOST 的应用要联网，需要在你自己的服务器上跑宿主；标着 DEVICE 的只在设备上跑。<a href="host.html"><u>看部署教程</u></a></span><span lang="en">Apps marked HOST go online through a host on your own server; DEVICE apps run on the device alone. <a href="host.html"><u>Setup guide</u></a></span></div>
+  </div>
+
+  <div class="state" id="state"><span lang="zh">正在读取应用列表…</span><span lang="en">Loading the app list…</span></div>
+
+  <section class="section" data-section="official" hidden>
+    <div class="section-head">
+      <div class="section-title"><small>01 / MAINTAINED BY TREADEROS</small><span lang="zh">官方应用</span><span lang="en">Official apps</span></div>
+      <div class="section-desc"><span lang="zh">官方维护 · 每个都是完整的示例</span><span lang="en">Maintained · each a complete example</span></div>
+    </div>
+    <div class="app-list" id="list-official"></div>
+  </section>
+
+  <section class="section" data-section="community" hidden>
+    <div class="section-head">
+      <div class="section-title"><small>02 / BUILT BY THE COMMUNITY</small><span lang="zh">社区应用</span><span lang="en">Community apps</span></div>
+      <div class="section-desc"><span lang="zh">社区开发 · 合并进仓库后自动上架</span><span lang="en">Community built · listed once merged</span></div>
+    </div>
+    <div class="app-list" id="list-community"></div>
+    <div class="state" id="noCommunity" hidden><span lang="zh">还没有社区应用。第一个可以是你的。</span><span lang="en">No community apps yet. The first could be yours.</span></div>
+  </section>
+  <div class="empty" id="empty"><span lang="zh">没有找到匹配的应用。</span><span lang="en">No matching apps.</span></div>
+
+  <section class="cta">
+    <div>
+      <div class="eyebrow">HAVE SOMETHING TO BUILD?</div>
+      <h3>Make an app. Share it.</h3>
+      <p lang="zh">把应用放进仓库的 community/，提交 Pull Request。审核合并后，这里会自动生成它的介绍和安装包下载，不用另外申请上架。在 manifest.json 里写上 description，商店就用它当简介。</p>
+      <p lang="en">Put your app in community/ and open a pull request. Once it is reviewed and merged, this page lists it with its blurb and package download automatically; no separate listing needed. The description in manifest.json becomes its blurb here.</p>
+    </div>
+    <div class="btns">
+      <a class="btn download" href="https://github.com/bidabrain/treaderos/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer"><span lang="zh">提交应用</span><span lang="en">Contribute</span> ↗</a>
+      <a class="btn" href="https://github.com/bidabrain/treaderos/blob/main/docs/APP_GUIDE.md" target="_blank" rel="noreferrer"><span lang="zh">应用开发指南</span><span lang="en">App guide</span> ↗</a>
+    </div>
+  </section>
+</main>
+
+<footer><span>TREADEROS / APPS</span><span id="genLine">OPEN · FREE · COMMUNITY</span><span>APACHE-2.0</span></footer>
+</div>
+
+<div class="modal-back" id="modal" role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="eyebrow" id="mTag">APP / DETAILS</div>
+    <div class="modal-head"><div class="app-icon" id="mIcon"></div><h2 id="mName"></h2></div>
+    <p id="mDesc"></p>
+    <div class="facts" id="mFacts"></div>
+    <p class="how" id="mHow"></p>
+    <div class="modal-actions">
+      <button class="btn" id="mClose"><span lang="zh">关闭</span><span lang="en">Close</span></button>
+      <a class="btn" id="mCode" target="_blank" rel="noreferrer"><span lang="zh">源码</span><span lang="en">Source</span> ↗</a>
+      <a class="btn download" id="mDownload" download><span lang="zh">下载 .tpk</span><span lang="en">Download .tpk</span> ↓</a>
+    </div>
+  </div>
+</div>
+
+<script>
+// 应用列表由 CI（tools/store.py）在发布网页时生成到 store/apps.json。/ The app list is generated into store/apps.json by
+// CI (tools/store.py) when the site is published.
+const $ = (id) => document.getElementById(id);
+const zh = () => document.documentElement.dataset.lang === "zh";
+const T = (a, b) => (zh() ? a : b);
+let apps = [], filter = "all";
+
+const PERM = {
+  storage: ["应用数据", "App data"],
+  remote: ["连接宿主", "Host connection"],
+  library: ["书库 books/", "Library books/"],
+  comics: ["漫画 comics/", "Comics comics/"],
+  pictures: ["图片 pictures/", "Pictures pictures/"],
+  files: ["整张 TF 卡", "The whole TF card"],
+};
+const perm = (p) => (PERM[p] ? T(PERM[p][0], PERM[p][1]) : p);
+const pick = (o) => (o ? (zh() ? o.zh || o.en : o.en || o.zh) || "" : "");
+const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function iconHtml(a) {
+  return `<img src="${esc(a.icon)}" alt="" loading="lazy"${a.iconRound ? ' class="round"' : ""}>`;
+}
+
+function card(a) {
+  const name = esc(pick(a.name)), other = esc(zh() ? a.name.en : a.name.zh);
+  const tags = [`<span class="tag">${a.source === "official" ? "OFFICIAL" : "COMMUNITY"}</span>`, `<span class="tag plain">${a.host ? "HOST" : "DEVICE"}</span>`];
+  return `<article class="app" data-id="${esc(a.id)}">
+    <div class="app-icon">${iconHtml(a)}</div>
+    <div class="app-main">
+      <div class="app-top"><div class="app-name">${name}${other && other !== name ? ` <span>/ ${other}</span>` : ""}</div><div class="tags">${tags.join("")}</div></div>
+      <p class="app-desc">${esc(pick(a.description) || T("（没有简介）", "(no description)"))}</p>
+      <div class="app-bottom">
+        <div class="permissions"><b>${T("权限", "Permissions")}</b> · ${a.permissions.map(perm).map(esc).join(" / ") || "—"}<br>v${esc(a.version)} · ${size(a.size)}${a.author ? " · " + esc(a.author) : ""}</div>
+        <div class="actions"><button class="btn detail" type="button">${T("详情", "Details")}</button><a class="btn download" href="${esc(a.download)}" download>${T("下载", "Download")} ↓</a></div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function match(a, q) {
+  if (filter === "official" && a.source !== "official") return false;
+  if (filter === "community" && a.source !== "community") return false;
+  if (filter === "device" && a.host) return false;
+  if (!q) return true;
+  const hay = [a.id, a.name.zh, a.name.en, a.description.zh, a.description.en, a.author].join(" ").toLowerCase();
+  return hay.includes(q);
+}
+
+function render() {
+  if (!apps.length) return;
+  const q = $("search").value.trim().toLowerCase();
+  let shown = 0;
+  for (const src of ["official", "community"]) {
+    const all = apps.filter((a) => a.source === src);
+    const list = all.filter((a) => match(a, q));
+    shown += list.length;
+    $("list-" + src).innerHTML = list.map(card).join("");
+    const sec = document.querySelector(`[data-section=${src}]`);
+    // 社区那栏在“全部 / 社区”下总是显示（还没有社区应用时写一句邀请）。/ The community section always shows under
+    // All / Community (with an invitation while there are none yet).
+    const empty = src === "community" && !all.length && !q && (filter === "all" || filter === "community");
+    sec.hidden = !list.length && !empty;
+    if (src === "community") $("noCommunity").hidden = !empty;
+  }
+  $("empty").style.display = shown || (filter === "community" && !apps.some((a) => a.source === "community")) ? "none" : "block";
+  document.querySelectorAll(".app").forEach((el) => {
+    const a = apps.find((x) => x.id === el.dataset.id);
+    el.querySelector(".detail").addEventListener("click", () => openModal(a));
+  });
+}
+
+function openModal(a) {
+  $("mTag").textContent = (a.source === "official" ? "OFFICIAL" : "COMMUNITY") + " APP / " + a.id;
+  $("mIcon").innerHTML = iconHtml(a);
+  $("mName").innerHTML = esc(pick(a.name)) + `<small>v${esc(a.version)}${a.author ? " · " + esc(a.author) : ""}</small>`;
+  $("mDesc").textContent = pick(a.description);
+  const rows = [
+    [T("来源", "Source"), a.source === "official" ? T("官方", "Official") : T("社区", "Community")],
+    [T("需要宿主", "Needs a host"), a.host ? T("要，联网部分在宿主上跑", "Yes, the online part runs on the host") : T("不用，只在设备上跑", "No, device only")],
+    [T("权限", "Permissions"), a.permissions.map(perm).join(" / ") || "—"],
+  ];
+  if (a.hosts.length || a.userHosts) rows.push([T("会访问", "Reaches"), a.hosts.join(", ") + (a.userHosts ? (a.hosts.length ? "，" : "") + T("以及你在设置里填的地址", "plus addresses you set") : "")]);
+  rows.push([T("大小", "Size"), size(a.size)], [T("内容哈希", "Content hash"), a.hash]);
+  if (a.updated) rows.push([T("更新", "Updated"), a.updated]);
+  $("mFacts").innerHTML = rows.map(([k, v]) => `<div><span>${esc(k)}</span><em>${esc(v)}</em></div>`).join("");
+  $("mHow").textContent = a.host
+    ? T("安装：在宿主面板“应用”里上传这个 .tpk，宿主装好后设备会跟着装上。", "Install: upload the .tpk in the host panel's Apps page; the device follows once the host has it.")
+    : T("安装：在宿主面板上传，或拷进 TF 卡的 Apps/.inbox/，设备开机时安装。", "Install: upload it in the host panel, or copy it into Apps/.inbox/ on the TF card to install at boot.");
+  $("mCode").href = a.code;
+  $("mDownload").href = a.download;
+  $("modal").classList.add("show");
+}
+
+$("mClose").onclick = () => $("modal").classList.remove("show");
+$("modal").addEventListener("click", (e) => { if (e.target === $("modal")) $("modal").classList.remove("show"); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("modal").classList.remove("show"); });
+
+document.querySelectorAll(".filter").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".filter").forEach((x) => x.classList.remove("selected"));
+  b.classList.add("selected");
+  filter = b.dataset.filter;
+  render();
+}));
+$("search").addEventListener("input", render);
+
+function setLang(l) {
+  document.documentElement.dataset.lang = l;
+  document.documentElement.lang = l === "zh" ? "zh-CN" : "en";
+  $("langBtn").textContent = l === "zh" ? "EN" : "中文";
+  $("search").placeholder = l === "zh" ? "搜索应用…" : "Search apps…";
+  try { localStorage.setItem("tos-lang", l); } catch {}
+  render();
+}
+let saved = null;
+try { saved = localStorage.getItem("tos-lang"); } catch {}
+$("langBtn").addEventListener("click", () => setLang(zh() ? "en" : "zh"));
+setLang(saved || ((navigator.language || "zh").startsWith("zh") ? "zh" : "en"));
+
+fetch("store/apps.json", { cache: "no-cache" })
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+  .then((d) => {
+    apps = d.apps || [];
+    const off = apps.filter((a) => a.source === "official").length, com = apps.length - off;
+    $("heroNote").innerHTML = `APPS / <b>${String(apps.length).padStart(2, "0")}</b><br>OFFICIAL ${off} · COMMUNITY ${com}<br>OPEN ECOSYSTEM`;
+    if (d.generated) $("genLine").textContent = "UPDATED " + d.generated.slice(0, 10);
+    $("state").hidden = true;
+    render();
+  })
+  .catch(() => {
+    $("state").innerHTML = '<span lang="zh">应用列表读不到，稍后再试，或者到 GitHub 的 apps/ 和 community/ 看。</span><span lang="en">Could not load the app list. Try again later, or browse apps/ and community/ on GitHub.</span>';
+  });
+</script>
+</body>
+</html>

@@ -86,6 +86,14 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .spot li{counter-increment:s;border-top:1px solid #c3c9b7;padding:13px 0;font-size:13px;line-height:1.6;display:flex;gap:14px}
 .spot li:before{content:"0" counter(s);font:11px var(--mono);color:var(--green-strong);padding-top:2px}
 .spot .shot{max-width:300px;justify-self:center;width:100%}
+.icon-wall{display:flex;flex-direction:column;gap:18px;align-self:stretch;justify-content:center;background:var(--paper);border:1px solid #c3c9b7;padding:26px;transition:.2s}
+.icon-wall:hover{transform:translateY(-3px)}
+.icon-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px 10px}
+.icon-grid figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:7px;font-size:11px;color:#4c5049;text-align:center;min-width:0}
+.icon-grid img{width:54px;height:54px;display:block;filter:grayscale(1)}
+.icon-grid img.round{border-radius:50%;border:1px solid var(--line)}
+.icon-grid figcaption{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icon-count{font:10px var(--mono);letter-spacing:.1em;color:var(--muted);text-align:center}
 @media(max-width:800px){.spot{grid-template-columns:1fr;gap:28px;padding:24px}.spot h3{font-size:28px}}
 .offline{display:grid;grid-template-columns:.9fr 1.1fr;gap:60px;align-items:center}
 .offline-visual{background:#dfe2d7;padding:40px;min-height:330px;display:grid;place-items:center;position:relative;overflow:hidden}
@@ -161,7 +169,7 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
   <nav class="navlinks" id="navlinks">
     <a href="#idea"><span lang="zh">理念</span><span lang="en">Philosophy</span></a>
     <a href="#system"><span lang="zh">系统</span><span lang="en">System</span></a>
-    <a href="#apps"><span lang="zh">应用</span><span lang="en">Apps</span></a>
+    <a href="store.html"><span lang="zh">应用商店</span><span lang="en">App store</span></a>
     <a href="#developer"><span lang="zh">开发</span><span lang="en">Develop</span></a>
     <a href="#flash"><span lang="zh">在线刷机</span><span lang="en">Flash</span></a>
     <a href="host.html"><span lang="zh">部署宿主</span><span lang="en">Host setup</span></a>
@@ -224,41 +232,32 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 
 <section id="apps" class="reveal">
   <div class="section-head">
-    <div><div class="section-num">03 — APPS</div><h2>Make reading<br>your own.</h2></div>
-    <p class="section-intro" lang="zh">官方应用就是完整的示例；社区也可以把自己的应用提交进来。</p>
-    <p class="section-intro" lang="en">The official apps are complete examples, and the community can contribute its own.</p>
+    <div><div class="section-num">03 — APP STORE</div><h2>Pick your apps.<br>One store.</h2></div>
+    <p class="section-intro" lang="zh">功能都是应用。到应用商店按需挑选，每个应用单独下载、单独安装。</p>
+    <p class="section-intro" lang="en">Features are apps. Pick what you need in the app store; each downloads and installs on its own.</p>
   </div>
-  <div class="shots">
-    <figure class="shot" style="margin:0"><img src="img/reader.png" alt=""><figcaption lang="zh">阅读页</figcaption><figcaption lang="en">Reader</figcaption></figure>
-    <figure class="shot" style="margin:0"><img src="img/feed.png" alt=""><figcaption lang="zh">内容流卡片</figcaption><figcaption lang="en">Feed cards</figcaption></figure>
-    <figure class="shot" style="margin:0"><img src="img/weibo.png" alt=""><figcaption lang="zh">微博</figcaption><figcaption lang="en">Weibo</figcaption></figure>
-    <figure class="shot" style="margin:0"><img src="img/settings.png" alt=""><figcaption lang="zh">设置</figcaption><figcaption lang="en">Settings</figcaption></figure>
-  </div>
-  <div class="apps">
-    <article class="app-card"><div class="app-top"><span>READ / 01</span><span>DEVICE</span></div><div><h3 lang="zh">书架</h3><h3 lang="en">Books</h3><p lang="zh">TXT、EPUB，目录、字号、排版</p><p lang="en">TXT and EPUB, contents, type settings</p></div></article>
-    <article class="app-card"><div class="app-top"><span>READ / 02</span><span>DEVICE</span></div><div><h3 lang="zh">漫画</h3><h3 lang="en">Comics</h3><p lang="zh">CBZ 系列，逐话进度，手机扫码传</p><p lang="en">CBZ series, per-episode progress, phone upload</p></div></article>
-    <article class="app-card"><div class="app-top"><span>STORE / 03</span><span>HOST</span></div><div><h3 lang="zh">番茄书库</h3><h3 lang="en">Tomato</h3><p lang="zh">书城、榜单、搜索、追更</p><p lang="en">Store, ranks, search, updates</p></div></article>
-    <article class="app-card"><div class="app-top"><span>STORE / 04</span><span>HOST</span></div><div><h3 lang="zh">微信读书</h3><h3 lang="en">WeRead</h3><p lang="zh">扫码登录、整本下载</p><p lang="en">QR sign-in, whole books</p></div></article>
-    <article class="app-card"><div class="app-top"><span>COMIC / 05</span><span>HOST</span></div><div><h3>WEBTOON</h3><p lang="zh">发现、订阅、按屏切页</p><p lang="en">Discover, subscribe, paged strips</p></div></article>
-    <article class="app-card"><div class="app-top"><span>FEED / 06</span><span>HOST</span></div><div><h3 lang="zh">小红书</h3><h3 lang="en">Xiaohongshu</h3><p lang="zh">关注、推荐、看图、评论</p><p lang="en">Following, picks, pictures, comments</p></div></article>
-    <article class="app-card"><div class="app-top"><span>FEED / 07</span><span>HOST</span></div><div><h3 lang="zh">微博 · X</h3><h3 lang="en">Weibo · X</h3><p lang="zh">关注、热门、为你推荐</p><p lang="en">Following, hot, For You</p></div></article>
-    <article class="app-card"><div class="app-top"><span>COMMUNITY / 08</span><span>PR</span></div><div><h3 lang="zh">你的应用</h3><h3 lang="en">Your app</h3><p lang="zh">放进 community/，提交 PR</p><p lang="en">Add it to community/ and open a PR</p></div></article>
-  </div>
-  <div class="spot" id="comics-upload">
+  <div class="spot store-spot">
     <div>
-      <span class="tag">NEW · COMICS 1.1</span>
-      <h3 lang="zh">手机扫一下，<br>漫画就为墨水屏做好了。</h3>
-      <h3 lang="en">Scan with your phone.<br>Comics, made for e-ink.</h3>
-      <p lang="zh">漫画应用的“传漫画”：手机扫设备上的二维码，把一本 CBZ 传给宿主。宿主替设备把每一页处理好，设备再一键取回，看起来更清楚、翻页更快、占卡更少。</p>
-      <p lang="en">Comics' upload page: scan the QR code on the device and send one CBZ to the host. The host prepares every page for the device, which then fetches the book in one tap: clearer, faster to turn, smaller on the card.</p>
+      <span class="tag">APP STORE</span>
+      <h3 lang="zh">所有应用，<br>都在一个地方。</h3>
+      <h3 lang="en">Every app,<br>in one place.</h3>
+      <p lang="zh">官方应用和社区应用都在应用商店里，每个都有简介、权限和会访问的网站，点一下就能下载它的安装包。</p>
+      <p lang="en">Official and community apps live in the app store, each with its blurb, permissions and the sites it reaches, and its package one click away.</p>
       <ol>
-        <li><span lang="zh">转成墨水屏的 16 级灰度，切掉四周白边，画面更大</span><span lang="en">16-level gray for e-ink, white borders trimmed for a larger picture</span></li>
-        <li><span lang="zh">横的双页图拆成两页，先左后右或先右后左（日漫）可选；条漫在分镜空白处按屏切</span><span lang="en">Spreads split in two, left to right or right to left (manga); strips cut per screen in the gutters</span></li>
-        <li><span lang="zh">每页缩到 684 × 1216 屏幕大小，设备下载有进度，取走后宿主自动删掉，不占空间</span><span lang="en">Every page fitted to the 684 × 1216 screen; downloads show progress and the host deletes its copy once collected</span></li>
-        <li><span lang="zh">不想经过宿主，也能 Wi-Fi 直接传进卡上</span><span lang="en">Or skip the host and send it straight to the card over Wi-Fi</span></li>
+        <li><span lang="zh">每个应用单独下载 .tpk，在宿主面板上传，或拷进 TF 卡的 Apps/.inbox/</span><span lang="en">Download any app's .tpk on its own; upload it in the host panel or copy it into Apps/.inbox/ on the card</span></li>
+        <li><span lang="zh">社区应用：提交到仓库的 community/，PR 审核合并后自动打包、自动上架，不用另外申请</span><span lang="en">Community apps: submit to community/; once the pull request is merged it is packed and listed automatically</span></li>
+        <li><span lang="zh">在 manifest.json 里写上 description，商店就用它当简介</span><span lang="en">The description in manifest.json becomes the store blurb</span></li>
+        <li><span lang="zh">想一次装全部官方应用，下面“下载固件”里的“官方应用包”照旧可用</span><span lang="en">To install every official app at once, the Official apps pack under Download still works</span></li>
       </ol>
+      <div class="actions">
+        <a class="btn primary" href="store.html"><span lang="zh">打开应用商店</span><span lang="en">Open the app store</span> <span>→</span></a>
+        <a class="btn secondary" href="https://github.com/bidabrain/treaderos/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer"><span lang="zh">提交你的应用</span><span lang="en">Contribute an app</span> <span>↗</span></a>
+      </div>
     </div>
-    <figure class="shot" style="margin:0"><img src="img/comics-upload.png" alt=""><figcaption lang="zh">传漫画</figcaption><figcaption lang="en">Comic upload</figcaption></figure>
+    <a class="icon-wall" href="store.html" aria-label="App store">
+      <div class="icon-grid" id="iconGrid"></div>
+      <div class="icon-count" id="iconCount">TREADEROS / APP STORE</div>
+    </a>
   </div>
 </section>
 
@@ -331,6 +330,8 @@ Please work like this:
         <a data-suffix="-sdcard.zip" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">TF 卡文件</span><span lang="en">Card files</span><small>-sdcard.zip</small></a>
         <a data-suffix="-apps.zip" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">官方应用包</span><span lang="en">Official apps</span><small>-apps.zip</small></a>
       </div>
+      <p class="note" lang="zh">只要某一个应用？到<a class="guide-link" href="store.html">应用商店</a>单独下载。</p>
+      <p class="note" lang="en">Need just one app? Get it on its own in the <a class="guide-link" href="store.html">app store</a>.</p>
     </div>
     <div class="step">
       <span class="num">STEP 02 — MODE</span>
@@ -369,7 +370,7 @@ Please work like this:
 </main>
 
 <footer class="footer">
-  <div class="footer-top"><a class="footer-brand" href="#">TreaderOS<span style="color:#73845c">.</span></a><div class="footer-links"><a href="#idea">Philosophy</a><a href="#apps">Apps</a><a href="#flash">Flash</a><a href="https://github.com/bidabrain/treaderos/blob/main/docs/INSTALL.md" target="_blank" rel="noreferrer">Docs ↗</a><a href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a></div></div>
+  <div class="footer-top"><a class="footer-brand" href="#">TreaderOS<span style="color:#73845c">.</span></a><div class="footer-links"><a href="#idea">Philosophy</a><a href="store.html">App store</a><a href="#flash">Flash</a><a href="https://github.com/bidabrain/treaderos/blob/main/docs/INSTALL.md" target="_blank" rel="noreferrer">Docs ↗</a><a href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a></div></div>
   <div class="footer-bottom"><span>OPEN SOURCE FIRMWARE FOR READ PICO · APACHE-2.0</span><span lang="zh">刷写由 Espressif esptool-js 完成</span><span lang="en">FLASHING BY ESPRESSIF ESPTOOL-JS</span></div>
 </footer>
 </div>
@@ -397,6 +398,22 @@ $("menuBtn").addEventListener("click", () => $("navlinks").classList.toggle("ope
 document.querySelectorAll("#navlinks a").forEach((a) => a.addEventListener("click", () => $("navlinks").classList.remove("open")));
 const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("visible"); io.unobserve(e.target); } }), { threshold: 0.12 });
 document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+
+/* ---- 应用商店的图标墙 / The app store icon wall ---- */
+// 和商店页读同一份 store/apps.json（CI 发布时生成），应用增减不用改主页。/ Reads the same store/apps.json as the store
+// page (built by CI at publish), so adding or removing apps needs no homepage change.
+fetch("store/apps.json", { cache: "no-cache" })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((d) => {
+    const apps = (d && d.apps) || [];
+    if (!apps.length) return;
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    $("iconGrid").innerHTML = apps.slice(0, 16).map((a) =>
+      `<figure><img src="${esc(a.icon)}" alt=""${a.iconRound ? ' class="round"' : ""} loading="lazy"><figcaption><span lang="zh">${esc(a.name.zh)}</span><span lang="en">${esc(a.name.en)}</span></figcaption></figure>`).join("");
+    const com = apps.filter((a) => a.source === "community").length;
+    $("iconCount").textContent = `${apps.length} APPS · ${apps.length - com} OFFICIAL · ${com} COMMUNITY →`;
+  })
+  .catch(() => {});
 
 /* ---- 最新构建 / Latest build ---- */
 fetch("https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-latest")

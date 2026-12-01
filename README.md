@@ -34,14 +34,15 @@ everything else are apps you install, update and remove on their own**.
 - 设备只连一个宿主地址，所有联网应用都走它；宿主一个 Docker 部署在 NAS 上。
 - 重活放在宿主上，设备省内存、省电，翻页和唤醒都快。
 - 应用的界面自动适配三档显示大小，按 Treader 的风格统一。
-- 官方应用就是完整的示例，社区可以把自己的应用 PR 进来。
+- 官方应用就是完整的示例，社区可以把自己的应用 PR 进来；所有应用都在[应用商店](https://bidabrain.github.io/treaderos/store.html)单独下载，合并后自动上架。
 
 - Install, update and remove apps like on a phone, without touching the firmware; write them in JavaScript with no
   compiling.
 - The device talks to a single host address for every online app; the host is one Docker deployment on a NAS.
 - Heavy work stays on the host, so the device saves memory and power and turns pages and wakes quickly.
 - App UIs fit all three display sizes in a consistent, Treader-style look.
-- The official apps are complete examples, and anyone can contribute apps by PR.
+- The official apps are complete examples, and anyone can contribute apps by PR; every app can be downloaded on its
+  own from the [app store](https://bidabrain.github.io/treaderos/store.html), listed automatically once merged.
 
 ## 文档 / Documentation
 
@@ -51,6 +52,7 @@ everything else are apps you install, update and remove on their own**.
 | 部署宿主 / Deploy the host | [host/README.md](host/README.md) |
 | TF 卡 / TF card | [sdcard/README.md](sdcard/README.md) |
 | 写应用 / Write an app | [docs/APP_GUIDE.md](docs/APP_GUIDE.md) |
+| 应用商店 / App store | [bidabrain.github.io/treaderos/store.html](https://bidabrain.github.io/treaderos/store.html) |
 | 官方应用（示例）/ Official apps (examples) | [apps/README.md](apps/README.md) |
 | 编译与测试 / Build and test | [docs/BUILD.md](docs/BUILD.md) |
 | 系统设计 / System design | [docs/DESIGN.md](docs/DESIGN.md) |
@@ -58,14 +60,16 @@ everything else are apps you install, update and remove on their own**.
 ## 投稿应用 / Contributing an app
 
 1. Fork 本仓库，在 [`community/`](community/README.md) 下新建以应用 `id` 命名的文件夹（如 `yourname.weather`）。
-2. 放入 `manifest.json`、`app.js`（需要宿主再加 `server.js`）和一份简短的 `README.md`。
+2. 放入 `manifest.json`（写上 `description`，应用商店的简介）、`app.js`（需要宿主再加 `server.js`）和一份简短的 `README.md`。
 3. 本地跑 `python tools/check_apps.py`，确认能打包、语法没错。
-4. 提交 PR，按模板勾选；自动检查通过、维护者试用后合并。
+4. 提交 PR，按模板勾选；自动检查通过、维护者试用后合并，应用商店自动收录。
 
 1. Fork this repository and add a folder named after your app `id` under [`community/`](community/README.md).
-2. Put in `manifest.json`, `app.js` (plus `server.js` if it needs the host) and a short `README.md`.
+2. Put in `manifest.json` (with a `description`, the app store blurb), `app.js` (plus `server.js` if it needs the
+   host) and a short `README.md`.
 3. Run `python tools/check_apps.py` locally to make sure it packs and parses.
-4. Open a PR and fill in the template; it is merged after the automatic check passes and a maintainer tries it.
+4. Open a PR and fill in the template; it is merged after the automatic check passes and a maintainer tries it, and
+   the app store lists it automatically.
 
 详细要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。/ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 

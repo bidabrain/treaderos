@@ -4,7 +4,8 @@
     "zh": "番茄书库",
     "en": "Tomato"
   },
-  "version": "0.3.1",
+  "description": { "zh": "番茄小说书城、榜单和搜索，经自己部署的番茄下载器整本下载、追更", "en": "Tomato novels: store, ranks and search, with whole-book downloads and updates through your own Tomato downloader" },
+  "version": "0.3.2",
   "icon": "tomato",
   "runtime": 1,
   "permissions": [

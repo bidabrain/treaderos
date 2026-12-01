@@ -363,7 +363,7 @@ int main(int argc, char** argv) {
     shot("launcher_empty");
 
     // 装示例应用和坏包。/ Install the samples and broken packages.
-    const char* good[] = {"demo.counter-1.0.0.tpk", "library.todo-1.0.0.tpk", "demo.limits-1.0.0.tpk"};
+    const char* good[] = {"demo.counter-1.0.0.tpk", "library.todo-current.tpk", "demo.limits-1.0.0.tpk"};
     const char* bad[] = {"bad-noapp.tpk", "bad-id.tpk", "bad-path.tpk", "bad-runtime.tpk", "bad-notzip.tpk"};
     for (int i = 0; i < 3; i++) put_inbox(good[i]);
     for (int i = 0; i < 5; i++) put_inbox(bad[i]);
@@ -379,7 +379,7 @@ int main(int argc, char** argv) {
     }
     check("broken packages refused and set aside as .failed", all_failed && !tos_js_find("demo.noapp")
                                                                  && !tos_js_find("demo.future"));
-    check("installed packages removed from the inbox", !exists(ROOT "/.inbox/library.todo-1.0.0.tpk"));
+    check("installed packages removed from the inbox", !exists(ROOT "/.inbox/library.todo-current.tpk"));
     check("no file escaped its folder", !exists(ROOT "/demo.path/escape.js") && !exists(ROOT "/escape.js"));
 
     // 从卡上运行，数据存进 Apps/<id>/data。/ Run from the card; data goes to Apps/<id>/data.

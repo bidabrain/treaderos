@@ -90,6 +90,7 @@ apps/my.hello/
 {
   "id": "my.hello",
   "name": { "zh": "你好", "en": "Hello" },
+  "description": { "zh": "一句话说清这个应用做什么", "en": "What the app does, in a sentence" },
   "version": "1.0.0",
   "icon": "bubble",
   "runtime": 1,
@@ -102,6 +103,8 @@ apps/my.hello/
 | --- | --- |
 | `id` | 3～64 个字符，小写字母、数字和 `. _ -`；设备和宿主上唯一，**发布后不要改**（改了就是另一个应用，数据不会跟过去） |
 | `name` | 字符串或 `{"zh", "en"}`，桌面上显示的名字 |
+| `description` | **必填**。字符串或 `{"zh", "en"}`，一两句话说清应用做什么（每种语言 200 字以内）；[应用商店](https://bidabrain.github.io/treaderos/store.html)用它当简介，自动检查没写就不通过。设备和宿主不读它，旧固件也不受影响 |
+| `author` | 可选。作者名（40 字以内），应用商店里显示；社区应用建议写上 |
 | `version` | 版本号。同一个 id 内容变了就要升版本（宿主和设备按内容哈希识别，但人看版本号） |
 | `icon` | 内置图形名（见 2.3）或包里的图片路径（如 `assets/icon.png`，会裁成圆）；不写就是通用图标 |
 | `runtime` | 现在是 `1`；设备支持不了更高的版本就不装 |
@@ -115,6 +118,23 @@ apps/my.hello/
 | `panel.functions` | 应用在宿主面板上有自己的一页：`server.js` 导出 `panel(ctx)` 给积木，这里列按钮能调的函数（见 5.2） |
 | `schedule` | 宿主按时调的函数（见 5.3） |
 | `upload.functions` | 手机上传的文件收完后宿主调的函数（见 `ctx.upload`） |
+
+### 2.2.1 应用商店 / App store
+
+网页上的[应用商店](https://bidabrain.github.io/treaderos/store.html)列出 `apps/`（官方）和 `community/`（社区）里的每个应用：图标、名字、`description`、版本、权限、`server.hosts` 里的域名、要不要宿主，以及单独的 `.tpk` 下载。它由 Pages 工作流在每次推到 `main` 时用 `tools/store.py` 生成，所以官方应用改了、社区应用的 PR 合并了，商店自动更新，不用另外申请上架。本地预览：
+
+```
+python tools/store.py -o build/site/store     # 先把 site/ 拷到 build/site
+```
+
+图标在商店里按设备上的样子显示：内置图形名用 `site/img/icons/` 里画好的图块，包里的图片转成灰阶、裁成圆。内置图标增加时，用 `TOS_ICONS=site/img/icons build/render-obj/render` 重画（先跑一遍渲染测试编好）。
+
+The web [app store](https://bidabrain.github.io/treaderos/store.html) lists every app in `apps/` (official) and `community/` (community): icon, name,
+`description`, version, permissions, the domains in `server.hosts`, whether it needs a host, and its own `.tpk`
+download. The Pages workflow builds it with `tools/store.py` on every push to `main`, so official changes and merged
+community pull requests show up by themselves; there is no separate listing step. `description` is required (the
+check fails without it); `author` is optional. Icons show as on the device: built-in names use the tiles in
+`site/img/icons/`, bundled pictures are grayed and cropped round.
 
 ### 2.3 内置图标名
 

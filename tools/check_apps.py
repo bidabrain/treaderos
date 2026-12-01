@@ -48,6 +48,17 @@ def main():
                 problems.append("app.js missing")
             if rel.startswith("community/") and not (d / "README.md").is_file():
                 problems.append("README.md missing")
+            # 应用商店的简介：manifest 的 description，字符串或 {"zh", "en"}，每种语言一两句（200 字以内）。/ The app
+            # store blurb: the manifest's description, a string or {"zh", "en"}, a sentence or two (200 characters at
+            # most) per language.
+            desc = m.get("description")
+            texts = [desc] if isinstance(desc, str) else list(desc.values()) if isinstance(desc, dict) else []
+            if not any(isinstance(t, str) and t.strip() for t in texts):
+                problems.append('description missing: add "description": {"zh": "...", "en": "..."} for the app store')
+            elif any(not isinstance(t, str) or len(t) > 200 for t in texts):
+                problems.append("description: each language should be a string of 200 characters at most")
+            if "author" in m and (not isinstance(m["author"], str) or len(m["author"]) > 40):
+                problems.append("author should be a short string (40 characters at most)")
             if not problems:
                 try:
                     with contextlib.redirect_stdout(io.StringIO()):

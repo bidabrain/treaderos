@@ -8,6 +8,8 @@ whether it needs the host. -->
 - [ ] 应用放在 `community/<id>/`，文件夹名和 `manifest.json` 里的 `id` 一致 / The app is in `community/<id>/` and the
       folder matches the manifest `id`
 - [ ] `python tools/tpk.py pack community/<id>` 能打包 / It packs with `tools/tpk.py`
+- [ ] `manifest.json` 写了 `description`（应用商店的简介，合并后自动上架）/ `manifest.json` has a `description` (the
+      app store blurb; the app is listed automatically once merged)
 - [ ] 有 `README.md`：做什么、需不需要宿主、要填哪些设置 / It has a `README.md`: what it does, host needs, settings
 - [ ] 外网只走 `ctx.fetch`，`server.hosts` 如实列出所有域名 / Internet access only via `ctx.fetch`, every domain listed
       in `server.hosts`

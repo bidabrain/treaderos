@@ -1,14 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Treader contributors
 # SPDX-License-Identifier: Apache-2.0
-# 把 site/（项目主页和网页刷机）发布到 GitHub Pages。只发网页，不放固件：页面从 Releases 读最新构建给下载链接，用户下载后
-# 拖进页面刷。/ Publish site/ (the homepage and web flasher) to GitHub Pages. The page carries no firmware: it reads the
-# latest build from Releases for the download links, and users drop the downloaded file into the page.
+# 把 site/（项目主页、应用商店和网页刷机）发布到 GitHub Pages。不放固件：页面从 Releases 读最新构建给下载链接，用户
+# 下载后拖进页面刷。应用商店的数据在发布时生成：tools/store.py 把 apps/（官方）和 community/（社区）里每个应用打成
+# .tpk、写出 store/apps.json，所以官方应用一改、社区应用的 PR 一合并，商店就跟着更新。
+# Publish site/ (the homepage, app store and web flasher) to GitHub Pages. No firmware here: the page reads the latest
+# build from Releases for the download links, and users drop the downloaded file into the page. The store data is
+# built at publish time: tools/store.py packs every app in apps/ (official) and community/ (community) into a .tpk and
+# writes store/apps.json, so the store follows official app changes and merged community pull requests by itself.
 name: pages
 
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "apps/**", "community/**", "tools/store.py", "tools/tpk.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -27,10 +31,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 要完整历史：商店里每个应用的“更新”日期取它文件夹最后一次提交。/ Full history: each app's "updated"
+          # date in the store is its folder's last commit.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: build the site and the app store
+        run: |
+          pip install pillow
+          cp -r site _site
+          python tools/store.py -o _site/store
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site
+          path: _site
 
   deploy:
     needs: build

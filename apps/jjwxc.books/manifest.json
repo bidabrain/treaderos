@@ -1,7 +1,8 @@
 {
   "id": "jjwxc.books",
   "name": { "zh": "晋江文学", "en": "JJWXC" },
-  "version": "0.1.1",
+  "description": { "zh": "晋江书城、TOP100 和搜索，整本下载成 TXT、追更；免费章不用登录，扫码登录后下载买过的 VIP 章", "en": "JJWXC store, TOP100 and search; whole books as TXT with updates; free chapters without sign-in, bought VIP chapters after a QR sign-in" },
+  "version": "0.1.2",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote", "library"],

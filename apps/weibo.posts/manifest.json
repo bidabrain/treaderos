@@ -4,7 +4,8 @@
     "zh": "微博",
     "en": "Weibo"
   },
-  "version": "0.3.12",
+  "description": { "zh": "微博关注和热门，全文、看图和评论", "en": "Weibo following and hot feeds, full text, pictures and comments" },
+  "version": "0.3.13",
   "icon": "weibo",
   "runtime": 1,
   "permissions": [

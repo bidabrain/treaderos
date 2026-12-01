@@ -249,8 +249,69 @@ static void scenes(void) {
     expect("no change", commit(TOS_COMMIT_UPDATE), TOS_REFRESH_NONE);
 }
 
+// 内置图标画成网页用的 PNG（应用商店页用）：每个图形一张 size×size，灰度加透明，图块外面透明。
+// TOS_ICONS=<目录> build/render-obj/render 只做这件事（先跑一遍 run.sh 编好）。
+// Built-in icons as PNGs for the web (the app store page): one size x size picture per pictogram, gray plus alpha,
+// transparent outside the tile. TOS_ICONS=<dir> build/render-obj/render does only this (build with run.sh first).
+void ticon_tile(int x0, int y0, int size, const char* icon, const char* name);
+
+static void write_icon_png(const char* path, int size) {
+    const size_t row = (size_t)size * 2 + 1, raw_len = row * size;
+    uint8_t* raw = calloc(1, raw_len);
+    const float r = size / 2.0f;
+    for (int y = 0; y < size; y++) {
+        for (int x = 0; x < size; x++) {
+            const uint8_t g = (uint8_t)((px_get(s_fb, x, y) >> 4) * 17);
+            const float dx = x + 0.5f - r, dy = y + 0.5f - r;
+            // 圆外的白底透明；阴影（圆下方的浅灰）留着。/ White outside the disc goes transparent; the shadow stays.
+            const bool clear = g == 255 && dx * dx + dy * dy > (r - 1) * (r - 1);
+            raw[y * row + 1 + x * 2] = g;
+            raw[y * row + 2 + x * 2] = clear ? 0 : 255;
+        }
+    }
+    uLongf zlen = compressBound(raw_len);
+    uint8_t* z = malloc(zlen);
+    compress2(z, &zlen, raw, raw_len, 9);
+    FILE* f = fopen(path, "wb");
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
+    uint8_t ihdr[13] = {0};
+    ihdr[2] = (uint8_t)(size >> 8); ihdr[3] = (uint8_t)size;
+    ihdr[6] = (uint8_t)(size >> 8); ihdr[7] = (uint8_t)size;
+    ihdr[8] = 8;
+    ihdr[9] = 4;
+    chunk(f, "IHDR", ihdr, 13);
+    chunk(f, "IDAT", z, (uint32_t)zlen);
+    chunk(f, "IEND", NULL, 0);
+    fclose(f);
+    free(raw);
+    free(z);
+}
+
+static int draw_icons(const char* dir) {
+    static const char* const names[] = {"book", "comic", "scroll", "picture", "wifi", "gear", "apps", "check", "plus",
+                                        "bubble", "heart", "tomato", "quote", "download", "app", "folder", "x",
+                                        "weread", "weibo", "xhs"};
+    const int size = 200;
+    mkdir(dir, 0755);
+    tos_ui_init(s_fb, W, H);
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        memset(s_fb, 0xFF, sizeof(s_fb));
+        ticon_tile(0, 0, size, names[i], NULL);
+        char path[300];
+        snprintf(path, sizeof(path), "%s/%s.png", dir, names[i]);
+        write_icon_png(path, size);
+    }
+    printf("%zu icons in %s\n", sizeof(names) / sizeof(names[0]), dir);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     const char* out = argc > 1 ? argv[1] : "build/render";
+    if (getenv("TOS_ICONS")) {
+        ttf_set_base_weight(500);
+        ttf_font_init();
+        return draw_icons(getenv("TOS_ICONS"));
+    }
     mkdir("build", 0755);
     mkdir(out, 0755);
     s_out = out;
