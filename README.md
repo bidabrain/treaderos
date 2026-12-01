@@ -82,7 +82,7 @@ TreaderOS 站在这些项目的肩膀上 / TreaderOS builds on:
 - [stb](https://github.com/nothings/stb)（stb_image、stb_truetype）、[TJpgDec](http://elm-chan.org/fsw/tjpgd/)、
   [JPEGDEC](https://github.com/bitbank2/JPEGDEC)、[QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)
 - [XH View OS For Pico](https://github.com/XHFO/XH-View-OS-For-Pico)（拼音输入法算法）、[jieba](https://github.com/fxsjy/jieba)、
-  [pypinyin](https://github.com/mozillazg/python-pinyin)（词库数据）、[更纱黑体 Sarasa Gothic](https://github.com/be5invis/Sarasa-Gothic) 和 ChillDuanSans 字体（SIL OFL）
+  [pypinyin](https://github.com/mozillazg/python-pinyin)（词库数据）、ChillDuanSans 字体（SIL OFL）
 - 宿主：[Node.js](https://nodejs.org/)、[sharp](https://github.com/lovell/sharp)、[Playwright](https://github.com/microsoft/playwright)、
   [noVNC](https://github.com/novnc/noVNC)
 - 内容应用参考了 [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader)、[CrossMux](https://github.com/0x1abin/crossmux) 的

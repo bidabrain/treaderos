@@ -9,7 +9,7 @@ insert it and power on.
 TF 卡根目录/
 ├── Apps/
 │   └── .inbox/       自带应用（书架、漫画、图库、待办、文件管理）；开机回到桌面时自动安装，装好后从这里移走
-├── fonts/            中文字体 SarasaGothicSC-Regular.ttf（更纱黑体；建议放，否则用内置字体，很多字缺）
+├── fonts/            中文字体 ChillDuanSansVF.ttf（建议放，否则用内置字体，很多字缺）
 ├── pictures/         共享图片：小红书、微博、X 看图时“存图”存到这里（各一个文件夹），设置里的锁屏壁纸从这里选；也可以用电脑拷 JPEG、PNG 进来
 └── ime/              拼音词库 pinyin-v1.bin（键盘打中文要它，没有只能打英文）
 ```
@@ -43,7 +43,7 @@ TF 卡根目录/
 
 ## 来源和许可 / Sources and licences
 
-- `fonts/SarasaGothicSC-Regular.ttf`：更纱黑体（Sarasa Gothic），SIL Open Font License 1.1，见 `fonts/OFL.txt`。/ Sarasa Gothic, SIL OFL 1.1, see `fonts/OFL.txt`.
+- `fonts/ChillDuanSansVF.ttf`：寒蝉端黑体，SIL Open Font License 1.1，见 `fonts/OFL.txt`。/ SIL OFL 1.1, see `fonts/OFL.txt`.
 - `ime/pinyin-v1.bin`：由 jieba 0.42.1 和 pypinyin 0.55.0（都是 MIT）生成，见 `ime/NOTICE.txt` 和 `ime/licenses/`；和 Treader 用的是同一份。/ Generated from jieba 0.42.1 and pypinyin 0.55.0 (both MIT); see `ime/NOTICE.txt` and `ime/licenses/`; the same file Treader uses.
 - `Apps/.inbox/*.tpk`：本仓库 `apps/` 里的书架、漫画、图库、待办，改了以后重新打包 / Books, Comics, Gallery and To-do from `apps/`; repack after changing them:
 

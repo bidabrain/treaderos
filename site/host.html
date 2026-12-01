@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#eeeee8">
+<meta name="description" content="在 NAS 上用 Docker 部署 TreaderOS 宿主，装应用、和小纸 Pico 配对、开外网访问。">
+<link rel="icon" href="img/icon.png">
+<title>部署宿主 — TreaderOS</title>
+<style>
+:root{--paper:#eeeee8;--ink:#181916;--muted:#666b63;--line:#c9cbc2;--green:#c9d6b3;--green-strong:#71845b;--white:#fafaf6;--warn:#8a4b2a;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman","Songti SC","STSong",serif}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+html[data-lang=zh] [lang=en],html[data-lang=en] [lang=zh]{display:none!important}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+.wrap{width:min(1080px,calc(100% - 48px));margin:auto}
+.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.04em;font-size:19px;text-decoration:none}
+.brand img{width:26px;height:26px;border-radius:6px}
+.navlinks{display:flex;gap:22px;align-items:center;font-size:13px;color:#4c5049}
+.navlinks a{text-decoration:none}
+.navlinks a:hover{color:var(--green-strong)}
+.lang{border:1px solid var(--line);background:none;padding:8px 11px;font:11px var(--mono);letter-spacing:.08em}
+.hero{padding:70px 0 40px}
+.eyebrow{font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:10px}
+.eyebrow:before{content:"";width:22px;height:1px;background:var(--green-strong)}
+h1{font:clamp(44px,6vw,80px)/1 var(--serif);letter-spacing:-.06em;margin:22px 0 20px;font-weight:500}
+.lead{max-width:640px;color:#555b52;line-height:1.8;font-size:16px;margin:0}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:28px 0 0;padding:0;list-style:none}
+.toc a{display:inline-block;border:1px solid var(--line);padding:7px 11px;font:12px var(--mono);text-decoration:none;color:#4c5049}
+.toc a:hover{background:#e1e2d9}
+.need{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:36px 0 0}
+.need div{border:1px solid var(--line);padding:18px;font-size:13.5px;line-height:1.7;color:#4c5049}
+.need b{display:block;font:11px var(--mono);letter-spacing:.08em;color:var(--green-strong);margin-bottom:6px}
+.step{display:grid;grid-template-columns:120px 1fr;gap:28px;padding:54px 0;border-top:1px solid var(--line)}
+.step .num{font:11px var(--mono);color:var(--muted);letter-spacing:.06em;padding-top:10px}
+.step h2{font:clamp(28px,3.4vw,40px)/1.1 var(--serif);letter-spacing:-.04em;font-weight:500;margin:0 0 16px}
+.step p,.step li{font-size:15px;line-height:1.85;color:#3f433c}
+.step ol,.step ul{padding-left:20px;margin:10px 0}
+code{font:13px var(--mono);background:#e3e4dc;padding:1px 5px;border-radius:3px}
+pre{font:13px/1.65 var(--mono);background:#222521;color:#f1f1e9;padding:16px 18px;border-radius:4px;overflow-x:auto;margin:14px 0}
+pre code{background:none;padding:0;color:inherit}
+.note{border-left:2px solid var(--green-strong);padding:4px 0 4px 14px;color:#5f645b;font-size:14px;line-height:1.75;margin:16px 0}
+.note.warn{border-color:var(--warn)}
+figure{margin:20px 0;}
+figure img{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:var(--white)}
+figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacing:.02em}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.device-shot{max-width:280px}
+.device-shot img{border-radius:14px;border:8px solid #242624}
+.footer{padding:40px 0 28px;border-top:1px solid var(--line);margin-top:20px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font:12px var(--mono);color:#7b8077}
+.footer a{text-decoration:none}
+@media(max-width:760px){.step{grid-template-columns:1fr;gap:8px;padding:40px 0}.need,.pair{grid-template-columns:1fr}.navlinks .hide-sm{display:none}}
+@media(max-width:460px){.wrap{width:calc(100% - 32px)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="nav">
+  <a class="brand" href="index.html"><img src="img/icon.png" alt="">TreaderOS</a>
+  <nav class="navlinks">
+    <a class="hide-sm" href="index.html"><span lang="zh">首页</span><span lang="en">Home</span></a>
+    <a class="hide-sm" href="index.html#flash"><span lang="zh">在线刷机</span><span lang="en">Flash</span></a>
+    <a href="https://github.com/bidabrain/treaderos/blob/main/host/README.md" target="_blank" rel="noreferrer">README ↗</a>
+    <button class="lang" id="langBtn" type="button">EN</button>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <div class="eyebrow"><span lang="zh">部署宿主</span><span lang="en">Deploy the host</span></div>
+  <h1><span lang="zh">在 NAS 上部署宿主</span><span lang="en">Run the host on your NAS</span></h1>
+  <p class="lead" lang="zh">番茄、微信读书、小红书、微博、X、WEBTOON、虎扑、贴吧、Joplin 这些联网应用，要在你自己的服务器上跑一个“宿主”：它替设备联网、登录、转图、打包，设备只和它说话。宿主是一个 Docker 镜像，下面从零开始，大约 15 分钟。只看卡上的书和漫画不需要宿主。</p>
+  <p class="lead" lang="en">The online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu, Tieba, Joplin) need a "host" on your own server: it goes online, signs in, converts pictures and packs content for the device, which talks only to it. The host is one Docker image; starting from nothing takes about 15 minutes. Books and comics on the card need no host.</p>
+  <ul class="toc">
+    <li><a href="#s1">01 <span lang="zh">准备文件</span><span lang="en">Files</span></a></li>
+    <li><a href="#s2">02 <span lang="zh">设密码</span><span lang="en">Password</span></a></li>
+    <li><a href="#s3">03 <span lang="zh">启动</span><span lang="en">Start</span></a></li>
+    <li><a href="#s4">04 <span lang="zh">登录面板</span><span lang="en">Panel</span></a></li>
+    <li><a href="#s5">05 <span lang="zh">装应用</span><span lang="en">Apps</span></a></li>
+    <li><a href="#s6">06 <span lang="zh">设备配对</span><span lang="en">Pairing</span></a></li>
+    <li><a href="#s7">07 <span lang="zh">应用设置</span><span lang="en">Settings</span></a></li>
+    <li><a href="#s8">08 <span lang="zh">外网访问</span><span lang="en">Outside access</span></a></li>
+    <li><a href="#s9">09 <span lang="zh">升级和备份</span><span lang="en">Upgrade &amp; backup</span></a></li>
+    <li><a href="#faq">FAQ</a></li>
+  </ul>
+  <div class="need">
+    <div><b lang="zh">一台常开的机器</b><b lang="en">AN ALWAYS-ON MACHINE</b><span lang="zh">群晖、威联通、Unraid 等 NAS，或者任何装了 Docker 的 x86_64 电脑、小主机。</span><span lang="en">A Synology, QNAP or Unraid NAS, or any x86_64 computer or mini PC with Docker.</span></div>
+    <div><b lang="zh">约 2 GB 空间</b><b lang="en">ABOUT 2 GB</b><span lang="zh">镜像里带了一个 Chromium（小红书、微博、X 要用），加上应用的缓存。</span><span lang="en">The image carries a Chromium (for Xiaohongshu, Weibo and X), plus the apps' caches.</span></div>
+    <div><b lang="zh">同一个局域网</b><b lang="en">THE SAME NETWORK</b><span lang="zh">设备和宿主连同一个 Wi-Fi 就能用；在外面也想用，看第 08 步。</span><span lang="en">The device and host on the same Wi-Fi is enough; for use away from home, see step 08.</span></div>
+  </div>
+</section>
+
+<section class="step" id="s1">
+  <div class="num">01</div>
+  <div>
+    <h2><span lang="zh">准备文件夹和两个文件</span><span lang="en">A folder and two files</span></h2>
+    <p lang="zh">在 NAS 上建一个文件夹，比如 <code>/volume1/docker/treaderos-host/</code>，从仓库下载两个文件放进去：</p>
+    <p lang="en">Make a folder on the NAS, say <code>/volume1/docker/treaderos-host/</code>, and put two files from the repository in it:</p>
+    <ul>
+      <li><a href="https://raw.githubusercontent.com/bidabrain/treaderos/main/host/docker-compose.yml" target="_blank" rel="noreferrer"><code>docker-compose.yml</code></a></li>
+      <li><a href="https://raw.githubusercontent.com/bidabrain/treaderos/main/host/.env.example" target="_blank" rel="noreferrer"><code>.env.example</code></a></li>
+    </ul>
+    <p lang="zh">能用 SSH 登录 NAS 的话，也可以直接下载：</p>
+    <p lang="en">With SSH on the NAS you can fetch them directly:</p>
+<pre><code>mkdir -p /volume1/docker/treaderos-host && cd /volume1/docker/treaderos-host
+curl -fsSLO https://raw.githubusercontent.com/bidabrain/treaderos/main/host/docker-compose.yml
+curl -fsSL -o .env.example https://raw.githubusercontent.com/bidabrain/treaderos/main/host/.env.example
+mkdir data</code></pre>
+    <p class="note" lang="zh">镜像由 GitHub 自动构建，发布在 <code>ghcr.io/bidabrain/treaderos-host</code>，NAS 上直接拉，不用编译。</p>
+    <p class="note" lang="en">The image is built by GitHub and published as <code>ghcr.io/bidabrain/treaderos-host</code>; the NAS pulls it, no build needed.</p>
+  </div>
+</section>
+
+<section class="step" id="s2">
+  <div class="num">02</div>
+  <div>
+    <h2><span lang="zh">设管理密码</span><span lang="en">Set the admin password</span></h2>
+    <p lang="zh">把 <code>.env.example</code> 复制成 <code>.env</code>，填上 <code>ADMIN_PASSWORD</code>（登录面板用，换一个只有你知道的）：</p>
+    <p lang="en">Copy <code>.env.example</code> to <code>.env</code> and fill in <code>ADMIN_PASSWORD</code> (for signing in to the panel; pick your own):</p>
+<pre><code>cp .env.example .env
+# 编辑 .env / edit .env
+ADMIN_PASSWORD=换成你自己的密码
+HOST_PORT=8090
+PUID=1000
+PGID=1000
+TZ=Asia/Shanghai</code></pre>
+    <ul>
+      <li lang="zh"><code>HOST_PORT</code>：面板和设备接口用的端口，默认 8090，被占用了就换一个。</li>
+      <li lang="en"><code>HOST_PORT</code>: the port for the panel and the device API, 8090 by default; change it if taken.</li>
+      <li lang="zh"><code>PUID</code> / <code>PGID</code>：宿主运行用的用户，启动时会自动把 <code>data</code> 交给它，不用手动改权限。群晖上可以用 <code>id</code> 命令查自己的。</li>
+      <li lang="en"><code>PUID</code> / <code>PGID</code>: the user the host runs as; <code>data</code> is handed to it on start, no manual permissions. On Synology, <code>id</code> shows yours.</li>
+      <li lang="zh"><code>TZ</code>：时区，定时任务和睡眠时段按它算。</li>
+      <li lang="en"><code>TZ</code>: the time zone that schedules and sleep windows follow.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="step" id="s3">
+  <div class="num">03</div>
+  <div>
+    <h2><span lang="zh">拉镜像并启动</span><span lang="en">Pull and start</span></h2>
+<pre><code>docker compose pull
+docker compose up -d</code></pre>
+    <p lang="zh">群晖也可以不用命令行：Container Manager → 项目 → 新增 → 路径选这个文件夹，它会读到 <code>docker-compose.yml</code>，一路下一步就行。</p>
+    <p lang="en">On Synology without a terminal: Container Manager → Project → Create → pick this folder; it reads <code>docker-compose.yml</code>, then just follow the wizard.</p>
+    <p class="note" lang="zh">要“番茄书库”的话，可以让番茄下载器跟宿主一起起：<code>.env</code> 里加一行 <code>COMPOSE_PROFILES=tomato</code> 再 <code>docker compose up -d</code>。已经有番茄下载器的，在第 07 步填它的地址就行。</p>
+    <p class="note" lang="en">For the Tomato library, start the Tomato downloader with the host: add <code>COMPOSE_PROFILES=tomato</code> to <code>.env</code>, then <code>docker compose up -d</code>. If you already run one, just set its address in step 07.</p>
+  </div>
+</section>
+
+<section class="step" id="s4">
+  <div class="num">04</div>
+  <div>
+    <h2><span lang="zh">打开面板登录</span><span lang="en">Open the panel</span></h2>
+    <p lang="zh">在同一个局域网的电脑上，用浏览器打开 <code>http://NAS 的地址:8090/panel/</code>，输入刚才设的 <code>ADMIN_PASSWORD</code>。</p>
+    <p lang="en">On a computer on the same network, open <code>http://&lt;NAS address&gt;:8090/panel/</code> and enter your <code>ADMIN_PASSWORD</code>.</p>
+    <figure><img src="img/host/panel-login.jpg" width="800" height="500" loading="lazy" alt="宿主面板的登录页 / The host panel sign-in"><figcaption lang="zh">面板只在局域网里能打开，开了外网隧道也一样。</figcaption><figcaption lang="en">The panel opens only on your local network, tunnel or not.</figcaption></figure>
+  </div>
+</section>
+
+<section class="step" id="s5">
+  <div class="num">05</div>
+  <div>
+    <h2><span lang="zh">装应用</span><span lang="en">Install apps</span></h2>
+    <ol>
+      <li lang="zh">到 <a href="https://github.com/bidabrain/treaderos/releases" target="_blank" rel="noreferrer">Releases</a> 下载最新的 <code>-apps.zip</code>，解压出一堆 <code>.tpk</code>。</li>
+      <li lang="en">Download the latest <code>-apps.zip</code> from <a href="https://github.com/bidabrain/treaderos/releases" target="_blank" rel="noreferrer">Releases</a> and unzip the <code>.tpk</code> files.</li>
+      <li lang="zh">面板“应用”页点“选择 .tpk”，把想用的传上去。同一个应用传新版本就是升级，旧版本留最近 3 个，可以回退。</li>
+      <li lang="en">On the panel's Apps tab press "选择 .tpk" and upload the ones you want. A newer version of the same app is an upgrade; the last 3 versions stay for rollback.</li>
+    </ol>
+    <figure><img src="img/host/panel-apps.jpg" width="800" height="500" loading="lazy" alt="面板的应用页，列出装好的应用 / The Apps tab listing installed apps"><figcaption lang="zh">每个应用一张卡片：设置、日志、停用、卸载；有自己面板页的（小红书、微博、X、虎扑、贴吧）还有“面板”。</figcaption><figcaption lang="en">One card per app: settings, logs, disable, uninstall; apps with their own page (Xiaohongshu, Weibo, X, Hupu, Tieba) add "面板".</figcaption></figure>
+    <p class="note" lang="zh">只装到宿主上还不够：设备要配对后点“从宿主同步应用”才会装到设备上（下一步）。</p>
+    <p class="note" lang="en">Installing on the host is half of it: after pairing, "从宿主同步应用" on the device installs them there too (next step).</p>
+  </div>
+</section>
+
+<section class="step" id="s6">
+  <div class="num">06</div>
+  <div>
+    <h2><span lang="zh">设备填地址并配对</span><span lang="en">Point the device and pair</span></h2>
+    <ol>
+      <li lang="zh">设备先连上和 NAS 同一个 Wi-Fi（桌面底栏左边的 Wi-Fi）。</li>
+      <li lang="en">Connect the device to the same Wi-Fi as the NAS (Wi-Fi, bottom left of the home screen).</li>
+      <li lang="zh">桌面底栏右边“设置”→“宿主地址”，输入 <code>NAS 的地址:8090</code>（不用写 <code>http://</code>，会自动补上），点“确定”。</li>
+      <li lang="en">Settings (bottom right) → "宿主地址": type <code>&lt;NAS address&gt;:8090</code> (<code>http://</code> is added for you) and confirm.</li>
+      <li lang="zh">点下面出现的“配对”。设备屏幕上会显示 6 位配对码。</li>
+      <li lang="en">Press the "配对" button that appears. The device shows a 6-digit code.</li>
+    </ol>
+    <div class="pair">
+      <figure class="device-shot"><img src="img/host/device-host-typing.png" width="342" height="608" loading="lazy" alt="设备上输入宿主地址 / Typing the host address on the device"><figcaption lang="zh">输入宿主地址</figcaption><figcaption lang="en">Typing the host address</figcaption></figure>
+      <figure class="device-shot"><img src="img/host/device-host-saved.png" width="342" height="608" loading="lazy" alt="地址保存后出现配对按钮 / The pairing button after saving"><figcaption lang="zh">地址存好，点“配对”</figcaption><figcaption lang="en">Address saved; press "配对"</figcaption></figure>
+    </div>
+    <ol start="4">
+      <li lang="zh">回到面板“设备”页，“等待配对”里会出现同一个配对码，核对一致再点“批准”。</li>
+      <li lang="en">On the panel's Devices tab the same code appears under "等待配对"; check it matches, then press "批准".</li>
+    </ol>
+    <figure><img src="img/host/panel-pair.jpg" width="800" height="500" loading="lazy" alt="面板上等待批准的配对码 / A pairing code waiting for approval"><figcaption lang="zh">配对码要和设备上的一模一样；10 分钟内没批准会过期，重新点“配对”就行。</figcaption><figcaption lang="en">The code must match the device exactly; it expires after 10 minutes, then press "配对" again.</figcaption></figure>
+    <figure><img src="img/host/panel-paired.jpg" width="800" height="500" loading="lazy" alt="批准后设备出现在已配对列表 / The device listed as paired"><figcaption lang="zh">批准后设备自动完成配对。之后可以在这里改名、解除配对（令牌立即失效）。</figcaption><figcaption lang="en">The device finishes pairing by itself. Rename or unpair it here later (its token stops working at once).</figcaption></figure>
+    <ol start="5">
+      <li lang="zh">设备上点“从宿主同步应用”，宿主上装的应用就装到设备上了，桌面上会出现它们的图标。以后宿主上传了新版本，设备上再点一次“从宿主同步应用”就会更新。</li>
+      <li lang="en">On the device press "从宿主同步应用": the host's apps install on the device and appear on the home screen. After uploading a newer version to the host, press it again to update.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="step" id="s7">
+  <div class="num">07</div>
+  <div>
+    <h2><span lang="zh">应用设置和登录</span><span lang="en">App settings and sign-ins</span></h2>
+    <p lang="zh">应用自己的设置在应用卡片的“设置”里，比如番茄下载器的地址、缓存多久、每个帖子放几张图。密码、令牌这类设置只存在宿主上，不会发给设备。</p>
+    <p lang="en">Each app's settings are under "设置" on its card: the Tomato downloader's address, cache times, pictures per post. Passwords and tokens stay on the host and never reach the device.</p>
+    <figure><img src="img/host/panel-settings.jpg" width="800" height="500" loading="lazy" alt="贴吧应用的设置 / Tieba's settings"><figcaption lang="zh">以贴吧为例。</figcaption><figcaption lang="en">Tieba, for example.</figcaption></figure>
+    <ul>
+      <li lang="zh"><b>微信读书</b>：在设备上的微信读书里扫码登录，登录信息存在宿主上。</li>
+      <li lang="en"><b>WeRead</b>: scan the QR code in WeRead on the device; the sign-in is kept on the host.</li>
+      <li lang="zh"><b>小红书、微博、X</b>：点卡片上的“面板”。要登录时点“去登录”，在面板的“远程画面”里像平常一样登录，好了点“登录好了”。</li>
+      <li lang="en"><b>Xiaohongshu, Weibo, X</b>: press "面板" on the card. When a sign-in is needed press "去登录", sign in as usual on the "远程画面" (remote screen) tab, then press "登录好了".</li>
+      <li lang="zh"><b>Joplin</b>：在“设置”里选同步方式（WebDAV 或 Joplin Server），填和 Joplin 里一样的地址、账号、密码；开了端到端加密的再填主密码。只读，不会往同步目标写东西。</li>
+      <li lang="en"><b>Joplin</b>: in "设置" pick the sync type (WebDAV or Joplin Server) and enter the same address, account and password as in Joplin, plus the master password if end-to-end encryption is on. Read only; nothing is written to the sync target.</li>
+      <li lang="zh"><b>虎扑、贴吧、WEBTOON</b>：不用登录，装上就能用。</li>
+      <li lang="en"><b>Hupu, Tieba, WEBTOON</b>: no sign-in needed.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="step" id="s8">
+  <div class="num">08</div>
+  <div>
+    <h2><span lang="zh">外网访问（可选）</span><span lang="en">Outside access (optional)</span></h2>
+    <p lang="zh">想在家以外也连宿主，在面板“外网”页开一个 Cloudflare 隧道，宿主镜像里已经带了，不用另起容器：</p>
+    <p lang="en">To reach the host away from home, open a Cloudflare tunnel on the panel's 外网 tab; it is built into the image, no extra container:</p>
+    <ul>
+      <li lang="zh"><b>快速隧道</b>：不用账号，马上给一个 <code>https://…trycloudflare.com</code> 地址；宿主一重启地址就变。</li>
+      <li lang="en"><b>Quick tunnel</b>: no account, an instant <code>https://…trycloudflare.com</code> address that changes whenever the host restarts.</li>
+      <li lang="zh"><b>我的隧道</b>：在 Cloudflare Zero Trust › 网络 › 隧道 新建一个隧道，加一个公网主机名，服务填 <code>http://localhost:8090</code>，把“安装连接器”里的令牌贴进来。地址固定。</li>
+      <li lang="en"><b>My tunnel</b>: create a tunnel under Cloudflare Zero Trust › Networks › Tunnels, add a public hostname with service <code>http://localhost:8090</code>, and paste the connector token here. The address stays fixed.</li>
+    </ul>
+    <figure><img src="img/host/panel-tunnel.jpg" width="800" height="500" loading="lazy" alt="面板的外网页 / The outside-access tab"><figcaption lang="zh">隧道只放行设备接口，面板仍然只能在局域网里打开。</figcaption><figcaption lang="en">The tunnel carries only the device API; the panel stays local.</figcaption></figure>
+    <p class="note warn" lang="zh">设备上的宿主地址换成外网地址后，要重新配对一次（配对和地址绑在一起）。</p>
+    <p class="note warn" lang="en">After changing the device's host address to the outside one, pair again (pairing is tied to the address).</p>
+  </div>
+</section>
+
+<section class="step" id="s9">
+  <div class="num">09</div>
+  <div>
+    <h2><span lang="zh">升级和备份</span><span lang="en">Upgrade and back up</span></h2>
+    <p lang="zh">升级宿主：在文件夹里再执行一次下面两行，<code>data</code> 和 <code>.env</code> 都不动。群晖 Container Manager 里也可以对项目点“构建”或重新拉取镜像。</p>
+    <p lang="en">Upgrade the host by running these two again in the folder; <code>data</code> and <code>.env</code> stay. In Synology's Container Manager, rebuild the project or pull the image again.</p>
+<pre><code>docker compose pull
+docker compose up -d</code></pre>
+    <p lang="zh">备份就是备份整个 <code>data</code> 文件夹。里面有宿主的签名钥匙、各应用的设置和登录状态，不要放到公开的地方。每个应用一个文件夹（<code>data/Apps/&lt;应用 id&gt;/</code>），搬家或彻底删掉某个应用只动它自己的那个。</p>
+    <p lang="en">Back up by copying the whole <code>data</code> folder. It holds the host's signing key and each app's settings and sign-ins, so keep it private. Each app has its own folder (<code>data/Apps/&lt;app id&gt;/</code>); moving or removing an app touches only that one.</p>
+  </div>
+</section>
+
+<section class="step" id="faq">
+  <div class="num">FAQ</div>
+  <div>
+    <h2><span lang="zh">常见问题</span><span lang="en">Common problems</span></h2>
+    <ul>
+      <li lang="zh"><b>设备显示“连不上宿主”</b>：确认设备和 NAS 在同一个 Wi-Fi、地址和端口没写错（电脑浏览器能打开 <code>http://NAS 的地址:8090/healthz</code> 就说明宿主在跑），NAS 的防火墙放行了这个端口。</li>
+      <li lang="en"><b>"连不上宿主" on the device</b>: check the device and NAS share a Wi-Fi and the address and port are right (if <code>http://&lt;NAS address&gt;:8090/healthz</code> opens in a browser, the host is up), and that the NAS firewall allows the port.</li>
+      <li lang="zh"><b>设备显示“设备还没有配对”</b>：重新刷过全量包、换了宿主地址、或者在面板里解除过配对，都要重新配对一次。</li>
+      <li lang="en"><b>"设备还没有配对" on the device</b>: after flashing the full package, changing the host address or unpairing in the panel, pair again.</li>
+      <li lang="zh"><b>配对码不见了</b>：配对码 10 分钟过期，设备上重新点“配对”。</li>
+      <li lang="en"><b>The pairing code is gone</b>: codes expire after 10 minutes; press "配对" on the device again.</li>
+      <li lang="zh"><b>应用出错</b>：面板上点那个应用的“日志”，宿主这一半的出错原因都在这里；设备上的错误提示也会照原话显示宿主给的原因。</li>
+      <li lang="en"><b>An app fails</b>: press "日志" on its card; the host half's reasons are there, and the device shows the host's reason as given.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer class="footer">
+  <span>TreaderOS · <a href="index.html"><span lang="zh">回到首页</span><span lang="en">Back home</span></a></span>
+  <a href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a>
+</footer>
+</div>
+<script>
+// 语言切换，和首页共用一个记忆。/ Language switch, sharing the home page's memory.
+const html = document.documentElement;
+const btn = document.getElementById("langBtn");
+function setLang(l) {
+  html.dataset.lang = l;
+  html.lang = l === "zh" ? "zh-CN" : "en";
+  btn.textContent = l === "zh" ? "EN" : "中文";
+  document.title = l === "zh" ? "部署宿主 — TreaderOS" : "Deploy the host — TreaderOS";
+  try { localStorage.setItem("tos-lang", l); } catch {}
+}
+let saved = null;
+try { saved = localStorage.getItem("tos-lang"); } catch {}
+setLang(saved || ((navigator.language || "zh").startsWith("zh") ? "zh" : "en"));
+btn.addEventListener("click", () => setLang(html.dataset.lang === "zh" ? "en" : "zh"));
+</script>
+</body>
+</html>

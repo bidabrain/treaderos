@@ -471,12 +471,15 @@ int main(int argc, char** argv) {
     // keyboard, http:// added), the display size, Wi-Fi scan and save.
     tap_text("宿主地址");
     check("host address opens the keyboard", tos_ui_kbd_active() && !pinyin_ime_ready());
-    type_keys("nas\n");
+    type_keys("nas");
+    shot("launcher_host_typing");   // 官网部署教程用 / For the deployment guide on the site
+    type_keys("\n");
     {
         tos_net_status_t st;
         tos_net_status(&st);
         check("host address saved with http://", !strcmp(st.host, "http://nas"));
     }
+    shot("launcher_host_saved");   // 填好地址后出现“配对” / "配对" appears once the address is set
     tap_text("大");
     check("display size changes to 115%", tos_ui_scale() == 115);
     shot("launcher_settings_large");

@@ -1,0 +1,28 @@
+{
+  "id": "joplin.notes",
+  "name": { "zh": "Joplin", "en": "Joplin" },
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["status", "folders", "notes", "note", "release"]
+  },
+  "server": {
+    "hosts": [],
+    "settingHosts": ["url"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": "同步目标" },
+    { "key": "target", "type": "select", "label": "同步方式", "default": "webdav", "options": [{ "value": "webdav", "label": "WebDAV（坚果云、Nextcloud 等）" }, { "value": "joplinServer", "label": "Joplin Server / Joplin Cloud" }] },
+    { "key": "url", "type": "string", "label": "地址", "help": "WebDAV 写到 Joplin 的同步文件夹，和 Joplin 里填的一样；Joplin Server 写服务器地址，比如 https://joplin.example.com" },
+    { "key": "username", "type": "string", "label": "用户名 / 邮箱" },
+    { "key": "password", "type": "secret", "label": "密码" },
+    { "key": "s2", "type": "section", "label": "端到端加密" },
+    { "key": "masterPassword", "type": "secret", "label": "主密码", "help": "Joplin 里开了端到端加密才要填。只用来在宿主上解开笔记，不发给设备" },
+    { "key": "s3", "type": "section", "label": "同步" },
+    { "key": "syncMinutes", "type": "number", "label": "打开应用时，离上次同步超过多少分钟就再同步", "default": 10, "min": 1, "max": 1440 }
+  ],
+  "panel": { "functions": ["syncNow", "resync"] }
+}

@@ -238,9 +238,18 @@ export async function book(ctx, { bookId } = {}) {
 
 const progress = new Map();   // bookId → {done, total, error}
 
-// 两路同时取章（照 Treader）。每路章与章之间仍随机等一会儿。/ Two workers fetch chapters at once (as Treader). Each
-// still waits a random moment between chapters.
+// 两路同时取章（照 Treader）。每路章与章之间随机等 1～2.5 秒：宿主比设备快得多，等得太短会被微信读书限流。被限流就
+// 全部停一会儿（1 分钟起，每次翻倍，最多 5 分钟），之后只用一路；连续被限流 RATE_MAX 次才放弃，已下好的章节留着。
+// Two workers fetch chapters at once (as Treader). Each waits 1 to 2.5 s between chapters: the host is far faster than
+// the device and shorter waits get rate-limited by WeRead. When limited, everything pauses (from a minute, doubling,
+// at most five) and goes on with one worker; only RATE_MAX limits in a row give up, keeping the chapters already done.
 const WORKERS = 2;
+const RATE_MAX = 8;
+let ratePauseMs = 60e3;
+// 测试用：把限流暂停改短。/ For tests: shorten the rate-limit pause.
+export function setRatePause(ms) {
+  ratePauseMs = ms;
+}
 // 下好了但设备一直没来取（下到一半切走了、以后没再点）的书，宿主上留几天就删。/ Books downloaded but never collected by
 // the device (left mid-download and never tapped again) are deleted from the host after this many days.
 const READY_DAYS = 3;
@@ -284,53 +293,79 @@ async function sweep(ctx) {
   }
 }
 
+// 分片回的是 JSON 时先看是什么（照 Treader 先分类再校验）：{} 是还没准备好；errCode -2012 是登录过期，交给 authed
+// 续期后整章重下；别的错误照原话报出来。以前不看就拿去比对 md5，登录一过期就报 shard md5 mismatch、整本停下。
+// A shard that comes back as JSON is classified first (as Treader classifies before checking): {} means not ready;
+// errCode -2012 is an expired sign-in, handed to authed to renew before the chapter is fetched again; other errors
+// are reported in WeRead's words. These used to go straight to the md5 check, so an expired sign-in showed as "shard
+// md5 mismatch" and stopped the whole book.
+// 微信读书的限流提示（英文 rate limit 或中文“频繁”“稍后再试”）。/ WeRead's rate-limit wording (English "rate limit" or
+// Chinese for "too frequent" / "try later").
+const RATE_LIMIT = /rate ?limit|频繁|太快|稍后再试/i;
+const rateLimited = () => Object.assign(fail("微信读书限流了"), { rateLimited: true });
+
+function checkShard(buf) {
+  if (!buf.length || buf[0] !== 0x7b) return;
+  const t = buf.toString("utf8").trim();
+  if (t === "{}") throw Object.assign(new Error("not ready"), { notReady: true });
+  let j;
+  try {
+    j = JSON.parse(t);
+  } catch {
+    return;
+  }
+  const code = j.errCode ?? j.errcode;
+  if (code === -2012 || code === -2010) throw Object.assign(fail("登录过期了"), { expired: true });
+  if (RATE_LIMIT.test(String(j.errMsg || j.errmsg || ""))) throw rateLimited();
+  if (code || j.errMsg || j.errmsg) throw fail("微信读书说：" + String(j.errMsg || j.errmsg || "出错了（" + code + "）").slice(0, 60));
+}
+
 // 取一章的纯文本：阅读页拿 psvts，再按顺序要分片、解码。/ One chapter as plain text: psvts from the reader page, then
 // the shards in order, decoded.
 async function chapterText(ctx, bookId, ch) {
   const referer = HOST + readerPath(bookId, ch.uid);
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const page = await (await request(ctx, "GET", readerPath(bookId, ch.uid), { raw: true, referer })).text();
-    const psvts = extractPsvts(page);
-    if (!psvts) throw fail("取不到阅读页的参数（网页可能改版了）");
-    const body = contentBody(bookId, ch.uid, psvts);
-    const shard = async (name) => {
-      const r = await request(ctx, "POST", "/web/book/chapter/" + name, { body, referer, raw: true });
-      if (r.status === 401) throw Object.assign(fail("登录过期了"), { expired: true });
-      return Buffer.from(await r.arrayBuffer());
-    };
-    const first = await shard("e_0");
-    const head = first.subarray(0, 64).toString("latin1").trim();
-    // 照 Treader：{} 是还没准备好、重试；带 bookId 的 JSON 是 TXT 书。/ As in Treader: {} means not ready, retry; JSON
-    // with a bookId means a TXT book.
-    if (head === "{}" || (!head.startsWith("{") && first.length <= 32)) {
-      await sleep(1500 * attempt);
-      continue;
-    }
-    if (head.startsWith("{") && first.toString("utf8").includes("bookId")) {
-      // TXT 书：正文在 t_0、t_1。/ A TXT book: the text is in t_0 and t_1.
-      // 分片要按顺序一个个取（照 Treader）；同时取会拿到对不上的分片（md5 不符）。/ Shards are fetched one by one in
-      // order (as Treader); fetching them at once returns shards that do not match (md5 mismatch).
-      const t0 = await shard("t_0");
-      const t1 = await shard("t_1");
-      try {
+    try {
+      const page = await (await request(ctx, "GET", readerPath(bookId, ch.uid), { raw: true, referer })).text();
+      const psvts = extractPsvts(page);
+      if (!psvts) throw RATE_LIMIT.test(page.slice(0, 2000)) ? rateLimited() : fail("取不到阅读页的参数（网页可能改版了）");
+      const body = contentBody(bookId, ch.uid, psvts);
+      const shard = async (name) => {
+        const r = await request(ctx, "POST", "/web/book/chapter/" + name, { body, referer, raw: true });
+        if (r.status === 401) throw Object.assign(fail("登录过期了"), { expired: true });
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (name !== "e_0") checkShard(buf);
+        return buf;
+      };
+      const first = await shard("e_0");
+      const head = first.subarray(0, 64).toString("latin1").trim();
+      // 照 Treader：{} 是还没准备好、重试；带 bookId 的 JSON 是 TXT 书。/ As in Treader: {} means not ready, retry; JSON
+      // with a bookId means a TXT book.
+      if (head === "{}" || (!head.startsWith("{") && first.length <= 32)) throw Object.assign(new Error("not ready"), { notReady: true });
+      if (head.startsWith("{") && first.toString("utf8").includes("bookId")) {
+        // TXT 书：正文在 t_0、t_1，按顺序一个个取（照 Treader）。/ A TXT book: the text is in t_0 and t_1, fetched one
+        // after the other (as Treader).
+        const t0 = await shard("t_0");
+        const t1 = await shard("t_1");
         return combineAndDecode([t0, t1]).toString("utf8");
-      } catch (e) {
-        if (!/md5/.test(e.message) || attempt === 3) throw e;
       }
-    } else {
+      checkShard(first);
       if (first.subarray(0, 4).equals(Buffer.from("PK\x03\x04", "latin1"))) throw fail("这本书只给整本 EPUB，暂不支持");
       const e1 = await shard("e_1");
       const e3 = await shard("e_3");
-      try {
-        return xhtmlToText(combineAndDecode([first, e1, e3]).toString("utf8"));
-      } catch (e) {
-        if (!/md5/.test(e.message) || attempt === 3) throw e;
+      return xhtmlToText(combineAndDecode([first, e1, e3]).toString("utf8"));
+    } catch (e) {
+      // 还没准备好、分片对不上：等一会儿重新打开阅读页、整章再取。别的（登录过期、付费章）交出去。/ Not ready, or
+      // shards that do not match: wait, reopen the reader page and fetch the whole chapter again. Anything else (an
+      // expired sign-in, a paid chapter) goes up.
+      const md5 = /md5/.test(e.message);
+      if (e.rateLimited || !(e.notReady || md5) || attempt === 3) {
+        if (e.notReady) break;
+        throw e;
       }
+      if (md5) ctx.log?.(`${bookId} chapter ${ch.uid}: shard md5 mismatch, retry ${attempt}`);
+      await sleep(1500 * attempt);
     }
-    // 分片对不上（md5 不符）：重新打开阅读页、整章再取一次。/ Shards that do not match (md5 mismatch): open the
-    // reader page again and fetch the whole chapter once more.
-    ctx.log?.(`${bookId} chapter ${ch.uid}: shard md5 mismatch, retry ${attempt}`);
-    await sleep(1500 * attempt);
   }
   throw fail("这一章取不到（可能要付费）");
 }
@@ -394,11 +429,19 @@ async function downloadBook(ctx, bookId, title) {
   // mismatch) most likely mean the workers disturb each other: drop to one worker and put that chapter back.
   const todo = [];
   for (let i = 0; i < list.length; i++) if (!have.has(i)) todo.push(i);
-  let stop = null, solo = false;
+  let stop = null, solo = false, pauseUntil = 0, limits = 0;
   const worker = async (w) => {
     // 错开起步，不要几路同一刻发请求。/ Stagger the start so the workers do not fire at the same instant.
     await sleep(w * (300 + Math.random() * 500));
     while (!stop && todo.length && !(solo && w > 0)) {
+      // 限流暂停中：等到时候再取。/ Paused for a rate limit: wait it out.
+      // 暂停时也写心跳，别的 worker 不会以为这次下载死了。/ Keep the heartbeat going while paused so other workers
+      // do not take this download for dead.
+      while (!stop && Date.now() < pauseUntil) {
+        await sleep(Math.min(5000, pauseUntil - Date.now()));
+        await writeState(ctx, bookId, st);
+      }
+      if (stop || !todo.length || (solo && w > 0)) break;
       const i = todo.shift();
       const ch = list[i];
       try {
@@ -407,6 +450,19 @@ async function downloadBook(ctx, bookId, title) {
         const part = (ch.title || `第 ${ch.idx} 章`) + "\n\n" + text.replace(/^\s*/, "") + "\n";
         await ctx.files.write(dlDir(bookId) + "/" + i + ".txt", part);
       } catch (e) {
+        if (e.rateLimited) {
+          todo.unshift(i);
+          if (++limits > RATE_MAX) {
+            stop = stop || fail("微信读书一直在限流，已下好的章节留着，过一会儿再点下载接着下");
+            return;
+          }
+          const wait = Math.min(5 * ratePauseMs, ratePauseMs * 2 ** (limits - 1));
+          pauseUntil = Math.max(pauseUntil, Date.now() + wait);
+          if (!solo) ctx.log?.(`《${title}》被微信读书限流，停 ${wait / 1000} 秒，之后只用一路`);
+          else ctx.log?.(`《${title}》又被限流（第 ${limits} 次），停 ${wait / 1000} 秒`);
+          solo = true;
+          continue;
+        }
         if (/md5/.test(e.message) && !solo && WORKERS > 1) {
           ctx.log?.(`${bookId}: shard md5 mismatch with ${WORKERS} workers, going on with one`);
           solo = true;
@@ -417,11 +473,12 @@ async function downloadBook(ctx, bookId, title) {
         return;
       }
       st.done++;
+      limits = 0;
       await writeState(ctx, bookId, st);
       // 每 50 章在面板日志记一行进度。/ A progress line in the panel log every 50 chapters.
       if (st.done % 50 === 0) ctx.log?.(`《${title}》${st.done}/${st.total} 章，用了 ${Math.round((Date.now() - started) / 60e3)} 分钟`);
       // 章与章之间随机等一会儿，不要像机器一样连续请求。/ A random wait between chapters rather than machine-like bursts.
-      await sleep(400 + Math.random() * 900);
+      await sleep(1000 + Math.random() * 1500);
     }
   };
   await Promise.all(Array.from({ length: Math.min(WORKERS, Math.max(1, todo.length)) }, (_, w) => worker(w)));

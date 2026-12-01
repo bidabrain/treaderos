@@ -84,7 +84,8 @@ test("weread server: QR sign-in, shelf, background TXT download and release", as
   const blobs = new Map();
   const tasks = [];
   const running = new Set();
-  let polls = 0, lastChapter = "";
+  let polls = 0, lastChapter = "", expireOnce = true, renewed = 0, limitOnce = true;
+  wr.setRatePause(50);
   const seen = [];
   const ctx = {
     settings: () => ({}),
@@ -110,8 +111,28 @@ test("weread server: QR sign-in, shelf, background TXT download and release", as
         return json({ bookId: "9001" });
       }
       const chOf = () => JSON.parse(opts.body).ps.slice(3);
-      if (u.pathname === "/web/book/chapter/t_0") return new Response(encoded[chOf()].shards[0]);
-      if (u.pathname === "/web/book/chapter/t_1") return new Response(encoded[chOf()].shards[1]);
+      if (u.pathname === "/web/book/chapter/t_0") {
+        // 第一次取 t_0 回限流（照微信读书），要停一会儿再接着下。/ The first t_0 answers with a rate limit (as WeRead
+        // does); the host must pause and carry on.
+        if (limitOnce) {
+          limitOnce = false;
+          return json({ errCode: -1, errMsg: "hit api rate limit" });
+        }
+        return new Response(encoded[chOf()].shards[0]);
+      }
+      if (u.pathname === "/web/book/chapter/t_1") {
+        // 第一次取 t_1 时回登录超时（照微信读书），要续期后整章重下。/ The first t_1 answers with an expired sign-in
+        // (as WeRead does); the host must renew and fetch the chapter again.
+        if (expireOnce) {
+          expireOnce = false;
+          return json({ errCode: -2012, errMsg: "登录超时" });
+        }
+        return new Response(encoded[chOf()].shards[1]);
+      }
+      if (u.pathname === "/web/login/renewal") {
+        renewed++;
+        return json({ succeed: true });
+      }
       return new Response("{}", { status: 404 });
     },
     kv: { get: async (k) => kv[k], set: async (k, v) => { kv[k] = v; } },
@@ -153,6 +174,7 @@ test("weread server: QR sign-in, shelf, background TXT download and release", as
   await Promise.all(tasks);
   r = await wr.download(ctx, { bookId: "9001" });
   assert.equal(r.state, "done", r.error);
+  assert.equal(renewed, 1, "an expired sign-in mid-chapter renews once and the book still completes");
   const txt = blobs.get(r.blob.$blob).toString("utf8");
   assert.match(txt, /^第一章\n\n第一章的正文。\n第二行。/);
   assert.match(txt, /第二章\n\n第二章的正文。/);

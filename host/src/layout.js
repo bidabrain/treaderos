@@ -60,10 +60,16 @@ export class Layout {
   }
 }
 
+// 先改成临时名再挪到新位置：在不分大小写的文件系统（Windows、macOS 上的 Docker Desktop）上，旧的 apps/<id> 和新的
+// Apps/<id> 是同一个目录，直接挪等于把目录挪进它自己里面，会失败。/ Rename to a temporary name first, then into
+// place: on case-insensitive file systems (Docker Desktop on Windows and macOS) the old apps/<id> and the new
+// Apps/<id> are one directory, and moving it straight there would move it into itself.
 function move(from, to) {
   if (!existsSync(from) || existsSync(to)) return false;
+  const tmp = from + ".moving";
+  renameSync(from, tmp);
   mkdirSync(join(to, ".."), { recursive: true });
-  renameSync(from, to);
+  renameSync(tmp, to);
   return true;
 }
 
