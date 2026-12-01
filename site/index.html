@@ -78,6 +78,15 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .app-top{display:flex;justify-content:space-between;font:10px var(--mono);color:#73776e}
 .app-card h3{font:24px var(--serif);margin:16px 0 6px;letter-spacing:-.03em}
 .app-card p{font-size:12px;line-height:1.6;color:#596057;margin:0}
+.spot{display:grid;grid-template-columns:1.15fr .85fr;gap:48px;align-items:center;margin-top:34px;border:1px solid var(--line);background:#e0e5d6;padding:40px}
+.spot .tag{display:inline-block;font:10px var(--mono);letter-spacing:.1em;background:var(--ink);color:var(--white);padding:5px 9px;margin-bottom:18px}
+.spot h3{font:34px/1.15 var(--serif);letter-spacing:-.03em;margin:0 0 16px}
+.spot p{color:#596057;font-size:14px;line-height:1.8;margin:0 0 6px}
+.spot ol{list-style:none;counter-reset:s;padding:0;margin:22px 0 0}
+.spot li{counter-increment:s;border-top:1px solid #c3c9b7;padding:13px 0;font-size:13px;line-height:1.6;display:flex;gap:14px}
+.spot li:before{content:"0" counter(s);font:11px var(--mono);color:var(--green-strong);padding-top:2px}
+.spot .shot{max-width:300px;justify-self:center;width:100%}
+@media(max-width:800px){.spot{grid-template-columns:1fr;gap:28px;padding:24px}.spot h3{font-size:28px}}
 .offline{display:grid;grid-template-columns:.9fr 1.1fr;gap:60px;align-items:center}
 .offline-visual{background:#dfe2d7;padding:40px;min-height:330px;display:grid;place-items:center;position:relative;overflow:hidden}
 .sd-card{width:160px;height:240px;border-radius:12px;background:#30342d;color:#d9e2ca;padding:18px;font:11px var(--mono);transform:rotate(-9deg);box-shadow:15px 22px 35px #2223;line-height:1.6}
@@ -227,13 +236,29 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
   </div>
   <div class="apps">
     <article class="app-card"><div class="app-top"><span>READ / 01</span><span>DEVICE</span></div><div><h3 lang="zh">书架</h3><h3 lang="en">Books</h3><p lang="zh">TXT、EPUB，目录、字号、排版</p><p lang="en">TXT and EPUB, contents, type settings</p></div></article>
-    <article class="app-card"><div class="app-top"><span>READ / 02</span><span>DEVICE</span></div><div><h3 lang="zh">漫画</h3><h3 lang="en">Comics</h3><p lang="zh">CBZ 系列，逐话进度</p><p lang="en">CBZ series, per-episode progress</p></div></article>
+    <article class="app-card"><div class="app-top"><span>READ / 02</span><span>DEVICE</span></div><div><h3 lang="zh">漫画</h3><h3 lang="en">Comics</h3><p lang="zh">CBZ 系列，逐话进度，手机扫码传</p><p lang="en">CBZ series, per-episode progress, phone upload</p></div></article>
     <article class="app-card"><div class="app-top"><span>STORE / 03</span><span>HOST</span></div><div><h3 lang="zh">番茄书库</h3><h3 lang="en">Tomato</h3><p lang="zh">书城、榜单、搜索、追更</p><p lang="en">Store, ranks, search, updates</p></div></article>
     <article class="app-card"><div class="app-top"><span>STORE / 04</span><span>HOST</span></div><div><h3 lang="zh">微信读书</h3><h3 lang="en">WeRead</h3><p lang="zh">扫码登录、整本下载</p><p lang="en">QR sign-in, whole books</p></div></article>
     <article class="app-card"><div class="app-top"><span>COMIC / 05</span><span>HOST</span></div><div><h3>WEBTOON</h3><p lang="zh">发现、订阅、按屏切页</p><p lang="en">Discover, subscribe, paged strips</p></div></article>
     <article class="app-card"><div class="app-top"><span>FEED / 06</span><span>HOST</span></div><div><h3 lang="zh">小红书</h3><h3 lang="en">Xiaohongshu</h3><p lang="zh">关注、推荐、看图、评论</p><p lang="en">Following, picks, pictures, comments</p></div></article>
     <article class="app-card"><div class="app-top"><span>FEED / 07</span><span>HOST</span></div><div><h3 lang="zh">微博 · X</h3><h3 lang="en">Weibo · X</h3><p lang="zh">关注、热门、为你推荐</p><p lang="en">Following, hot, For You</p></div></article>
     <article class="app-card"><div class="app-top"><span>COMMUNITY / 08</span><span>PR</span></div><div><h3 lang="zh">你的应用</h3><h3 lang="en">Your app</h3><p lang="zh">放进 community/，提交 PR</p><p lang="en">Add it to community/ and open a PR</p></div></article>
+  </div>
+  <div class="spot" id="comics-upload">
+    <div>
+      <span class="tag">NEW · COMICS 1.1</span>
+      <h3 lang="zh">手机扫一下，<br>漫画就为墨水屏做好了。</h3>
+      <h3 lang="en">Scan with your phone.<br>Comics, made for e-ink.</h3>
+      <p lang="zh">漫画应用的“传漫画”：手机扫设备上的二维码，把一本 CBZ 传给宿主。宿主替设备把每一页处理好，设备再一键取回，看起来更清楚、翻页更快、占卡更少。</p>
+      <p lang="en">Comics' upload page: scan the QR code on the device and send one CBZ to the host. The host prepares every page for the device, which then fetches the book in one tap: clearer, faster to turn, smaller on the card.</p>
+      <ol>
+        <li><span lang="zh">转成墨水屏的 16 级灰度，切掉四周白边，画面更大</span><span lang="en">16-level gray for e-ink, white borders trimmed for a larger picture</span></li>
+        <li><span lang="zh">横的双页图拆成两页，先左后右或先右后左（日漫）可选；条漫在分镜空白处按屏切</span><span lang="en">Spreads split in two, left to right or right to left (manga); strips cut per screen in the gutters</span></li>
+        <li><span lang="zh">每页缩到 684 × 1216 屏幕大小，设备下载有进度，取走后宿主自动删掉，不占空间</span><span lang="en">Every page fitted to the 684 × 1216 screen; downloads show progress and the host deletes its copy once collected</span></li>
+        <li><span lang="zh">不想经过宿主，也能 Wi-Fi 直接传进卡上</span><span lang="en">Or skip the host and send it straight to the card over Wi-Fi</span></li>
+      </ol>
+    </div>
+    <figure class="shot" style="margin:0"><img src="img/comics-upload.png" alt=""><figcaption lang="zh">传漫画</figcaption><figcaption lang="en">Comic upload</figcaption></figure>
   </div>
 </section>
 
