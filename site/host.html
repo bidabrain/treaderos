@@ -72,8 +72,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
 <section class="hero">
   <div class="eyebrow"><span lang="zh">部署宿主</span><span lang="en">Deploy the host</span></div>
   <h1><span lang="zh">在 NAS 上部署宿主</span><span lang="en">Run the host on your NAS</span></h1>
-  <p class="lead" lang="zh">番茄、微信读书、小红书、微博、X、WEBTOON、虎扑、贴吧、Joplin 这些联网应用，要在你自己的服务器上跑一个“宿主”：它替设备联网、登录、转图、打包，设备只和它说话。宿主是一个 Docker 镜像，下面从零开始，大约 15 分钟。只看卡上的书和漫画不需要宿主。</p>
-  <p class="lead" lang="en">The online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu, Tieba, Joplin) need a "host" on your own server: it goes online, signs in, converts pictures and packs content for the device, which talks only to it. The host is one Docker image; starting from nothing takes about 15 minutes. Books and comics on the card need no host.</p>
+  <p class="lead" lang="zh">番茄、微信读书、小红书、微博、X、WEBTOON、虎扑、贴吧、Joplin、Immich 这些联网应用，要在你自己的服务器上跑一个“宿主”：它替设备联网、登录、转图、打包，设备只和它说话。宿主是一个 Docker 镜像，下面从零开始，大约 15 分钟。只看卡上的书和漫画不需要宿主。</p>
+  <p class="lead" lang="en">The online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu, Tieba, Joplin, Immich) need a "host" on your own server: it goes online, signs in, converts pictures and packs content for the device, which talks only to it. The host is one Docker image; starting from nothing takes about 15 minutes. Books and comics on the card need no host.</p>
   <ul class="toc">
     <li><a href="#s1">01 <span lang="zh">准备文件</span><span lang="en">Files</span></a></li>
     <li><a href="#s2">02 <span lang="zh">设密码</span><span lang="en">Password</span></a></li>
@@ -220,6 +220,8 @@ docker compose up -d</code></pre>
       <li lang="en"><b>Xiaohongshu, Weibo, X</b>: press "面板" on the card. When a sign-in is needed press "去登录", sign in as usual on the "远程画面" (remote screen) tab, then press "登录好了".</li>
       <li lang="zh"><b>Joplin</b>：在“设置”里选同步方式（WebDAV 或 Joplin Server），填和 Joplin 里一样的地址、账号、密码；开了端到端加密的再填主密码。只读，不会往同步目标写东西。</li>
       <li lang="en"><b>Joplin</b>: in "设置" pick the sync type (WebDAV or Joplin Server) and enter the same address, account and password as in Joplin, plus the master password if end-to-end encryption is on. Read only; nothing is written to the sync target.</li>
+      <li lang="zh"><b>Immich</b>：在“设置”里填 Immich 地址和 API Key（Immich 网页“账户设置 › API 密钥”里新建，只勾读照片和相册的权限）。只读。</li>
+      <li lang="en"><b>Immich</b>: in "设置" enter the Immich address and an API key (create one under Account Settings › API Keys in Immich with photo and album read permissions only). Read only.</li>
       <li lang="zh"><b>虎扑、贴吧、WEBTOON</b>：不用登录，装上就能用。</li>
       <li lang="en"><b>Hupu, Tieba, WEBTOON</b>: no sign-in needed.</li>
     </ul>

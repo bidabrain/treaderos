@@ -1,0 +1,25 @@
+{
+  "id": "immich.photos",
+  "name": { "zh": "Immich", "en": "Immich" },
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": ["storage", "remote", "pictures"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["photos", "albums", "thumb", "group", "done"]
+  },
+  "server": {
+    "hosts": [],
+    "settingHosts": ["url"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": "连接" },
+    { "key": "url", "type": "string", "label": "Immich 地址", "help": "比如 http://192.168.1.10:2283，和浏览器里打开 Immich 的地址一样" },
+    { "key": "apiKey", "type": "secret", "label": "API Key", "help": "在 Immich 网页“账户设置 › API 密钥”里新建；只勾读照片（asset.read、asset.view）和相册（album.read）就够了" },
+    { "key": "s2", "type": "section", "label": "缓存" },
+    { "key": "listTtl", "type": "number", "label": "照片列表缓存多久（分钟）", "default": 5, "min": 1, "max": 60 },
+    { "key": "cacheMB", "type": "number", "label": "宿主上的列表缓存最多占多少 MB", "default": 200, "min": 20, "max": 5000 }
+  ],
+  "panel": { "functions": ["clearCache"] }
+}
