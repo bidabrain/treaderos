@@ -1343,6 +1343,29 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 20; i++) settle_net();
         check("delete removes the folder and its contents", !exists("/sdcard/sub") && exists("/sdcard/fm/sub/b.txt"));
         shot("files_deleted");
+        // 一个文件夹几百个文件：能打开，按自然顺序列出（第一页是 p1、p2……，不是 p1、p10、p100）。/ A folder with
+        // hundreds of files opens in natural order (page one is p1, p2..., not p1, p10, p100).
+        {
+            mkdir("/sdcard/fm/0many", 0755);
+            char mf[64];
+            for (int i = 1; i <= 300; i++) {
+                snprintf(mf, sizeof(mf), "/sdcard/fm/0many/p%d.txt", i);
+                FILE* m = fopen(mf, "w");
+                if (m) fclose(m);
+            }
+            int sx, sy;
+            if (tos_ui_find_text("完成", &sx, &sy)) tap_text("完成");   // 退出选择模式 / Leave selection mode
+            tap_text("fm");
+            tap_text("0many");
+            int ax, ay, bx, by;
+            check("a folder with 300 files opens in natural order", on("library.files") &&
+                  tos_ui_find_text("p1.txt", &ax, &ay) && tos_ui_find_text("p2.txt", &bx, &by) && ay < by);
+            for (int i = 1; i <= 300; i++) {
+                snprintf(mf, sizeof(mf), "/sdcard/fm/0many/p%d.txt", i);
+                remove(mf);
+            }
+            rmdir("/sdcard/fm/0many");
+        }
         remove("/sdcard/fm/sub/b.txt");
         rmdir("/sdcard/fm/sub");
         rmdir("/sdcard/fm");

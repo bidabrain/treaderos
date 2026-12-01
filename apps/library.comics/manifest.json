@@ -1,7 +1,7 @@
 {
   "id": "library.comics",
   "name": { "zh": "漫画", "en": "Comics" },
-  "version": "1.0.6",
+  "version": "1.0.7",
   "icon": "comic",
   "runtime": 1,
   "permissions": ["storage", "comics"],

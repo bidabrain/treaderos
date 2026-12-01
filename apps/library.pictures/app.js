@@ -27,12 +27,24 @@ function natural(a, b) {
   return ra.length - rb.length;
 }
 
+// 自然顺序的大列表排序：数字补到 10 位做成键，交给引擎自带的排序（按普通字符串比就是自然顺序）。不用 JS 比较函数：
+// 几百上千项要比几千次，每次调一个 JS 函数，在设备上会超过执行时限，应用被结束。/ Sorting big lists naturally: digits
+// padded to 10 places make keys for the engine's own sort (plain string order is then natural order). No JS
+// comparator: hundreds or thousands of items take thousands of comparisons, each a JS call, which runs past the time
+// limit on the device and ends the app.
+const natKey = (s) => String(s).replace(/\d+/g, (d) => d.padStart(10, "0"));
+function sortBy(arr, keyOf) {
+  const keyed = arr.map((x, i) => keyOf(x) + "\u0000" + String(i).padStart(7, "0"));
+  keyed.sort();
+  return keyed.map((k) => arr[Number(k.slice(k.lastIndexOf("\u0000") + 1))]);
+}
+
 function pics(dir) {
-  return fs
+  const names = fs
     .list("pictures:" + dir)
     .filter((e) => !e.dir && PIC.test(e.name))
-    .map((e) => e.name)
-    .sort(natural);
+    .map((e) => e.name);
+  return sortBy(names, natKey);
 }
 
 function scan() {
@@ -42,7 +54,7 @@ function scan() {
     const files = pics(e.name);
     if (files.length) albums.push({ name: e.name, dir: e.name, files });
   }
-  albums.sort((a, b) => natural(a.name, b.name));
+  albums = sortBy(albums, (a) => natKey(a.name));
   const loose = pics("");
   if (loose.length) albums.push({ name: "其它", dir: "", files: loose });
   if (album) album = albums.find((a) => a.dir === album.dir) || null;

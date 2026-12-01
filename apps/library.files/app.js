@@ -38,8 +38,21 @@ function natural(a, b) {
   return ra.length - rb.length;
 }
 
+// 自然顺序的大列表排序：数字补到 10 位做成键，交给引擎自带的排序（按普通字符串比就是自然顺序）。不用 JS 比较函数：
+// 几百上千项要比几千次，每次调一个 JS 函数，在设备上会超过执行时限，应用被结束。/ Sorting big lists naturally: digits
+// padded to 10 places make keys for the engine's own sort (plain string order is then natural order). No JS
+// comparator: hundreds or thousands of items take thousands of comparisons, each a JS call, which runs past the time
+// limit on the device and ends the app.
+const natKey = (s) => String(s).replace(/\d+/g, (d) => d.padStart(10, "0"));
+function sortBy(arr, keyOf) {
+  const keyed = arr.map((x, i) => keyOf(x) + "\u0000" + String(i).padStart(7, "0"));
+  keyed.sort();
+  return keyed.map((k) => arr[Number(k.slice(k.lastIndexOf("\u0000") + 1))]);
+}
+
 function scan() {
-  entries = fs.list(card(dir)).sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : natural(a.name, b.name)));
+  // 文件夹在前，再按自然顺序，不分大小写。/ Folders first, then natural order ignoring case.
+  entries = sortBy(fs.list(card(dir)), (e) => (e.dir ? "0" : "1") + natKey(e.name.toLowerCase()));
 }
 
 function go(d) {

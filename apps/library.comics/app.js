@@ -78,11 +78,21 @@ function tryCard(fn, fallback) {
 function episodes(dir) {
   const list = tryCard(() => fs.list("comics:" + dir), null);
   if (!list) return null;
-  return list
-    .filter((e) => !e.dir && CBZ.test(e.name))
-    .map((e) => e.name)
-    .sort(natural)
-    .map((n) => ({ path: dir + "/" + n, name: title(n) }));
+  // 自然顺序用补零的键加引擎自带的排序：数字补到 10 位，按普通字符串比就是自然顺序。不用 JS 比较函数：设备上几百话要比
+  // 两千多次，每次调一个 JS 函数，光排序就会超过执行时限（265 话的文件夹会被结束）。/ Natural order via zero-padded keys
+  // and the engine's own sort: digits padded to 10 places compare as plain strings in natural order. No JS comparator:
+  // hundreds of episodes take over two thousand comparisons, each a JS call, which alone ran past the time limit on
+  // the device (a 265-episode folder got the app ended).
+  const keyed = [];
+  for (const e of list) {
+    if (e.dir || !CBZ.test(e.name)) continue;
+    keyed.push(e.name.replace(/\d+/g, (d) => d.padStart(10, "0")) + "\u0000" + e.name);
+  }
+  keyed.sort();
+  return keyed.map((k) => {
+    const n = k.slice(k.indexOf("\u0000") + 1);
+    return { path: dir + "/" + n, name: title(n) };
+  });
 }
 
 // 扫卡：一个文件夹一次执行（中间让一下），几百话、很多系列也不会一次做太久被系统结束。扫完存起来，下次打开先用它画。
