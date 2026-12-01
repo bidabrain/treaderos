@@ -491,6 +491,67 @@ export async function pull(ctx) {
 
 const when = (t) => (t ? new Date(t).toLocaleString("zh-CN", { hour12: false }) : "从没有");
 
+/* ---- 导入 Cookie / Importing cookies ---- */
+
+// 把粘贴的 Cookie 变成浏览器能用的（照 X 应用）：Cookie-Editor 导出的 JSON、cookies.txt（Netscape 格式），或
+// "web_session=…; a1=…"。只收小红书自己的域名：xiaohongshu.com，以及在海外网络下会跳去的 rednote.com。/ Turn pasted
+// cookies into browser cookies (as the X app does): Cookie-Editor JSON, cookies.txt (Netscape format) or
+// "web_session=...; a1=...". Only Xiaohongshu's own domains: xiaohongshu.com and rednote.com, where it redirects on
+// networks abroad.
+export function parseCookies(text) {
+  const out = [];
+  const add = (name, value, domain, path, expires, secure, httpOnly) => {
+    name = String(name || "").trim();
+    if (!name || !/^[\w.$-]+$/.test(name)) return;
+    domain = String(domain || ".xiaohongshu.com").trim();
+    if (!/(^|\.)(xiaohongshu|rednote)\.com$/.test(domain.replace(/^\./, ""))) return;
+    const c = { name, value: String(value ?? ""), domain: domain.startsWith(".") ? domain : "." + domain, path: path || "/", secure: secure !== false, httpOnly: !!httpOnly, sameSite: "Lax" };
+    if (Number(expires) > 0) c.expires = Math.floor(Number(expires));
+    out.push(c);
+  };
+  const t = String(text || "").trim();
+  if (t.startsWith("[") || t.startsWith("{")) {
+    let j;
+    try {
+      j = JSON.parse(t);
+    } catch {
+      throw fail("JSON 看不懂", 400);
+    }
+    for (const c of Array.isArray(j) ? j : j.cookies || []) add(c.name, c.value, c.domain, c.path, c.expirationDate || c.expires, c.secure, c.httpOnly);
+  } else if (/\t/.test(t)) {
+    for (const line of t.split(/\r?\n/)) {
+      if (!line || line.startsWith("#") && !line.startsWith("#HttpOnly_")) continue;
+      const f = line.replace(/^#HttpOnly_/, "").split("\t");
+      if (f.length >= 7) add(f[5], f[6], f[0], f[2], f[4], f[3] === "TRUE", line.startsWith("#HttpOnly_"));
+    }
+  } else {
+    for (const part of t.split(";")) {
+      const i = part.indexOf("=");
+      if (i > 0) add(part.slice(0, i), part.slice(i + 1).trim(), ".xiaohongshu.com", "/", 0, true, part.slice(0, i).trim() === "web_session");
+    }
+  }
+  return out;
+}
+
+// 在宿主浏览器里登录不了时（比如手机宿主里的网页），在电脑浏览器登录小红书，把 Cookie 导出来贴到这里。
+// When signing in inside the host's browser does not work (say in the phone host's web view), sign in on a computer
+// browser and paste the exported cookies here.
+export async function importCookies(ctx, { values } = {}) {
+  const list = parseCookies(values && values.cookies);
+  if (!list.some((c) => c.name === "web_session")) return { ok: false, message: "里面没有 web_session，登录 Cookie 不全" };
+  await ctx.browser.use(async (page, context) => {
+    await context.addCookies(list);
+  });
+  await ctx.kv.set("login", { ok: true, t: Date.now(), imported: true });
+  const st = await load(ctx);
+  if (st.paused && /没登录/.test(st.paused)) {
+    st.paused = "";
+    await save(ctx, st);
+    ctx.browser.done();
+  }
+  return { message: "导入了 " + list.length + " 个 Cookie" };
+}
+
 export async function panel(ctx) {
   useSettings(ctx);
   const st = await load(ctx);
@@ -513,7 +574,9 @@ export async function panel(ctx) {
       { text: "检查登录", fn: "checkLogin" },
     ],
   });
-  blocks.push({ type: "text", muted: true, text: "“去登录”在远程画面里打开小红书，用手机小红书扫屏幕上的二维码，好了点“登录好了”。登录一直留在宿主的浏览器里。" });
+  blocks.push({ type: "text", muted: true, text: "“去登录”在远程画面里打开小红书，用手机小红书扫屏幕上的二维码，好了点“登录好了”。登录一直留在宿主的浏览器里。登录不了（比如手机宿主里没有登录码）可以在电脑浏览器登录小红书，用 Cookie-Editor 导出 Cookie 贴在下面。" });
+  blocks.push({ type: "input", key: "cookies", label: "导入 Cookie（Cookie-Editor 的 JSON、cookies.txt，或 web_session=…; a1=…）", multiline: true, secret: false });
+  blocks.push({ type: "button", text: "导入", fn: "importCookies" });
 
   blocks.push({ type: "section", text: "关注的作者（" + list.length + "）" });
   blocks.push({ type: "input", key: "link", label: "作者主页链接（https://www.xiaohongshu.com/user/profile/…，带 xsec_token 更稳）", placeholder: "粘贴链接" });

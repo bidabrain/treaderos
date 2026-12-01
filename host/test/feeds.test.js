@@ -291,6 +291,35 @@ test("x cookies: Cookie-Editor JSON, cookies.txt and a header string; other site
   assert.deepEqual(hdr.map((c) => [c.name, c.value, c.domain]), [["auth_token", "d", ".x.com"], ["ct0", "e", ".x.com"]]);
 });
 
+test("xiaohongshu cookies: import into the browser, other sites dropped, pause lifted", async () => {
+  const xhs = await import("../../apps/xhs.notes/server.js");
+  const json = xhs.parseCookies(JSON.stringify([{ name: "web_session", value: "a", domain: ".xiaohongshu.com", path: "/", expirationDate: 2e9, httpOnly: true }, { name: "z", value: "1", domain: ".evil.com" }, { name: "web_session", value: "r", domain: ".rednote.com" }]));
+  assert.deepEqual(json.map((c) => [c.name, c.domain, c.expires]), [["web_session", ".xiaohongshu.com", 2e9], ["web_session", ".rednote.com", undefined]]);
+  const txt = xhs.parseCookies("# Netscape\n#HttpOnly_.xiaohongshu.com\tTRUE\t/\tTRUE\t2000000000\tweb_session\tb\n.xiaohongshu.com\tTRUE\t/\tTRUE\t0\ta1\tc");
+  assert.deepEqual(txt.map((c) => [c.name, c.value, c.httpOnly]), [["web_session", "b", true], ["a1", "c", false]]);
+  const hdr = xhs.parseCookies("web_session=d; a1=e");
+  assert.deepEqual(hdr.map((c) => [c.name, c.value, c.domain]), [["web_session", "d", ".xiaohongshu.com"], ["a1", "e", ".xiaohongshu.com"]]);
+  // 导入：Cookie 进浏览器，记成已登录，“没登录”的暂停解除。/ Import: cookies reach the browser, the sign-in is
+  // recorded and a not-signed-in pause lifts.
+  const kv = new Map();
+  const added = [];
+  let done = 0;
+  const ctx = {
+    kv: { get: async (k) => kv.get(k), set: async (k, v) => kv.set(k, v), delete: async (k) => kv.delete(k) },
+    settings: () => ({}),
+    log: () => {},
+    browser: { use: async (fn) => fn({}, { addCookies: async (l) => added.push(...l) }), done: () => done++, needHuman: () => {} },
+  };
+  assert.equal((await xhs.importCookies(ctx, { values: { cookies: "a1=x" } })).ok, false);
+  kv.set("state", { paused: "小红书没登录" });
+  const r = await xhs.importCookies(ctx, { values: { cookies: "web_session=d; a1=e" } });
+  assert.match(r.message, /导入了 2 个/);
+  assert.deepEqual(added.map((c) => c.name), ["web_session", "a1"]);
+  assert.equal((await kv.get("login")).ok, true);
+  assert.equal((await kv.get("state")).paused, "");
+  assert.equal(done, 1);
+});
+
 // WebDAV 备份和 Treader 同一个文件：Treader 写的能恢复，这边写的 Treader 能读（文件名、位置、字段都一样）。
 // WebDAV backups share Treader's file: what Treader wrote restores here and what is written here reads in Treader
 // (same name, place and fields).
