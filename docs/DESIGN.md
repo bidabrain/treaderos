@@ -351,6 +351,19 @@ Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`b
 
 `apps/weread.books`，独立的 tpk，和番茄书库共用卡上 `books/`。设备上显示二维码（`qr` 积木，Nayuki qrcodegen）扫码登录，同步书架，整本下载成 TXT 存到 `books/<书名>-<书号>.txt`（照 Treader），点书用阅读页读。宿主 `server.js` 照 Treader 用的 CrossMux WeReadWebApi：协议计算（编号编码、签名、分片校验、换位还原、base64url）在 `protocol.js`，和 C++ 原版生成的向量逐个核对过；每章先取阅读页拿 psvts，再按 e_0 → t_0/t_1（TXT 书）或 e_1/e_3（EPUB 章，转成纯文本）要分片；章与章之间随机等 0.6～1.8 秒；会话过期先用 wr_rt 续期。登录凭证只存在宿主的应用数据里，不进设备。只读，不上传进度。只给整本 EPUB 的书暂不支持。
 
+### 7.8.1 晋江文学 / JJWXC
+
+`apps/jjwxc.books`，独立的 tpk，界面照番茄书库（书架、书城、榜单封面网格、详情、搜索、检查更新），和番茄书库共用卡上 `books/`，一本书一个 TXT（`books/<书名>.txt`，重名加书号尾号）。宿主 `server.js` 调晋江 App 的非官方接口（请求头带 App 的 UA 后缀 `/JINJIANG-Android` 和 `versiontype: reading`）：书城是 App 首页榜单、今日限免、最新完结和五个 TOP100，缓存 6 小时；搜索可按书名或作者。正文、登录密码和签名用 App 里固定的 DES 钥匙，宿主的 Node（OpenSSL 3）不再提供 DES，`des.js` 是纯 JS 实现，和标准向量、pyDes 核对过；被加密的回复体按回复头的 accesskey、keystring 算钥匙解开。下载在宿主后台一章一章取（章间随机等 1～2.5 秒，不并发），每章存在宿主 `dl/<书号>/`，拼成一个 TXT 交给设备；分章文件留 30 天，追更只取新章。免费章不用登录；VIP 章要登录且只下账号买过的，没买的、锁住的章只留章名和一行说明，买了再下载会补上。登录：设备上扫码（手机晋江 App 扫），或者在宿主面板这个应用的页面用账号密码（密码只用来换 token，不保存；晋江要验证设备时发验证码到邮箱或手机）。token 只存在宿主的应用数据里，不进设备。接口改版后可能失效。
+
+JJWXC: a separate tpk laid out like Tomato, sharing `books/` on the card with one TXT per book. The host calls the
+JJWXC app's unofficial interfaces with the app's headers; the store (front-page lists, free today, newly finished and
+five TOP100 lists) is cached for six hours. Text, passwords and signatures use the app's fixed DES key; `des.js` is a
+plain-JS DES (OpenSSL 3 in the host's Node no longer offers it), checked against the standard vector and pyDes.
+Downloads fetch one chapter at a time on the host (1 to 2.5 s apart), keep chapters under `dl/<id>/` for 30 days so
+updates fetch only new ones, and hand the device one TXT. Free chapters need no sign-in; VIP chapters come down only
+when bought, others keep their title and a note. Sign-in is a QR code on the device or an account and password on the
+host panel (used once for a token, never kept); the token stays on the host.
+
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
 三个独立的 tpk（`apps/xhs.notes`、`apps/weibo.posts`、`apps/x.posts`），设备部分同一个写法：分段列表（离线能看上次的）、刷新（宿主后台取，按各自的防风控节奏）、正文和评论、看图（宿主把图转灰度装进整屏、长图按屏切，打成 CBZ，一条帖子一个文件，设备存进 `data:cache/` 用阅读页看，最多留 30 条、合计不超过 48 MB，旧的先删；列表只有文字，不下缩略图；宿主上打好的图包设备取走就删，6 小时没取走也删；工具条“存图”把当前这张存进共享图片 `pictures/小红书/`、`pictures/微博/`、`pictures/X/`，可以拿来当锁屏壁纸）、暂停时显示原因和“继续”。都用宿主的共享浏览器，不加镜像：

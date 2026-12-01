@@ -50,6 +50,34 @@ static const char* comics_host(const char* path) {
     if (strstr(path, "/call/done")) return "{\"result\":{\"ok\":true}}";
     return NULL;
 }
+// 晋江文学用的宿主回答：书城目录、一个榜单、搜索、书的详情、扫码登录码。/ Host answers for JJWXC: the store index,
+// one list, search, book details and the sign-in code.
+static const char* jjwxc_host(const char* path) {
+    if (strstr(path, "/call/status")) return "{\"result\":{\"signedIn\":false,\"nick\":\"\"}}";
+    if (strstr(path, "/call/home"))
+        return "{\"result\":{\"cats\":[{\"key\":\"h0\",\"name\":\"VIP金榜\",\"group\":\"推荐\",\"count\":8},"
+               "{\"key\":\"h1\",\"name\":\"VIP强推\",\"group\":\"推荐\",\"count\":14},{\"key\":\"h2\",\"name\":\"封面推荐\",\"group\":\"推荐\",\"count\":10},"
+               "{\"key\":\"h3\",\"name\":\"今日限免\",\"group\":\"限免和完结\",\"count\":6},{\"key\":\"h4\",\"name\":\"最新完结\",\"group\":\"限免和完结\",\"count\":20},"
+               "{\"key\":\"top:yq\",\"name\":\"言情\",\"group\":\"TOP100\",\"count\":100},{\"key\":\"top:dm\",\"name\":\"纯爱\",\"group\":\"TOP100\",\"count\":100},"
+               "{\"key\":\"top:tr\",\"name\":\"衍生\",\"group\":\"TOP100\",\"count\":100},{\"key\":\"top:nocp_plus\",\"name\":\"无CP+\",\"group\":\"TOP100\",\"count\":100},"
+               "{\"key\":\"top:bh\",\"name\":\"百合\",\"group\":\"TOP100\",\"count\":100}]}}";
+    if (strstr(path, "/call/rank") || strstr(path, "/call/search"))
+        return strstr(path, "/call/rank")
+                   ? "{\"result\":{\"books\":[{\"bookId\":\"1001\",\"title\":\"山月不眠\",\"author\":\"作者甲\",\"intro\":\"一句话简介\",\"tags\":\"\",\"words\":0,\"finished\":false,\"thumb\":\"\",\"rank\":1},"
+                     "{\"bookId\":\"1002\",\"title\":\"心事隔山海\",\"author\":\"作者乙\",\"intro\":\"\",\"tags\":\"\",\"words\":0,\"finished\":false,\"thumb\":\"\",\"rank\":2},"
+                     "{\"bookId\":\"1003\",\"title\":\"游戏降临\",\"author\":\"作者丙\",\"intro\":\"\",\"tags\":\"\",\"words\":0,\"finished\":true,\"thumb\":\"\",\"rank\":3}]}}"
+                   : "{\"result\":{\"items\":[{\"bookId\":\"1003\",\"title\":\"游戏降临\",\"author\":\"作者丙\",\"intro\":\"一句话简介\",\"tags\":\"末世 系统\",\"words\":948125,\"finished\":true,\"thumb\":\"\",\"rank\":0}]}}";
+    if (strstr(path, "/call/book"))
+        return "{\"result\":{\"bookId\":\"1003\",\"title\":\"游戏降临\",\"author\":\"作者丙\",\"intro\":\"休学在家的主角，整日沉迷一款游戏。\\n某天游戏突然入侵现实。\","
+               "\"cls\":\"原创-无CP-幻想未来\",\"tags\":\"末世 系统 爽文\",\"words\":948125,\"finished\":true,\"updated\":\"2026-11-14\",\"chapters\":260,\"vip\":243,"
+               "\"locked\":0,\"thumb\":\"\",\"signedIn\":false,\"rank\":0}}";
+    if (strstr(path, "/call/loginStart"))
+        return "{\"result\":{\"key\":\"0123456789abcdef0123456789abcdef\",\"dev\":\"fedcba9876543210fedcba9876543210\","
+               "\"url\":\"https://www.jjwxc.net?action=scanCode&jjreader_key=0123456789abcdef0123456789abcdef&device_key=fedcba9876543210fedcba9876543210\"}}";
+    if (strstr(path, "/call/loginPoll")) return "{\"result\":{\"state\":\"waiting\",\"message\":\"\"}}";
+    if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
+    return NULL;
+}
 void xfer_stub_received(const char* name);
 
 #define W 684
@@ -800,6 +828,62 @@ int main(int argc, char** argv) {
         q->num = 400;
         tos_ui_commit(t, TOS_COMMIT_NAV);
         shot("qr_block");
+    }
+
+    // 晋江文学：书架、书城三组、榜单网格、书的详情、搜索、扫码登录页；离线时搜索和书城给出能看懂的错误。/ JJWXC: the
+    // shelf, the store's three groups, a list grid, book details, search and the QR sign-in page; offline, search and the
+    // store give readable errors.
+    {
+        int x, y;
+        put_inbox("jjwxc.books-current.tpk");
+        launcher();
+        shot("jjwxc_launcher");
+        open_app("jjwxc.books");
+        settle_net();
+        check("jjwxc opens", on("jjwxc.books"));
+        shot("jjwxc_shelf");
+        {
+            static const char* const want[] = {"书城", "搜索", "检查更新", "列表", "管理书架"};
+            at_scales("jjwxc_shelf", want, 5);
+        }
+        tap_text("书城");
+        settle_net();
+        shot("jjwxc_store_offline");
+        check("an offline store offers a retry", on("jjwxc.books") && tos_ui_find_text("重新打开书城", &x, &y));
+        g_net_answer = jjwxc_host;
+        tap_text("重新打开书城");
+        settle_net();
+        shot("jjwxc_store");
+        check("the store shows its lists", tos_ui_find_text("今日限免", &x, &y) && tos_ui_find_text("百合", &x, &y));
+        tap_text("今日限免");
+        settle_net();
+        shot("jjwxc_rank");
+        check("a list opens as a grid", tos_ui_find_text("山月不眠", &x, &y));
+        tap_text("游戏降临");
+        settle_net();
+        settle_net();
+        shot("jjwxc_detail");
+        check("the detail shows free and VIP chapters", find_any("下载到书库"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back returns to the shelf", tos_ui_find_text("检查更新", &x, &y));
+        tap_text("没登录：只能下载免费章节");
+        settle_net();
+        shot("jjwxc_login");
+        check("the sign-in page shows a QR code", on("jjwxc.books"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("搜索");
+        check("jjwxc search asks with the keyboard", tos_ui_kbd_active());
+        tos_ui_kbd_cancel();
+        tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
+        pump();
+        g_net_answer = NULL;
+        check("cancelling the search keeps the shelf", on("jjwxc.books") && !tos_ui_kbd_active());
     }
 
     // 打包缓存：存取、覆盖、删除；写满轮换后卡上只有两个段文件；尾巴上半条记录当没有；目录被删后重建。

@@ -1,0 +1,21 @@
+{
+  "id": "jjwxc.books",
+  "name": { "zh": "晋江文学", "en": "JJWXC" },
+  "version": "0.1.1",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": ["storage", "remote", "library"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["status", "loginStart", "loginPoll", "logout", "home", "rank", "search", "book", "updates", "download", "release", "cover", "coverDone"]
+  },
+  "panel": {
+    "functions": ["pwLogin", "logout"]
+  },
+  "server": {
+    "hosts": ["jjwxc.net", "jjwxc.org", "jjwxc.com"]
+  },
+  "settings": [
+    { "key": "sayBody", "type": "bool", "label": "下载时带上“作者有话要说”", "default": true }
+  ]
+}
