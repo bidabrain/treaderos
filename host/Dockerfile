@@ -27,10 +27,13 @@ RUN apt-get update \
 WORKDIR /app
 # 外网隧道用的 cloudflared，固定版本（和 Treader 小红书服务器一样），宿主在面板里开关。/ cloudflared for the outside
 # tunnel, pinned (same as Treader's rednote server); the host switches it from the panel.
+# 架构按镜像自己的 dpkg 定（amd64 或 arm64），多平台构建时每个平台各拿各的。/ The architecture comes from the
+# image's own dpkg (amd64 or arm64), so each platform of a multi-platform build gets its own.
 ARG CLOUDFLARED_VERSION=2026.10.7
-ARG TARGETARCH=amd64
-ADD https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${TARGETARCH} /usr/local/bin/cloudflared
-RUN chmod 0755 /usr/local/bin/cloudflared && cloudflared --version
+RUN arch="$(dpkg --print-architecture)" \
+ && python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/usr/local/bin/cloudflared')" \
+      "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}" \
+ && chmod 0755 /usr/local/bin/cloudflared && cloudflared --version
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
