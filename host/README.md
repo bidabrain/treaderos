@@ -4,10 +4,14 @@
 
 The host that installs apps for TreaderOS devices and runs their server parts; design in [docs/DESIGN.md](../docs/DESIGN.md) §11. One port serves the device API `/v1` and the panel `/panel`; the only dependencies are sharp (images), playwright-core (the shared browser) and noVNC (the remote screen), all inside the image.
 
-## 在 NAS 上部署 / Deploy on a NAS (x86_64)
+## 在 NAS 上部署 / Deploy on a NAS (x86_64 / arm64)
 
-镜像由 GitHub 自动构建，发布在 `ghcr.io/bidabrain/treaderos-host`，NAS 上直接拉，不用编译。
+镜像由 GitHub 自动构建，发布在 `ghcr.io/bidabrain/treaderos-host`，NAS 上直接拉，不用编译。同一个标签下有 x86_64（amd64）和
+arm64 两种，Docker 自动拉和机器对应的那个（树莓派 4/5 的 64 位系统、ARM 架构的 NAS 和云服务器、苹果 M 系列电脑都是 arm64）。
+32 位 ARM 不支持。
 The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`; the NAS pulls it, no build needed.
+The same tags carry x86_64 (amd64) and arm64 builds and Docker picks the one for the machine (64-bit Raspberry Pi 4/5,
+ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is not supported.
 
 1. 在 NAS 上建一个文件夹，比如 `/volume1/docker/treaderos-host/`，只需要放两个文件：`docker-compose.yml` 和 `.env.example`（从本仓库 `host/` 下载）。/ Make a folder on the NAS holding just `docker-compose.yml` and `.env.example` from `host/`.
 2. 在这个文件夹里：/ In that folder:
