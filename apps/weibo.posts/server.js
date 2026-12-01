@@ -133,7 +133,12 @@ function hasVideo(m) {
 
 export function parsePost(m, source) {
   if (!m || !m.id || hasVideo(m) || hasVideo(m.retweeted_status)) return null;
-  const pics = (x) => (x && x.pics ? x.pics.map((p) => (p.large && p.large.url) || p.url).filter(Boolean) : []);
+  // pics 有时是数组，有时是 {"0": …, "1": …} 这样的对象。/ pics is sometimes an array, sometimes an object like
+  // {"0": …, "1": …}.
+  const pics = (x) => {
+    const list = x && x.pics ? (Array.isArray(x.pics) ? x.pics : typeof x.pics === "object" ? Object.values(x.pics) : []) : [];
+    return list.map((p) => (p && p.large && p.large.url) || (p && p.url)).filter(Boolean);
+  };
   const rt = m.retweeted_status;
   const text = strip(m.text);
   return {

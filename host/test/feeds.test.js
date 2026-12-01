@@ -143,7 +143,7 @@ test("weibo: visitor cookie from the browser, follow and hot rounds, long text, 
     const cid = u.searchParams.get("containerid") || "";
     if (cid.startsWith("2304131234567")) return Response.json({ ok: 1, data: { cards: [{ mblog: mblog("5000000001", "第一条<br/>第二行", { isLongText: true }) }, { mblog: mblog("5000000002", "视频", { page_info: { type: "video" } }) }] } });
     if (cid.startsWith("2304137654321")) return Response.json({ ok: 1, data: { cards: [{ card_group: [{ mblog: mblog("5000000003", "第三条") }] }] } });
-    if (cid.startsWith("102803")) return Response.json({ ok: 1, data: { cards: [{ mblog: mblog("5000000009", "热门一") }] } });
+    if (cid.startsWith("102803")) return Response.json({ ok: 1, data: { cards: [{ mblog: mblog("5000000009", "热门一") }, { mblog: mblog("5000000010", "热门二", { pics: { 0: { large: { url: "https://wx1.sinaimg.cn/large/b.jpg" } }, 1: { url: "https://wx1.sinaimg.cn/orj360/c.jpg" } } }) }] } });
     if (u.pathname === "/statuses/extend") return Response.json({ ok: 1, data: { longTextContent: "第一条的全文&amp;更多" } });
     if (u.pathname === "/api/comments/show") return Response.json({ ok: 1, data: { data: [{ user: { screen_name: "网友" }, text: "说得好", like_count: 3 }] } });
     return Response.json({ ok: 0 });
@@ -156,7 +156,11 @@ test("weibo: visitor cookie from the browser, follow and hot rounds, long text, 
   assert.equal((await wb.refresh(f.ctx, { seg: "follow" })).started, false, "rounds at least 30 minutes apart");
   await wb.refresh(f.ctx, { seg: "hot" });
   await Promise.all(f.tasks);
-  assert.equal((await wb.feed(f.ctx, { seg: "hot" })).posts[0].title, "热门一");
+  const hot = (await wb.feed(f.ctx, { seg: "hot" })).posts;
+  assert.equal(hot[0].title, "热门一");
+  // pics 是对象（不是数组）的也能解析。/ pics given as an object (not an array) parses too.
+  assert.equal(hot[1].title, "热门二");
+  assert.equal(hot[1].images, 2);
   assert.equal((await wb.note(f.ctx, { id: "5000000001" })).pending, true);
   await Promise.all(f.tasks);
   const d = (await wb.note(f.ctx, { id: "5000000001" })).post;
