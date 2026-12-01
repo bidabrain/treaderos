@@ -7,6 +7,7 @@
 // - 设备：笔记本树、某个笔记本的笔记、最近更新、搜索标题和正文；打开笔记时纯文字的直接给段落，带图片附件或很长的做成
 //   EPUB（图转灰度）用阅读页看。
 // - 不往同步目标写任何东西，不碰锁文件，不会和电脑、手机上的 Joplin 冲突。
+// - 打开密码（可选）：在设备上设，由宿主核对，没解锁不给笔记（见下面“打开密码”一节）。
 // Joplin (host half), read only. Reads notes from the user's own sync target (WebDAV, or Joplin Server / Joplin
 // Cloud) and serves notebooks and notes to the device; end-to-end encrypted data is opened on the host with the master
 // password from the panel (master keys stay in memory).
@@ -16,7 +17,10 @@
 // - Device: the notebook tree, a notebook's notes, recent notes, title and body search; a note opens as paragraphs
 //   when it is plain text, or as an EPUB (pictures grayed) in the reader when it has picture attachments or is long.
 // - Nothing is written to the sync target and no locks are touched, so it never conflicts with Joplin elsewhere.
+// - Opening PIN (optional): set on the device and checked by the host, which serves no notes until unlocked (see the
+//   "Opening PIN" section below).
 
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { E2eeError, decrypt, openMasterKey } from "./crypto.js";
 import { buildNote, plainParagraphs } from "./epub.js";
 
@@ -355,6 +359,94 @@ function startSync(ctx, force) {
   });
 }
 
+/* ---- 打开密码 / Opening PIN ---- */
+
+// PIN 在设备上设，宿主只存加盐的 scrypt 哈希（kv "pin"），面板里看不到也改不了；改、关都要先输对旧的。忘了只能在宿主
+// 面板把 Joplin 卸载并删掉数据，重装、重填设置。没解锁时宿主不给笔记，所以删掉设备上的应用重装也绕不过去。
+// 解锁按设备记在内存里：15 分钟没有请求、设备锁上、worker 重启都会收回。连错 5 次锁 1 分钟，再错翻倍，最多 15 分钟。
+// The PIN is set on the device; the host keeps only a salted scrypt hash (kv "pin") that the panel neither shows nor
+// changes, and changing or removing it needs the current one. A forgotten PIN means uninstalling Joplin with its data
+// in the host panel, reinstalling and filling the settings again. Until unlocked the host serves no notes, so
+// reinstalling the app on the device does not get around it. Unlocks are kept per device in memory and end after 15
+// idle minutes, when the device locks, or when the worker restarts. Five misses lock for a minute, doubling up to 15.
+const UNLOCK_MS = 15 * 60e3;
+const unlocked = new Map();   // 设备 id → 到期时间 / device id → expiry
+const misses = new Map();     // 设备 id → {n, until, round} / device id → {n, until, round}
+
+const devId = (ctx) => str(ctx.device && ctx.device.id) || "panel";
+const pinHash = (pin, salt) => scryptSync(String(pin), Buffer.from(salt, "hex"), 32).toString("hex");
+
+async function pinRecord(ctx) {
+  return (await ctx.kv.get("pin")) || null;
+}
+
+function isUnlocked(ctx) {
+  const t = unlocked.get(devId(ctx));
+  return !!t && t > Date.now();
+}
+
+// 要笔记的接口先过这一关；放行的同时把到期时间往后推。/ Note-serving calls pass here first; passing also pushes the
+// expiry back.
+async function guard(ctx) {
+  if (!(await pinRecord(ctx))) return;
+  if (!isUnlocked(ctx)) throw fail("已锁定，请输入打开密码", 423);
+  unlocked.set(devId(ctx), Date.now() + UNLOCK_MS);
+}
+
+function checkPin(ctx, rec, pin) {
+  const dev = devId(ctx);
+  const m = misses.get(dev) || { n: 0, until: 0, round: 0 };
+  if (m.until > Date.now()) return { ok: false, message: "输错太多次，" + Math.ceil((m.until - Date.now()) / 1000) + " 秒后再试" };
+  const ok = /^\d{4}$/.test(str(pin)) && timingSafeEqual(Buffer.from(pinHash(pin, rec.salt), "hex"), Buffer.from(rec.hash, "hex"));
+  if (ok) {
+    misses.delete(dev);
+    return { ok: true };
+  }
+  m.n++;
+  if (m.n >= 5) {
+    const wait = Math.min(15 * 60e3, 60e3 * 2 ** m.round);
+    m.round++;
+    m.n = 0;
+    m.until = Date.now() + wait;
+    misses.set(dev, m);
+    return { ok: false, message: "输错 5 次了，" + Math.round(wait / 60e3) + " 分钟后再试" };
+  }
+  misses.set(dev, m);
+  return { ok: false, message: "密码不对（还能试 " + (5 - m.n) + " 次）" };
+}
+
+export async function unlock(ctx, { pin } = {}) {
+  const rec = await pinRecord(ctx);
+  if (!rec) return { ok: true };
+  const r = checkPin(ctx, rec, pin);
+  if (r.ok) unlocked.set(devId(ctx), Date.now() + UNLOCK_MS);
+  return r;
+}
+
+export async function lock(ctx) {
+  unlocked.delete(devId(ctx));
+  return { ok: true };
+}
+
+// 设、改、关 PIN：已经有 PIN 时都要先输对旧的。pin 为空就是关掉。/ Set, change or remove the PIN: with one set, the
+// current one must be given first. An empty pin removes it.
+export async function setPin(ctx, { pin = "", old = "" } = {}) {
+  const rec = await pinRecord(ctx);
+  if (rec) {
+    const r = checkPin(ctx, rec, old);
+    if (!r.ok) return r;
+  }
+  if (!pin) {
+    await ctx.kv.set("pin", null);
+    return { ok: true, message: "打开密码已关闭" };
+  }
+  if (!/^\d{4}$/.test(str(pin))) return { ok: false, message: "要 4 位数字" };
+  const salt = randomBytes(16).toString("hex");
+  await ctx.kv.set("pin", { salt, hash: pinHash(pin, salt), t: Date.now() });
+  unlocked.set(devId(ctx), Date.now() + UNLOCK_MS);
+  return { ok: true, message: rec ? "打开密码已修改" : "打开密码已设置" };
+}
+
 /* ---- 给设备 / For the device ---- */
 
 function counts() {
@@ -369,7 +461,12 @@ function counts() {
 export async function status(ctx, { sync = true, force = false } = {}) {
   const c = cfg(ctx);
   await loadIndex(ctx);
-  if (!c.url) return { configured: false };
+  const rec = await pinRecord(ctx);
+  // 面板（ctx.via 由宿主填，设备改不了）不受打开密码限制，只看统计。/ The panel (ctx.via is set by the host and cannot
+  // be forged by a device) is not held by the PIN; it only sees the counts.
+  if (rec && ctx.via !== "panel" && !isUnlocked(ctx)) return { configured: !!c.url, pin: true, locked: true };
+  if (rec) unlocked.set(devId(ctx), Date.now() + UNLOCK_MS);
+  if (!c.url) return { configured: false, pin: !!rec };
   if (sync) startSync(ctx, force);
   const notes = Object.values(index.items).filter((i) => i.type === T.NOTE && !i.deleted && !i.conflict).length;
   return {
@@ -383,11 +480,13 @@ export async function status(ctx, { sync = true, force = false } = {}) {
     error: index.error || "",
     notes,
     e2ee: !!index.e2ee,
+    pin: !!rec,
   };
 }
 
 // 笔记本树：按层级排好，每项带深度和笔记数。/ The notebook tree, in order, each with its depth and note count.
 export async function folders(ctx) {
+  await guard(ctx);
   await loadIndex(ctx);
   const n = counts();
   const all = Object.entries(index.items).filter(([, i]) => i.type === T.FOLDER && !i.deleted);
@@ -421,6 +520,7 @@ const row = (id, it) => ({ id, title: it.title || "（无标题）", updated: it
 // 笔记列表：folder 给某个笔记本的，不给就是全部（最近更新的在前）；q 搜标题和正文。/ Note list: one notebook's with
 // folder, all of them otherwise (latest first); q searches titles and bodies.
 export async function notes(ctx, { folder = "", q = "", page = 1 } = {}) {
+  await guard(ctx);
   await loadIndex(ctx);
   page = Math.max(1, Number(page) || 1);
   let list = Object.entries(index.items).filter(([, i]) => i.type === T.NOTE && !i.deleted && !i.conflict);
@@ -464,6 +564,7 @@ async function sweep(ctx) {
 // 纯文字的直接给段落；带图或很长的在后台做 EPUB，设备隔几秒问一次。/ Plain notes come back as paragraphs; pictured or
 // long ones become an EPUB in the background while the device asks every few seconds.
 export async function note(ctx, { id } = {}) {
+  await guard(ctx);
   await loadIndex(ctx);
   id = str(id);
   const it = index.items[id];
@@ -503,6 +604,7 @@ export async function note(ctx, { id } = {}) {
 }
 
 export async function release(ctx, { id } = {}) {
+  await guard(ctx);
   const ready = (await ctx.kv.get("ready")) || {};
   if (ready[str(id)]) {
     await ctx.blob.remove(ready[str(id)].blob).catch(() => {});
@@ -525,6 +627,7 @@ export async function panel(ctx) {
       { type: "row", text: "笔记", sub: s.notes + " 条" + (s.synced ? "，上次同步 " + new Date(s.synced).toLocaleString("zh-CN") : "，还没同步过") },
       ...(s.syncing ? [{ type: "row", text: "正在同步", sub: s.done + " / " + s.total }] : []),
       ...(s.error ? [{ type: "text", text: s.error }] : []),
+      { type: "row", text: "打开密码", sub: s.pin ? "已开（在设备上设置和修改；忘了只能在这里卸载 Joplin 并删除数据）" : "没开（可以在设备上的 Joplin 里设置）" },
       { type: "button", text: "立即同步", fn: "syncNow" },
       { type: "button", text: "清空缓存重新同步", fn: "resync", confirm: "清空宿主上 Joplin 的缓存，全部重新下载？同步目标上的笔记不受影响。" },
     ],

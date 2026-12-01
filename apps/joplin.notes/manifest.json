@@ -1,13 +1,13 @@
 {
   "id": "joplin.notes",
   "name": { "zh": "Joplin", "en": "Joplin" },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],
   "memory": "1M",
   "remote": {
-    "functions": ["status", "folders", "notes", "note", "release"]
+    "functions": ["status", "unlock", "lock", "setPin", "folders", "notes", "note", "release"]
   },
   "server": {
     "hosts": [],

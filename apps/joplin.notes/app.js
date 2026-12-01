@@ -6,6 +6,8 @@
 // - 打开笔记：纯文字的正文直接显示在页面上；带图片附件或很长的由宿主做成 EPUB，用系统阅读页看，存进应用缓存（最多 30
 //   个、48 MB），笔记没改过就直接读卡上的。
 // - 打开应用时宿主按设置的间隔顺便同步一次；第一次同步可能要一会儿，页面上显示进度。
+// - 打开密码（可选，4 位数字）：在设备上设，存在宿主上由宿主核对，没解锁宿主不给笔记，删掉重装应用也绕不过去；忘了
+//   只能在宿主面板卸载 Joplin 并删除数据。打开应用、设备睡过一觉回来都要输；开了以后带图笔记的 EPUB 看完就从卡上删掉。
 // Joplin (device half): read-only notes. "笔记本 | 最近 | 搜索" on top with the sync status and a "同步" button above.
 // The host reads and decrypts notes from the user's own sync target (WebDAV or Joplin Server); the device talks only to
 // the host.
@@ -13,6 +15,10 @@
 // - A note: plain text shows straight on the page; one with picture attachments, or long, comes as an EPUB from the
 //   host for the system reader, kept in the app cache (at most 30 and 48 MB) and read from the card while unchanged.
 // - Opening the app has the host sync at the set interval; a first sync may take a while, with progress shown.
+// - An opening PIN (optional, four digits) is set on the device, kept and checked on the host, which serves no notes
+//   until unlocked, so reinstalling the app does not get around it; a forgotten one means uninstalling Joplin with its
+//   data in the host panel. It is asked when the app opens and after the device has slept; with it on, a pictured
+//   note's EPUB leaves the card once read.
 
 const SEGS = [["folders", "笔记本"], ["recent", "最近"], ["search", "搜索"]];
 
@@ -29,6 +35,169 @@ let stack = [];          // {kind: "folder" | "note" | "loading", ...}
 let busy = "";
 let note = "";
 let polling = false;
+
+/* ---- 打开密码 / Opening PIN ---- */
+
+// PIN 存在宿主上、由宿主核对：没解锁时宿主不给笔记，删掉设备上的应用重装也绕不过去。设备上能设、改、关（改和关要先输
+// 对旧的）；没有“忘了”：忘了只能在宿主面板把 Joplin 卸载并删除数据，重装、重填设置。设备睡过一觉回来自动锁上。
+// The PIN lives on the host and is checked there: until unlocked the host serves no notes, so reinstalling the app on
+// the device does not get around it. The device can set, change or remove it (changing and removing need the current
+// one); there is no "forgot": that takes uninstalling Joplin with its data in the host panel, reinstalling and filling
+// the settings again. Coming back after the device slept locks it again.
+let locked = false;        // 宿主说要先输 PIN / The host wants the PIN first
+let pinOn = false;         // 宿主上设了 PIN / A PIN is set on the host
+let entry = "";            // 正在输的数字 / Digits being typed
+let pinMsg = "";
+let checking = false;
+let lastTick = os.now();
+// 设、改、关的流程：steps 依次是 old（当前密码）、new（新密码）、again（再输一次）。/ The set / change / remove flow:
+// steps go through old (current PIN), new (new PIN) and again (once more).
+let flow = null;           // {steps, at, old, pin}
+
+const STEP_TITLE = { old: "输入当前的打开密码", new: "输入新的 4 位打开密码", again: "再输一次确认" };
+
+// 锁上：通知宿主收回放行，卡上缓存的笔记删掉。/ Lock: tell the host to withdraw access and drop notes cached on the card.
+function lockNow() {
+  locked = true;
+  entry = "";
+  pinMsg = "";
+  flow = null;
+  folders = null;
+  recent = null;
+  results = null;
+  stack = [];
+  for (const id of cached) fs.remove(postPath(id));
+  cached = [];
+  cachedAt = {};
+  save();
+  remote.call("lock", {}).catch(() => {});
+}
+
+// 宿主说已锁定（比如 15 分钟没动、宿主重启过）：显示键盘。/ The host says locked (15 idle minutes, a host restart):
+// show the keypad.
+async function call(fn, args) {
+  try {
+    return await remote.call(fn, args);
+  } catch (e) {
+    if (/已锁定/.test(e.message)) {
+      locked = true;
+      stack = [];
+      draw();
+    }
+    throw e;
+  }
+}
+
+// 每 10 秒走一次：两次之间隔了 1 分钟以上，说明设备睡过，锁上。/ Ticks every 10 s: a gap over a minute means the
+// device slept, so lock.
+setInterval(() => {
+  const now = os.now();
+  if (pinOn && !locked && now - lastTick > 60e3) {
+    lockNow();
+    draw();
+  }
+  lastTick = now;
+}, 10e3);
+
+async function finishUnlock(pin) {
+  const r = await remote.call("unlock", { pin });
+  if (!r.ok) {
+    pinMsg = r.message || "密码不对";
+    return;
+  }
+  locked = false;
+  pinMsg = "";
+  lastTick = os.now();
+  await loadStatus(false);
+  await loadLists();
+}
+
+async function finishFlow(pin) {
+  const step = flow.steps[flow.at];
+  if (step === "old") flow.old = pin;
+  else if (step === "new") flow.pin = pin;
+  else if (step === "again" && pin !== flow.pin) {
+    flow.at = flow.steps.indexOf("new");
+    pinMsg = "两次不一样，重新输";
+    return;
+  }
+  if (flow.at + 1 < flow.steps.length) {
+    flow.at++;
+    return;
+  }
+  const r = await remote.call("setPin", { old: flow.old || "", pin: flow.pin || "" });
+  if (!r.ok) {
+    pinMsg = r.message || "没改成";
+    flow.at = 0;
+    return;
+  }
+  flow = null;
+  stack.pop();
+  note = r.message;
+  await loadStatus(false);
+}
+
+async function pressDigit(d) {
+  if (checking) return;
+  if (d === "del") entry = entry.slice(0, -1);
+  else if (entry.length < 4) entry += d;
+  pinMsg = "";
+  if (entry.length < 4) return draw();
+  const pin = entry;
+  entry = "";
+  checking = true;
+  pinMsg = "正在核对…";
+  draw();
+  try {
+    if (locked) await finishUnlock(pin);
+    else if (flow) await finishFlow(pin);
+  } catch (e) {
+    pinMsg = "连不上宿主：" + e.message;
+  }
+  checking = false;
+  if (pinMsg === "正在核对…") pinMsg = "";
+  draw();
+}
+
+function keypad(body, title) {
+  body.push({ type: "section", text: title });
+  body.push({ type: "text", text: [0, 1, 2, 3].map((i) => (i < entry.length ? "●" : "○")).join("   ") });
+  if (pinMsg) body.push({ type: "text", text: pinMsg });
+  for (const row of [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]])
+    body.push({ type: "stack", items: row.map((d) => ({ type: "button", text: d, onTap: () => pressDigit(d) })) });
+  body.push({ type: "stack", items: [{ type: "button", text: "0", onTap: () => pressDigit("0") }, { type: "button", text: "删除", onTap: () => pressDigit("del") }] });
+}
+
+function lockPage() {
+  const body = [];
+  keypad(body, "输入打开密码");
+  ui.render({ title: "Joplin", back: true, body });
+}
+
+function startFlow(steps) {
+  flow = { steps, at: 0, old: "", pin: "" };
+  entry = "";
+  pinMsg = "";
+  draw();
+}
+
+function pinPage() {
+  const body = [];
+  if (flow) {
+    keypad(body, STEP_TITLE[flow.steps[flow.at]]);
+    body.push({ type: "button", text: "取消", onTap() { flow = null; entry = ""; pinMsg = ""; draw(); } });
+    return ui.render({ title: "打开密码", back: true, body });
+  }
+  head(body);
+  body.push({ type: "text", text: "开了以后，打开 Joplin、设备睡过一觉回来，都要先输 4 位数字，由宿主核对；没解锁宿主不给笔记，带图笔记看完也不留在卡上。" });
+  body.push({ type: "text", text: "没有找回：忘了密码，只能在宿主面板把 Joplin 卸载并删除数据，再重新安装、重填设置。只删设备上的应用没用。" });
+  if (!pinOn) body.push({ type: "button", text: "设置打开密码", primary: true, onTap: () => startFlow(["new", "again"]) });
+  else {
+    body.push({ type: "button", text: "改密码", primary: true, onTap: () => startFlow(["old", "new", "again"]) });
+    body.push({ type: "button", text: "关闭打开密码", onTap: () => startFlow(["old"]) });
+  }
+  ui.render({ title: "打开密码", back: true, body });
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const join = (parts) => parts.filter(Boolean).join(" · ");
@@ -55,15 +224,18 @@ function when(ms) {
 async function loadStatus(force) {
   try {
     status = await remote.call("status", { force: !!force });
+    pinOn = !!status.pin;
+    if (status.locked) locked = true;
   } catch (e) {
     note = "连不上宿主：" + e.message;
   }
 }
 
 async function loadLists() {
+  if (locked) return;
   try {
-    folders = (await remote.call("folders", {})).folders || [];
-    recent = await remote.call("notes", { page: 1 });
+    folders = (await call("folders", {})).folders || [];
+    recent = await call("notes", { page: 1 });
   } catch (e) {
     note = "没取到：" + e.message;
   }
@@ -113,7 +285,7 @@ async function moreNotes(me) {
   busy = "正在取笔记…";
   draw();
   try {
-    const r = await remote.call("notes", { folder: me.folder.id, page: me.page + 1 });
+    const r = await call("notes", { folder: me.folder.id, page: me.page + 1 });
     if (top() !== me) return;
     me.notes = [...me.notes, ...(r.notes || [])];
     me.page = r.page;
@@ -129,7 +301,7 @@ async function moreRecent() {
   busy = "正在取笔记…";
   draw();
   try {
-    const r = await remote.call("notes", { page: (recent ? recent.page : 0) + 1 });
+    const r = await call("notes", { page: (recent ? recent.page : 0) + 1 });
     recent = { notes: [...((recent && recent.notes) || []), ...(r.notes || [])], more: !!r.more, page: r.page };
   } catch (e) {
     note = "没取到：" + e.message;
@@ -145,7 +317,7 @@ async function doSearch(q) {
   busy = "正在搜…";
   draw();
   try {
-    results = await remote.call("notes", { q: query, page: 1 });
+    results = await call("notes", { q: query, page: 1 });
     if (!results.notes.length) note = "没搜到";
   } catch (e) {
     note = "没搜到：" + e.message;
@@ -182,7 +354,7 @@ async function openNote(n) {
   try {
     let r;
     for (let i = 0; i < 90; i++) {
-      r = await remote.call("note", { id: n.id });
+      r = await call("note", { id: n.id });
       if (top() !== me) return;
       if (r.state !== "working") break;
       await sleep(2000);
@@ -227,6 +399,12 @@ async function readNote(n) {
     note = "打不开：" + r.error + "（再点一次会重新取）";
     save();
   } else if (r.px) storage.set("px", r.px);
+  if (pinOn) {
+    fs.remove(postPath(n.id));
+    cached = cached.filter((x) => x !== n.id);
+    delete cachedAt[n.id];
+    save();
+  }
   draw();
 }
 
@@ -266,7 +444,13 @@ function mainPage() {
       draw();
     },
   });
-  body.push({ type: "stack", items: [{ type: "button", text: status && status.syncing ? "同步中…" : "同步", disabled: !!(status && status.syncing), onTap: syncNow }] });
+  body.push({
+    type: "stack",
+    items: [
+      { type: "button", text: status && status.syncing ? "同步中…" : "同步", disabled: !!(status && status.syncing), onTap: syncNow },
+      { type: "button", text: pinOn ? "打开密码：开" : "打开密码：关", onTap() { stack.push({ kind: "pin" }); note = ""; draw(); } },
+    ],
+  });
   const line = statusLine();
   if (line) body.push({ type: "section", text: line });
   if (status && status.error) body.push({ type: "text", text: status.error });
@@ -315,14 +499,23 @@ function loadingPage(me) {
 }
 
 function draw() {
+  if (locked) return lockPage();
   const t = top();
   if (!t) return mainPage();
+  if (t.kind === "pin") return pinPage();
   if (t.kind === "folder") return folderPage(t);
   if (t.kind === "note") return notePage(t);
   return loadingPage(t);
 }
 
 app.onBack(() => {
+  if (locked) return app.exit();
+  if (flow) {
+    flow = null;
+    entry = "";
+    pinMsg = "";
+    return draw();
+  }
   if (!stack.length) return app.exit();
   stack.pop();
   busy = "";

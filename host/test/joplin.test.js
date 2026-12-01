@@ -110,6 +110,31 @@ test("joplin sync over WebDAV: notebooks, notes, search, plain and EPUB notes, i
   assert.equal(e.state, "done", e.error);
   const epub = JSON.parse(blobs.get(e.blob.$blob).toString());
   assert.ok(epub.some(([n, d]) => n === "OEBPS/i/001.jpg" && d === "JPG:fake-png"), "the picture attachment is in the EPUB");
+  // 打开密码：在设备上设、宿主核对；别的设备（或删掉重装的）没解锁拿不到笔记；连错 5 次要等；面板不受限；改、关要旧密码。
+  // Opening PIN: set on a device and checked by the host; another device (or a reinstall) gets no notes until it
+  // unlocks; five misses wait; the panel is not held; changing or removing needs the old one.
+  const dev = (id, via = "device") => ({ ...ctx, device: { id }, via });
+  const A = dev("dev_a"), B = dev("dev_b");
+  assert.equal((await jp.setPin(A, { pin: "12x4" })).ok, false);
+  assert.equal((await jp.setPin(A, { pin: "1234" })).ok, true);
+  assert.equal((await jp.folders(A)).folders.length, 2, "the device that set it stays unlocked");
+  assert.deepEqual(await jp.status(B, { sync: false }), { configured: true, pin: true, locked: true });
+  await assert.rejects(jp.notes(B, {}), /已锁定/);
+  await assert.rejects(jp.note(B, { id: id(3) }), /已锁定/);
+  for (let i = 0; i < 4; i++) assert.equal((await jp.unlock(B, { pin: "0000" })).ok, false);
+  const fifth = await jp.unlock(B, { pin: "0000" });
+  assert.match(fifth.message, /分钟后再试/);
+  assert.match((await jp.unlock(B, { pin: "1234" })).message, /秒后再试/, "even the right PIN waits out the lock");
+  const C = dev("dev_c");
+  assert.equal((await jp.unlock(C, { pin: "1234" })).ok, true);
+  assert.equal((await jp.notes(C, {})).notes.length, 3);
+  await jp.lock(C);
+  await assert.rejects(jp.folders(C), /已锁定/);
+  assert.equal((await jp.status(dev("panel", "panel"), { sync: false })).notes, 3, "the panel still sees the counts");
+  assert.equal((await jp.setPin(A, { old: "9999", pin: "5678" })).ok, false);
+  assert.equal((await jp.setPin(A, { old: "1234", pin: "" })).ok, true);
+  assert.equal((await jp.folders(B)).folders.length, 2, "with the PIN removed nobody is held");
+
   // 再同步：没变的笔记一个都不重下（info.json 每次都看）。/ Syncing again downloads no unchanged item (info.json is
   // read every time).
   const before = gets;
