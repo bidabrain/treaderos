@@ -19,7 +19,7 @@ let sort = storage.get("sort", 0); // 0 最近 1 名字 / 0 recent 1 name
 // 这次打开做不出封面的（比如第一话还在下载），下次打开再试，不记在卡上。/ Covers that failed this run (say the first
 // episode was still downloading) are retried next time, not remembered on the card.
 let noCover = {};
-let items = []; // 首页：系列和单本 / Top level: series and single books
+let items = storage.get("items", []); // 首页：系列和单本（上次扫到的）/ Top level: series and single books (as last scanned)
 let series = null; // 打开的系列 {name, eps} / The open series
 let note = "";
 let manage = false;
@@ -35,10 +35,21 @@ function save() {
   storage.set("sort", sort);
 }
 
-// 自然顺序：数字按大小比，其余按字符比。/ Natural order: digits by value, the rest by character.
+// 自然顺序：数字按大小比，其余按字符比。每个名字只拆一次（几百话排序时以前每比一次就拆两次）。/ Natural order: digits
+// by value, the rest by character. Each name is split once (sorting hundreds of episodes used to split two per
+// comparison).
+const parts = new Map();
+const split = (t) => {
+  let p = parts.get(t);
+  if (!p) {
+    p = t.match(/\d+|\D+/g) || [];
+    parts.set(t, p);
+  }
+  return p;
+};
 function natural(a, b) {
-  const ra = a.match(/\d+|\D+/g) || [];
-  const rb = b.match(/\d+|\D+/g) || [];
+  const ra = split(a);
+  const rb = split(b);
   for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
     const x = ra[i], y = rb[i];
     const dx = /^\d/.test(x), dy = /^\d/.test(y);
@@ -52,26 +63,51 @@ function natural(a, b) {
 
 const title = (file) => file.replace(CBZ, "");
 
+// 读卡的调用出错（最常见的是文件夹名、文件名太长，超出固件的路径上限）不能让整个应用被结束：接住，当作没有。
+// A failing card call (most often a folder or file name over the firmware's path limit) must not end the whole app:
+// catch it and treat it as absent.
+function tryCard(fn, fallback) {
+  try {
+    return fn();
+  } catch (e) {
+    console.log("comics: " + e.message);
+    return fallback;
+  }
+}
+
 function episodes(dir) {
-  return fs
-    .list("comics:" + dir)
+  const list = tryCard(() => fs.list("comics:" + dir), null);
+  if (!list) return null;
+  return list
     .filter((e) => !e.dir && CBZ.test(e.name))
     .map((e) => e.name)
     .sort(natural)
     .map((n) => ({ path: dir + "/" + n, name: title(n) }));
 }
 
-function scan() {
-  items = [];
-  for (const e of fs.list("comics:")) {
+// 扫卡：一个文件夹一次执行（中间让一下），几百话、很多系列也不会一次做太久被系统结束。扫完存起来，下次打开先用它画。
+// Scan the card one folder per run (yielding in between), so hundreds of episodes or many series never make one run
+// long enough for the system to end the app. The result is kept and drawn first on the next open.
+let scanning = false;
+async function scan() {
+  if (scanning) return;
+  scanning = true;
+  const next = [];
+  for (const e of tryCard(() => fs.list("comics:"), [])) {
     if (e.dir) {
+      await new Promise((r) => setTimeout(r, 0));
       const eps = episodes(e.name);
-      if (eps.length) items.push({ name: e.name, eps });
-    } else if (CBZ.test(e.name)) items.push({ name: title(e.name), path: e.name });
+      // 名字太长列不出来的文件夹也列上，点了说明怎么办。/ A folder too long to list is still shown, explaining on tap.
+      if (!eps) next.push({ name: e.name, tooLong: true });
+      else if (eps.length) next.push({ name: e.name, eps });
+    } else if (CBZ.test(e.name)) next.push({ name: title(e.name), path: e.name });
   }
+  items = next;
+  storage.set("items", items);
+  scanning = false;
   // 删掉已经不在卡上的进度。/ Drop progress for files no longer on the card.
   const have = new Set();
-  for (const it of items) for (const ep of it.eps || [it]) have.add(ep.path);
+  for (const it of items) for (const ep of it.eps || (it.path ? [it] : [])) have.add(ep.path);
   let changed = false;
   for (const p of Object.keys(prog))
     if (!have.has(p)) {
@@ -80,6 +116,8 @@ function scan() {
     }
   if (changed) save();
   if (series) series = items.find((s) => s.eps && s.name === series.name) || null;
+  draw();
+  makeCovers();
 }
 
 /* ---- 封面 / Covers ---- */
@@ -89,8 +127,8 @@ const coverKey = (it) => "comics:.covers/" + it.name + ".cov";
 // cover (.jpg); use it when present, else the .cov made here from the first page.
 const coverOf = (it) => {
   const jpg = "comics:.covers/" + it.name + ".jpg";
-  if (fs.stat(jpg)) return jpg;
-  return fs.stat(coverKey(it)) ? coverKey(it) : undefined;
+  if (tryCard(() => fs.stat(jpg), null)) return jpg;
+  return tryCard(() => fs.stat(coverKey(it)), null) ? coverKey(it) : undefined;
 };
 
 async function makeCovers() {
@@ -98,9 +136,9 @@ async function makeCovers() {
   making = true;
   let made = 0;
   for (const it of items) {
-    if (noCover[it.name] || coverOf(it)) continue;
+    if (it.tooLong || noCover[it.name] || coverOf(it)) continue;
     await new Promise((r) => setTimeout(r, 30));
-    if (fs.makeCover("comics:" + (it.eps ? it.eps[0].path : it.path), coverKey(it))) made++;
+    if (tryCard(() => fs.makeCover("comics:" + (it.eps ? it.eps[0].path : it.path), coverKey(it)), false)) made++;
     else noCover[it.name] = true;
   }
   making = false;
@@ -130,6 +168,7 @@ function status(path) {
 }
 
 function badge(it) {
+  if (it.tooLong) return "名字太长";
   if (!it.eps) return status(it.path) === "未看" ? undefined : status(it.path).replace("看到第 ", "").replace(" 页", "页");
   const done = it.eps.filter((ep) => prog[ep.path] && prog[ep.path].done).length;
   return done + "/" + it.eps.length;
@@ -146,14 +185,19 @@ async function open(it, i) {
       prog[ep.path] = { page: x.offset, done: !!(p.done || x.pct >= 100), t: os.now() };
       storage.set("prog", prog);
     };
-    const r = await ui.read({
-      src: "comics:" + ep.path,
-      offset: p.done ? 0 : p.page || 0,
-      rtl: !!rtl[it.name],
-      prev: i > 0,
-      next: i + 1 < eps.length,
-      onProgress: keep,
-    });
+    let r;
+    try {
+      r = await ui.read({
+        src: "comics:" + ep.path,
+        offset: p.done ? 0 : p.page || 0,
+        rtl: !!rtl[it.name],
+        prev: i > 0,
+        next: i + 1 < eps.length,
+        onProgress: keep,
+      });
+    } catch (e) {
+      r = { error: /bad path/.test(e.message) ? "文件名太长，打不开（固件限制路径 160 字节，约 50 个汉字）。把文件夹或文件名改短一点再试" : e.message };
+    }
     if (r.error) {
       note = "打不开《" + ep.name + "》：" + r.error;
       break;
@@ -172,9 +216,8 @@ async function open(it, i) {
 async function wifi() {
   const r = await ui.transfer({ title: "Wi-Fi 传漫画", folders: [{ path: "comics:", label: "漫画", exts: [".cbz"] }] });
   note = r.count ? "收到 " + r.count + " 本漫画" : "";
-  scan();
   draw();
-  makeCovers();
+  await scan();
 }
 
 /* ---- 删除和清进度 / Deleting and clearing ---- */
@@ -184,9 +227,9 @@ async function remove(it) {
   draw();
   try {
     await fs.removeTree("comics:" + (it.eps ? it.name : it.path));
-    fs.remove(coverKey(it));
+    tryCard(() => fs.remove(coverKey(it)));
     // WEBTOON 给的封面也一起删。/ The cover WEBTOON gave goes too.
-    fs.remove("comics:.covers/" + it.name + ".jpg");
+    tryCard(() => fs.remove("comics:.covers/" + it.name + ".jpg"));
     delete noCover[it.name];
     delete rtl[it.name];
     note = "已删除《" + it.name + "》";
@@ -195,8 +238,8 @@ async function remove(it) {
     note = "删除失败：" + e.message;
   }
   save();
-  scan();
   draw();
+  scan();
 }
 
 function clear(it) {
@@ -259,7 +302,8 @@ function draw() {
   const body = [];
   if (note) body.push({ type: "text", text: note });
   body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
-  if (!items.length)
+  if (!items.length && scanning) body.push({ type: "text", text: "正在看卡上有哪些漫画…" });
+  else if (!items.length)
     body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点下面的“Wi-Fi 传漫画”用手机传。" });
   const list = items.slice().sort((a, b) => (sort === 0 ? lastTime(b) - lastTime(a) || natural(a.name, b.name) : natural(a.name, b.name)));
   body.push({ type: "section", text: (manage ? "点一个删除 · " : "") + list.length + " 部" });
@@ -271,7 +315,8 @@ function draw() {
       image: coverOf(it),
       onTap() {
         note = "";
-        if (manage) confirm = { kind: "delete", item: it };
+        if (it.tooLong) note = "《" + it.name + "》" + "这个文件夹的名字太长（固件限制路径 160 字节，约 50 个汉字），打不开。在电脑上把文件夹名改短一点再放回来。";
+        else if (manage) confirm = { kind: "delete", item: it };
         else if (it.eps) series = it;
         else return open(it, 0);
         draw();
@@ -299,6 +344,6 @@ app.onBack(() => {
   draw();
 });
 
-scan();
+// 先用上次的列表画出来，再在后台扫卡核对。/ Draw last time's list first, then check the card in the background.
 draw();
-makeCovers();
+setTimeout(scan, 50);

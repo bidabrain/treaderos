@@ -80,7 +80,13 @@ async function makeCovers() {
   for (const b of books) {
     if (!b.epub || noCover[b.file] || coverOf(b)) continue;
     await new Promise((r) => setTimeout(r, 30));
-    if (fs.makeCover("books:" + b.file, "books:.covers/" + b.file + ".cov")) {
+    let ok = false;
+    try {
+      ok = fs.makeCover("books:" + b.file, "books:.covers/" + b.file + ".cov");
+    } catch (e) {
+      console.log("books: " + e.message);
+    }
+    if (ok) {
       covers.add(b.file + ".cov");
       saveShelf();
       made++;
@@ -94,7 +100,9 @@ async function makeCovers() {
 
 function removeCovers(b) {
   for (const ext of [".jpg", ".cov"]) {
-    fs.remove("books:.covers/" + b.file + ext);
+    try {
+      fs.remove("books:.covers/" + b.file + ext);
+    } catch {}
     covers.delete(b.file + ext);
   }
   delete noCover[b.file];
@@ -121,6 +129,8 @@ function progress(b) {
 
 async function open(b) {
   const p = pos[b.file] || {};
+  // 文件名太长（超出固件的路径上限）时 ui.read 会抛错，接住，不让应用被结束。/ ui.read throws on a name over the
+  // firmware's path limit; catch it so the app is not ended.
   const r = await ui.read({
     src: "books:" + b.file,
     chapter: p.chapter || 0,
@@ -130,7 +140,7 @@ async function open(b) {
       pos[b.file] = { ...x, t: os.now() };
       save();
     },
-  });
+  }).catch((e) => ({ error: /bad path/.test(e.message) ? "文件名太长，打不开（固件限制路径 160 字节，约 50 个汉字）。把文件夹或文件名改短一点再试" : e.message }));
   if (r.error) note = "打不开《" + b.title + "》：" + r.error;
   else {
     pos[b.file] = { ...r, t: os.now() };
@@ -204,7 +214,11 @@ function draw() {
         onTap() {
           const b = confirm;
           confirm = null;
-          note = fs.remove("books:" + b.file) ? "已删除《" + b.title + "》" : "没删掉";
+          let gone = false;
+          try {
+            gone = fs.remove("books:" + b.file);
+          } catch {}
+          note = gone ? "已删除《" + b.title + "》" : "没删掉";
           removeCovers(b);
           books = books.filter((x) => x.file !== b.file);
           delete pos[b.file];

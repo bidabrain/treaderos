@@ -154,6 +154,12 @@ static void type_keys(const char* keys) {
 }
 
 // 按文字点一下。/ Tap by text.
+static int64_t now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
 static void tap_text(const char* text) {
     int x, y;
     if (!tos_ui_find_text(text, &x, &y)) {
@@ -1024,6 +1030,39 @@ int main(int argc, char** argv) {
         check("back goes from the series to the list", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
         for (int i = 0; i < 3; i++) remove(eps[i]);
         rmdir("/sdcard/comics/自然排序");
+        // 一个文件夹装几百话（照用户的“美丽新世界 CBZ”，265 个 CBZ）：应用要能打开，系列能点进去。/ One folder with
+        // hundreds of episodes (as a user's 265 CBZ files): the app must open and the series must open.
+        {
+            const char* dir = "/sdcard/comics/美丽新世界 CBZ";
+            mkdir(dir, 0755);
+            // 都链到同一个测试 CBZ，不占空间。/ All linked to one test CBZ, taking no space.
+            char src[512], ep[256];
+            snprintf(src, sizeof(src), "%s/build/tpk-test/comic-test.cbz", getcwd(ep, sizeof(ep)) ? ep : ".");
+            for (int i = 1; i <= 265; i++) {
+                snprintf(ep, sizeof(ep), "%s/美丽新世界 %03d.cbz", dir, i);
+                symlink(src, ep);
+            }
+            launcher();
+            const int64_t t0 = now_us();
+            open_app("library.comics");
+            printf("      265 episodes: app open took %lld ms here\n", (long long)((now_us() - t0) / 1000));
+            for (int i = 0; i < 4; i++) {
+                usleep(60 * 1000);
+                settle_net();
+            }
+            check("comics with 265 episodes in one folder opens", on("library.comics"));
+            tap_text("美丽新世界 CBZ");
+            check("the 265-episode series opens", on("library.comics") && tos_ui_find_text("美丽新世界 001", &x1, &y1));
+            shot("comics_many");
+            tos_js_event((tos_event_t){TOS_H_BACK, 0});
+            pump();
+            for (int i = 1; i <= 265; i++) {
+                snprintf(ep, sizeof(ep), "%s/美丽新世界 %03d.cbz", dir, i);
+                remove(ep);
+            }
+            rmdir(dir);
+            remove("/sdcard/comics/.covers/美丽新世界 CBZ.cov");
+        }
         remove("/sdcard/comics/.covers/自然排序.cov");
         remove("/sdcard/comics/.covers/单本测试.cov");
     }
