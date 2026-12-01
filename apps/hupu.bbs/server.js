@@ -23,6 +23,10 @@ const UA_DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const CFG = { listTtl: 5, postTtl: 30, maxImages: 30, keepPosts: 100, keepMB: 200 };
 const FOLLOW_MAX = 12;       // 关注流最多取这么多个专区（照 Treader）/ Most zones read for the follow feed (as Treader)
 const REPLIES_MAX = 50;
+// 主帖只有文字、不超过这么多字时不做 EPUB，正文和回复一起用文字交给设备；有图或更长的才做 EPUB 用阅读页看。
+// A text-only main post up to this many characters skips the EPUB: the body goes to the device as text with the
+// replies; posts with pictures, or longer ones, become an EPUB for the reader.
+const TEXT_MAX = 5000;
 const READY_TTL = 3600e3;    // 设备没取走的帖子 blob 留一小时 / Uncollected post blobs stay an hour
 const LEAGUES = ["nba", "cba", "epl", "lol", "tennis"];
 
@@ -282,6 +286,16 @@ async function build(ctx, id) {
     await sleep(1500);
     d = await fetchPost(ctx, id);
   }
+  const chars = d.blocks.reduce((n, b) => n + (b.t ? b.t.length : 0), 0);
+  if (d.blocks.length && d.blocks.every((b) => b.t) && chars <= TEXT_MAX) {
+    const json = JSON.stringify({ lights: d.lights, list: d.list, replies: d.replies, body: d.blocks.map((b) => b.t) });
+    await ctx.files.write("r_" + id + ".json", json);
+    const posts = (await ctx.kv.get("posts")) || {};
+    posts[id] = { t: Date.now(), used: Date.now(), size: json.length, title: d.title, replies: d.replies, text: true };
+    await ctx.kv.set("posts", posts);
+    await sweep(ctx);
+    return;
+  }
   const { epub, images } = await buildPost(ctx, d, { maxImages: CFG.maxImages, get: (url) => get(ctx, url, "bytes") });
   await ctx.files.write("p_" + id + ".epub", epub);
   await ctx.files.write("r_" + id + ".json", JSON.stringify({ lights: d.lights, list: d.list, replies: d.replies }));
@@ -314,9 +328,11 @@ async function takeError(ctx, id) {
   return e;
 }
 
-// 设备每隔几秒调一次：working 还在做，done 给 blob（设备存好后调 release），failed 给原因。fresh 为真时不用宿主缓存。
+// 设备每隔几秒调一次：working 还在做，done 给 blob（设备存好后调 release），纯文字的主帖 done 直接带 body（段落）和
+// 回复，不用下载；failed 给原因。fresh 为真时不用宿主缓存。
 // The device calls every few seconds: working while in progress, done with the blob (the device calls release after
-// saving), failed with the reason. fresh skips the host cache.
+// saving), or for a text-only main post done carrying body (paragraphs) and the replies with nothing to download;
+// failed with the reason. fresh skips the host cache.
 export async function post(ctx, { id, fresh = false } = {}) {
   useSettings(ctx);
   id = str(id);
@@ -329,7 +345,13 @@ export async function post(ctx, { id, fresh = false } = {}) {
   const err = await takeError(ctx, id);
   if (err) return { state: "failed", error: err };
   const cachedPost = ((await ctx.kv.get("posts")) || {})[id];
-  if (cachedPost && !fresh) {
+  if (cachedPost && cachedPost.text && !fresh) {
+    try {
+      const r = JSON.parse((await ctx.files.read("r_" + id + ".json")).toString("utf8"));
+      if (Array.isArray(r.body)) return { state: "done", text: true, title: cachedPost.title, ...r };
+    } catch {}
+  }
+  if (cachedPost && !cachedPost.text && !fresh) {
     try {
       await hand(ctx, id);
       return { state: "done", ...((await ctx.kv.get("ready")) || {})[id] };

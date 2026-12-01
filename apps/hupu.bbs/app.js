@@ -7,6 +7,7 @@
 // - 点开帖子：宿主把正文（图片穿插在文字中间）做成一本小 EPUB，存进应用缓存（最多 30 个、48 MB，旧的先删），直接用
 //   系统阅读页看；看完回到帖子页，顶上“正文 | 回复 N”，回复按文字列出（照微博的评论），存在打包缓存里。两小时内再打开
 //   直接读卡上的，超过了重新向宿主要，取不到就读旧的。
+// - 主帖只有文字（不超过 5000 字）时不做 EPUB：正文直接显示在帖子页“正文”这一栏，回复在“回复”栏。
 // - 比分：NBA、CBA、英超、LOL、网球的赛程，一次一天；已结束的比赛点进去看球员评分。
 // Hupu (device half), laid out after Treader's Hupu tab: "推荐 | 关注 | 比分" on top with "刷新" and "专区" buttons below.
 // - Hupu is a forum with far too much content, so the host never pulls on a timer: the host fetches only what the
@@ -17,6 +18,8 @@
 //   48 MB, oldest out first) and opened straight in the system reader; back from it is the post page with "正文 | 回复
 //   N" on top and the replies listed as text (like Weibo's comments), kept in a pack cache. Within two hours it opens
 //   from the card, later it asks the host again and falls back to the old copy when that fails.
+// - A text-only main post (up to 5000 characters) skips the EPUB: its body shows on the post page under "正文" and the
+//   replies under "回复".
 // - Scores: NBA, CBA, EPL, LoL and tennis schedules one day at a time; a finished match opens its player ratings.
 
 const SEGS = [["rec", "推荐"], ["follow", "关注"], ["score", "比分"]];
@@ -46,6 +49,9 @@ const join = (parts) => parts.filter(Boolean).join(" · ");
 const thumbPath = (id) => "data:thumbs.pack#" + id;
 const postPath = (id) => "data:cache/" + id + ".epub";
 const replyPath = (id) => "data:replies.pack#" + id;
+// 纯文字的帖子：正文和回复一起存在回复缓存里（body 是段落），不下载 EPUB；textAt 记存的时间。/ Text-only posts: the
+// body (paragraphs) is kept with the replies in the reply cache, no EPUB; textAt notes when it was kept.
+let textAt = storage.get("textAt", {});
 const top = () => stack[stack.length - 1];
 
 function save() {
@@ -53,6 +59,7 @@ function save() {
   storage.set("lists", lists);
   storage.set("follows", follows);
   storage.set("seen", seen);
+  storage.set("textAt", textAt);
   storage.set("cached", cached);
   storage.set("cachedAt", cachedAt);
   storage.set("league", league);
@@ -151,6 +158,14 @@ async function openPost(b) {
     stack.push(page);
     return readBody(page);
   }
+  // 纯文字的帖子两小时内直接显示卡上存的。/ A text-only post kept within two hours shows straight from the card.
+  const keptText = !have && os.now() - (textAt[b.id] || 0) < POST_FRESH && keptReplies(b.id);
+  if (keptText && Array.isArray(keptText.body)) {
+    page.replies = keptText;
+    page.tab = 0;
+    stack.push(page);
+    return draw();
+  }
   const me = { kind: "loading", post: b };
   stack.push(me);
   busy = "宿主正在取帖子和图片…";
@@ -167,6 +182,22 @@ async function openPost(b) {
       if (top() !== me) return;
     }
     if (r.state === "failed") throw new Error(r.error || "宿主没说原因");
+    if (r.state === "done" && r.text && Array.isArray(r.body)) {
+      // 纯文字：不下载，直接在帖子页显示正文，下面是回复。/ Text only: nothing to download; the post page shows the
+      // body with the replies below.
+      page.replies = { lights: r.lights || [], list: r.list || [], replies: r.replies || 0, body: r.body };
+      page.tab = 0;
+      fs.writeText(replyPath(b.id), JSON.stringify(page.replies));
+      textAt[b.id] = os.now();
+      const ids = Object.keys(textAt).sort((x, y) => textAt[y] - textAt[x]);
+      for (const id of ids.slice(100)) delete textAt[id];
+      save();
+      if (top() !== me) return;
+      stack.pop();
+      busy = "";
+      stack.push(page);
+      return draw();
+    }
     if (r.state !== "done" || !r.blob) throw new Error(r.state === "done" ? "宿主没给文件" : "等太久了");
     busy = "存到卡上…";
     draw();
@@ -217,15 +248,23 @@ async function readBody(me) {
   await loadReplies(me);
 }
 
+function keptReplies(id) {
+  const kept = fs.readText(replyPath(id));
+  if (!kept) return null;
+  try {
+    return JSON.parse(kept);
+  } catch {
+    return null;
+  }
+}
+
 // 回复：卡上有就直接读，没有向宿主要并存下。/ Replies: read from the card when kept, else ask the host and keep them.
 async function loadReplies(me) {
   if (me.replies) return draw();
-  const kept = fs.readText(replyPath(me.post.id));
+  const kept = keptReplies(me.post.id);
   if (kept) {
-    try {
-      me.replies = JSON.parse(kept);
-      return draw();
-    } catch {}
+    me.replies = kept;
+    return draw();
   }
   busy = "正在取回复…";
   draw();
@@ -276,10 +315,15 @@ async function moreThreads(me, fresh) {
     const r = await remote.call("threads", { zone: me.zone.id, sort, page, cursor: fresh ? "" : me.next, fresh });
     if (top() !== me) return;
     const have = new Set(fresh ? [] : me.items.map((b) => b.id));
-    me.items = [...(fresh ? [] : me.items), ...(r.items || []).filter((b) => !have.has(b.id))].slice(0, KEEP);
+    const all = [...(fresh ? [] : me.items), ...(r.items || []).filter((b) => !have.has(b.id))];
+    // 专区里的帖子多得是：超过 KEEP 条就收起最前面的，接着往后加载，不当成到底了（以前满 200 条就显示“没有更多了”）。
+    // Zones hold far more posts: past KEEP the earliest are folded away and loading goes on, instead of treating the
+    // cap as the end (it used to say "没有更多了" at 200).
+    me.skipped = (fresh ? 0 : me.skipped || 0) + Math.max(0, all.length - KEEP);
+    me.items = all.slice(-KEEP);
     me.page = page;
     me.next = r.next || "";
-    me.end = !!r.end || me.items.length >= KEEP;
+    me.end = !!r.end;
   } catch (e) {
     note = "没取到：" + e.message;
   }
@@ -480,6 +524,7 @@ function zonePage(me) {
     ],
   });
   head(body);
+  if (me.skipped) body.push({ type: "section", text: "前面 " + me.skipped + " 条已收起，点刷新回到最新" });
   for (const b of me.items) body.push(card({ ...b, zone: me.zone.name }, false));
   if (me.items.length && !busy) {
     if (me.end) body.push({ type: "section", text: "没有更多了" });
@@ -529,14 +574,19 @@ function postPage(me) {
     items: ["正文", "回复 " + (d ? d.replies || d.list.length : b.replies || 0)],
     value: me.tab,
     onChange(i) {
-      if (i === 0) return readBody(me);
-      me.tab = 1;
+      // 纯文字的帖子正文就在这页；有图的用阅读页看。/ A text-only post's body is on this page; one with pictures opens
+      // in the reader.
+      if (i === 0 && !(d && d.body)) return readBody(me);
+      me.tab = i;
       draw();
     },
   }];
   body.push({ type: "post", avatar: false, author: b.zone || "虎扑", meta: join([b.user, b.time]), text: b.title, lines: 3 });
   head(body);
-  if (d) {
+  if (d && d.body && me.tab === 0) {
+    for (const t of d.body) body.push({ type: "text", text: t });
+    if (!d.body.length) body.push({ type: "text", text: "（这个帖子没有正文）" });
+  } else if (d) {
     if (d.lights.length) {
       body.push({ type: "section", text: "亮了的回复" });
       for (const r of d.lights) body.push(reply(r));
@@ -547,7 +597,8 @@ function postPage(me) {
     }
     if (!d.lights.length && !d.list.length) body.push({ type: "text", text: "还没有回复。" });
   }
-  ui.render({ title: "虎扑", back: true, body });
+  // 正文和回复各记各的页码。/ The body and the replies remember their pages separately.
+  ui.render({ title: "虎扑", back: true, body }, { keepPage: "post-" + b.id + "-" + me.tab });
 }
 
 function loadingPage(me) {

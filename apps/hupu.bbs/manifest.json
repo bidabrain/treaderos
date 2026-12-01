@@ -4,7 +4,7 @@
     "zh": "虎扑",
     "en": "Hupu"
   },
-  "version": "0.1.5",
+  "version": "0.1.7",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [
