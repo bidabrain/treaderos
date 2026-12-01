@@ -69,10 +69,32 @@ export async function search(ctx, { q }) {
   return { items };
 }
 
+// 新装的下载器默认存 EPUB，也不问格式，下完书库里就没有 TXT。每个下载器地址第一次下载前把默认格式改成 TXT（和
+// Treader 番茄 hub 一样），之后用户在下载器网页里怎么改都不再动；改不了（比如经 hub 转发）就照旧下载。
+// A fresh downloader saves EPUB by default without asking, leaving no TXT in its library. Before the first download
+// from each downloader address, switch its default format to TXT (as Treader's Tomato hub does) and leave later
+// changes in the downloader page alone; when that fails (say through a hub), download as before.
+async function seedTxt(ctx) {
+  const server = base(ctx);
+  if ((await ctx.kv.get("txtSeeded")) === server) return;
+  try {
+    const cfg = await api(ctx, "GET", "/api/config/full");
+    if (cfg && typeof cfg === "object" && cfg.novel_format !== "txt") {
+      cfg.novel_format = "txt";
+      await api(ctx, "POST", "/api/config/full", cfg);
+      ctx.log("番茄下载器的默认格式改成了 TXT");
+    }
+    await ctx.kv.set("txtSeeded", server);
+  } catch (e) {
+    ctx.log("改不了番茄下载器的默认格式：" + e.message);
+  }
+}
+
 // 建下载任务（新书和更新都一样，下载器会补齐新章节）。/ Start a download job (new books and updates alike; the
 // downloader fills in new chapters).
 export async function prepare(ctx, { bookId }) {
   if (!/^\d{1,32}$/.test(String(bookId))) throw fail("书号不对");
+  await seedTxt(ctx);
   const r = await api(ctx, "POST", "/api/jobs", { book_id: String(bookId) });
   if (typeof r.id !== "number") throw fail("番茄下载器没有给任务号");
   return { job: r.id };

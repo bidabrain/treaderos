@@ -243,10 +243,19 @@ test("tomato.books talks to a Tomato downloader set in the app settings", async 
   const { createServer } = await import("node:http");
   let checks = 0;
   const seen = [];
-  const fake = createServer((req, res) => {
+  // 新装的下载器默认 EPUB。/ A fresh downloader defaults to EPUB.
+  let cfg = { novel_format: "epub", max_workers: 1 };
+  const fake = createServer(async (req, res) => {
     seen.push(req.method + " " + req.url + " " + (req.headers["x-tomato-password"] || "-"));
     const u = new URL(req.url, "http://x");
     const send = (o) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(o)); };
+    if (u.pathname === "/api/config/full" && req.method === "POST") {
+      let body = "";
+      for await (const c of req) body += c;
+      cfg = JSON.parse(body);
+      return send({ ok: true });
+    }
+    if (u.pathname === "/api/config/full") return send(cfg);
     if (u.pathname === "/api/search") return send({ items: [{ book_id: "7001", author: "作者甲", raw: { book_name: "测试之书", serial_count: 12, update_status: "0", category: "都市" } }] });
     if (u.pathname === "/api/jobs" && req.method === "POST") return send({ id: 5 });
     if (u.pathname === "/api/jobs") {
@@ -287,6 +296,13 @@ test("tomato.books talks to a Tomato downloader set in the app settings", async 
     assert.equal(r.body.result.items[0].finished, true);
     const job = (await call("prepare", { bookId: "7001" })).body.result.job;
     assert.equal(job, 5);
+    // 第一次下载前把默认格式改成 TXT，其余设置不动；之后不再改。/ The first download switches the default format to
+    // TXT and keeps the rest; later downloads leave it alone.
+    assert.deepEqual(cfg, { novel_format: "txt", max_workers: 1 });
+    cfg.novel_format = "epub";
+    await call("prepare", { bookId: "7001" });
+    assert.equal(cfg.novel_format, "epub");
+    assert.equal(seen.filter((s) => s.startsWith("POST /api/config/full")).length, 1);
     r = await call("status", { job, bookId: "7001" });
     assert.equal(r.body.result.state, "running");
     r = await call("status", { job, bookId: "7001" });
