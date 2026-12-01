@@ -261,6 +261,14 @@ app.onExit(() => {})         // 退出前最后一次存数据
 
 锁屏时 JS 定时器暂停；锁屏期间的后台同步由系统做，不唤醒 JS（§9.5）。
 
+应用被结束（切到别的应用、回桌面、锁屏深睡）时，它排着和正在跑的宿主请求一起作废（固件 0.0.7 起）：还没发的不再发，正在下的文件停下、删掉 `.part`，Promise 以“已取消”结束，联网马上让给下一个应用；传文件的连接和 Wi-Fi 扫描不受影响。0.0.6 及以前切走后下载会在后台下完，占着联网，下一个应用的请求要排在后面。应用要两种固件都能用：下次打开时先看卡上文件在不在，再决定要不要重新下。
+
+When an app ends (switching apps, going home, deep-sleep lock), its queued and running host requests are void
+(firmware 0.0.7 and later): unsent ones are dropped, a download under way stops with its `.part` removed, the Promise
+ends with "已取消" and the network goes straight to the next app; transfer links and Wi-Fi scans are unaffected. Up to
+0.0.6 a download kept running in the background after switching away and the next app's requests queued behind it.
+Apps should work on both: on the next open, check whether the file is on the card before downloading again.
+
 ---
 
 ## 7. 界面模型 / UI model
@@ -327,7 +335,7 @@ ui.render({
 
 `books/`、`comics/`、`pictures/` 是**共享目录**：不属于哪个应用，谁有权限谁就能读写，卸载应用也不删；应用自己的东西放 `data:`。往共享目录存东西时各用一个子文件夹（比如 `pictures/小红书/`），方便认出来源。
 Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`books/`, `library` permission), `comics:` (`comics/`, `comics` permission) and `pictures:` (`pictures/`, `pictures` permission). `books/`, `comics/` and `pictures/` are shared folders: no app owns them, any app with the permission reads and writes them, and uninstalling keeps them; an app's own files go in `data:`. Apps saving into a shared folder use a subfolder of their own (such as `pictures/小红书/`).
-有 `files` 权限还能用 `card:`（整张卡，文件管理器用）。`fs.makeCover(src, dst)` 把书的封面（EPUB 里的封面图、CBZ 的第一页或一张 JPEG / PNG）铺满裁成 300×400 灰度存成 `.cov`（`TRC1` + 宽高 + 每像素一字节），`grid` 的 `image` 直接能用。`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`fs.copy(src, dstDir, {onProgress})` 把文件或整个文件夹复制进 `dstDir`（同名改成“名字 (2)”）、`fs.removeTree(path, {onProgress})` 删掉文件或整个文件夹，都返回 Promise，在主循环里每轮做 40 ms（不卡界面），大约每半秒报一次进度，同一时间一个，应用退出就停（复制到一半的删掉），最多 2 万项，卡根不许删；`remote.save(blobRef, dest)` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise。
+有 `files` 权限还能用 `card:`（整张卡，文件管理器用）。`fs.makeCover(src, dst)` 把书的封面（EPUB 里的封面图、CBZ 的第一页或一张 JPEG / PNG）铺满裁成 300×400 灰度存成 `.cov`（`TRC1` + 宽高 + 每像素一字节），`grid` 的 `image` 直接能用。`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`fs.copy(src, dstDir, {onProgress})` 把文件或整个文件夹复制进 `dstDir`（同名改成“名字 (2)”）、`fs.removeTree(path, {onProgress})` 删掉文件或整个文件夹，都返回 Promise，在主循环里每轮做 40 ms（不卡界面），大约每半秒报一次进度，同一时间一个，应用退出就停（复制到一半的删掉），最多 2 万项，卡根不许删；`remote.save(blobRef, dest, {onProgress})` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise；固件 0.0.7 起 `onProgress({done, total})` 大约每半秒报一次已收字节。
 
 ### 7.6 番茄书库 / Tomato
 
