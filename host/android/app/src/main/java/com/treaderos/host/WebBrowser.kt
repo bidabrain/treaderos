@@ -14,22 +14,25 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 
-// 宿主的“浏览器”：:host 进程里一个不显示的 WebView，开着远程调试，宿主经 CDP（Playwright）控制它。手机上没有
-// 桌面 Chromium，这就是替代品。它不冒充桌面浏览器：UA、Client Hints、屏幕、触摸都是这台手机的真实情况，前后一致，
-// 网站看到的就是一台安卓手机，给的是手机版页面；窗口大小也用手机屏幕的。登录时同一个 WebView 挪进 LoginActivity
-// 显示出来，人直接在手机上操作。
-// The host's "browser": a hidden WebView in the :host process with remote debugging on, driven by the host over CDP
-// (Playwright). It stands in for desktop Chromium, which phones lack. It does not pose as a desktop browser: the UA,
-// client hints, screen and touch are this phone's real ones and agree with each other, so sites see an Android phone
-// and serve mobile pages; the window is the phone screen's size too. For a sign-in the same WebView moves into
-// LoginActivity so a person works on it directly on the phone.
+// 宿主的“浏览器”：:host 进程里一个不显示的 WebView（系统自带的 Chromium 内核），开着远程调试，宿主经 CDP
+// （Playwright）控制它。手机上没有桌面 Chromium，这就是替代品。用“桌面版网站”模式（见 desktopSite），按 1280×900 的
+// 桌面窗口排版，网站给的页面和 Docker 宿主里的浏览器一样。登录时同一个 WebView 挪进 LoginActivity 显示出来，人直接在
+// 手机上操作。
+// The host's "browser": a hidden WebView (the system's Chromium engine) in the :host process with remote debugging
+// on, driven by the host over CDP (Playwright). It stands in for desktop Chromium, which phones lack. It runs in
+// "desktop site" mode (see desktopSite) laid out as a 1280x900 desktop window, so sites serve the same pages as to the
+// Docker host's browser. For a sign-in the same WebView moves into LoginActivity so a person works on it directly on
+// the phone.
 @SuppressLint("StaticFieldLeak")
 object WebBrowser {
-    private var width = 1080
-    private var height = 2200
+    private const val DESKTOP_W = 1280
+    private const val DESKTOP_H = 900
+    private var width = 1280
+    private var height = 900
     var view: WebView? = null
         private set
     private var wrapper: MutableContextWrapper? = null
@@ -51,7 +54,8 @@ object WebBrowser {
     fun create(c: Context) {
         main.post {
             if (view != null) return@post
-            c.resources.displayMetrics.let { width = it.widthPixels; height = it.heightPixels }
+            // 按 1280×900 的桌面窗口排版（换成像素）。/ Lay out as a 1280x900 desktop window (in pixels).
+            c.resources.displayMetrics.density.let { width = (DESKTOP_W * it).toInt(); height = (DESKTOP_H * it).toInt() }
             val ctx = MutableContextWrapper(c.applicationContext)
             val w = WebView(ctx)
             val s = w.settings
@@ -65,6 +69,7 @@ object WebBrowser {
             s.loadWithOverviewMode = true
             s.builtInZoomControls = true
             s.displayZoomControls = false
+            desktopSite(s)
             // 不带 X-Requested-With: <包名>，网站就看不出是 App 里的 WebView。/ Without X-Requested-With: <package> sites
             // cannot tell it is an in-app WebView.
             if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
@@ -80,8 +85,32 @@ object WebBrowser {
         }
     }
 
-    // 没挂到窗口上也给它手机屏幕的大小，页面排版和屏幕一致；定时器照常跑。/ Give it the phone screen's size even
-    // off-window so the layout matches the screen; timers keep running.
+    // 桌面版网站，和手机 Chrome 菜单里勾“桌面版网站”一样：UA 换成 Linux 桌面 Chrome 的写法，Client Hints 用安卓的
+    // 正式接口一起改成 Linux、非移动设备，两边一致；版本号、品牌还是 WebView 自己的。网站给桌面版页面（小红书才有
+    // 登录码和应用要读的数据），和 Docker 宿主里的浏览器拿到的一样。
+    // The desktop site, as when ticking "Desktop site" in mobile Chrome's menu: the UA takes the Linux desktop Chrome
+    // form and the client hints, through Android's official API, say Linux and not mobile, so both agree; the version
+    // and brands stay the WebView's own. Sites serve desktop pages (only there does Xiaohongshu show a sign-in code
+    // and the data the app reads), the same as the Docker host's browser gets.
+    private fun desktopSite(s: WebSettings) {
+        val ver = Regex("Chrome/([\\d.]+)").find(s.userAgentString)?.groupValues?.get(1) ?: "130.0.0.0"
+        val major = ver.substringBefore('.')
+        s.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            val meta = UserAgentMetadata.Builder(WebSettingsCompat.getUserAgentMetadata(s))
+                .setPlatform("Linux")
+                .setPlatformVersion("")
+                .setModel("")
+                .setMobile(false)
+                .setArchitecture("x86")
+                .setBitness(64)
+                .build()
+            WebSettingsCompat.setUserAgentMetadata(s, meta)
+        }
+    }
+
+    // 没挂到窗口上也给它桌面窗口的大小；定时器照常跑。/ Give it the desktop window's size even off-window; timers keep
+    // running.
     private fun offscreen() {
         val w = view ?: return
         w.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))

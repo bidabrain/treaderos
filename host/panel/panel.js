@@ -158,6 +158,7 @@ async function loadBrowser() {
         : " 的登录模式：在下面的画面里登录，好了点“登录好了”") : "");
   // 安卓宿主没有远程画面：登录在手机上进行。/ The Android host has no remote screen: sign-in happens on the phone.
   $("browser-start").hidden = phone;
+  $("browser-stop").hidden = phone;
   $("browser-human").replaceChildren(
     ...st.human.map((h) => el("p", { class: "notice" }, el("strong", {}, h.app), "：" + h.reason,
       h.loginUrl && !st.login ? el("button", { onclick: () => startLogin(h.app, h.loginUrl) }, "去登录") : "")),
@@ -167,6 +168,8 @@ async function loadBrowser() {
 
 async function startLogin(app, url) {
   closeScreen();
+  // 手机宿主的登录会排队等浏览器空出来，先说一声。/ The phone host's sign-in queues for the browser; say so first.
+  if (phone) $("browser-status").textContent = "正在进入登录模式（浏览器正被别的应用用着时，会等它这一步用完）…";
   try {
     phone = (await api("POST", "/browser/login", { app, url })).mode === "phone";
   } catch (e) {

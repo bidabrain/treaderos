@@ -17,11 +17,14 @@ import { join } from "node:path";
 import { BrowserService } from "./browser.js";
 
 const PORT = 9223;
+// 登录时拿锁用的名字（不是应用 id）。/ The lock name used while signing in (not an app id).
+const LOGIN = "_login";
 
 export class WebViewBrowser extends BrowserService {
-  constructor(layout, logs, { port = PORT, nameOf = (id) => id } = {}) {
+  constructor(layout, logs, { port = PORT, nameOf = (id) => id, lockWaitMs = 3 * 60 * 1000 } = {}) {
     super(layout, logs, { chromium: "/nonexistent" });
     this.port = port;
+    this.lockWaitMs = lockWaitMs;
     this.nameOf = nameOf;
     this.ready = false;
     this.loginFile = join(layout.host, "webview-login.json");
@@ -67,11 +70,36 @@ export class WebViewBrowser extends BrowserService {
     return this.starting;
   }
 
+  // 登录也要拿浏览器锁：别的应用正在用就排到队首等它这一步用完（最多 3 分钟），登录期间别的应用排队，不会失败。
+  // Signing in takes the browser lock too: while another app uses it, wait at the head of the queue until that step is
+  // done (up to 3 minutes); apps queue during the sign-in instead of failing.
+  takeLock() {
+    if (!this.holder) {
+      this.holder = LOGIN;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const entry = {
+        app: LOGIN,
+        resolve: () => {
+          clearTimeout(timer);
+          resolve();
+        },
+      };
+      const timer = setTimeout(() => {
+        this.queue = this.queue.filter((q) => q !== entry);
+        reject(Object.assign(new Error(this.holder + " 一直在用浏览器，过一会儿再试"), { code: 409 }));
+      }, this.lockWaitMs);
+      this.queue.unshift(entry);
+    });
+  }
+
   async startLogin(app, url) {
     if (!app || !/^[a-z0-9_.-]{3,64}$/.test(app)) throw Object.assign(new Error("要说明是哪个应用登录"), { code: 400 });
-    if (this.holder) throw Object.assign(new Error(this.holder + " 正在用浏览器，等它用完"), { code: 409 });
     const u = new URL(String(url || "about:blank"), "https://x.invalid");
     if (!["https:", "http:", "about:"].includes(u.protocol)) throw Object.assign(new Error("地址不对"), { code: 400 });
+    if (this.login) throw Object.assign(new Error("已经在登录 " + this.login.app + "，先点“登录好了”"), { code: 409 });
+    await this.takeLock();
     this.login = { app, url: u.href, proc: null, t: Date.now() };
     writeFileSync(this.loginFile, JSON.stringify({ app, name: this.nameOf(app), url: u.href, t: this.login.t }));
     this.last = Date.now();
@@ -84,10 +112,12 @@ export class WebViewBrowser extends BrowserService {
     this.login = null;
     this.last = Date.now();
     this.log("info", "login on the phone ended");
+    this.release(LOGIN);
   }
 
   status() {
-    return { ...super.status(), mode: "phone" };
+    const st = super.status();
+    return { ...st, holder: st.holder === LOGIN ? null : st.holder, mode: "phone" };
   }
 
   // WebView 一直在，不用按空闲关。/ The WebView stays; nothing to stop when idle.

@@ -37,23 +37,35 @@ test("webview browser: debugging port, sign-in on the phone, queueing", async ()
     const q = b.acquire("x.posts").then(() => (second = true));
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(second, false);
-    await assert.rejects(b.startLogin("weibo.posts", "https://m.weibo.cn/"), /正在用浏览器/);
+    // 登录排在队首：等微博这一步用完就进登录模式，排在前面的 X 继续等。/ Sign-in goes to the head of the queue:
+    // it starts once Weibo's step is done, while X, queued earlier, keeps waiting.
+    let inLogin = false;
+    const l = b.startLogin("weibo.posts", "https://m.weibo.cn/").then(() => (inLogin = true));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(inLogin, false);
     b.release("weibo.posts");
-    await q;
-    b.release("x.posts");
-    // 登录：写登录文件（带应用名）给 App，登录期间应用用不了浏览器；结束删掉文件。/ Sign-in: the login file (with the
-    // app name) goes to the app, apps cannot use the browser meanwhile, and ending removes the file.
-    await b.startLogin("weibo.posts", "https://m.weibo.cn/");
+    await l;
+    assert.equal(second, false);
+    // 登录文件（带应用名）交给 App；登录期间状态里不显示占用者。/ The login file (with the app name) goes to the
+    // app; the status shows no holder during the sign-in.
     const file = join(layout.host, "webview-login.json");
     const login = JSON.parse(readFileSync(file, "utf8"));
     assert.equal(login.app, "weibo.posts");
     assert.equal(login.name, "微博");
     assert.equal(login.url, "https://m.weibo.cn/");
     assert.equal(b.status().login.app, "weibo.posts");
-    await assert.rejects(b.acquire("weibo.posts"), /登录模式/);
+    assert.equal(b.status().holder, null);
+    await assert.rejects(b.startLogin("x.posts", "https://x.com/"), /已经在登录/);
+    // 登录好了：删掉文件，排着的 X 拿到浏览器。/ Done: the file goes and the queued X gets the browser.
     await b.endLogin();
+    await q;
     assert.equal(existsSync(file), false);
     assert.equal(b.status().login, null);
+    assert.equal(b.status().holder, "x.posts");
+    // 一直被占着就等到时限再报错。/ Held throughout: give up after the wait limit.
+    b.lockWaitMs = 100;
+    await assert.rejects(b.startLogin("weibo.posts", "https://m.weibo.cn/"), /一直在用浏览器/);
+    b.release("x.posts");
     await assert.rejects(b.startLogin("weibo.posts", "javascript:alert(1)"), /地址不对/);
     assert.ok(await b.acquire("weibo.posts"));
     b.release("weibo.posts");
