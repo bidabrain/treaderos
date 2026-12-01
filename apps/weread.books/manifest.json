@@ -1,7 +1,7 @@
 {
   "id": "weread.books",
   "name": { "zh": "微信读书", "en": "WeRead" },
-  "version": "0.1.3",
+  "version": "0.1.6",
   "icon": "weread",
   "runtime": 1,
   "permissions": ["storage", "remote", "library"],

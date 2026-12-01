@@ -48,6 +48,16 @@ export class Runner {
   }
 
   spawn(id, short) {
+    // 同一个应用只留一个版本的 worker：几个版本共用一份数据（kv 在各自 worker 里缓存），同时跑会互相覆盖，后台任务也会
+    // 重复做。旧版本的后台任务被停掉，应用自己负责下次接着做。/ Keep one version's worker per app: versions share one
+    // data folder (each worker caches kv), so running together they overwrite each other and repeat background work.
+    // The old version's background tasks stop; the app is responsible for resuming them.
+    for (const k of [...this.workers.keys()]) {
+      if (k.startsWith(id + "@") && k !== this.key(id, short)) {
+        this.logs.add(id, "info", `${k} replaced by version ${short}`);
+        this.stop(id, k.slice(id.length + 1));
+      }
+    }
     const v = this.store.version(id, short);
     const w = new Worker(WORKER, {
       workerData: {

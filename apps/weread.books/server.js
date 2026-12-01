@@ -72,8 +72,15 @@ async function request(ctx, method, path, { body, referer = HOST + "/", raw = fa
   return data;
 }
 
-// 会话过期：先用 wr_rt 续期，续不了就要重新扫码。/ Session expired: renew with wr_rt first; failing that, scan again.
-async function renew(ctx) {
+// 会话过期：先用 wr_rt 续期，续不了就要重新扫码。几路下载同时发现过期时只续一次。/ Session expired: renew with
+// wr_rt first; failing that, scan again. Parallel download workers that notice it together renew only once.
+let renewing = null;
+function renew(ctx) {
+  if (!renewing) renewing = renewOnce(ctx).finally(() => setTimeout(() => (renewing = null), 5000));
+  return renewing;
+}
+
+async function renewOnce(ctx) {
   const s = await session(ctx);
   if (!s.wr_rt) return false;
   try {
@@ -222,6 +229,52 @@ export async function book(ctx, { bookId } = {}) {
 
 const progress = new Map();   // bookId → {done, total, error}
 
+// 两路同时取章（照 Treader）。每路章与章之间仍随机等一会儿。/ Two workers fetch chapters at once (as Treader). Each
+// still waits a random moment between chapters.
+const WORKERS = 2;
+// 下好了但设备一直没来取（下到一半切走了、以后没再点）的书，宿主上留几天就删。/ Books downloaded but never collected by
+// the device (left mid-download and never tapped again) are deleted from the host after this many days.
+const READY_DAYS = 3;
+
+// 删掉放太久没人取的书和旧的失败记录；设备每次来要书时顺便做。/ Delete uncollected books and old failure records that
+// have sat too long; done in passing whenever the device asks for a book.
+async function sweep(ctx) {
+  const limit = Date.now() - READY_DAYS * 86400e3;
+  const ready = (await ctx.kv.get("ready")) || {};
+  let changed = false;
+  for (const [id, v] of Object.entries(ready)) {
+    if ((v.t || 0) >= limit) continue;
+    await ctx.blob.remove(v.blob).catch(() => {});
+    delete ready[id];
+    changed = true;
+  }
+  if (changed) await ctx.kv.set("ready", ready);
+  const failed = (await ctx.kv.get("failed")) || {};
+  const times = (await ctx.kv.get("failedAt")) || {};
+  let fc = false;
+  for (const id of Object.keys(failed)) {
+    if ((times[id] || 0) >= limit) continue;
+    delete failed[id];
+    delete times[id];
+    fc = true;
+  }
+  if (fc) {
+    await ctx.kv.set("failed", failed);
+    await ctx.kv.set("failedAt", times);
+  }
+  // 下到一半、三天没再动的。/ Half-done downloads untouched for three days.
+  const ids = new Set();
+  for (const f of await ctx.files.list()) {
+    const m = /^dl\/([A-Za-z0-9_]+)\//.exec(String(f).replace(/\\/g, "/"));
+    if (m) ids.add(m[1]);
+  }
+  for (const id of ids) {
+    if (ctx.isRunning(id)) continue;
+    const st = await readState(ctx, id);
+    if (!st || (st.beat || st.t || 0) < limit) await dropPartial(ctx, id);
+  }
+}
+
 // 取一章的纯文本：阅读页拿 psvts，再按顺序要分片、解码。/ One chapter as plain text: psvts from the reader page, then
 // the shards in order, decoded.
 async function chapterText(ctx, bookId, ch) {
@@ -246,42 +299,137 @@ async function chapterText(ctx, bookId, ch) {
     }
     if (head.startsWith("{") && first.toString("utf8").includes("bookId")) {
       // TXT 书：正文在 t_0、t_1。/ A TXT book: the text is in t_0 and t_1.
-      return combineAndDecode([await shard("t_0"), await shard("t_1")]).toString("utf8");
+      // 分片要按顺序一个个取（照 Treader）；同时取会拿到对不上的分片（md5 不符）。/ Shards are fetched one by one in
+      // order (as Treader); fetching them at once returns shards that do not match (md5 mismatch).
+      const t0 = await shard("t_0");
+      const t1 = await shard("t_1");
+      try {
+        return combineAndDecode([t0, t1]).toString("utf8");
+      } catch (e) {
+        if (!/md5/.test(e.message) || attempt === 3) throw e;
+      }
+    } else {
+      if (first.subarray(0, 4).equals(Buffer.from("PK\x03\x04", "latin1"))) throw fail("这本书只给整本 EPUB，暂不支持");
+      const e1 = await shard("e_1");
+      const e3 = await shard("e_3");
+      try {
+        return xhtmlToText(combineAndDecode([first, e1, e3]).toString("utf8"));
+      } catch (e) {
+        if (!/md5/.test(e.message) || attempt === 3) throw e;
+      }
     }
-    if (first.subarray(0, 4).equals(Buffer.from("PK\x03\x04", "latin1"))) throw fail("这本书只给整本 EPUB，暂不支持");
-    const xhtml = combineAndDecode([first, await shard("e_1"), await shard("e_3")]).toString("utf8");
-    return xhtmlToText(xhtml);
+    // 分片对不上（md5 不符）：重新打开阅读页、整章再取一次。/ Shards that do not match (md5 mismatch): open the
+    // reader page again and fetch the whole chapter once more.
+    console.log(`weread ${bookId} chapter ${ch.uid}: shard md5 mismatch, retry ${attempt}`);
+    await sleep(1500 * attempt);
   }
   throw fail("这一章取不到（可能要付费）");
 }
 
-async function downloadBook(ctx, bookId, title) {
-  const st = { done: 0, total: 0 };
-  progress.set(bookId, st);
-  const list = await authed(ctx, () => chapters(ctx, bookId));
-  st.total = list.length;
-  const parts = [];
-  for (const ch of list) {
-    const text = await authed(ctx, () => chapterText(ctx, bookId, ch));
-    // 章名单独一行，书本层按它分章。/ The chapter title on its own line, which the book layer splits on.
-    parts.push((ch.title || `第 ${ch.idx} 章`) + "\n\n" + text.replace(/^\s*/, "") + "\n");
-    st.done++;
-    // 章与章之间随机等一会儿，不要像机器一样连续请求。/ A random wait between chapters rather than machine-like bursts.
-    await sleep(600 + Math.random() * 1200);
+// 下到一半的书存在宿主磁盘 dl/<书号>/：每章一个 <序号>.txt，state.json 记进度和心跳。宿主或应用重启、换了版本、
+// 中途出错，下次接着下没下的章，不从头来；另一个 worker（比如旧版本）正在下同一本时，看心跳只报进度、不重复下。
+// A book mid-download lives on the host disk in dl/<book id>/: one <index>.txt per chapter and state.json with the
+// progress and a heartbeat. After a host or app restart, a version change or an error, the next run fetches only the
+// missing chapters instead of starting over; when another worker (an older version, say) is downloading the same
+// book, the heartbeat tells this one to report its progress instead of downloading it twice.
+const dlDir = (bookId) => "dl/" + bookId;
+const BEAT_MS = 90e3;
+
+async function readState(ctx, bookId) {
+  try {
+    return JSON.parse((await ctx.files.read(dlDir(bookId) + "/state.json")).toString("utf8"));
+  } catch {
+    return null;
   }
+}
+
+async function writeState(ctx, bookId, st) {
+  await ctx.files.write(dlDir(bookId) + "/state.json", JSON.stringify({ ...st, beat: Date.now() }));
+}
+
+const filesUnder = async (ctx, prefix) =>
+  (await ctx.files.list()).map((f) => String(f).replace(/\\/g, "/")).filter((n) => n.startsWith(prefix));
+
+async function haveChapters(ctx, bookId) {
+  const prefix = dlDir(bookId) + "/";
+  const have = new Set();
+  for (const name of await filesUnder(ctx, prefix)) {
+    const m = /^(\d+)\.txt$/.exec(name.slice(prefix.length));
+    if (m) have.add(Number(m[1]));
+  }
+  return have;
+}
+
+async function dropPartial(ctx, bookId) {
+  for (const name of await filesUnder(ctx, dlDir(bookId) + "/")) await ctx.files.remove(name).catch(() => {});
+}
+
+async function downloadBook(ctx, bookId, title) {
+  const list = await authed(ctx, () => chapters(ctx, bookId));
+  const have = await haveChapters(ctx, bookId);
+  const old = await readState(ctx, bookId);
+  // 目录变了（书更新了章节）：旧的分章作废，从头下。/ The contents changed (the book gained chapters): the old
+  // chapters are void and the download starts over.
+  if (old && old.total !== list.length) {
+    await dropPartial(ctx, bookId);
+    have.clear();
+  }
+  const st = { done: 0, total: list.length, title, t: (old && old.t) || Date.now() };
+  for (let i = 0; i < list.length; i++) if (have.has(i)) st.done++;
+  progress.set(bookId, st);
+  await writeState(ctx, bookId, st);
+  // 几路各自从队列里领下一章，每章下好就写盘。分片对不上（md5 不符）多半是几路互相干扰：降成一路，把那章放回队列
+  // 重下。/ Each worker takes the next chapter from the queue and writes it to disk when done. Mismatched shards (md5
+  // mismatch) most likely mean the workers disturb each other: drop to one worker and put that chapter back.
+  const todo = [];
+  for (let i = 0; i < list.length; i++) if (!have.has(i)) todo.push(i);
+  let stop = null, solo = false;
+  const worker = async (w) => {
+    // 错开起步，不要几路同一刻发请求。/ Stagger the start so the workers do not fire at the same instant.
+    await sleep(w * (300 + Math.random() * 500));
+    while (!stop && todo.length && !(solo && w > 0)) {
+      const i = todo.shift();
+      const ch = list[i];
+      try {
+        const text = await authed(ctx, () => chapterText(ctx, bookId, ch));
+        // 章名单独一行，书本层按它分章。/ The chapter title on its own line, which the book layer splits on.
+        const part = (ch.title || `第 ${ch.idx} 章`) + "\n\n" + text.replace(/^\s*/, "") + "\n";
+        await ctx.files.write(dlDir(bookId) + "/" + i + ".txt", part);
+      } catch (e) {
+        if (/md5/.test(e.message) && !solo && WORKERS > 1) {
+          console.log(`weread ${bookId}: shard md5 mismatch with ${WORKERS} workers, going on with one`);
+          solo = true;
+          todo.unshift(i);
+          continue;
+        }
+        stop = stop || e;
+        return;
+      }
+      st.done++;
+      await writeState(ctx, bookId, st);
+      // 章与章之间随机等一会儿，不要像机器一样连续请求。/ A random wait between chapters rather than machine-like bursts.
+      await sleep(400 + Math.random() * 900);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(WORKERS, Math.max(1, todo.length)) }, (_, w) => worker(w)));
+  if (stop) throw stop;
+  const parts = [];
+  for (let i = 0; i < list.length; i++) parts.push((await ctx.files.read(dlDir(bookId) + "/" + i + ".txt")).toString("utf8"));
   const blob = await ctx.blob.put(Buffer.from(parts.join("\n"), "utf8"), "text/plain; charset=utf-8");
   const ready = (await ctx.kv.get("ready")) || {};
   if (ready[bookId]) await ctx.blob.remove(ready[bookId].blob);
   ready[bookId] = { blob, chapters: list.length, title, t: Date.now() };
   await ctx.kv.set("ready", ready);
+  await dropPartial(ctx, bookId);
   progress.delete(bookId);
 }
 
-// 要一本书：下好了给 blob；在下给进度；没开始就在后台开始。/ Ask for a book: the blob when done, progress while
-// downloading, and a background download started when it has not begun.
+// 要一本书：下好了给 blob；在下给进度；没开始就在后台开始（下过一半的接着下）。/ Ask for a book: the blob when done,
+// progress while downloading, and a background download started when it has not begun (resuming a half-done one).
 export async function download(ctx, { bookId, title = "" } = {}) {
   if (!/^[A-Za-z0-9_]{1,40}$/.test(String(bookId))) throw fail("书号不对", 400);
   bookId = String(bookId);
+  await sweep(ctx);
   const ready = ((await ctx.kv.get("ready")) || {})[bookId];
   if (ready) return { state: "done", blob: ready.blob, chapters: ready.chapters };
   const failed = (await ctx.kv.get("failed")) || {};
@@ -292,14 +440,24 @@ export async function download(ctx, { bookId, title = "" } = {}) {
     return { state: "failed", error };
   }
   if (!ctx.isRunning(bookId)) {
+    // 别的 worker 还在下（心跳新鲜）：只报它的进度。/ Another worker is still at it (a fresh heartbeat): report its
+    // progress only.
+    const other = await readState(ctx, bookId);
+    if (other && Date.now() - (other.beat || 0) < BEAT_MS) return { state: "working", done: other.done, total: other.total };
     ctx.background(bookId, async () => {
       try {
         await downloadBook(ctx, bookId, String(title));
       } catch (e) {
         progress.delete(bookId);
+        // 心跳停掉，下次点就由这次接着下。/ Stop the heartbeat so the next tap resumes from here.
+        const st = await readState(ctx, bookId);
+        if (st) await ctx.files.write(dlDir(bookId) + "/state.json", JSON.stringify({ ...st, beat: 0 })).catch(() => {});
         const all = (await ctx.kv.get("failed")) || {};
-        all[bookId] = e.message;
+        all[bookId] = e.message + "（已下好的章节留着，再点一次接着下）";
         await ctx.kv.set("failed", all);
+        const at = (await ctx.kv.get("failedAt")) || {};
+        at[bookId] = Date.now();
+        await ctx.kv.set("failedAt", at);
       }
     });
   }

@@ -80,6 +80,7 @@ test("weread server: QR sign-in, shelf, background TXT download and release", as
   const encoded = {};
   for (const [uid, text] of Object.entries(chapters)) encoded[uid] = encodeShards(text, 2);
   const kv = {};
+  const files = new Map();
   const blobs = new Map();
   const tasks = [];
   const running = new Set();
@@ -105,14 +106,24 @@ test("weread server: QR sign-in, shelf, background TXT download and release", as
       }
       if (u.pathname === "/web/book/chapter/e_0") {
         const body = JSON.parse(opts.body);
-        assert.equal(body.ps, "ps-" + lastChapter);
+        assert.match(body.ps, /^ps-[12]$/);
         return json({ bookId: "9001" });
       }
-      if (u.pathname === "/web/book/chapter/t_0") return new Response(encoded[lastChapter].shards[0]);
-      if (u.pathname === "/web/book/chapter/t_1") return new Response(encoded[lastChapter].shards[1]);
+      const chOf = () => JSON.parse(opts.body).ps.slice(3);
+      if (u.pathname === "/web/book/chapter/t_0") return new Response(encoded[chOf()].shards[0]);
+      if (u.pathname === "/web/book/chapter/t_1") return new Response(encoded[chOf()].shards[1]);
       return new Response("{}", { status: 404 });
     },
     kv: { get: async (k) => kv[k], set: async (k, v) => { kv[k] = v; } },
+    files: {
+      read: async (n) => {
+        if (!files.has(n)) throw new Error("ENOENT " + n);
+        return Buffer.from(files.get(n));
+      },
+      write: async (n, d) => { files.set(n, Buffer.from(d)); },
+      list: async () => [...files.keys()],
+      remove: async (n) => { files.delete(n); },
+    },
     blob: {
       put: async (data) => {
         const sha = String(blobs.size + 1).padStart(64, "0");
@@ -147,6 +158,33 @@ test("weread server: QR sign-in, shelf, background TXT download and release", as
   assert.match(txt, /第二章\n\n第二章的正文。/);
   await wr.release(ctx, { bookId: "9001" });
   assert.equal(blobs.size, 0);
+  assert.equal([...files.keys()].filter((n) => n.startsWith("dl/9001/")).length, 0, "partial files removed when done");
+  // 接着下：已经下好的章不再取。/ Resuming: chapters already on disk are not fetched again.
+  files.set("dl/9001/0.txt", Buffer.from("第一章\n\n早就下好的。\n"));
+  files.set("dl/9001/state.json", Buffer.from(JSON.stringify({ done: 1, total: 2, beat: 0, t: Date.now() })));
+  const before = seen.filter((x) => x.includes("/web/reader/")).length;
+  r = await wr.download(ctx, { bookId: "9001", title: "测试书" });
+  assert.equal(r.state, "working");
+  await Promise.all(tasks);
+  assert.equal(seen.filter((x) => x.includes("/web/reader/")).length - before, 1, "only the missing chapter is fetched");
+  r = await wr.download(ctx, { bookId: "9001" });
+  assert.equal(r.state, "done", r.error);
+  assert.match(blobs.get(r.blob.$blob).toString("utf8"), /早就下好的。[\s\S]*第二章的正文。/);
+  await wr.release(ctx, { bookId: "9001" });
+  // 别的 worker 心跳新鲜：只报进度，不重复下。/ Another worker's fresh heartbeat: report progress, no second download.
+  files.set("dl/9002/state.json", Buffer.from(JSON.stringify({ done: 5, total: 9, beat: Date.now(), t: Date.now() })));
+  r = await wr.download(ctx, { bookId: "9002" });
+  assert.deepEqual(r, { state: "working", done: 5, total: 9 });
+  assert.equal(tasks.length, 2, "no background task started for 9002");
+  files.delete("dl/9002/state.json");
+  // 下好却放了三天以上没人取的书，设备下次来要书时被删掉。/ A book downloaded but left uncollected for over three
+  // days is deleted the next time the device asks for a book.
+  const oldBlob = await ctx.blob.put(Buffer.from("x"));
+  kv.ready = { old: { blob: oldBlob, chapters: 1, title: "旧书", t: Date.now() - 4 * 86400e3 } };
+  r = await wr.download(ctx, { bookId: "old" });
+  assert.equal(r.state, "working");
+  assert.ok(!blobs.has(oldBlob.$blob), "stale ready book removed");
+  await Promise.all(tasks);
   await wr.logout(ctx);
   assert.deepEqual(kv.session, {});
 });
