@@ -1936,9 +1936,31 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             JS_FreeValue(c, parsed);
         } else {
             char msg[120];
+            // 宿主出错时回 {"error": 原因}：应用自己的原因（比如“微信读书登录过期了”）照原样显示。以前 401 一律当成设备没
+            // 配对，应用用 401 表示自己的登录过期时也显示“设备还没有配对”。/ On errors the host answers {"error": reason}:
+            // an app's own reason (say its sign-in expired) is shown as is. Every 401 used to read as an unpaired device,
+            // even when an app used 401 for its own expired sign-in.
+            char why[100] = "";
+            if (r->err == ESP_OK && r->body && r->len > 0 && r->len < 4096) {
+                JSValue ej = JS_ParseJSON(c, r->body, r->len, "error");
+                if (JS_IsObject(ej)) {
+                    JSValue ev = JS_GetPropertyStr(c, ej, "error");
+                    const char* es = JS_IsString(ev) ? JS_ToCString(c, ev) : NULL;
+                    if (es) {
+                        snprintf(why, sizeof(why), "%s", es);
+                        JS_FreeCString(c, es);
+                    }
+                    JS_FreeValue(c, ev);
+                } else if (JS_IsException(ej)) {
+                    JS_FreeValue(c, JS_GetException(c));
+                }
+                JS_FreeValue(c, ej);
+            }
+            const bool unpaired = r->status == 401 && (!why[0] || strstr(why, "not paired"));
             if (r->err != ESP_OK) snprintf(msg, sizeof(msg), "%s", r->error[0] ? r->error : "连不上宿主");
             else if (r->status == 409) snprintf(msg, sizeof(msg), "应用需要更新");
-            else if (r->status == 401) snprintf(msg, sizeof(msg), "设备还没有配对");
+            else if (unpaired) snprintf(msg, sizeof(msg), "设备还没有配对");
+            else if (why[0]) snprintf(msg, sizeof(msg), "%s", why);
             else snprintf(msg, sizeof(msg), "宿主出错（%d）", r->status);
             v = error_value(c, msg);
         }

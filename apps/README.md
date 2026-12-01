@@ -33,6 +33,7 @@ No host needed. The five `library.*` apps also ship with the [TF card template](
 | [weread.books](weread.books) 微信读书 | 扫码登录、书架、整本下载成 TXT / QR sign-in, shelf, whole-book TXT | 二维码积木、宿主后台任务拼文件、登录信息只留在宿主 / QR, background jobs |
 | [webtoon.comics](webtoon.comics) WEBTOON | 发现、订阅、追更下载 / Discover, subscribe, follow along | 长条图按屏切页（`ctx.image.stripPager`）、两行胶囊标签 / Strip paging, many tabs |
 | [hupu.bbs](hupu.bbs) 虎扑 | 推荐、关注专区、帖子和回复、比分和球员评分 / Recommended, followed zones, posts and replies, scores and ratings | 按需取（不定时拉）、宿主把正文做成带插图的 EPUB（`ctx.zip`）、短时缓存和清理、应用自带图标 / On-demand fetching, the host builds a picture EPUB of the body, short-lived cache with cleanup, its own icon |
+| [tieba.forum](tieba.forum) 贴吧 | 搜吧、收藏的吧、吧里帖子（最新回复 / 最新发布 / 精品）、帖子和回复、楼中楼 / Forum search, saved forums, threads (latest reply / newest / featured), posts, replies and sub-floors | 不登录只读、贴吧客户端接口签名、纯文字主楼直接显示、带图的做成 EPUB、应用自带图标 / No sign-in, read only, signed client API, text-only first floors shown inline, pictured ones as an EPUB, its own icon |
 | [xhs.notes](xhs.notes) 小红书 | 关注和推荐、看图、正文和评论 / Following, recommendations, pictures, comments | 共享浏览器、定时拉取、面板页、WebDAV 备份、`post` 卡片、打包缓存 / The fullest example |
 | [weibo.posts](weibo.posts) 微博 | 关注和热门 / Following and hot | 用浏览器拿游客身份再走普通请求、特别关注 / Visitor cookies |
 | [x.posts](x.posts) X | 为你推荐、正在关注 / For You, Following | 远程画面手动登录、两个定时任务、睡眠时段 / Manual sign-in, schedules |

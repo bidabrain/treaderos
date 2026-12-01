@@ -555,7 +555,9 @@ bool ticon_thumb(EpdRect r, const char* path) {
             // 打包缓存的路径读不出来：记一行（以前这里不吭声，只画灰块）。/ A pack-cache path that will not read: log a
             // line (this used to stay silent and only draw gray).
             if (strchr(path, '#')) {
-                ESP_LOGW("tos_icons", "thumb %s: not in its pack (stat %d)", path, tos_pack_stat(path, NULL));
+                // 还没下来是常事（画灰块），不记；包里有却读不出来才记。/ Not fetched yet is normal (a gray block) and
+                // not logged; only an entry the pack has but cannot read is.
+                if (tos_pack_stat(path, NULL)) ESP_LOGW("tos_icons", "thumb %s: in its pack but unreadable", path);
                 return false;
             }
             FILE* f = fopen(path, "rb");

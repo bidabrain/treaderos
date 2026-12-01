@@ -13,6 +13,7 @@ import { combineAndDecode, contentBody, extractPsvts, readerPath, xhtmlToText } 
 const HOST = "https://weread.qq.com";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const REQUEST_MS = 30e3;   // 一次请求最多等多久 / How long one request may take
 
 function fail(message, code = 502) {
   return Object.assign(new Error(message), { code });
@@ -52,7 +53,15 @@ async function request(ctx, method, path, { body, referer = HOST + "/", raw = fa
   let r;
   for (let attempt = 1; ; attempt++) {
     try {
-      r = await ctx.fetch(HOST + path, { method, headers, body: typeof body === "string" ? body : body === undefined ? undefined : JSON.stringify(body) });
+      // 30 秒不回就放弃这次（连同读回复的内容）再试：以前没有超时，一次卡住的请求能让整本书永远停在“下载中”。
+      // Give up after 30 s (reading the body included) and retry: with no timeout, one stuck request used to leave the
+      // whole book "downloading" forever.
+      r = await ctx.fetch(HOST + path, {
+        method,
+        headers,
+        body: typeof body === "string" ? body : body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_MS),
+      });
       break;
     } catch (e) {
       if (attempt >= 3) throw fail("连不上微信读书：" + (e.cause?.code || e.message));
@@ -320,7 +329,7 @@ async function chapterText(ctx, bookId, ch) {
     }
     // 分片对不上（md5 不符）：重新打开阅读页、整章再取一次。/ Shards that do not match (md5 mismatch): open the
     // reader page again and fetch the whole chapter once more.
-    console.log(`weread ${bookId} chapter ${ch.uid}: shard md5 mismatch, retry ${attempt}`);
+    ctx.log?.(`${bookId} chapter ${ch.uid}: shard md5 mismatch, retry ${attempt}`);
     await sleep(1500 * attempt);
   }
   throw fail("这一章取不到（可能要付费）");
@@ -378,6 +387,8 @@ async function downloadBook(ctx, bookId, title) {
   for (let i = 0; i < list.length; i++) if (have.has(i)) st.done++;
   progress.set(bookId, st);
   await writeState(ctx, bookId, st);
+  const started = Date.now();
+  ctx.log?.(`《${title}》开始下载：共 ${st.total} 章，已有 ${st.done} 章`);
   // 几路各自从队列里领下一章，每章下好就写盘。分片对不上（md5 不符）多半是几路互相干扰：降成一路，把那章放回队列
   // 重下。/ Each worker takes the next chapter from the queue and writes it to disk when done. Mismatched shards (md5
   // mismatch) most likely mean the workers disturb each other: drop to one worker and put that chapter back.
@@ -397,7 +408,7 @@ async function downloadBook(ctx, bookId, title) {
         await ctx.files.write(dlDir(bookId) + "/" + i + ".txt", part);
       } catch (e) {
         if (/md5/.test(e.message) && !solo && WORKERS > 1) {
-          console.log(`weread ${bookId}: shard md5 mismatch with ${WORKERS} workers, going on with one`);
+          ctx.log?.(`${bookId}: shard md5 mismatch with ${WORKERS} workers, going on with one`);
           solo = true;
           todo.unshift(i);
           continue;
@@ -407,6 +418,8 @@ async function downloadBook(ctx, bookId, title) {
       }
       st.done++;
       await writeState(ctx, bookId, st);
+      // 每 50 章在面板日志记一行进度。/ A progress line in the panel log every 50 chapters.
+      if (st.done % 50 === 0) ctx.log?.(`《${title}》${st.done}/${st.total} 章，用了 ${Math.round((Date.now() - started) / 60e3)} 分钟`);
       // 章与章之间随机等一会儿，不要像机器一样连续请求。/ A random wait between chapters rather than machine-like bursts.
       await sleep(400 + Math.random() * 900);
     }
@@ -422,6 +435,7 @@ async function downloadBook(ctx, bookId, title) {
   await ctx.kv.set("ready", ready);
   await dropPartial(ctx, bookId);
   progress.delete(bookId);
+  ctx.log?.(`《${title}》下完了：${list.length} 章，用了 ${Math.round((Date.now() - started) / 60e3)} 分钟`);
 }
 
 // 要一本书：下好了给 blob；在下给进度；没开始就在后台开始（下过一半的接着下）。/ Ask for a book: the blob when done,

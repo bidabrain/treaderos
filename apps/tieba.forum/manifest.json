@@ -1,0 +1,25 @@
+{
+  "id": "tieba.forum",
+  "name": { "zh": "贴吧", "en": "Tieba" },
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["search", "threads", "post", "floors", "subs", "release", "thumb", "thumbDone"]
+  },
+  "server": {
+    "hosts": ["baidu.com"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": "帖子" },
+    { "key": "maxImages", "type": "number", "label": "每个帖子主楼最多放几张图", "default": 30, "min": 1, "max": 80 },
+    { "key": "postTtl", "type": "number", "label": "帖子在宿主上缓存多久（分钟）", "default": 30, "min": 5, "max": 1440 },
+    { "key": "listTtl", "type": "number", "label": "帖子列表缓存多久（分钟）", "default": 3, "min": 1, "max": 60 },
+    { "key": "s2", "type": "section", "label": "缓存上限" },
+    { "key": "keepPosts", "type": "number", "label": "最多缓存几个帖子", "default": 100, "min": 10, "max": 1000 },
+    { "key": "keepMB", "type": "number", "label": "帖子缓存最多占多少 MB", "default": 200, "min": 20, "max": 5000 }
+  ],
+  "panel": { "functions": ["clearCache"] }
+}
