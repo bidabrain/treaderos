@@ -321,6 +321,95 @@ static void current_of(const char* id, char* out, size_t cap) {
     }
 }
 
+/* ---- 展示截图 / Showcase screenshots ---- */
+
+// 介绍页用的截图：只装五个自带应用，书架放几本公版古典小说，画桌面、应用管理、书架、阅读页、设置、拼音输入。
+// 不出现任何第三方平台的名字、图标和内容。TOS_SHOWCASE=1 时只做这件事（配 TOS_FONT 用完整字体）。
+// Screenshots for introduction pages: only the five built-in apps, a shelf of public-domain Chinese classics, and the
+// launcher, app management, shelf, reader, settings and pinyin input. No third-party platform names, icons or content.
+// TOS_SHOWCASE=1 does only this (use TOS_FONT for the full font).
+static void write_text(const char* path, const char* text) {
+    FILE* f = fopen(path, "w");
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+static int showcase(void) {
+    system("rm -rf /sdcard/books /sdcard/comics");
+    mkdir("/sdcard", 0755);
+    mkdir("/sdcard/books", 0755);
+    write_text("/sdcard/books/西游记.txt",
+               "第一回 灵根育孕源流出 心性修持大道生\n\n"
+               "诗曰：\n混沌未分天地乱，茫茫渺渺无人见。\n自从盘古破鸿蒙，开辟从兹清浊辨。\n覆载群生仰至仁，发明万物皆成善。\n"
+               "欲知造化会元功，须看西游释厄传。\n\n"
+               "盖闻天地之数，有十二万九千六百岁为一元。将一元分为十二会，乃子、丑、寅、卯、辰、巳、午、未、申、酉、戌、亥之十二支也。"
+               "每会该一万八百岁。且就一日而论：子时得阳气，而丑则鸡鸣；寅不通光，而卯则日出；辰时食后，而巳则挨排；日午天中，而未则西蹉；"
+               "申时晡而日落酉，戌黄昏而人定亥。譬于大数，若到戌会之终，则天地昏曚而万物否矣。\n\n"
+               "再去五千四百岁，交亥会之初，则当黑暗，而两间人物俱无矣，故曰混沌。又五千四百岁，亥会将终，贞下起元，近子之会，而复逐渐开明。"
+               "邵康节曰：“冬至子之半，天心无改移。一阳初动处，万物未生时。”到此，天始有根。\n\n"
+               "再五千四百岁，正当子会，轻清上腾，有日，有月，有星，有辰。日、月、星、辰，谓之四象。故曰，天开于子。"
+               "又经五千四百岁，子会将终，近丑之会，而逐渐坚实。易曰：“大哉乾元！至哉坤元！万物资生，乃顺承天。”至此，地始凝结。\n\n"
+               "再五千四百岁，正当丑会，重浊下凝，有水，有火，有山，有石，有土。水、火、山、石、土谓之五形。故曰，地辟于丑。"
+               "又经五千四百岁，丑会终而寅会之初，发生万物。历曰：“天气下降，地气上升；天地交合，群物皆生。”至此，天清地爽，阴阳交合。\n\n"
+               "再五千四百岁，正当寅会，生人，生兽，生禽，正谓天地人，三才定位。故曰，人生于寅。\n\n"
+               "感盘古开辟，三皇治世，五帝定伦，世界之间，遂分为四大部洲：曰东胜神洲，曰西牛贺洲，曰南赡部洲，曰北俱芦洲。"
+               "这部书单表东胜神洲。海外有一国土，名曰傲来国。国近大海，海中有一座名山，唤为花果山。此山乃十洲之祖脉，三岛之来龙，"
+               "自开清浊而立，鸿蒙判后而成。\n\n"
+               "第二回 悟彻菩提真妙理 断魔归本合元神\n\n话表美猴王得了姓名，怡然踊跃，对菩提前作礼启谢。\n");
+    write_text("/sdcard/books/红楼梦.txt", "红楼梦\n\n第一回 甄士隐梦幻识通灵 贾雨村风尘怀闺秀\n\n此开卷第一回也。\n");
+    write_text("/sdcard/books/三国演义.txt", "三国演义\n\n第一回 宴桃园豪杰三结义 斩黄巾英雄首立功\n\n话说天下大势，分久必合，合久必分。\n");
+    write_text("/sdcard/books/水浒传.txt", "水浒传\n\n第一回 张天师祈禳瘟疫 洪太尉误走妖魔\n\n话说大宋仁宗天子在位。\n");
+    write_text("/sdcard/books/儒林外史.txt", "儒林外史\n\n第一回 说楔子敷陈大义 借名流隐括全文\n\n人生南北多歧路。\n");
+    write_text("/sdcard/books/聊斋志异.txt", "聊斋志异\n\n考城隍\n\n予姊丈之祖宋公，讳焘，邑廪生。\n");
+    write_text("/sdcard/books/镜花缘.txt", "镜花缘\n\n第一回 女魁星北斗垂景象 老王母西池赐芳筵\n\n昔曹大家女诫云。\n");
+    write_text("/sdcard/books/老残游记.txt", "老残游记\n\n第一回 土不制水历年成患 风能鼓浪到处可危\n\n话说山东登州府东门外有一座大山。\n");
+
+    const char* apps[] = {"library.books-current.tpk", "library.comics-current.tpk", "library.pictures-current.tpk",
+                          "library.todo-current.tpk", "library.files-current.tpk"};
+    for (int i = 0; i < 5; i++) put_inbox(apps[i]);
+    launcher();
+    tap_text("知道了");
+    shot("showcase_launcher");
+    tap_text("应用");
+    shot("showcase_apps");
+
+    // 先读一下西游记：书架上它排第一、带进度。/ Read Journey to the West first so it leads the shelf with progress.
+    open_app("library.books");
+    for (int i = 0; i < 4; i++) settle_net();
+    tap_find("西游记");
+    if (tos_ui_read_active()) {
+        shot("showcase_reader");
+        tos_ui_turn(1);
+        if (tos_ui_read_take_report()) {
+            tos_js_event((tos_event_t){TOS_H_READ_PROGRESS, 0});
+            pump();
+        }
+        tap_xy(W / 2, H / 2);   // 工具条 / The toolbar
+        tap_xy(40, 50);         // 返回 / Back
+        settle_net();
+    }
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    shot("showcase_shelf");
+
+    launcher();
+    tap_text("设置");
+    tap_text("宿主地址");
+    type_keys("nas");
+    type_keys("\n");
+    shot("showcase_settings");
+
+    open_app("library.todo");
+    tap(1);
+    if (pinyin_ime_ready() || tos_ui_kbd_active()) {
+        type_keys("yuedu");
+        shot("showcase_pinyin");
+    }
+    printf("showcase done\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     s_out = argc > 1 ? argv[1] : "build/render";
     mkdir("build", 0755);
@@ -357,6 +446,7 @@ int main(int argc, char** argv) {
     tos_js_set_data_root(ROOT);
     tos_pkg_set_root(ROOT);
     tos_js_refresh_apps();
+    if (getenv("TOS_SHOWCASE")) return showcase();
 
     // 空卡：桌面提示怎么装。/ Empty card: the launcher explains how to install.
     launcher();

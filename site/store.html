@@ -297,6 +297,17 @@ document.querySelectorAll(".filter").forEach((b) => b.addEventListener("click", 
   render();
 }));
 $("search").addEventListener("input", render);
+// 链接可以带 ?filter=official|community|device 直接打开某个筛选。/ A link may carry ?filter=official|community|device
+// to open with that filter.
+{
+  const f = new URLSearchParams(location.search).get("filter");
+  const b = f && document.querySelector(`.filter[data-filter="${CSS.escape(f)}"]`);
+  if (b) {
+    document.querySelectorAll(".filter").forEach((x) => x.classList.remove("selected"));
+    b.classList.add("selected");
+    filter = f;
+  }
+}
 
 function setLang(l) {
   document.documentElement.dataset.lang = l;
