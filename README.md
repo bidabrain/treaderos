@@ -31,14 +31,15 @@ everything else are apps you install, update and remove on their own**.
 ## 优势 / Highlights
 
 - 装、更新、卸载应用像手机一样，不用碰固件；用 JavaScript 写应用，不用编译。
-- 设备只连一个宿主地址，所有联网应用都走它；宿主一个 Docker 部署在 NAS 上。
+- 设备只连一个宿主地址，所有联网应用都走它；宿主一个 Docker 部署在 NAS 上，**没有 NAS 或服务器也可以装一个 App，把安卓手机变成宿主**（[安卓宿主](host/android/README.md)）。
 - 重活放在宿主上，设备省内存、省电，翻页和唤醒都快。
 - 应用的界面自动适配三档显示大小，按 Treader 的风格统一。
 - 官方应用就是完整的示例，社区可以把自己的应用 PR 进来；所有应用都在[应用商店](https://bidabrain.github.io/treaderos/store.html)单独下载，合并后自动上架。
 
 - Install, update and remove apps like on a phone, without touching the firmware; write them in JavaScript with no
   compiling.
-- The device talks to a single host address for every online app; the host is one Docker deployment on a NAS.
+- The device talks to a single host address for every online app; the host is one Docker deployment on a NAS, or,
+  **without a NAS or server, one app that turns an Android phone into the host** ([Android host](host/android/README.md)).
 - Heavy work stays on the host, so the device saves memory and power and turns pages and wakes quickly.
 - App UIs fit all three display sizes in a consistent, Treader-style look.
 - The official apps are complete examples, and anyone can contribute apps by PR; every app can be downloaded on its
@@ -49,7 +50,8 @@ everything else are apps you install, update and remove on their own**.
 | | |
 | --- | --- |
 | 安装与刷机 / Install and flash | [docs/INSTALL.md](docs/INSTALL.md) |
-| 部署宿主 / Deploy the host | [host/README.md](host/README.md) |
+| 部署宿主（NAS / Docker）/ Deploy the host (NAS / Docker) | [host/README.md](host/README.md) · [网页教程 / guide](https://bidabrain.github.io/treaderos/host.html) |
+| 安卓手机当宿主 / An Android phone as the host | [host/android/README.md](host/android/README.md) · [网页教程 / guide](https://bidabrain.github.io/treaderos/android.html) |
 | TF 卡 / TF card | [sdcard/README.md](sdcard/README.md) |
 | 写应用 / Write an app | [docs/APP_GUIDE.md](docs/APP_GUIDE.md) |
 | 应用商店 / App store | [bidabrain.github.io/treaderos/store.html](https://bidabrain.github.io/treaderos/store.html) |
@@ -88,7 +90,8 @@ TreaderOS 站在这些项目的肩膀上 / TreaderOS builds on:
 - [XH View OS For Pico](https://github.com/XHFO/XH-View-OS-For-Pico)（拼音输入法算法）、[jieba](https://github.com/fxsjy/jieba)、
   [pypinyin](https://github.com/mozillazg/python-pinyin)（词库数据）、ChillDuanSans 字体（SIL OFL）
 - 宿主：[Node.js](https://nodejs.org/)、[sharp](https://github.com/lovell/sharp)、[Playwright](https://github.com/microsoft/playwright)、
-  [noVNC](https://github.com/novnc/noVNC)
+  [noVNC](https://github.com/novnc/noVNC)；安卓宿主：[nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile)、
+  [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader) 安卓版（MIT，内置）、[ZXing](https://github.com/zxing/zxing)
 - 内容应用参考了 [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader)、[CrossMux](https://github.com/0x1abin/crossmux) 的
   WeReadWebApi、[xiaohongshu-mcp](https://github.com/xpzouying/xiaohongshu-mcp) 和 [weiboX-server](https://github.com/bidabrain/weiboX-server) 的做法
 

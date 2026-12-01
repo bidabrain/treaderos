@@ -645,7 +645,7 @@ export async function feed(ctx) {
 
 **一个地址、一个端口**：设备只连宿主这一个地址（一个端口，或一条 cloudflared 隧道），所有应用按路径 `/v1/apps/<id>/…` 区分。新增应用只是在面板里装一个包，不开新端口、不改设备设置；设备里也只需要填一次宿主地址并配对。
 
-Docker 一键部署：宿主 + 面板（安装 / 升级 / 删除应用包、看日志、填密钥、配对设备）+ 可选 cloudflared，见 [host/README.md](../host/README.md)。小红书、微博、X、WEBTOON、微信读书的抓取都在各自应用的 `server.js` 里直接做，不再需要 Treader 的 rednote / weibo / x / webtoon 服务器；番茄书库调用户自己部署的 Tomato-Novel-Downloader（地址填在应用设置里）。
+Docker 一键部署：宿主 + 面板（安装 / 升级 / 删除应用包、看日志、填密钥、配对设备）+ 可选 cloudflared，见 [host/README.md](../host/README.md)。也可以装安卓 App 在手机上跑同一份宿主代码（nodejs-mobile + 内置番茄下载器，浏览器用手机的 WebView，见 [host/android/README.md](../host/android/README.md)）。小红书、微博、X、WEBTOON、微信读书的抓取都在各自应用的 `server.js` 里直接做，不再需要 Treader 的 rednote / weibo / x / webtoon 服务器；番茄书库调用户自己部署的 Tomato-Novel-Downloader（地址填在应用设置里）。
 
 ---
 

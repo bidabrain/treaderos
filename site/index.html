@@ -95,6 +95,19 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .icon-grid figcaption{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .icon-count{font:10px var(--mono);letter-spacing:.1em;color:var(--muted);text-align:center}
 @media(max-width:800px){.spot{grid-template-columns:1fr;gap:28px;padding:24px}.spot h3{font-size:28px}}
+.hosts{display:grid;grid-template-columns:1.15fr 1fr;gap:14px}
+.host-card{border:1px solid var(--line);padding:30px;min-height:280px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;text-decoration:none;transition:.2s}
+.host-card:hover{transform:translateY(-3px);background:#e4e6dc}
+.host-card.primary{background:var(--ink);color:var(--white);border-color:var(--ink)}
+.host-card.primary:hover{background:#2c2f2a}
+.host-card .num{font:11px var(--mono);color:#78806f}
+.host-card.primary .num{color:#a8b89a}
+.host-card h3{font:30px var(--serif);margin:0 0 12px;letter-spacing:-.03em}
+.host-card p{font-size:13.5px;line-height:1.75;color:var(--muted);margin:0}
+.host-card.primary p{color:#c9ccc2}
+.host-card .go{font:12px var(--mono);letter-spacing:.04em;color:var(--green-strong)}
+.host-card.primary .go{color:#c9d6b3}
+@media(max-width:800px){.hosts{grid-template-columns:1fr}}
 .offline{display:grid;grid-template-columns:.9fr 1.1fr;gap:60px;align-items:center}
 .offline-visual{background:#dfe2d7;padding:40px;min-height:330px;display:grid;place-items:center;position:relative;overflow:hidden}
 .sd-card{width:160px;height:240px;border-radius:12px;background:#30342d;color:#d9e2ca;padding:18px;font:11px var(--mono);transform:rotate(-9deg);box-shadow:15px 22px 35px #2223;line-height:1.6}
@@ -172,7 +185,7 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
     <a href="store.html"><span lang="zh">应用商店</span><span lang="en">App store</span></a>
     <a href="#developer"><span lang="zh">开发</span><span lang="en">Develop</span></a>
     <a href="#flash"><span lang="zh">在线刷机</span><span lang="en">Flash</span></a>
-    <a href="host.html"><span lang="zh">部署宿主</span><span lang="en">Host setup</span></a>
+    <a href="#host"><span lang="zh">宿主</span><span lang="en">Host</span></a>
     <button class="lang" id="langBtn" type="button">EN</button>
     <a class="nav-cta" href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a>
   </nav>
@@ -186,8 +199,8 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
     <h1>A quieter<br>kind of <em>OS.</em></h1>
     <p class="hero-copy" lang="zh">运行在小纸 Pico 上的嵌入式开放应用系统。系统只管显示、触摸和阅读这些底层能力，书、漫画、番茄、微信读书、小红书、微博……每个功能都是能单独安装、更新、卸载的应用。</p>
     <p class="hero-copy" lang="en">An embedded open app system for Read Pico. The system handles the display, touch and reading; books, comics, Tomato, WeRead, Xiaohongshu, Weibo and the rest are apps you install, update and remove on their own.</p>
-    <p class="hero-note" lang="zh">适合有自己私人服务器（比如 NAS）的用户：番茄、微信读书、小红书、微博、X、WEBTOON、虎扑这些联网应用，要在你自己的服务器上跑一个宿主（Docker 一键部署，<a class="guide-link" href="host.html">看部署教程</a>）。只看本地书和漫画不需要。</p>
-    <p class="hero-note" lang="en">Best for people with their own server (a NAS, say): the online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu) need a host running on it, one Docker deploy (<a class="guide-link" href="host.html">setup guide</a>). Local books and comics need none.</p>
+    <p class="hero-note" lang="zh">番茄、微信读书、小红书、微博、X、WEBTOON、虎扑这些联网应用要一个宿主替设备联网：有 NAS 或服务器，用 Docker 一键部署（<a class="guide-link" href="host.html">NAS 部署教程</a>）；<b>没有 NAS 或服务器，装一个 App 就能把一台安卓手机变成宿主</b>（<a class="guide-link" href="android.html">安卓宿主教程</a>）。只看本地书和漫画不需要。</p>
+    <p class="hero-note" lang="en">The online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu) need a host to go online for the device: with a NAS or server, one Docker deploy (<a class="guide-link" href="host.html">NAS guide</a>); <b>without one, a single app turns an Android phone into the host</b> (<a class="guide-link" href="android.html">Android guide</a>). Local books and comics need none.</p>
     <div class="actions">
       <a class="btn primary" href="#flash"><span lang="zh">在线刷机</span><span lang="en">Flash in your browser</span> <span>↓</span></a>
       <a class="btn secondary" href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer"><span lang="zh">查看源码</span><span lang="en">Explore the source</span> <span>↗</span></a>
@@ -261,10 +274,34 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
   </div>
 </section>
 
+<section id="host" class="reveal">
+  <div class="section-head">
+    <div><div class="section-num">04 — HOST</div><h2>No server?<br>Use a phone.</h2></div>
+    <p class="section-intro" lang="zh">联网应用的重活在宿主上做：抓取、登录、转图、打包。宿主可以跑在 NAS 上，也可以跑在一台闲置的安卓手机上，面板、应用和配对完全一样。</p>
+    <p class="section-intro" lang="en">Online apps do their heavy work on a host: fetching, signing in, converting pictures, packing. It runs on a NAS or on a spare Android phone, with the same panel, apps and pairing.</p>
+  </div>
+  <div class="hosts">
+    <a class="host-card primary" href="android.html">
+      <span class="num">A / ANDROID</span>
+      <div><h3 lang="zh">安卓手机一键当宿主</h3><h3 lang="en">An Android phone, one app.</h3>
+        <p lang="zh">没有 NAS 或服务器？装一个 App，点“启动”，手机开热点让小纸 Pico 连上就能用。内置番茄下载器；小红书直接在手机上登录，微博不用登录，X 在手机上用导入 Cookie 登录。</p>
+        <p lang="en">No NAS or server? Install one app, tap Start and let Read Pico join the phone's hotspot. The Tomato downloader is built in; Xiaohongshu signs in right on the phone, Weibo needs no sign-in, and X signs in by importing cookies.</p></div>
+      <span class="go"><span lang="zh">安卓宿主教程</span><span lang="en">Android guide</span> →</span>
+    </a>
+    <a class="host-card" href="host.html">
+      <span class="num">B / NAS · DOCKER</span>
+      <div><h3 lang="zh">NAS 或服务器上的 Docker</h3><h3 lang="en">Docker on a NAS or server.</h3>
+        <p lang="zh">群晖、威联通、Unraid、小主机、树莓派（x86_64 和 64 位 ARM）。一份 docker-compose，性能更好，还有远程画面和外网访问。</p>
+        <p lang="en">Synology, QNAP, Unraid, a mini PC or a Raspberry Pi (x86_64 or 64-bit ARM). One docker-compose file, faster, with a remote screen and outside access.</p></div>
+      <span class="go"><span lang="zh">NAS 部署教程</span><span lang="en">NAS guide</span> →</span>
+    </a>
+  </div>
+</section>
+
 <section class="reveal">
   <div class="offline">
     <div class="offline-visual"><div class="sd-card">TREADEROS<br><br>Apps/<br>books/<br>comics/<br>pictures/<div class="chip"></div></div></div>
-    <div><div class="section-num">04 — OFFLINE BY DESIGN</div><h2>Take your library<br>with you.</h2>
+    <div><div class="section-num">05 — OFFLINE BY DESIGN</div><h2>Take your library<br>with you.</h2>
       <p lang="zh">内容存在卡上，不依赖一直联网。让网络帮你收集，让设备只用来读。</p>
       <p lang="en">Content lives on the card, not on a constant connection. Let the network collect, and let the device be a place to read.</p>
       <ul class="offline-list"><li><b>→</b> <span lang="zh">正文、图片、封面都存在卡上</span><span lang="en">Text, pictures and covers kept on the card</span></li><li><b>→</b> <span lang="zh">缓存写成大文件，不拖慢 TF 卡</span><span lang="en">Caches as large files, easy on the card</span></li><li><b>→</b> <span lang="zh">重活交给宿主，设备省电</span><span lang="en">Heavy work on the host, less on the device</span></li></ul>
@@ -274,7 +311,7 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 
 <section id="developer" class="reveal">
   <div class="developer">
-    <div class="section-num">05 — FOR DEVELOPERS</div>
+    <div class="section-num">06 — FOR DEVELOPERS</div>
     <h2>Build an app.<br>Not another firmware.</h2>
     <p lang="zh">用 JavaScript 写应用：设备端描述界面，需要联网的部分写在宿主端。打包、上传、同步，不用重刷固件。从官方应用开始改起最快。</p>
     <p lang="en">Write apps in JavaScript: describe the UI on the device and put the online work on the host. Pack, upload and sync without reflashing. Starting from an official app is quickest.</p>
@@ -312,7 +349,7 @@ Please work like this:
 
 <section id="flash" class="reveal">
   <div class="section-head">
-    <div><div class="section-num">06 — FLASH</div><h2>Flash in<br>your browser.</h2></div>
+    <div><div class="section-num">07 — FLASH</div><h2>Flash in<br>your browser.</h2></div>
     <p class="section-intro" lang="zh">用电脑上的 Chrome 或 Edge，通过 USB 直接把 TreaderOS 刷进小纸 Pico，不用装任何软件。</p>
     <p class="section-intro" lang="en">Use Chrome or Edge on a computer to flash TreaderOS over USB, with nothing to install.</p>
   </div>

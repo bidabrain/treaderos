@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#eeeee8">
+<meta name="description" content="没有 NAS 或服务器时，装一个 App 把安卓手机变成 TreaderOS 宿主：热点连设备、装应用、配对、在手机上登录。">
+<link rel="icon" href="img/icon.png">
+<title>安卓宿主 — TreaderOS</title>
+<style>
+:root{--paper:#eeeee8;--ink:#181916;--muted:#666b63;--line:#c9cbc2;--green:#c9d6b3;--green-strong:#71845b;--white:#fafaf6;--warn:#8a4b2a;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman","Songti SC","STSong",serif}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+html[data-lang=zh] [lang=en],html[data-lang=en] [lang=zh]{display:none!important}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+.wrap{width:min(1080px,calc(100% - 48px));margin:auto}
+.nav{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.04em;font-size:19px;text-decoration:none}
+.brand img{width:26px;height:26px;border-radius:6px}
+.navlinks{display:flex;gap:22px;align-items:center;font-size:13px;color:#4c5049}
+.navlinks a{text-decoration:none}
+.navlinks a:hover{color:var(--green-strong)}
+.lang{border:1px solid var(--line);background:none;padding:8px 11px;font:11px var(--mono);letter-spacing:.08em}
+.hero{padding:70px 0 40px}
+.eyebrow{font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:10px}
+.eyebrow:before{content:"";width:22px;height:1px;background:var(--green-strong)}
+h1{font:clamp(44px,6vw,80px)/1 var(--serif);letter-spacing:-.06em;margin:22px 0 20px;font-weight:500}
+.lead{max-width:640px;color:#555b52;line-height:1.8;font-size:16px;margin:0}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:28px 0 0;padding:0;list-style:none}
+.toc a{display:inline-block;border:1px solid var(--line);padding:7px 11px;font:12px var(--mono);text-decoration:none;color:#4c5049}
+.toc a:hover{background:#e1e2d9}
+.need{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:36px 0 0}
+.need div{border:1px solid var(--line);padding:18px;font-size:13.5px;line-height:1.7;color:#4c5049}
+.need b{display:block;font:11px var(--mono);letter-spacing:.08em;color:var(--green-strong);margin-bottom:6px}
+.step{display:grid;grid-template-columns:120px 1fr;gap:28px;padding:54px 0;border-top:1px solid var(--line)}
+.step .num{font:11px var(--mono);color:var(--muted);letter-spacing:.06em;padding-top:10px}
+.step h2{font:clamp(28px,3.4vw,40px)/1.1 var(--serif);letter-spacing:-.04em;font-weight:500;margin:0 0 16px}
+.step p,.step li{font-size:15px;line-height:1.85;color:#3f433c}
+.step ol,.step ul{padding-left:20px;margin:10px 0}
+code{font:13px var(--mono);background:#e3e4dc;padding:1px 5px;border-radius:3px}
+pre{font:13px/1.65 var(--mono);background:#222521;color:#f1f1e9;padding:16px 18px;border-radius:4px;overflow-x:auto;margin:14px 0}
+pre code{background:none;padding:0;color:inherit}
+.note{border-left:2px solid var(--green-strong);padding:4px 0 4px 14px;color:#5f645b;font-size:14px;line-height:1.75;margin:16px 0}
+.note.warn{border-color:var(--warn)}
+figure{margin:20px 0;}
+figure img{display:block;max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:var(--white)}
+figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacing:.02em}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.device-shot{max-width:280px}
+.device-shot img{border-radius:14px;border:8px solid #242624}
+.footer{padding:40px 0 28px;border-top:1px solid var(--line);margin-top:20px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font:12px var(--mono);color:#7b8077}
+.footer a{text-decoration:none}
+@media(max-width:760px){.step{grid-template-columns:1fr;gap:8px;padding:40px 0}.need,.pair{grid-template-columns:1fr}.navlinks .hide-sm{display:none}}
+@media(max-width:460px){.wrap{width:calc(100% - 32px)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="nav">
+  <a class="brand" href="index.html"><img src="img/icon.png" alt="">TreaderOS</a>
+  <nav class="navlinks">
+    <a class="hide-sm" href="index.html"><span lang="zh">首页</span><span lang="en">Home</span></a>
+    <a class="hide-sm" href="host.html"><span lang="zh">NAS 部署</span><span lang="en">NAS setup</span></a>
+    <a href="https://github.com/bidabrain/treaderos/blob/main/host/android/README.md" target="_blank" rel="noreferrer">README ↗</a>
+    <button class="lang" id="langBtn" type="button">EN</button>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <div class="eyebrow"><span lang="zh">安卓宿主</span><span lang="en">Android host</span></div>
+  <h1><span lang="zh">没有 NAS？<br>用安卓手机当宿主</span><span lang="en">No NAS?<br>Use an Android phone.</span></h1>
+  <p class="lead" lang="zh">装一个 App，就能把一台闲置的安卓手机变成宿主。App 里跑的是和 Docker 版同一份宿主代码，面板、应用、配对都一样，还内置了番茄下载器；不用命令行，不用服务器。手机开热点让小纸 Pico 连上，或者和设备连同一个 Wi-Fi，就能用番茄、微信读书、小红书、微博、X、WEBTOON、虎扑这些联网应用。</p>
+  <p class="lead" lang="en">One app turns a spare Android phone into the host. It runs the same host code as the Docker image, so the panel, apps and pairing are the same, and it has the Tomato downloader built in; no command line, no server. Let Read Pico join the phone's hotspot, or put both on one Wi-Fi, and the online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu) work.</p>
+  <ul class="toc">
+    <li><a href="#a1">01 <span lang="zh">准备手机</span><span lang="en">Phone</span></a></li>
+    <li><a href="#a2">02 <span lang="zh">安装启动</span><span lang="en">Install</span></a></li>
+    <li><a href="#a3">03 <span lang="zh">连上设备</span><span lang="en">Network</span></a></li>
+    <li><a href="#a4">04 <span lang="zh">面板</span><span lang="en">Panel</span></a></li>
+    <li><a href="#a5">05 <span lang="zh">装应用</span><span lang="en">Apps</span></a></li>
+    <li><a href="#a6">06 <span lang="zh">设备配对</span><span lang="en">Pairing</span></a></li>
+    <li><a href="#a7">07 <span lang="zh">应用登录</span><span lang="en">Sign-ins</span></a></li>
+    <li><a href="#a8">08 <span lang="zh">升级</span><span lang="en">Upgrade</span></a></li>
+    <li><a href="#faq">FAQ</a></li>
+  </ul>
+  <div class="need">
+    <div><b lang="zh">一台安卓手机</b><b lang="en">AN ANDROID PHONE</b><span lang="zh">64 位 ARM（arm64），Android 8.0 以上。闲置的旧手机就行，最好一直插着电。</span><span lang="en">64-bit ARM (arm64), Android 8.0 or later. A spare old phone is fine; keep it on a charger.</span></div>
+    <div><b lang="zh">约 1 GB 空间</b><b lang="en">ABOUT 1 GB</b><span lang="zh">安装包约 33 MB，再加上应用的缓存和下载的书。</span><span lang="en">The app is about 33 MB, plus app caches and downloaded books.</span></div>
+    <div><b lang="zh">热点或同一个 Wi-Fi</b><b lang="en">HOTSPOT OR ONE WI-FI</b><span lang="zh">设备连手机热点（手机用流量上网），或者两边连同一个 Wi-Fi。</span><span lang="en">The device joins the phone's hotspot (the phone uses mobile data), or both join one Wi-Fi.</span></div>
+  </div>
+</section>
+
+<section class="step" id="a1">
+  <div class="num">01</div>
+  <div>
+    <h2><span lang="zh">准备一台手机</span><span lang="en">Prepare a phone</span></h2>
+    <p lang="zh">宿主要一直开着，设备才能随时同步。用一台闲置的安卓手机最合适：插着电放在家里，专门当宿主用。</p>
+    <p lang="en">The host has to stay on for the device to sync at any time. A spare Android phone works best: on a charger at home, used only as the host.</p>
+    <ul>
+      <li lang="zh">必须是 64 位 ARM 手机（近几年的安卓手机基本都是），Android 8.0 以上。</li>
+      <li lang="en">It must be a 64-bit ARM phone (nearly every recent one is), Android 8.0 or later.</li>
+      <li lang="zh">有 NAS 或常开的电脑，更推荐用 Docker 版（<a href="host.html">NAS 部署教程</a>）：性能更好，还有远程画面和外网访问。</li>
+      <li lang="en">With a NAS or an always-on computer, the Docker host is the better choice (<a href="host.html">NAS guide</a>): faster, with the remote screen and outside access.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="step" id="a2">
+  <div class="num">02</div>
+  <div>
+    <h2><span lang="zh">安装 App 并启动</span><span lang="en">Install and start</span></h2>
+    <ol>
+      <li lang="zh">在手机上打开 <a href="https://github.com/bidabrain/treaderos/releases?q=host-android&amp;expanded=true" target="_blank" rel="noreferrer">Releases 里的安卓宿主</a>，下载最新的 <code>treaderos-host-android-&lt;版本&gt;.apk</code> 安装（系统会问是否允许安装未知来源的应用，选允许）。</li>
+      <li lang="en">On the phone open <a href="https://github.com/bidabrain/treaderos/releases?q=host-android&amp;expanded=true" target="_blank" rel="noreferrer">the Android host in Releases</a>, download the latest <code>treaderos-host-android-&lt;version&gt;.apk</code> and install it (allow installing from unknown sources when asked).</li>
+      <li lang="zh">打开“TreaderOS 宿主”，点“启动”。通知栏会常驻“TreaderOS 宿主运行中”。第一次会问能不能发通知，选允许（要登录时靠通知提醒你）。</li>
+      <li lang="en">Open "TreaderOS 宿主" and tap 启动 (Start). A persistent notification shows while it runs. Allow notifications when asked; sign-in prompts arrive that way.</li>
+      <li lang="zh">点“允许后台运行”，关掉电池优化。小米、华为、OPPO、vivo 等手机还要在系统设置里给它开“自启动”和“后台运行”，否则熄屏后会被系统停掉。</li>
+      <li lang="en">Tap 允许后台运行 to turn off battery optimization. Xiaomi, Huawei, OPPO, vivo and similar phones also need auto-start and background running allowed in system settings, or the system stops it with the screen off.</li>
+    </ol>
+    <figure style="max-width:600px"><img src="img/host/android-main.png" width="600" height="346" loading="lazy" alt="安卓宿主的主界面：运行状态、打开面板、宿主地址和二维码 / The Android host's main screen: status, the panel button, host addresses with QR codes"><figcaption lang="zh">主界面上半部分：运行状态、打开面板、宿主地址和二维码（下面还有面板密码和后台运行设置）。</figcaption><figcaption lang="en">The top of the main screen: status, the panel button, host addresses with QR codes (the panel password and background settings follow below).</figcaption></figure>
+    <p class="note" lang="zh">“开机自动启动”默认打开：手机重启或 App 升级后，只要最后点的是“启动”，宿主会自己起来。</p>
+    <p class="note" lang="en">开机自动启动 (start on boot) is on by default: after a reboot or an app upgrade the host starts by itself, as long as the last tap was Start.</p>
+  </div>
+</section>
+
+<section class="step" id="a3">
+  <div class="num">03</div>
+  <div>
+    <h2><span lang="zh">让设备连上手机</span><span lang="en">Connect the device</span></h2>
+    <p lang="zh">二选一：</p>
+    <p lang="en">Either:</p>
+    <ul>
+      <li lang="zh"><b>手机热点</b>：打开手机热点，小纸 Pico 在桌面底栏左边的 Wi-Fi 里连上它。手机用移动数据替设备上网，下载书和图片会用流量。出门也能用。</li>
+      <li lang="en"><b>Hotspot</b>: turn on the phone's hotspot and join it from Wi-Fi at the bottom left of Read Pico's home screen. The phone goes online over mobile data for the device, so downloads use your data plan. Works away from home too.</li>
+      <li lang="zh"><b>同一个 Wi-Fi</b>：手机和设备连家里同一个 Wi-Fi。</li>
+      <li lang="en"><b>One Wi-Fi</b>: the phone and the device on the same home Wi-Fi.</li>
+    </ul>
+    <p lang="zh">App 主界面的“宿主地址”会列出手机在热点或 Wi-Fi 上的地址，比如 <code>http://192.168.43.1:8090</code>，下一步要用。</p>
+    <p lang="en">"宿主地址" on the main screen lists the phone's address on the hotspot or Wi-Fi, such as <code>http://192.168.43.1:8090</code>; you need it next.</p>
+  </div>
+</section>
+
+<section class="step" id="a4">
+  <div class="num">04</div>
+  <div>
+    <h2><span lang="zh">打开面板</span><span lang="en">Open the panel</span></h2>
+    <p lang="zh">在 App 里点“打开面板”，会自动登录，不用输密码。面板和 Docker 版是同一个网页。</p>
+    <p lang="en">Tap 打开面板 (Open panel) in the app; it signs in by itself. It is the same panel as the Docker host's.</p>
+    <p lang="zh">想用电脑操作，在同一个网络的电脑浏览器里打开 <code>http://手机地址:8090/panel/</code>，用 App 主界面上的面板密码登录。</p>
+    <p lang="en">To use a computer, open <code>http://&lt;phone address&gt;:8090/panel/</code> on the same network and sign in with the panel password on the app's main screen.</p>
+  </div>
+</section>
+
+<section class="step" id="a5">
+  <div class="num">05</div>
+  <div>
+    <h2><span lang="zh">装应用</span><span lang="en">Install apps</span></h2>
+    <ol>
+      <li lang="zh">在手机浏览器里打开<a href="store.html">应用商店</a>，下载想用的应用 <code>.tpk</code>。</li>
+      <li lang="en">Open the <a href="store.html">app store</a> in the phone's browser and download the apps' <code>.tpk</code> files.</li>
+      <li lang="zh">面板“应用”页点“选择 .tpk”，从手机的“下载”里选中上传。同一个应用传新版本就是升级。</li>
+      <li lang="en">On the panel's Apps tab tap 选择 .tpk and pick them from the phone's Downloads. A newer version of the same app is an upgrade.</li>
+    </ol>
+    <p class="note" lang="zh">番茄书库不用另装下载器：App 里内置了番茄下载器，番茄书库会自动连上它。</p>
+    <p class="note" lang="en">The Tomato library needs no separate downloader: one is built into the app and the Tomato app connects to it by itself.</p>
+  </div>
+</section>
+
+<section class="step" id="a6">
+  <div class="num">06</div>
+  <div>
+    <h2><span lang="zh">设备填地址并配对</span><span lang="en">Point the device and pair</span></h2>
+    <p lang="zh">和 NAS 版一样（<a href="host.html#s6">看 NAS 教程第 06 步的截图</a>）：</p>
+    <p lang="en">The same as with a NAS (<a href="host.html#s6">screenshots in step 06 of the NAS guide</a>):</p>
+    <ol>
+      <li lang="zh">设备桌面底栏右边“设置”→“宿主地址”，输入 App 上显示的地址，比如 <code>192.168.43.1:8090</code>，点“确定”。</li>
+      <li lang="en">Settings (bottom right) → "宿主地址": enter the address shown in the app, such as <code>192.168.43.1:8090</code>, and confirm.</li>
+      <li lang="zh">点“配对”，设备上显示 6 位配对码；在面板“设备”页核对一致后点“批准”。</li>
+      <li lang="en">Press "配对"; the device shows a 6-digit code. On the panel's Devices tab check it matches and press "批准".</li>
+      <li lang="zh">设备上点“从宿主同步应用”，应用就装到设备上了。</li>
+      <li lang="en">Press "从宿主同步应用" on the device to install the apps there.</li>
+    </ol>
+    <p class="note warn" lang="zh">设备只记一个配对。在 NAS 宿主和手机宿主之间切换时，每换一次地址都要重新配对一次。</p>
+    <p class="note warn" lang="en">The device keeps one pairing. Switching between a NAS host and the phone host means pairing again after each address change.</p>
+  </div>
+</section>
+
+<section class="step" id="a7">
+  <div class="num">07</div>
+  <div>
+    <h2><span lang="zh">应用登录</span><span lang="en">App sign-ins</span></h2>
+    <p lang="zh">手机上没有 NAS 版的“远程画面”。小红书、微博、X 用手机自带的浏览器内核（WebView），以“桌面版网站”模式打开网页；要登录时，登录页直接显示在手机上。</p>
+    <p lang="en">The phone has no remote screen as on a NAS. Xiaohongshu, Weibo and X use the phone's own browser engine (WebView) in "desktop site" mode, and sign-in pages show right on the phone.</p>
+    <ul>
+      <li lang="zh"><b>小红书</b>：应用卡片的“面板”里点“去登录”，手机上弹出登录页，扫码（截图后在小红书 App 里从相册扫）或用手机号登录，好了点右上角“登录好了”。登录不了也可以导入 Cookie（见下面 X 的做法）。</li>
+      <li lang="en"><b>Xiaohongshu</b>: in the card's 面板 press 去登录; a sign-in screen opens on the phone. Scan the code (screenshot it, then scan from the album in the Xiaohongshu app) or use a phone number, then tap 登录好了 at the top right. Importing cookies works too (see X below).</li>
+      <li lang="zh"><b>X</b>：<b>在安卓宿主上只能用导入 Cookie 登录</b>，X 会识别出 App 里的网页，限制在里面登录（显示 limited login）。在电脑浏览器登录 X，用 Cookie-Editor 扩展导出 Cookie（JSON），贴到 X 应用“面板”的“导入 Cookie”，点“导入”。</li>
+      <li lang="en"><b>X</b>: <b>on the Android host, sign in only by importing cookies</b>; X recognizes in-app web views and limits sign-in there (limited login). Sign in to X in a computer browser, export the cookies with the Cookie-Editor extension (JSON), paste them into 导入 Cookie in the X app's 面板 and press 导入.</li>
+      <li lang="zh"><b>微博</b>：默认用游客身份，不用登录。</li>
+      <li lang="en"><b>Weibo</b>: uses a visitor identity; no sign-in needed.</li>
+      <li lang="zh"><b>微信读书</b>：在设备上的微信读书里扫码登录，和 NAS 版一样。</li>
+      <li lang="en"><b>WeRead</b>: scan the QR code in WeRead on the device, as with a NAS.</li>
+      <li lang="zh"><b>番茄、虎扑、贴吧、WEBTOON、Joplin、Immich</b>：和 NAS 版一样。</li>
+      <li lang="en"><b>Tomato, Hupu, Tieba, WEBTOON, Joplin, Immich</b>: as with a NAS.</li>
+    </ul>
+    <p class="note" lang="zh">App 在前台时登录页直接弹出；不在前台时通知栏会提示“在手机上登录……”，点进去就是。小红书正在后台拉内容时，“去登录”会排队等它这一步用完（通常几十秒）。</p>
+    <p class="note" lang="en">With the app in front the sign-in screen opens directly; otherwise a notification "在手机上登录…" leads there. While Xiaohongshu is pulling in the background, 去登录 waits for its current step (usually under a minute).</p>
+  </div>
+</section>
+
+<section class="step" id="a8">
+  <div class="num">08</div>
+  <div>
+    <h2><span lang="zh">升级</span><span lang="en">Upgrade</span></h2>
+    <p lang="zh">从 Releases 下载新版 APK 直接覆盖安装，应用、登录和配对都保留，宿主会自动重新启动。应用的新版本照旧在面板里上传。</p>
+    <p lang="en">Download the new APK from Releases and install it over the old one; apps, sign-ins and pairing stay, and the host restarts by itself. Upload new app versions in the panel as usual.</p>
+    <p class="note warn" lang="zh">卸载 App 会删掉手机宿主里的全部数据（应用、登录、配对、下载的书）。</p>
+    <p class="note warn" lang="en">Uninstalling the app deletes all of the phone host's data (apps, sign-ins, pairings, downloaded books).</p>
+  </div>
+</section>
+
+<section class="step" id="faq">
+  <div class="num">FAQ</div>
+  <div>
+    <h2><span lang="zh">常见问题</span><span lang="en">Common problems</span></h2>
+    <ul>
+      <li lang="zh"><b>熄屏一会儿设备就连不上了</b>：手机把宿主停了。看第 02 步，关掉电池优化，给 App 开“自启动”和“后台运行”，手机插着电。</li>
+      <li lang="en"><b>The device loses the host after the screen goes off</b>: the phone stopped it. See step 02: turn off battery optimization, allow auto-start and background running, keep it charging.</li>
+      <li lang="zh"><b>设备显示“连不上宿主”</b>：确认设备连的是手机热点或同一个 Wi-Fi，地址照 App 上显示的填。重开热点后地址可能会变，变了要在设备上改地址并重新配对。</li>
+      <li lang="en"><b>"连不上宿主" on the device</b>: check the device is on the phone's hotspot or the same Wi-Fi and the address matches the app. Restarting the hotspot may change the address; then update it on the device and pair again.</li>
+      <li lang="zh"><b>手机发烫、转漫画慢</b>：手机上的图片处理比 NAS 慢，大的漫画要多等一会儿。</li>
+      <li lang="en"><b>The phone runs warm or comics convert slowly</b>: image processing on a phone is slower than on a NAS; large comics take longer.</li>
+      <li lang="zh"><b>出错了</b>：面板上点那个应用的“日志”；App 主界面的“日志”里有宿主和番茄下载器的输出。</li>
+      <li lang="en"><b>Something fails</b>: press 日志 on the app's card in the panel; 日志 on the app's main screen shows the host's and the Tomato downloader's output.</li>
+      <li lang="zh"><b>没有的功能</b>：外网隧道、远程画面和 Python 只有 Docker 版有。</li>
+      <li lang="en"><b>Not available</b>: the outside-access tunnel, the remote screen and Python exist only in the Docker host.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer class="footer">
+  <span>TreaderOS · <a href="index.html"><span lang="zh">回到首页</span><span lang="en">Back home</span></a> · <a href="host.html"><span lang="zh">NAS 部署</span><span lang="en">NAS setup</span></a></span>
+  <a href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a>
+</footer>
+</div>
+<script>
+// 语言切换，和首页共用一个记忆。/ Language switch, sharing the home page's memory.
+const html = document.documentElement;
+const btn = document.getElementById("langBtn");
+function setLang(l) {
+  html.dataset.lang = l;
+  html.lang = l === "zh" ? "zh-CN" : "en";
+  btn.textContent = l === "zh" ? "EN" : "中文";
+  document.title = l === "zh" ? "安卓宿主 — TreaderOS" : "Android host — TreaderOS";
+  try { localStorage.setItem("tos-lang", l); } catch {}
+}
+let saved = null;
+try { saved = localStorage.getItem("tos-lang"); } catch {}
+setLang(saved || ((navigator.language || "zh").startsWith("zh") ? "zh" : "en"));
+btn.addEventListener("click", () => setLang(html.dataset.lang === "zh" ? "en" : "zh"));
+</script>
+</body>
+</html>

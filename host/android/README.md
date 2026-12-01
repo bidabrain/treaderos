@@ -4,6 +4,8 @@
 
 Runs the TreaderOS host on an Android phone. The app runs the same host code as the Docker image (`host/src`, `host/panel`), so the device API, the panel and the apps are identical, and neither Read Pico nor the app packages change. Use a spare Android phone as the host when there is no NAS or always-on computer.
 
+图文教程见网页 [安卓宿主](https://bidabrain.github.io/treaderos/android.html)。/ A step-by-step guide with pictures is on the [Android host](https://bidabrain.github.io/treaderos/android.html) page.
+
 ## 要求 / Requirements
 
 - 64 位 ARM（arm64）手机，Android 8.0 及以上。/ A 64-bit ARM (arm64) phone with Android 8.0 or later.
@@ -20,6 +22,12 @@ Runs the TreaderOS host on an Android phone. The app runs the same host code as 
 “开机自动启动”默认打开：手机重启或 App 升级后，如果宿主之前在运行（最后点的是“启动”，不是“停止”），会自动启动。/ 开机自动启动 (start on boot) is on by default: after a reboot or an app upgrade the host starts again if it was running before (the last tap was Start, not Stop).
 
 热点模式下手机用移动数据上网，应用下载书和图片会用流量。/ In hotspot mode the phone uses mobile data, so book and image downloads count against it.
+
+应用登录：/ App sign-ins:
+
+- **X 在安卓宿主上只能导入 Cookie 登录**：X 会识别出 App 里的网页，限制在里面登录（显示 limited login）。在电脑浏览器登录 X，用 Cookie-Editor 导出 Cookie（JSON），贴到 X 应用“面板”的“导入 Cookie”。/ **On the Android host X signs in only by importing cookies**: X recognizes in-app web views and limits sign-in there (limited login). Sign in to X in a computer browser, export the cookies with Cookie-Editor (JSON) and paste them into 导入 Cookie in the X app's 面板.
+- 小红书：面板里点“去登录”，在手机上弹出的登录页里扫码（截图后在小红书 App 里从相册扫）或用手机号登录；也可以导入 Cookie。/ Xiaohongshu: press 去登录 in its panel and sign in on the screen that opens on the phone, by code (screenshot it and scan from the album in the Xiaohongshu app) or phone number; importing cookies also works.
+- 微博用游客身份，不用登录。/ Weibo uses a visitor identity; no sign-in.
 
 ## 和 Docker 版的区别 / Differences from the Docker host
 
@@ -41,10 +49,10 @@ Runs the TreaderOS host on an Android phone. The app runs the same host code as 
 
 Phones lack desktop Chromium. The app keeps a hidden WebView (the phone's own Chromium engine, not a headless browser) in the host process with remote debugging on; the host drives it over CDP (Playwright) through `127.0.0.1:9223`, and app code stays unchanged.
 
-- 不冒充桌面浏览器：UA、Client Hints、屏幕和触摸都是这台手机的真实情况，前后一致，网站看到的是一台安卓手机，给的是手机版页面。/ It does not pose as a desktop browser: the UA, client hints, screen and touch are the phone's real ones and agree, so sites see an Android phone and serve mobile pages.
-- 应用要登录时，面板上点“去登录”：App 在前台时直接打开登录页，不在前台时通知栏会提示，点进去。登录页里就是宿主用的那个 WebView，在手机上登录好点“登录好了”（面板上点也行）。/ When an app needs a sign-in, tap 去登录 in the panel: with the app in front the sign-in screen opens directly, otherwise a notification leads there. It shows the very WebView the host uses; sign in on the phone and tap 登录好了 (or use the panel's button).
+- 用“桌面版网站”模式，和手机 Chrome 菜单里勾“桌面版网站”一样：UA 和 Client Hints（经安卓的正式接口）一起改成 Linux 桌面、非移动设备，两边一致，按 1280×900 的桌面窗口排版；网站给桌面版页面，和 Docker 宿主一样（小红书只有桌面版页面才有登录码和应用要读的数据）。/ It runs in "desktop site" mode, as when ticking "Desktop site" in mobile Chrome: the UA and the client hints (through Android's official API) both say Linux desktop and not mobile, and pages lay out as a 1280x900 desktop window; sites serve desktop pages like for the Docker host (only Xiaohongshu's desktop pages have the sign-in code and the data the app reads).
+- 应用要登录时，面板上点“去登录”：App 在前台时直接打开登录页，不在前台时通知栏会提示，点进去。登录页里就是宿主用的那个 WebView，在手机上登录好点“登录好了”（面板上点也行）。别的应用（比如小红书在后台拉内容）正在用浏览器时，“去登录”会排队等它这一步用完（最多 3 分钟），登录期间别的应用排队等着。/ When an app needs a sign-in, tap 去登录 in the panel: with the app in front the sign-in screen opens directly, otherwise a notification leads there. It shows the very WebView the host uses; sign in on the phone and tap 登录好了 (or use the panel's button). While another app (say Xiaohongshu pulling in the background) uses the browser, 去登录 waits for its current step (up to 3 minutes), and other apps wait during the sign-in.
 - 只有一个页面、一份 Cookie，所有应用共用（不同网站互不影响）；卸载应用不会清掉它在 WebView 里的登录。/ There is one page and one cookie jar shared by all apps (different sites do not interfere); uninstalling an app does not clear its sign-in in the WebView.
-- 在 App 里嵌入的网页不能用 Google 账号登录（Google 的规定），X 请用用户名和密码登录。/ Google accounts cannot sign in inside an embedded web view (Google's rule); sign in to X with a username and password.
+- X 会识别出内嵌的网页、限制在里面登录（显示 limited login），所以在安卓宿主上只能导入 Cookie；小红书在手机上也不方便扫码。这时在电脑浏览器登录，用 Cookie-Editor 导出 Cookie，贴到应用面板里的“导入 Cookie”。/ X recognizes an embedded web view and limits sign-in there (limited login), and scanning Xiaohongshu's code on the same phone is awkward. Then sign in on a computer browser, export the cookies with Cookie-Editor and paste them into the app panel's 导入 Cookie (import cookies).
 - 网站会不会对手机 WebView 做额外的风控检查，要以真机上的实际情况为准。/ Whether a site applies extra risk checks to a phone WebView can only be judged on a real phone.
 
 ## 内部做法 / How it works
@@ -73,3 +81,11 @@ cd host/android
 Release builds are signed with `~/.android/treaderos-host.keystore` (alias `host`, password `android`); without it the APK is unsigned. On a `host-android-v<version>` tag CI restores it from the `HOST_KEYSTORE_BASE64` secret and publishes a Release; the version is in `version.properties`.
 
 调试版在 x86_64 模拟器上也能跑：Node 用 x86_64 版，番茄下载器靠模拟器自带的 ARM 转译。/ Debug builds run on the x86_64 emulator too: Node uses its x86_64 build and the Tomato downloader runs through the emulator's ARM translation.
+
+## CI
+
+工作流 `.github/workflows/host-android.yml`：/ The `.github/workflows/host-android.yml` workflow:
+
+- main 上 `host/src`、`host/panel`、`host/package*.json` 或 `host/android` 有改动时编调试版，只检查能编过，不发布。宿主代码和面板在编译时打进 APK，所以改了面板或宿主，安卓版也跟着重新编。/ Changes on main under `host/src`, `host/panel`, `host/package*.json` or `host/android` build a debug APK to check it compiles; nothing is published. The host code and panel are bundled at build time, so panel or host changes rebuild the Android app too.
+- 打 tag `host-android-v<版本>`（和 `version.properties` 的 `versionName` 一致）时编发布版，用 Secret 里的 keystore 签名、核对签名后发布 GitHub Release（`treaderos-host-android-<版本>.apk`）。/ A `host-android-v<version>` tag (matching `versionName` in `version.properties`) builds the release APK, signs it with the keystore from the secret, checks the signature and publishes a GitHub Release (`treaderos-host-android-<version>.apk`).
+- 安卓工程的改动不会触发 Docker 镜像和固件的构建。/ Changes to the Android project do not trigger the Docker image or firmware builds.

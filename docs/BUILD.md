@@ -9,6 +9,7 @@
 | `apps/` | 官方应用，见 [apps/README.md](../apps/README.md) / Official apps |
 | `community/` | 社区投稿的应用，见 [community/README.md](../community/README.md) / Community apps |
 | `host/` | 应用宿主（Node.js，Docker 部署），见 [host/README.md](../host/README.md) / The app host |
+| `host/android/` | 安卓宿主 App（同一份宿主代码跑在手机上），见 [host/android/README.md](../host/android/README.md) / The Android host app |
 | `sdcard/` | TF 卡模板 / TF card template |
 | `tools/` | 打包（`tpk.py`）、应用检查（`check_apps.py`）、渲染测试（`render/`）、字体和开机画面工具 / Packing, checks, render tests |
 | `docs/` | 设计（[DESIGN.md](DESIGN.md)）、应用开发（[APP_GUIDE.md](APP_GUIDE.md)）、安装（[INSTALL.md](INSTALL.md)）/ Docs |

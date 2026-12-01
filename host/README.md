@@ -39,9 +39,9 @@ ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is no
 
 ## 在安卓手机上运行 / Run on an Android phone
 
-没有 NAS 时，也可以用安卓手机（arm64，Android 8+）当宿主：App 里跑的是同一份宿主代码，内置番茄下载器，手机开热点让设备连上就能用；小红书、微博、X 用手机自带的 WebView 当浏览器，登录在手机上进行；没有 Python。见 [android/README.md](android/README.md)。
+**没有 NAS 或服务器时，装一个 App 就能把安卓手机（arm64，Android 8+）变成宿主**：App 里跑的是同一份宿主代码，内置番茄下载器，手机开热点让设备连上就能用；小红书、微博、X 用手机自带的 WebView 当浏览器，登录在手机上进行，X 在手机上只能导入 Cookie 登录；没有 Python、远程画面和外网隧道。见 [android/README.md](android/README.md) 和网页教程 [安卓宿主](https://bidabrain.github.io/treaderos/android.html)。
 
-Without a NAS, an Android phone (arm64, Android 8+) can be the host: the app runs the same host code with the Tomato downloader built in, and the device joins the phone's hotspot. Xiaohongshu, Weibo and X use the phone's own WebView as the browser, with sign-in on the phone; there is no Python. See [android/README.md](android/README.md).
+**Without a NAS or server, one app turns an Android phone (arm64, Android 8+) into the host**: it runs the same host code with the Tomato downloader built in, and the device joins the phone's hotspot. Xiaohongshu, Weibo and X use the phone's own WebView as the browser with sign-in on the phone, and X signs in there only by importing cookies; there is no Python, remote screen or tunnel. See [android/README.md](android/README.md) and the [Android host](https://bidabrain.github.io/treaderos/android.html) guide.
 
 ## 外网访问（可选）/ Outside access (optional)
 
