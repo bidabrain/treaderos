@@ -3,7 +3,9 @@
 package com.treaderos.host
 
 import android.content.Context
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
@@ -24,6 +26,25 @@ object HostFiles {
     fun tomatoLog(c: Context) = File(logs(c), "tomato.log")
     fun tomatoDir(c: Context) = File(c.filesDir, "tomato")
     private fun passwordFile(c: Context) = File(c.filesDir, "admin-password")
+
+    // 用户最后一次是点了“启动”还是“停止”：开机或 App 升级后据此决定要不要自动启动。宿主崩溃不算停止。
+    // Whether the user last tapped Start or Stop: after a reboot or an app upgrade this decides whether to start
+    // again. A host crash does not count as stopping.
+    private fun wantedFile(c: Context) = File(c.filesDir, "run-wanted")
+    private fun noAutostartFile(c: Context) = File(c.filesDir, "no-autostart")
+
+    fun wanted(c: Context) = wantedFile(c).exists()
+
+    fun setWanted(c: Context, on: Boolean) {
+        if (on) wantedFile(c).writeText("1") else wantedFile(c).delete()
+    }
+
+    /// 开机自动启动，默认开。/ Start on boot; on by default.
+    fun autostart(c: Context) = !noAutostartFile(c).exists()
+
+    fun setAutostart(c: Context, on: Boolean) {
+        if (on) noAutostartFile(c).delete() else noAutostartFile(c).writeText("1")
+    }
 
     /// 面板密码：第一次用时随机生成 12 位，存在 App 私有目录。/ The panel password: 12 random characters made on
     /// first use, kept in app-private storage.
@@ -87,6 +108,40 @@ object HostFiles {
         if (f.exists()) return
         f.parentFile?.mkdirs()
         f.writeText("{\n  \"server\": \"http://127.0.0.1:$TOMATO_PORT\"\n}\n")
+    }
+
+    /// 用面板密码登录本机宿主，返回 tos_session Cookie；失败返回 null。/ Sign in to the local host with the panel
+    /// password; returns the tos_session cookie, or null on failure.
+    fun panelSignIn(c: Context): String? = try {
+        val conn = java.net.URL("http://127.0.0.1:$PORT/panel/api/login").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 3000
+        conn.readTimeout = 5000
+        conn.setRequestProperty("content-type", "application/json")
+        conn.setRequestProperty("x-tos-panel", "1")
+        conn.outputStream.use { it.write(JSONObject().put("password", password(c)).toString().toByteArray()) }
+        if (conn.responseCode == 200) conn.getHeaderField("Set-Cookie")?.substringBefore(';') else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /// 以面板身份 POST 一个面板接口，返回状态码（连不上是 -1）。/ POST a panel API as the panel; returns the status
+    /// code (-1 when unreachable).
+    fun panelPost(c: Context, path: String, body: String): Int = try {
+        val cookie = panelSignIn(c) ?: return -1
+        val conn = java.net.URL("http://127.0.0.1:$PORT$path").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 3000
+        conn.readTimeout = 30000
+        conn.setRequestProperty("content-type", "application/json")
+        conn.setRequestProperty("x-tos-panel", "1")
+        conn.setRequestProperty("cookie", cookie)
+        conn.outputStream.use { it.write(body.toByteArray()) }
+        conn.responseCode
+    } catch (e: Exception) {
+        -1
     }
 
     data class Address(val label: String, val ip: String) {

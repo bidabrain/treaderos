@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- 面板和宿主都在本机 127.0.0.1 上走 HTTP。/ The panel and host speak plain HTTP on 127.0.0.1. -->
     <application
@@ -29,6 +30,14 @@
         </activity>
         <activity android:name=".PanelActivity" android:label="宿主面板" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".LogActivity" android:label="日志" />
+        <!-- 在手机上登录：和宿主同一个进程，才能显示宿主用的那个 WebView。/ Sign in on the phone: in the host's process
+             so it can show the WebView the host uses. -->
+        <activity
+            android:name=".LoginActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:excludeFromRecents="true"
+            android:label="登录"
+            android:process=":host" />
 
         <!-- 宿主在自己的进程里跑：Node 一个进程只能起一次，停止就结束这个进程。/ The host runs in its own process:
              Node starts once per process, and stopping ends that process. -->
@@ -41,5 +50,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local server for an e-ink reader on the same Wi-Fi or hotspot" />
         </service>
+
+        <!-- 开机、App 升级后按上次的状态自动启动宿主。/ Start the host after a reboot or an upgrade if it was running. -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -72,6 +72,9 @@ function kvSave() {
 const filesDir = join(dataDir, "files");
 const running = new Set();
 let cdp = null;
+const WEBVIEW = process.env.TOS_WEBVIEW === "1";
+const PAGE_EVENTS = ["request", "response", "requestfinished", "requestfailed", "console", "dialog", "download", "popup",
+  "framenavigated", "frameattached", "framedetached", "load", "domcontentloaded", "websocket", "pageerror", "filechooser"];
 
 /* ---- Python ---- */
 
@@ -310,10 +313,22 @@ const ctx = {
       const endpoint = await acquireBrowser();
       let page;
       try {
+        // Node 在安卓上报 android，playwright-core 不认识会直接报错；它只用平台来找浏览器程序，这里连的是现成的
+        // WebView，当成 linux 就行（只在安卓宿主的 worker 里）。/ Node reports android on Android, which playwright-core
+        // rejects; it only uses the platform to find browser binaries, and here it attaches to an existing WebView, so
+        // linux will do (only in the Android host's workers).
+        if (WEBVIEW && process.platform === "android") Object.defineProperty(process, "platform", { value: "linux" });
+        // 安卓 App 进程里 os.tmpdir() 不看 TMPDIR、退回没有权限的 /tmp；Playwright 要在临时目录建文件夹。/ In an
+        // Android app process os.tmpdir() ignores TMPDIR and falls back to /tmp, which is not writable; Playwright
+        // makes folders in the temp directory.
+        if (WEBVIEW && process.env.TMPDIR) (await import("node:os")).default.tmpdir = () => process.env.TMPDIR;
         const pw = await import("playwright-core");
-        if (!cdp || !cdp.isConnected()) cdp = await pw.chromium.connectOverCDP(endpoint);
+        if (!cdp || !cdp.isConnected()) cdp = await pw.chromium.connectOverCDP(endpoint, { timeout: 30000 });
         const context = cdp.contexts()[0] || (await cdp.newContext());
-        page = await context.newPage();
+        // 安卓宿主的 WebView 开不了新标签：用它唯一的页面，用完不关。/ The Android host's WebView cannot open tabs: use
+        // its only page and keep it open afterwards.
+        page = WEBVIEW ? context.pages()[0] : await context.newPage();
+        if (!page) throw new Error("手机上的浏览器没有页面");
         let timer;
         return await Promise.race([
           fn(page, context),
@@ -322,7 +337,14 @@ const ctx = {
           }),
         ]).finally(() => clearTimeout(timer));
       } finally {
-        await page?.close().catch(() => {});
+        if (WEBVIEW && page) {
+          // 摘掉应用挂的监听，回到空白页，下一个应用拿到的是干净的页面。/ Drop the app's listeners and go back to a
+          // blank page so the next app gets a clean one.
+          for (const ev of PAGE_EVENTS) page.removeAllListeners(ev);
+          await page.goto("about:blank").catch(() => {});
+        } else {
+          await page?.close().catch(() => {});
+        }
         parentPort.postMessage({ type: "browser-release" });
       }
     },

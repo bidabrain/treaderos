@@ -18,9 +18,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 // 在 App 里打开本机宿主的管理面板（和 Docker 版同一个网页）。App 知道面板密码，先替用户登录，把会话 Cookie 交给
 // WebView，手机上不用再输密码。
@@ -35,22 +32,6 @@ class PanelActivity : ComponentActivity() {
     private val pick = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         pending?.onReceiveValue(uris.toTypedArray())
         pending = null
-    }
-
-    // 登录拿到 tos_session，失败就返回 null（面板会显示自己的登录页）。/ Sign in for tos_session; null on failure
-    // (the panel then shows its own sign-in page).
-    private fun signIn(): String? = try {
-        val c = URL("$base/panel/api/login").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.connectTimeout = 3000
-        c.readTimeout = 5000
-        c.setRequestProperty("content-type", "application/json")
-        c.setRequestProperty("x-tos-panel", "1")
-        c.outputStream.use { it.write(JSONObject().put("password", HostFiles.password(this)).toString().toByteArray()) }
-        if (c.responseCode == 200) c.getHeaderField("Set-Cookie")?.substringBefore(';') else null
-    } catch (e: Exception) {
-        null
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -81,7 +62,7 @@ class PanelActivity : ComponentActivity() {
             return
         }
         lifecycleScope.launch {
-            val cookie = withContext(Dispatchers.IO) { signIn() }
+            val cookie = withContext(Dispatchers.IO) { HostFiles.panelSignIn(this@PanelActivity) }
             if (cookie != null) {
                 CookieManager.getInstance().setCookie(base, "$cookie; Path=/")
                 CookieManager.getInstance().flush()

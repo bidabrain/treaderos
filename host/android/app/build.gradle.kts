@@ -101,11 +101,11 @@ val tomatoBinary = tasks.register("tomatoBinary") {
 
 /* ---- 宿主代码 / Host code ---- */
 
-// host/src、panel 和只装安卓要的 npm 依赖（sharp 的 WebAssembly 版；不要 playwright 和 noVNC，安卓上没有浏览器）打成
+// host/src、panel 和只装安卓要的 npm 依赖（sharp 的 WebAssembly 版、控制 WebView 用的 playwright-core；不要 noVNC）打成
 // assets/host.zip，旁边的 host.version 是它的 SHA-256，App 据此判断要不要重新解压。
-// host/src, panel and only the npm packages Android needs (sharp's WebAssembly build; no playwright or noVNC since
-// there is no browser) zipped into assets/host.zip; host.version next to it is its SHA-256, telling the app when to
-// unpack again.
+// host/src, panel and only the npm packages Android needs (sharp's WebAssembly build and playwright-core to drive the
+// WebView; no noVNC) zipped into assets/host.zip; host.version next to it is its SHA-256, telling the app when to unpack
+// again.
 val hostRoot = rootProject.file("..")
 val npm = if (System.getProperty("os.name").lowercase().contains("windows")) "npm.cmd" else "npm"
 val stage = layout.buildDirectory.dir("hostbundle/host")
@@ -133,7 +133,6 @@ val hostNpm = tasks.register<Exec>("hostNpm") {
                 "--no-audit", "--no-fund", "@img/sharp-wasm32@0.34.5")
         }
         val nm = stage.get().dir("node_modules").asFile
-        File(nm, "playwright-core").deleteRecursively()
         File(nm, "@novnc").deleteRecursively()
         File(nm, "@img").listFiles()?.filter { it.name.startsWith("sharp-") && it.name != "sharp-wasm32" }?.forEach { it.deleteRecursively() }
         File(nm, ".bin").deleteRecursively()
@@ -184,8 +183,10 @@ android {
 
     buildTypes {
         debug {
-            // 模拟器（x86_64）也能跑。/ Runs on the x86_64 emulator too.
-            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+            // 默认带上 x86_64，模拟器也能跑；只给手机装时加 -PphoneOnly，只带 arm64，包小一半。
+            // x86_64 is included by default for the emulator; add -PphoneOnly for an arm64-only build half the size,
+            // for installing on a phone.
+            ndk { abiFilters += if (project.hasProperty("phoneOnly")) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64") }
         }
         release {
             ndk { abiFilters += listOf("arm64-v8a") }
@@ -237,4 +238,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.webkit:webkit:1.12.1")
 }

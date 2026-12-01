@@ -33,6 +33,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -102,6 +104,7 @@ class MainActivity : ComponentActivity() {
         var addresses by remember { mutableStateOf(HostFiles.addresses()) }
         var password by remember { mutableStateOf(HostFiles.password(this)) }
         var exempt by remember { mutableStateOf(batteryExempt()) }
+        var autostart by remember { mutableStateOf(HostFiles.autostart(this)) }
         LaunchedEffect(Unit) {
             while (true) {
                 version = withContext(Dispatchers.IO) { health() }
@@ -167,12 +170,23 @@ class MainActivity : ComponentActivity() {
                 fontSize = 14.sp,
             )
             if (!exempt) Button(onClick = { askBattery() }) { Text("允许后台运行") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("开机自动启动", fontSize = 16.sp)
+                    Text("手机重启或 App 升级后，如果宿主之前在运行，就自动启动。", fontSize = 13.sp)
+                }
+                Switch(
+                    checked = autostart,
+                    onCheckedChange = { autostart = it; HostFiles.setAutostart(this@MainActivity, it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Color.Black),
+                )
+            }
             HorizontalDivider()
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { startActivity(Intent(this@MainActivity, LogActivity::class.java)) }) { Text("日志") }
             }
-            Text("手机上的宿主没有浏览器和 Python：小红书、微博、X 这类要浏览器的应用用不了。内置了番茄下载器，番茄书库直接能用。", fontSize = 13.sp)
+            Text("小红书、微博、X 用手机自带的浏览器内核（WebView）抓取，要登录时登录页会在手机上打开。内置了番茄下载器，番茄书库直接能用。手机上的宿主没有 Python。", fontSize = 13.sp)
             Spacer(Modifier.height(24.dp))
         }
     }

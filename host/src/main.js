@@ -10,6 +10,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceApi } from "./api-device.js";
 import { BrowserService, VNC_PORT } from "./browser.js";
+import { WebViewBrowser } from "./browser-webview.js";
 import { bridge } from "./vnc-proxy.js";
 import { panelApi } from "./api-panel.js";
 import { Devices } from "./devices.js";
@@ -28,6 +29,13 @@ const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 
+// 应用的中文名（manifest.name 可以是字符串或 {zh, en}），没有就用 id。/ An app's Chinese name (manifest.name is a
+// string or {zh, en}), else its id.
+function appName(manifest, id) {
+  const n = manifest?.name;
+  return String((n && typeof n === "object" ? n.zh || n.en : n) || id);
+}
+
 export function createHost({ dataDir, adminPassword, port = Number(process.env.PORT || 8090) }) {
   const layout = migrate(dataDir, (msg) => console.log(msg));
   const keys = loadKeys(layout.host);
@@ -35,7 +43,11 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
   const settings = new Settings(layout);
   const logs = new Logs(layout);
   const devices = new Devices(layout.host);
-  const browser = new BrowserService(layout, logs);
+  // 安卓宿主（TOS_WEBVIEW=1）用 App 里的 WebView 当浏览器。/ The Android host (TOS_WEBVIEW=1) uses the app's WebView as
+  // the browser.
+  const browser = process.env.TOS_WEBVIEW === "1"
+    ? new WebViewBrowser(layout, logs, { nameOf: (id) => appName(store.current(id)?.manifest, id) })
+    : new BrowserService(layout, logs);
   const runner = new Runner(store, settings, logs, browser);
   const tunnel = new Tunnel(layout.host, port, logs, { envToken: process.env.TUNNEL_TOKEN || "" });
   const scheduler = new Scheduler({ store, settings, runner, logs, layout, tickMs: Number(process.env.SCHEDULE_TICK_MS || 30000) });

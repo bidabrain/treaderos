@@ -41,6 +41,14 @@ class HostService : Service() {
         if (!started) {
             started = true
             hold()
+            WebBrowser.prepareProcess()
+            WebBrowser.create(this)
+            LoginWatcher.start(this)
+            try {
+                CdpBridge.start()
+            } catch (e: Exception) {
+                HostFiles.nodeLog(this).appendText("CDP bridge failed: $e\n")
+            }
             Thread(null, { runHost() }, "node", 16L * 1024 * 1024).start()
         }
         return START_STICKY
@@ -93,13 +101,14 @@ class HostService : Service() {
                 "TMPDIR=${tmp.absolutePath}",
                 // 手机上没有这些程序：对应的功能报“这个宿主没有”。/ The phone lacks these programs: those features
                 // report that this host has none.
-                "CHROMIUM_PATH=/nonexistent/chromium",
                 "CLOUDFLARED=/nonexistent/cloudflared",
                 "PYTHON=/nonexistent/python3",
                 "TZ=${java.util.TimeZone.getDefault().id}",
                 // 宿主自己的日志在面板里看；不再逐行写进 host.log，免得一直变大。/ The host's own logs are in the panel;
                 // not copying every line into host.log keeps it from growing forever.
                 "LOG_STDOUT=0",
+                // 浏览器用 App 里的 WebView。/ The browser is the app's WebView.
+                "TOS_WEBVIEW=1",
             )
             // 用真实路径：/data/user/0 是 /data/data 的链接，main.js 拿自己的真实路径和 argv[1] 比，对不上就不启动。
             // The real path: /data/user/0 links to /data/data, and main.js compares its real path with argv[1],
@@ -134,10 +143,12 @@ class HostService : Service() {
         private const val NOTIFY_ID = 1
 
         fun start(c: Context) {
+            HostFiles.setWanted(c, true)
             c.startForegroundService(Intent(c, HostService::class.java))
         }
 
         fun stop(c: Context) {
+            HostFiles.setWanted(c, false)
             c.startService(Intent(c, HostService::class.java).setAction(ACTION_STOP))
         }
     }

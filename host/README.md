@@ -39,9 +39,9 @@ ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is no
 
 ## 在安卓手机上运行 / Run on an Android phone
 
-没有 NAS 时，也可以用安卓手机（arm64，Android 8+）当宿主：App 里跑的是同一份宿主代码，内置番茄下载器，手机开热点让设备连上就能用；没有浏览器和 Python，小红书、微博、X 用不了。见 [android/README.md](android/README.md)。
+没有 NAS 时，也可以用安卓手机（arm64，Android 8+）当宿主：App 里跑的是同一份宿主代码，内置番茄下载器，手机开热点让设备连上就能用；小红书、微博、X 用手机自带的 WebView 当浏览器，登录在手机上进行；没有 Python。见 [android/README.md](android/README.md)。
 
-Without a NAS, an Android phone (arm64, Android 8+) can be the host: the app runs the same host code with the Tomato downloader built in, and the device joins the phone's hotspot. There is no browser or Python, so Xiaohongshu, Weibo and X do not work. See [android/README.md](android/README.md).
+Without a NAS, an Android phone (arm64, Android 8+) can be the host: the app runs the same host code with the Tomato downloader built in, and the device joins the phone's hotspot. Xiaohongshu, Weibo and X use the phone's own WebView as the browser, with sign-in on the phone; there is no Python. See [android/README.md](android/README.md).
 
 ## 外网访问（可选）/ Outside access (optional)
 

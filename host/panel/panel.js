@@ -142,15 +142,22 @@ $("tunnel-save").addEventListener("click", async () => {
 
 let rfb = null;
 
+let phone = false;
+
 async function loadBrowser() {
   const st = await api("GET", "/browser");
+  phone = st.mode === "phone";
   $("browser-status").textContent = !st.available
     ? "这个宿主镜像里没有浏览器。"
     : (st.running ? "浏览器开着" : "浏览器没开（应用要用时会自己打开）")
       + (st.holder ? "，" + st.holder + " 正在用" : "")
       + (st.queued ? "，还有 " + st.queued + " 个在排队" : "")
       + (st.profile ? "（" + st.profile + " 的资料）" : "")
-      + (st.login ? "。" + st.login.app + " 的登录模式：在下面的画面里登录，好了点“登录好了”" : "");
+      + (st.login ? "。" + st.login.app + (phone
+        ? " 的登录模式：登录页已在手机上打开（没打开就点手机通知栏里的提示），登好了在手机上点“登录好了”"
+        : " 的登录模式：在下面的画面里登录，好了点“登录好了”") : "");
+  // 安卓宿主没有远程画面：登录在手机上进行。/ The Android host has no remote screen: sign-in happens on the phone.
+  $("browser-start").hidden = phone;
   $("browser-human").replaceChildren(
     ...st.human.map((h) => el("p", { class: "notice" }, el("strong", {}, h.app), "：" + h.reason,
       h.loginUrl && !st.login ? el("button", { onclick: () => startLogin(h.app, h.loginUrl) }, "去登录") : "")),
@@ -161,11 +168,12 @@ async function loadBrowser() {
 async function startLogin(app, url) {
   closeScreen();
   try {
-    await api("POST", "/browser/login", { app, url });
+    phone = (await api("POST", "/browser/login", { app, url })).mode === "phone";
   } catch (e) {
     $("browser-status").textContent = "进不了登录模式：" + e.message;
     return;
   }
+  if (phone) return loadBrowser();
   await openScreen();
 }
 
