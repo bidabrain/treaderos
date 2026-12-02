@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.13
+
+- 画布：画面回到之前出现过的样子时（比如地图来回平移）不再偶尔不刷新、看着像卡住。
+
 ## 0.0.12
 
 - 新增画布积木：应用可以按坐标贴图块、画矩形和文字，点哪里就知道点在哪，只刷新变了的地方；用来做棋盘、小游戏（应用清单写 runtime 2）。

@@ -156,6 +156,7 @@ typedef struct {
     int index;          // TAB 的分段 / TAB segment
     bool bw;            // 只有黑白，可以 DU / Black and white only, DU-safe
     bool shown;         // 图已经画出来过，指纹里算过 / Its picture has been drawn and folded into the hash
+    bool diffed;        // 这次比较里画布已经按指令比过 / This diff already compared it op by op as a canvas
     uint32_t hash;
 } box_t;
 
@@ -1587,9 +1588,9 @@ static tos_present_t plan(dirty_t d) {
 
 // 新旧两帧里同一位置的画布：只把变了的指令占的地方算进去。/ A canvas at the same place in both frames: only the
 // area of the ops that changed counts.
-static const box_t* canvas_at(const frame_t* f, const box_t* b) {
+static box_t* canvas_at(const frame_t* f, const box_t* b) {
     for (int i = 0; i < f->boxes.n; i++) {
-        const box_t* o = &f->boxes.v[i];
+        box_t* o = &f->boxes.v[i];
         if (o->role == BX_CANVAS && o->page == b->page && same_rect(o->r, b->r)) return o;
     }
     return NULL;
@@ -1601,27 +1602,32 @@ static tos_present_t diff(void) {
     // when only the canvas changed and the spots are far apart, they are refreshed separately, not the space between.
     EpdRect areas[1 + TOS_PRESENT_MORE];
     int area_n = 0;
+    for (int i = 0; i < s_cur.boxes.n; i++) s_cur.boxes.v[i].diffed = false;
+    for (int i = 0; i < s_prev.boxes.n; i++) s_prev.boxes.v[i].diffed = false;
     for (int i = 0; i < s_cur.boxes.n; i++) {
         box_t* b = &s_cur.boxes.v[i];
         if (b->role != BX_CANVAS || !on_screen(b) || found(&s_prev, b->page, b)) continue;
-        const box_t* o = canvas_at(&s_prev, b);
+        box_t* o = canvas_at(&s_prev, b);
         if (!o) continue;
         EpdRect cd[1 + TOS_PRESENT_MORE];
         const int n = tcanvas_dirty(o->node->canvas, o->node->value, b->node->canvas, b->node->value, b->r.width,
                                     b->r.height, cd, 1 + TOS_PRESENT_MORE);
         for (int k = 0; k < n && area_n < 1 + TOS_PRESENT_MORE; k++)
             areas[area_n++] = (EpdRect){b->r.x + cd[k].x, b->r.y + cd[k].y, cd[k].width, cd[k].height};
-        // 处理过了：下面的整块比较当它没变。/ Handled: the whole-box comparison below treats it as unchanged.
-        b->hash = o->hash;
+        // 处理过了：下面的整块比较跳过这一对。不能把新指纹改成旧的：改了以后旧指纹会一帧帧传下去，画面回到早先
+        // 那样时就被当成没变、不刷。/ Handled: the whole-box comparison below skips the pair. The new hash must not be
+        // set to the old one: the old hash would then pass from frame to frame, and returning to an earlier picture
+        // would look unchanged and not refresh.
+        b->diffed = o->diffed = true;
     }
     if (header_hash(&s_cur) != header_hash(&s_prev)) dirty_add(&d, (EpdRect){0, 0, s_w, header_h()}, false);
     for (int i = 0; i < s_cur.boxes.n; i++) {
         box_t* b = &s_cur.boxes.v[i];
-        if (on_screen(b) && !found(&s_prev, b->page, b)) dirty_add(&d, b->r, b->bw);
+        if (on_screen(b) && !b->diffed && !found(&s_prev, b->page, b)) dirty_add(&d, b->r, b->bw);
     }
     for (int i = 0; i < s_prev.boxes.n; i++) {
         box_t* b = &s_prev.boxes.v[i];
-        if (on_screen(b) && !found(&s_cur, b->page, b)) dirty_add(&d, b->r, b->bw);
+        if (on_screen(b) && !b->diffed && !found(&s_cur, b->page, b)) dirty_add(&d, b->r, b->bw);
     }
     if (s_cur.pages != s_prev.pages) dirty_add(&d, pager_rect(), false);
     if (s_pending.width > 0) dirty_add(&d, s_pending, true);
