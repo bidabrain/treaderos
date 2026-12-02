@@ -23,6 +23,12 @@ online apps: Tomato, WeRead, Xiaohongshu, Weibo, X and WEBTOON).
 
 Connect over USB-C and **keep the screen awake** (USB is off in deep sleep).
 
+有没有新固件可以在设备上查：设置 › 版本 › 检查更新（要连着 Wi-Fi）。有新版会列出更新内容和网页刷机的二维码，用升级包刷，设置和数据都保留。每版的变化见 [CHANGELOG.md](CHANGELOG.md)。
+
+To see whether newer firmware exists, open Settings › Version › Check for updates on the device (Wi-Fi needed); it
+lists the changes and a QR code for the web flasher. Use the upgrade to keep settings and data. See
+[CHANGELOG.md](CHANGELOG.md) for each version.
+
 ### 网页刷机（推荐）/ In the browser (recommended)
 
 用电脑上的 Chrome 或 Edge 打开 [项目主页](https://bidabrain.github.io/treaderos/#flash)，拖入下载的固件，选一种方式：

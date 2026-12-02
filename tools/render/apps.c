@@ -100,6 +100,18 @@ static const char* qidian_host(const char* path) {
     if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
     return NULL;
 }
+// 查最新固件的回答：0.0.12，发布说明里带 0.0.12、0.0.11、0.0.10 三段更新记录。/ The latest-firmware answer: 0.0.12,
+// with changelog sections 0.0.12, 0.0.11 and 0.0.10 in its notes.
+static const char* release_newer(const char* path) {
+    if (strcmp(path, "github:release")) return NULL;
+    return "{\"name\":\"TreaderOS 0.0.12 · 最新构建 / latest build\",\"published_at\":\"2026-12-20T00:00:00Z\","
+           "\"body\":\"刷机说明\\n\\n<!-- changelog -->\\n## 0.0.12\\n\\n- 第十二版的改动\\n- 另一条\\n\\n## 0.0.11\\n\\n- 第十一版的改动"
+           "\\n\\n## 0.0.10\\n\\n- 当前这版\\n<!-- /changelog -->\\n\"}";
+}
+static const char* release_same(const char* path) {
+    if (strcmp(path, "github:release")) return NULL;
+    return "{\"name\":\"TreaderOS 0.0.10 · 最新构建 / latest build\",\"body\":\"\"}";
+}
 void xfer_stub_received(const char* name);
 
 #define W 684
@@ -662,6 +674,30 @@ int main(int argc, char** argv) {
         tos_net_status(&st);
         check("light sleep and 2 minutes come back", st.lock_idle == 2 && st.lock_mode == 0);
     }
+    // 检查更新：没联网给出原因；已是最新；有新版时列出比当前新的两段更新记录和刷机网页二维码。/ Update check: a
+    // reason when offline; up to date; with a newer build, the two newer changelog sections and the flashing QR code.
+    tos_js_set_info("0.0.10", "");
+    tap_text("版本");
+    shot("launcher_update");
+    check("the update page offers a check", find_any("检查更新"));
+    tap_text("检查更新");
+    settle_net();
+    check("an unreachable GitHub gives a reason", find_any("没查成") || find_any("检查更新"));
+    g_net_answer = release_same;
+    tap_text("检查更新");
+    settle_net();
+    shot("launcher_update_latest");
+    check("the same version reads as up to date", find_any("再查一次") && tos_ui_has_text("没有更新"));
+    g_net_answer = release_newer;
+    tap_text("再查一次");
+    settle_net();
+    shot("launcher_update_newer");
+    check("a newer build lists its changes", tos_ui_has_text("第十二版的改动") && tos_ui_has_text("第十一版的改动"));
+    check("the current version's notes are not listed", !tos_ui_has_text("当前这版"));
+    check("the flashing page is offered as a QR code", tos_ui_has_text("bidabrain.github.io/treaderos/#flash"));
+    g_net_answer = NULL;
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
     while (tos_ui_page() > 0) tos_ui_turn(-1);
     launcher();
     tap_text("Wi-Fi");   // 底栏左边：Wi-Fi / The dock's left button: Wi-Fi

@@ -421,6 +421,14 @@ Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level an
 
 **Wi-Fi 照 Treader 的做法存多个**：列表加密放在卡上 `TreaderOS/wifi.bin`（`read_pico_wifi_vault`，AES-256-GCM），钥匙是 NVS `tos/wkey` 里的 32 字节随机数，单拿卡或单看 NVS 都拿不到密码。联网时按顺序试：TreaderOS 保存的（最近连上的在前）、`config.json` 里手写的、Treader 当前的网络（`rp_wifi/credentials`，只读）、Treader 卡上保存的（`treader/wifi/known.bin`，用 Treader 的 `rp_wifi/card_key` 只读）。保存了不止一个时先扫描，只连在范围里的，最多试 3 个。Wi-Fi 页可以搜索附近的网络、点一下输密码保存（`ui.keyboard`）；点一个保存的网络可以“优先使用”（排到最前，下次联网先用它，正连着别的网络时下个请求前断开换过来；`config.json` 和 Treader 的网络会连密码一起存进自己的列表，原处不动）或忘记自己保存的。JS 接口：`os.wifi.known()`、`os.wifi.scan()`、`os.wifi.save(ssid, password)`、`os.wifi.prefer(ssid)`、`os.wifi.forget(ssid)`，密码只进不出（固件 0.0.9 起有 `prefer`）。
 
+**检查固件更新**（固件 0.0.10 起）：设置 › 版本 › 检查更新。设备直接用 HTTPS 问 GitHub 上的“最新构建”发布（`api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-latest`，地址写死在固件里，不经宿主、不带令牌，只在用户点的时候查），版本号取发布名，按数字逐段和当前版本比；有新版时显示版本号、发布说明里 `<!-- changelog -->` 标记之间比当前新的几段（`docs/CHANGELOG.md`，CI 用 `tools/release_notes.py` 写进发布说明），以及网页刷机的二维码。只查不装，不做 OTA。JS 接口 `os.firmware.latest()` 只有桌面能用，只交出发布名和说明。
+
+Firmware update check (from 0.0.10): Settings › Version › Check for updates asks GitHub's latest-build release
+directly over HTTPS (a fixed address, no host, no token, only when tapped), compares the version in its name number by
+number, and when newer shows the version, the changelog sections newer than this one from between the notes'
+`<!-- changelog -->` markers (written from `docs/CHANGELOG.md` by `tools/release_notes.py` in CI) and a QR code for the
+web flasher. It never downloads or installs; no OTA.
+
 键盘：英文布局左下角“ABC / abc”切大小写，数字符号布局左下角“#+= / 123”切第二页符号（`[]{}#%^*+=`、``\|~<>$` ``、引号和下划线），够输入常见的 Wi-Fi 密码。`ui.keyboard({title, value, placeholder, chinese})` 不经输入框直接打开键盘，返回 `Promise<string|null>`，取消得到 `null`。
 
 ### 7.14 图片解码和内存 / Picture decoding and memory

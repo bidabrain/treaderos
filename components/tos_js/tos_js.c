@@ -1083,7 +1083,7 @@ static void put_fn(JSValueConst obj, const char* name, JSCFunction* fn, int argc
 /* ---- 联网（异步，Promise）/ Networking (async, Promises) ---- */
 
 // 发出去还没回来的请求：回来时按编号找到对应的 Promise。/ Requests in flight; results find their Promise by id.
-typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL, PK_SCAN, PK_PACK } pkind_t;
+typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL, PK_SCAN, PK_PACK, PK_RELEASE } pkind_t;
 #define MAX_PENDING 8
 typedef struct {
     int job;
@@ -1885,6 +1885,13 @@ static JSValue js_wifi_save(JSContext* c, JSValueConst t, int argc, JSValueConst
     return JS_NewBool(c, ok);
 }
 
+// os.firmware.latest() → Promise<{name, body, published}>：GitHub 上的“最新构建”。只有桌面能用。/ The latest build
+// on GitHub. Launcher only.
+static JSValue js_firmware_latest(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    return promise_for(c, tos_net_submit_release(), PK_RELEASE, NULL);
+}
+
 // os.wifi.prefer(ssid)：排到最前，下次联网先用它（连着别的网络时，下个请求前断开重连）。/ Moves it to the front so the
 // next connection uses it (when on another network, it drops and rejoins before the next request).
 static JSValue js_wifi_prefer(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
@@ -2002,6 +2009,24 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             JS_FreeValue(c, list);
             v = error_value(c, r->error[0] ? r->error : "扫描失败");
         }
+    } else if (q->kind == PK_RELEASE) {
+        // 最新固件：只交出发布名和说明（版本号在名字里，更新记录在说明末尾）。/ Latest firmware: only the release
+        // name and notes go to JS (the version is in the name, the changelog at the end of the notes).
+        JSValue rel = r->err == ESP_OK && r->status == 200 && r->body ? JS_ParseJSON(c, r->body, r->len, "release") : JS_UNDEFINED;
+        if (JS_IsObject(rel)) {
+            v = JS_NewObject(c);
+            JS_SetPropertyStr(c, v, "name", JS_GetPropertyStr(c, rel, "name"));
+            JS_SetPropertyStr(c, v, "body", JS_GetPropertyStr(c, rel, "body"));
+            JS_SetPropertyStr(c, v, "published", JS_GetPropertyStr(c, rel, "published_at"));
+            ok = true;
+        } else {
+            if (JS_IsException(rel)) JS_FreeValue(c, JS_GetException(c));
+            v = error_value(c, r->err != ESP_OK ? (r->error[0] ? r->error : "连不上 GitHub，稍后再试")
+                             : r->status == 404 ? "最新固件正在发布，过几分钟再试"
+                             : r->status == 403 || r->status == 429 ? "GitHub 暂时不让查（次数太多），过一会儿再试"
+                                                                    : "GitHub 出错，稍后再试");
+        }
+        JS_FreeValue(c, rel);
     } else if (q->kind == PK_PACK) {
         // 下到内存里，再追加进打包缓存（不在卡上建小文件）。/ Downloaded into memory, then appended to the pack cache
         // (no small file on the card).
@@ -2770,6 +2795,9 @@ static void install_api(void) {
     put_fn(wifi, "forget", js_wifi_forget, 1);
     put_fn(wifi, "prefer", js_wifi_prefer, 1);
     JS_SetPropertyStr(s_ctx, os, "wifi", wifi);
+    JSValue fw = JS_NewObject(s_ctx);
+    put_fn(fw, "latest", js_firmware_latest, 0);
+    JS_SetPropertyStr(s_ctx, os, "firmware", fw);
     JS_SetPropertyStr(s_ctx, g, "os", os);
     JSValue remote = JS_NewObject(s_ctx);
     put_fn(remote, "call", js_remote_call, 2);

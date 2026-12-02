@@ -302,6 +302,9 @@ bool tos_ui_find(int handler, int index, int* x, int* y);
 /// 测试用：当前页上文字是 text、能点的格子（或标题按钮）的中心。/ Tests: centre of a tappable box (or header button)
 /// on the current page whose text is text.
 bool tos_ui_find_text(const char* text, int* x, int* y);
+/// 当前页面（所有页）有没有哪一块的文字含 needle，不管能不能点（测试用）。/ Whether any box on the current page (all
+/// pages) has text containing needle, tappable or not (for tests).
+bool tos_ui_has_text(const char* needle);
 
 #ifdef __cplusplus
 }

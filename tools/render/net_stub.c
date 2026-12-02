@@ -73,6 +73,15 @@ int tos_net_submit_link(int mode) {
     return s_seq;
 }
 
+// 查最新固件：路径记成 github:release，测试用 g_net_answer 回答。/ The latest-firmware check: recorded as path
+// github:release, answered by tests through g_net_answer.
+int tos_net_submit_release(void) {
+    if (s_n >= 16) return 0;
+    snprintf(s_path[s_n], sizeof(s_path[0]), "github:release");
+    s_ready[s_n++] = ++s_seq;
+    return s_seq;
+}
+
 int tos_net_submit_scan(void) {
     if (s_n >= 16) return 0;
     s_ready[s_n++] = ++s_seq;

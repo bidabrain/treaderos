@@ -387,7 +387,7 @@ function settingsPage() {
   });
 
   body.push({ type: "section", text: "系统" });
-  body.push({ type: "row", text: "版本", value: info.version });
+  body.push({ type: "row", text: "版本", value: info.version, chevron: true, onTap() { go("update"); } });
   body.push({ type: "row", text: "字体", value: info.font || "内置" });
   body.push({ type: "row", text: "拼音词库", value: info.ime ? "有" : "没有（放 ime/pinyin-v1.bin）" });
   body.push({ type: "text", text: "换 TF 卡或拷完应用后，关机或重启再开。" });
@@ -405,6 +405,86 @@ function settingsPage() {
     buttons: [{ text: "取消", onTap() { stopPairing(); draw(); } }],
   };
   ui.render({ title: "设置", back: true, body, dialog });
+}
+
+/* ---- 固件更新 / Firmware updates ---- */
+
+// 只查不装：连 GitHub 看“最新构建”的版本号，比当前新就列出更新记录里比当前新的几段，请用户到网页刷机。不做 OTA。
+// Check only, never install: ask GitHub for the latest build's version; when newer, list the changelog sections newer
+// than this one and send the user to flash it from the website. No OTA.
+const FLASH_URL = "https://bidabrain.github.io/treaderos/#flash";
+let update = null;          // {state: "checking" | "latest" | "newer" | "error", version, notes, error}
+
+// "0.0.10" 这样的版本号按数字逐段比：a 比 b 新返回正数。/ Compare versions like "0.0.10" part by part as numbers: a
+// positive result means a is newer.
+function versionCmp(a, b) {
+  const pa = String(a).split("."), pb = String(b).split(".");
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (parseInt(pa[i], 10) || 0) - (parseInt(pb[i], 10) || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+// 从发布说明的 <!-- changelog --> 里挑出比 current 新的版本：[{version, lines}]，新的在前。/ Pick the versions newer
+// than current from the notes' <!-- changelog --> block: [{version, lines}], newest first.
+function newerNotes(body, current) {
+  const m = /<!-- changelog -->([\s\S]*?)<!-- \/changelog -->/.exec(String(body || ""));
+  if (!m) return [];
+  const out = [];
+  for (const part of m[1].split(/^## /m).slice(1)) {
+    const lines = part.split("\n");
+    const version = lines[0].trim();
+    if (!/^\d+(\.\d+)+$/.test(version) || versionCmp(version, current) <= 0) continue;
+    out.push({ version, lines: lines.slice(1).map((l) => l.trim()).filter((l) => l.startsWith("- ")).map((l) => l.slice(2)) });
+  }
+  return out;
+}
+
+async function checkUpdate() {
+  const current = os.info().version;
+  update = { state: "checking" };
+  draw();
+  try {
+    const rel = await os.firmware.latest();
+    const m = /TreaderOS\s+(\d+(?:\.\d+)+)/.exec(String(rel.name || ""));
+    if (!m) throw new Error("没认出最新版本号");
+    const version = m[1];
+    update = versionCmp(version, current) > 0 ? { state: "newer", version, notes: newerNotes(rel.body, current) } : { state: "latest", version };
+  } catch (e) {
+    update = { state: "error", error: e.message };
+  }
+  if (page === "update") draw();
+}
+
+function updatePage() {
+  const info = os.info();
+  const body = [{ type: "row", text: "当前版本", value: info.version }];
+  if (!update || update.state === "error") {
+    if (update) body.push({ type: "text", text: "没查成：" + update.error });
+    body.push({ type: "button", text: "检查更新", primary: true, onTap: checkUpdate });
+    body.push({ type: "text", text: "连 GitHub 查最新固件，要先连上 Wi-Fi。只查不装，固件请到网页上刷。" });
+  } else if (update.state === "checking") {
+    body.push({ type: "text", text: "正在连 GitHub 查最新固件…" });
+  } else if (update.state === "latest") {
+    body.push({ type: "row", text: "最新版本", value: update.version });
+    body.push({ type: "text", text: "没有更新，当前已是最新。" });
+    body.push({ type: "button", text: "再查一次", onTap: checkUpdate });
+  } else {
+    body.push({ type: "row", text: "最新版本", value: update.version });
+    body.push({ type: "text", text: "有新版本。请在电脑上打开下面的网页，用“升级”刷机（设置、Wi-Fi 和卡上数据都保留）；也可以用手机扫码打开。" });
+    body.push({ type: "qr", value: FLASH_URL, size: 300 });
+    body.push({ type: "text", text: "bidabrain.github.io/treaderos" });
+    if (update.notes.length) {
+      body.push({ type: "section", text: "更新内容" });
+      for (const n of update.notes.slice(0, 8)) {
+        body.push({ type: "section", text: n.version });
+        body.push({ type: "text", text: n.lines.length ? n.lines.map((l) => "· " + l).join("\n") : "（没有写更新内容）" });
+      }
+      if (update.notes.length > 8) body.push({ type: "text", text: "更早的还有 " + (update.notes.length - 8) + " 个版本，见网页上的更新记录。" });
+    }
+  }
+  ui.render({ title: "固件更新", back: true, body });
 }
 
 /* ---- Wi-Fi ---- */
@@ -570,6 +650,7 @@ function draw() {
   if (page === "manage") managePage();
   else if (page === "settings") settingsPage();
   else if (page === "wifi") wifiPage();
+  else if (page === "update") updatePage();
   else if (page === "wallpaper") wallpaperPage();
   else if (page === "order") orderPage();
   else if (page === "recents") recentsPage();
@@ -584,7 +665,7 @@ app.onBack(() => {
   else if (picking) picking = null;
   else if (moving) moving = null;
   else if (pairing) stopPairing();
-  else if (page === "wallpaper" || page === "order") page = "settings";
+  else if (page === "wallpaper" || page === "order" || page === "update") page = "settings";
   else if (page !== "home") page = "home";
   note = "";
   draw();

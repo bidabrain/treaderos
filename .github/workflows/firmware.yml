@@ -122,6 +122,14 @@ jobs:
               print(f"new_version={'true' if code == 404 else 'false'}", file=out)
           PY
 
+      # 发布说明末尾带上 docs/CHANGELOG.md 最新的几段，夹在 <!-- changelog --> 标记之间：设备“检查更新”只读这一个
+      # 发布，从里面挑出比自己新的版本显示。/ The release notes end with the newest sections of docs/CHANGELOG.md
+      # between <!-- changelog --> markers: the device's update check reads only this release and shows the versions
+      # newer than itself.
+      - name: Release notes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: python3 tools/release_notes.py "${{ steps.pkg.outputs.version }}" "${{ github.sha }}" notes
+
       - name: Publish latest build
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
@@ -129,18 +137,7 @@ jobs:
           tag_name: treaderos-latest
           target_commitish: ${{ github.sha }}
           name: TreaderOS ${{ steps.pkg.outputs.version }} · 最新构建 / latest build
-          body: |
-            main 上最新的 TreaderOS（${{ steps.pkg.outputs.version }}，提交 ${{ github.sha }}），一有改动就自动替换。刷机方法见 docs/INSTALL.md。
-
-            - `treaderos-${{ steps.pkg.outputs.version }}-full.bin`：全量包。**第一次装 TreaderOS 必须擦除设备后写全量包**（网页刷机选“完整安装”并勾“擦除设备”），TreaderOS 的分区表和其他固件不同。
-            - `treaderos-${{ steps.pkg.outputs.version }}-upgrade.bin`：升级包，写到 0x10000；设置、Wi-Fi 和卡上数据都保留。
-            - `treaderos-${{ steps.pkg.outputs.version }}-sdcard.zip`：TF 卡文件（字体、拼音词库、自带应用）。第一次装解压到 FAT32 TF 卡根目录。
-            - `treaderos-${{ steps.pkg.outputs.version }}-apps.zip`：官方应用包，每个应用最新的 `.tpk`（宿主和设备用同一个包）：在宿主面板上传，或拷进 TF 卡 `Apps/.inbox/`。
-
-            The latest TreaderOS on main, replaced on every change; see docs/INSTALL.md. `-full.bin`: the first install must
-            erase the device, then write the full image (TreaderOS has its own partition table). `-upgrade.bin` at
-            0x10000: upgrade, keeping settings and data. `-sdcard.zip`: unzip to the root of a FAT32 TF card on first install. `-apps.zip`: the
-            official app packages (one `.tpk` serves host and device), uploaded in the host panel or copied into Apps/.inbox/.
+          body_path: notes/latest.md
           files: out/*
           make_latest: true
 
@@ -151,9 +148,6 @@ jobs:
           tag_name: treaderos-v${{ steps.pkg.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: TreaderOS ${{ steps.pkg.outputs.version }}
-          body: |
-            TreaderOS ${{ steps.pkg.outputs.version }} 第一次构建。之后同一版本号上的修改只更新“最新构建”（treaderos-latest）。刷机方法见 docs/INSTALL.md。
-            First build of TreaderOS ${{ steps.pkg.outputs.version }}; later changes under the same version only update
-            the latest build (treaderos-latest). See docs/INSTALL.md.
+          body_path: notes/version.md
           files: out/*
           make_latest: false

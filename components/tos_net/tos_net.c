@@ -754,6 +754,75 @@ static const char* card_why(int e, char* buf, size_t cap) {
     return buf;
 }
 
+/* ---- 查最新固件 / Latest firmware ---- */
+
+// 只读这一个固定地址：TreaderOS 的“最新构建”发布（发布说明末尾带更新记录）。/ Only this fixed address: TreaderOS's
+// latest-build release (its notes end with the changelog).
+#define RELEASE_URL "https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-latest"
+#define RELEASE_MAX (128 * 1024)
+
+static void run_release(tos_net_result_t* r) {
+    if (s_ap) {
+        r->err = ESP_ERR_INVALID_STATE;
+        snprintf(r->error, sizeof(r->error), "设备热点开着，先停掉传文件");
+        return;
+    }
+    if ((r->err = wifi_up()) != ESP_OK) {
+        tos_net_status_t st;
+        tos_net_status(&st);
+        snprintf(r->error, sizeof(r->error), "%s", st.last_error);
+        return;
+    }
+    // 先放掉连宿主的连接，免得两份 TLS 同时占内存。/ Drop the host connection first so two TLS sessions do not share
+    // the memory.
+    keep_drop();
+    esp_http_client_config_t cfg = {
+        .url = RELEASE_URL,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = HTTP_TIMEOUT_MS,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .buffer_size = 4096,
+        .buffer_size_tx = 1024,
+        .user_agent = "TreaderOS",
+        .disable_auto_redirect = true,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) {
+        r->err = ESP_ERR_NO_MEM;
+        snprintf(r->error, sizeof(r->error), "内存不足");
+        return;
+    }
+    esp_http_client_set_header(c, "Accept", "application/vnd.github+json");
+    char* buf = NULL;
+    size_t len = 0;
+    esp_err_t err = esp_http_client_open(c, 0);
+    if (err == ESP_OK && esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+    if (err == ESP_OK) {
+        r->status = esp_http_client_get_status_code(c);
+        buf = heap_caps_malloc(RELEASE_MAX + 1, PSRAM);
+        if (!buf) err = ESP_ERR_NO_MEM;
+        while (err == ESP_OK && len < RELEASE_MAX) {
+            const int n = esp_http_client_read(c, buf + len, (int)(RELEASE_MAX - len));
+            if (n < 0) err = ESP_FAIL;
+            if (n <= 0) break;
+            len += (size_t)n;
+        }
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+    if (err != ESP_OK) {
+        heap_caps_free(buf);
+        r->err = err;
+        r->status = 0;
+        snprintf(r->error, sizeof(r->error), "连不上 GitHub，稍后再试");
+        return;
+    }
+    buf[len] = 0;
+    r->body = buf;
+    r->len = len;
+    ESP_LOGI(TAG, "release check -> %d, %u bytes", r->status, (unsigned)len);
+}
+
 static void run(job_t* j, tos_net_result_t* r) {
     memset(r, 0, sizeof(*r));
     r->job = j->job;
@@ -763,6 +832,10 @@ static void run(job_t* j, tos_net_result_t* r) {
     }
     if (!strncmp(j->method, "LINK", 4)) {
         run_link(j->method[4] - '0', r);
+        return;
+    }
+    if (!strcmp(j->method, "RELS")) {
+        run_release(r);
         return;
     }
     // 开着热点时连不了外网。/ No internet while the hotspot is on.
@@ -1082,6 +1155,19 @@ int tos_net_submit_scan(void) {
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "SCAN");
     j.path = dup_psram("scan");
+    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+        job_free(&j);
+        return 0;
+    }
+    return j.job;
+}
+
+int tos_net_submit_release(void) {
+    if (!s_jobs) return 0;
+    job_t j = {0};
+    j.job = ++s_seq;
+    snprintf(j.method, sizeof(j.method), "RELS");
+    j.path = dup_psram("release");
     if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;

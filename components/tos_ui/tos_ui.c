@@ -1706,6 +1706,14 @@ bool tos_ui_find(int handler, int index, int* x, int* y) {
     return false;
 }
 
+bool tos_ui_has_text(const char* needle) {
+    for (int i = 0; needle && i < s_cur.boxes.n; i++) {
+        const tos_node_t* n = s_cur.boxes.v[i].node;
+        if (n && ((n->text && strstr(n->text, needle)) || (n->value && strstr(n->value, needle)))) return true;
+    }
+    return false;
+}
+
 bool tos_ui_find_text(const char* text, int* x, int* y) {
     const bool modal = has_dialog(&s_cur);
     for (int i = 0; i < s_cur.boxes.n; i++) {

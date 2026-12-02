@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Treader contributors
+# SPDX-License-Identifier: Apache-2.0
+"""写固件发布说明：固定的刷机说明，末尾带 docs/CHANGELOG.md 最新的几段（夹在 <!-- changelog --> 标记之间）。
+
+设备“设置 › 版本 › 检查更新”只读“最新构建”这一个发布，从标记之间挑出比自己新的版本显示。
+
+Write the firmware release notes: the fixed flashing notes, ending with the newest sections of docs/CHANGELOG.md
+between <!-- changelog --> markers. The device's update check reads only the latest build's release and shows the
+versions newer than itself from between the markers.
+
+  python tools/release_notes.py <version> <commit> <out dir>   → <out>/latest.md, <out>/version.md
+"""
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+KEEP = 12   # 带最新的几段 / How many of the newest sections to carry
+
+
+def changelog():
+    text = (ROOT / "docs" / "CHANGELOG.md").read_text(encoding="utf-8")
+    parts = re.split(r"(?m)^## ", text)[1:]
+    body = "\n\n".join("## " + p.strip() for p in parts[:KEEP])
+    return "\n\n## 更新记录 / Changelog\n\n<!-- changelog -->\n" + body + "\n<!-- /changelog -->\n"
+
+
+def main():
+    ver, sha, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    out.mkdir(parents=True, exist_ok=True)
+    latest = f"""main 上最新的 TreaderOS（{ver}，提交 {sha}），一有改动就自动替换。刷机方法见 docs/INSTALL.md。
+
+- `treaderos-{ver}-full.bin`：全量包。**第一次装 TreaderOS 必须擦除设备后写全量包**（网页刷机选“完整安装”并勾“擦除设备”），TreaderOS 的分区表和其他固件不同。
+- `treaderos-{ver}-upgrade.bin`：升级包，写到 0x10000；设置、Wi-Fi 和卡上数据都保留。
+- `treaderos-{ver}-sdcard.zip`：TF 卡文件（字体、拼音词库、自带应用）。第一次装解压到 FAT32 TF 卡根目录。
+- `treaderos-{ver}-apps.zip`：官方应用包，每个应用最新的 `.tpk`（宿主和设备用同一个包）：在宿主面板上传，或拷进 TF 卡 `Apps/.inbox/`。
+
+The latest TreaderOS on main, replaced on every change; see docs/INSTALL.md. `-full.bin`: the first install must
+erase the device, then write the full image (TreaderOS has its own partition table). `-upgrade.bin` at
+0x10000: upgrade, keeping settings and data. `-sdcard.zip`: unzip to the root of a FAT32 TF card on first install. `-apps.zip`: the
+official app packages (one `.tpk` serves host and device), uploaded in the host panel or copied into Apps/.inbox/."""
+    fixed = f"""TreaderOS {ver} 第一次构建。之后同一版本号上的修改只更新“最新构建”（treaderos-latest）。刷机方法见 docs/INSTALL.md。
+First build of TreaderOS {ver}; later changes under the same version only update
+the latest build (treaderos-latest). See docs/INSTALL.md."""
+    tail = changelog()
+    (out / "latest.md").write_text(latest + tail, encoding="utf-8")
+    (out / "version.md").write_text(fixed + tail, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

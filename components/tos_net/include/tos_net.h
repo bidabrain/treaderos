@@ -103,6 +103,11 @@ int tos_net_submit_scan(void);
 /// and keeps it on (no idle shutdown), 2 opens the device hotspot, 0 lets go. The result body is JSON
 /// {"mode","ip","ssid","password"}. While the hotspot is on, ordinary requests fail at once.
 int tos_net_submit_link(int mode);
+/// 排一个“查最新固件”的请求：直接问 GitHub 上 TreaderOS 的“最新构建”发布（地址写死在固件里，不经宿主、不带令牌），
+/// 结果的 body 是 GitHub 回的 JSON。只给设置页用。/ Queue a "latest firmware" request: asks GitHub directly for
+/// TreaderOS's latest-build release (the address is fixed in the firmware; no host, no token); the result body is
+/// GitHub's JSON. For the settings page only.
+int tos_net_submit_release(void);
 /// 下个请求前断开 Wi-Fi，重新挑网络（保存了新网络后用）。/ Drop Wi-Fi before the next request and pick a network
 /// again (after saving a new one).
 void tos_net_wifi_changed(void);
