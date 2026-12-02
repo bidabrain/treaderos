@@ -691,7 +691,17 @@ int main(int argc, char** argv) {
     settle_net();
     check("the secured network is saved first", tos_net_wifi_known(k, 4) == 2 && !strcmp(k[0].ssid, "Home-5G"));
     shot("launcher_wifi_saved");
-    tap_text("Cafe");   // 已保存：再点一下也只是保存 / Already saved: tapping again only saves
+    // 点保存的第二个网络：选“优先使用”，它排到最前。/ Tap the second saved network and choose "优先使用": it moves to
+    // the front.
+    tap_text("Cafe");
+    shot("launcher_wifi_pick");
+    check("a saved network offers prefer and forget", find_any("优先使用") && find_any("忘记"));
+    tap_text("优先使用");
+    check("preferring moves it to the front", tos_net_wifi_known(k, 4) == 2 && !strcmp(k[0].ssid, "Cafe"));
+    shot("launcher_wifi_preferred");
+    tap_text("Cafe");   // 已经最先：只剩取消和忘记 / Already first: only cancel and forget
+    check("the first network has no prefer button", !find_any("优先使用") && find_any("忘记"));
+    tap_text("取消");
     put_inbox("demo.hello-1.0.0.tpk");
     launcher();
     open_app("demo.hello");

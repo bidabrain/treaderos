@@ -54,6 +54,16 @@ esp_err_t tos_net_wifi_forget(const char* ssid) {
     snprintf(s_st.ssid, sizeof(s_st.ssid), "%s", s_known_n ? s_known[0].ssid : "");
     return ESP_OK;
 }
+esp_err_t tos_net_wifi_prefer(const char* ssid) {
+    for (int i = 0; i < s_known_n; i++)
+        if (!strcmp(s_known[i].ssid, ssid)) {
+            const tos_wifi_known_t k = s_known[i];
+            memmove(s_known + 1, s_known, sizeof(*s_known) * (size_t)i);
+            s_known[0] = k;
+            return ESP_OK;
+        }
+    return ESP_ERR_NOT_FOUND;
+}
 void tos_net_wifi_changed(void) {}
 int tos_net_submit_link(int mode) {
     if (s_n >= 16 || s_link_n >= 16) return 0;

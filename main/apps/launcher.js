@@ -16,6 +16,7 @@ let page = os.startPage() === "recents" ? "recents" : "home"; // home | recents 
 let confirming = null;      // 等确认要卸载的应用 / App waiting for uninstall confirmation
 let wiping = false;         // 卸载时连数据一起删，等第二次确认 / Uninstalling with its data, awaiting the second confirmation
 let forgetting = null;      // 等确认要忘记的 Wi-Fi / Wi-Fi waiting for forget confirmation
+let netPick = null;         // 点开的保存网络 {ssid, own, first} / The saved network tapped open
 let pairing = null;         // {code, pairId} 配对中 / Pairing in progress
 let pollTimer = 0;
 let busy = "";              // 正在做的事 / What is in progress
@@ -442,16 +443,19 @@ function wifiPage() {
   const st = os.host.status();
   const body = [{ type: "section", text: "保存的网络（联网时按这个顺序试）" }];
   if (!known.length) body.push({ type: "text", text: "还没有保存的 Wi-Fi。在下面搜索附近的网络，点一下输入密码。" });
-  for (const k of known) {
+  // 点一个网络：优先使用（排到最前，下次联网先用它）或忘记（只有自己保存的能忘记）。/ Tapping a network: prefer it
+  // (to the front, used first next time) or forget it (only our own can be forgotten).
+  known.forEach((k, i) => {
     const own = k.source === "own";
     body.push({
       type: "row",
       text: k.ssid,
       sub: SOURCE_NAMES[k.source] + (st.online && st.ssid === k.ssid ? " · 已连接" : ""),
-      value: own ? "忘记" : "",
-      onTap: own ? () => { forgetting = k.ssid; draw(); } : undefined,
+      value: i === 0 ? "最先试" : "",
+      chevron: true,
+      onTap() { netPick = { ssid: k.ssid, own, first: i === 0 }; draw(); },
     });
-  }
+  });
   if (note) body.push({ type: "text", text: note });
   body.push({ type: "section", text: "附近的网络" });
   body.push({ type: "button", text: scanning ? "正在搜索…" : "搜索附近的网络", disabled: scanning, onTap: scanNearby });
@@ -468,7 +472,24 @@ function wifiPage() {
       });
     }
   }
-  const dialog = forgetting && {
+  const choose = netPick && {
+    title: "“" + netPick.ssid + "”",
+    text: netPick.first ? "已经排在最前，联网时先试它。" : "优先使用：排到最前，下次联网先用它；正连着别的网络时会换过来。",
+    buttons: [
+      { text: "取消", onTap() { netPick = null; draw(); } },
+      ...(netPick.own ? [{ text: "忘记", onTap() { forgetting = netPick.ssid; netPick = null; draw(); } }] : []),
+      ...(netPick.first ? [] : [{
+        text: "优先使用",
+        primary: true,
+        onTap() {
+          note = os.wifi.prefer(netPick.ssid) ? "“" + netPick.ssid + "”排到最前了，下次联网先用它" : "没改成（卡写不进）";
+          netPick = null;
+          draw();
+        },
+      }]),
+    ],
+  };
+  const dialog = choose || forgetting && {
     title: "忘记“" + forgetting + "”？",
     text: "从卡上的列表里删掉这个网络和它的密码。",
     buttons: [
@@ -558,6 +579,7 @@ function draw() {
 app.onBack(() => {
   if (wiping) wiping = false;
   else if (confirming) confirming = null;
+  else if (netPick) netPick = null;
   else if (forgetting) forgetting = null;
   else if (picking) picking = null;
   else if (moving) moving = null;

@@ -310,6 +310,34 @@ esp_err_t tos_net_wifi_forget(const char* ssid) {
     return err;
 }
 
+esp_err_t tos_net_wifi_prefer(const char* ssid) {
+    if (!ssid || !ssid[0]) return ESP_ERR_INVALID_ARG;
+    char pass[65];
+    bool found = false;
+    tos_wifi_known_t tmp[1];
+    lock();
+    known_locked(tmp, 0, ssid, pass, &found);
+    wifi_vault_t* v = found ? heap_caps_calloc(1, sizeof(*v), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    esp_err_t err = !found ? ESP_ERR_NOT_FOUND : v ? ESP_OK : ESP_ERR_NO_MEM;
+    if (err == ESP_OK && !vault_read(OWN_PATH, "tos", "wkey", v)) err = ESP_FAIL;
+    // 记成比别的都新：现在，或者比列表里最新的再新一点（钟没对、或别的网络记得比现在还新时）。/ Stamp it newer than
+    // all others: now, or just past the newest in the list (no clock yet, or another stamped later than now).
+    uint32_t t = now_or_zero();
+    if (err == ESP_OK)
+        for (int i = 0; i < v->count; i++)
+            if (strcmp(v->items[i].ssid, ssid) && v->items[i].last_ok >= t) t = v->items[i].last_ok + 1;
+    if (err == ESP_OK && !wifi_vault_put(v, ssid, pass, t ? t : 1)) err = ESP_FAIL;
+    if (err == ESP_OK) err = own_write(v);
+    wifi_vault_wipe(pass, sizeof(pass));
+    if (v) {
+        wifi_vault_wipe(v, sizeof(*v));
+        heap_caps_free(v);
+    }
+    unlock();
+    ESP_LOGI(TAG, "prefer network: %s", err == ESP_OK ? "ok" : esp_err_to_name(err));
+    return err;
+}
+
 void tos_wifi_joined(const char* ssid) {
     const uint32_t t = now_or_zero();
     if (!t) return;

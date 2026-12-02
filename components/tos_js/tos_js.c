@@ -1885,6 +1885,17 @@ static JSValue js_wifi_save(JSContext* c, JSValueConst t, int argc, JSValueConst
     return JS_NewBool(c, ok);
 }
 
+// os.wifi.prefer(ssid)：排到最前，下次联网先用它（连着别的网络时，下个请求前断开重连）。/ Moves it to the front so the
+// next connection uses it (when on another network, it drops and rejoins before the next request).
+static JSValue js_wifi_prefer(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* ssid = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    const bool ok = ssid && tos_net_wifi_prefer(ssid) == ESP_OK;
+    if (ssid) JS_FreeCString(c, ssid);
+    if (ok) tos_net_wifi_changed();
+    return JS_NewBool(c, ok);
+}
+
 // os.wifi.forget(ssid)：只删自己保存的。/ Removes only our own saved network.
 static JSValue js_wifi_forget(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
@@ -2757,6 +2768,7 @@ static void install_api(void) {
     put_fn(wifi, "scan", js_wifi_scan, 0);
     put_fn(wifi, "save", js_wifi_save, 2);
     put_fn(wifi, "forget", js_wifi_forget, 1);
+    put_fn(wifi, "prefer", js_wifi_prefer, 1);
     JS_SetPropertyStr(s_ctx, os, "wifi", wifi);
     JS_SetPropertyStr(s_ctx, g, "os", os);
     JSValue remote = JS_NewObject(s_ctx);

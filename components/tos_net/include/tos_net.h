@@ -90,6 +90,10 @@ int tos_net_wifi_known(tos_wifi_known_t* out, int max);
 esp_err_t tos_net_wifi_save(const char* ssid, const char* pass);
 /// 从卡上的列表删掉（只能删自己保存的）。/ Remove it from the card list (only our own can be removed).
 esp_err_t tos_net_wifi_forget(const char* ssid);
+/// 优先使用：把一个已知的网络排到最前（config.json 和 Treader 的会连密码一起存进自己的列表，原处不动）。密码只在
+/// C 里传，不交给 JS。/ Prefer: move a known network to the front (one from config.json or Treader is saved with its
+/// password into our own list, the original left alone). The password stays in C and never reaches JS.
+esp_err_t tos_net_wifi_prefer(const char* ssid);
 /// 排一个扫描：结果的 body 是 JSON 数组 [{"ssid","rssi","secure"}]（同名只留信号最强的，从强到弱）。返回编号。
 /// / Queue a scan: the result body is a JSON array [{"ssid","rssi","secure"}] (strongest per name, strongest first).
 /// Returns the job id.
