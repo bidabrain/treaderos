@@ -21,7 +21,6 @@
 #include <string.h>
 
 #include "display.h"
-#include "e0470_epaper_waveform.h"
 #include "epd_highlevel.h"
 #include "epdiy.h"
 #include "esp_heap_caps.h"
@@ -32,10 +31,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
-#include "read_pico_board.h"
-#include "read_pico_init.h"
-#include "read_pico_pmu.h"
-#include "read_pico_sd.h"
 #include "tos_fonts.h"
 #include "pinyin_ime.h"
 #include "app_touch.h"
@@ -46,7 +41,7 @@
 #include "tos_net.h"
 #include "tos_pkg.h"
 #include "tos_crash.h"
-#include "tos_power.h"
+#include "tos_board.h"
 #include "book_image.h"
 #include "tos_transfer.h"
 #include "tos_ui.h"
@@ -54,13 +49,8 @@
 
 static const char* TAG = "tos";
 
-// 屏下三键：触摸坐标 y ≥ 1300，每键 160 宽（同 Treader ui_menu）。/ Keys below the panel: touch y >= 1300, 160 wide each
-// (as in Treader ui_menu).
-#define KEY_AREA_TOP 1300
-#define KEY_PITCH 160
-#define KEY_COUNT 3
 #define LOOP_MS 20
-#define PMU_POLL_MS 200
+#define POWER_KEY_POLL_MS 200
 // 唤醒或开机后这段时间里的电源键短按不算。/ Ignore power-key shorts this long after boot or wake.
 #define KEY_IGNORE_MS 2000
 // 横向移动超过这么多算滑动翻页，超过 TAP_SLOP 算滑出、取消点按。/ Horizontal travel past this is a page swipe; past
@@ -86,17 +76,17 @@ static void present(tos_present_t p) {
     enum EpdDrawError err;
     const bool whole = p.area.x == 0 && p.area.y == 0 && p.area.width >= s_w && p.area.height >= s_h;
     switch (p.mode) {
-    case TOS_REFRESH_DU: err = update_display_area_with(&s_hl, &E0470_WAVEFORM, MODE_DU, p.area); break;
+    case TOS_REFRESH_DU: err = update_display_area_with(&s_hl, tos_board_waveform(), MODE_DU, p.area); break;
     case TOS_REFRESH_GC16: err = update_display_full(&s_hl); break;
     default:
         err = whole ? update_display_mode(&s_hl, MODE_GL16)
-                    : update_display_area_with(&s_hl, &E0470_WAVEFORM, MODE_GL16, p.area);
+                    : update_display_area_with(&s_hl, tos_board_waveform(), MODE_GL16, p.area);
         break;
     }
     guard_draw_result(&s_hl, err);
     // 画布里隔得远的几处：一块一块局部刷。/ Far-apart canvas spots: one partial refresh each.
     for (int i = 0; i < p.more_n && i < TOS_PRESENT_MORE && p.mode != TOS_REFRESH_GC16; i++) {
-        err = update_display_area_with(&s_hl, &E0470_WAVEFORM, p.mode == TOS_REFRESH_DU ? MODE_DU : MODE_GL16, p.more[i]);
+        err = update_display_area_with(&s_hl, tos_board_waveform(), p.mode == TOS_REFRESH_DU ? MODE_DU : MODE_GL16, p.more[i]);
         guard_draw_result(&s_hl, err);
     }
     ESP_LOGI(TAG, "present %s %dx%d+%d+%d%s in %lld ms",
@@ -108,15 +98,15 @@ static void launch(const tos_js_app_t* app, bool boot);
 
 // 状态栏：电量、充电、时间（对过时才显示）、联网时的网络名。/ Status bar: battery, charging, time (once set) and the
 // network name while online.
-static bool s_pmu_ok;
-
 static tos_status_t read_status(void) {
     tos_status_t st = {.battery = -1};
-    if (s_pmu_ok && read_pico_pmu_refresh() == ESP_OK) {
-        const pmu_snapshot_t* p = read_pico_pmu_get();
-        st.battery = (p->soc_permille + 5) / 10;
-        if (st.battery > 100) st.battery = 100;
-        st.charging = p->charge_state == PMU_CHARGE_CHARGING;
+    {
+        int battery;
+        bool charging;
+        if (tos_board_battery(&battery, &charging)) {
+            st.battery = battery;
+            st.charging = charging;
+        }
     }
     const time_t now = time(NULL);
     if (now > 1735689600) {
@@ -181,29 +171,9 @@ static void launch(const tos_js_app_t* app, bool boot) {
     pump(boot ? TOS_COMMIT_ENTER : TOS_COMMIT_NAV);
 }
 
-// TF 卡能不能用：开机探测还没完就等一会儿；插着却没挂载（拔了又插回）就重新挂载。
-// Whether the TF card is usable: wait a little while the boot probe finishes; remount a card that is present but not
-// mounted (pulled and reinserted).
-static bool card_ready(void) {
-    read_pico_sd_check();
-    read_pico_sd_info_t info;
-    esp_err_t err = read_pico_sd_get_info(&info);
-    for (int i = 0; i < 150 && err == ESP_ERR_NOT_FINISHED; i++) {
-        vTaskDelay(pdMS_TO_TICKS(20));
-        err = read_pico_sd_get_info(&info);
-    }
-    if (err == ESP_OK && info.mounted) return true;
-    if (!info.present) return false;
-    ESP_LOGI(TAG, "card present but not mounted, remounting");
-    if (read_pico_sd_remount() != ESP_OK) return false;
-    return read_pico_sd_get_info(&info) == ESP_OK && info.mounted;
-}
-
-static int key_hit(int x, int y) {
-    if (y < KEY_AREA_TOP) return -1;
-    const int k = x / KEY_PITCH;
-    return k < KEY_COUNT ? k : -1;
-}
+// TF 卡能不能用（板子负责等探测、重新挂载）。/ Whether the TF card is usable (the board waits for the probe and
+// remounts).
+static bool card_ready(void) { return tos_board_card_ready(); }
 
 // 回到桌面（Home）或最近用过的应用：先让当前应用收尾——阅读页关掉并把位置交给它、键盘取消——再打开桌面。
 // Go to the launcher (Home) or the recent apps: first let the current app wind down (the reading page closes and
@@ -234,11 +204,11 @@ static void to_launcher(const char* page) {
 // right is the recent apps. The reading page (books, comics, pictures) too: pages turn by tapping the screen's sides;
 // Back closes the toolbar first and from the text returns to the app.
 static void on_key(int k) {
-    if (k == 0 && tos_ui_xfer_active()) {
+    if (k == TOS_KEY_BACK && tos_ui_xfer_active()) {
         xfer_stop();
         return;
     }
-    if (k == 0) {
+    if (k == TOS_KEY_BACK) {
         if (tos_ui_read_active()) {
             bool done = false;
             present(tos_ui_read_back(&done));
@@ -254,7 +224,7 @@ static void on_key(int k) {
             tos_js_event((tos_event_t){.handler = TOS_H_BACK, .index = 0});
             pump(-1);
         }
-    } else if (k == 2) {
+    } else if (k == TOS_KEY_RECENT) {
         if (!tos_ui_kbd_active()) to_launcher("recents");
     }
 }
@@ -282,7 +252,7 @@ static void do_system(tos_sys_t what) {
         esp_restart();
     }
     system_face("已关机", "长按电源键约 1 秒开机");
-    tos_power_off();
+    tos_board_power_off();
     // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
     esp_restart();
 }
@@ -376,7 +346,7 @@ static void deep_sleep(void) {
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
-    tos_power_deep_sleep();
+    tos_board_deep_sleep();
     deep_mark_set(false);
     ESP_LOGW(TAG, "deep sleep failed, restarting");
     esp_restart();
@@ -394,7 +364,7 @@ static void lock_and_sleep(void) {
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
-        tos_power_light_sleep(ns.pickup_wake);
+        tos_board_light_sleep(ns.pickup_wake, tos_internal_call);
     }
     const int64_t woke = esp_timer_get_time();
     // 浅睡不重启，屏幕驱动还记得屏上是锁屏画面：不先清屏，直接全像素 GC16 刷回原来的页面，醒来没有白屏。
@@ -431,28 +401,15 @@ static void lock_or_off(int mode) {
 static void mark(const char* what) { ESP_LOGI(TAG, "time %s: %lld ms", what, (long long)(esp_timer_get_time() / 1000)); }
 
 static void ui_run(void) {
-    read_pico_handle_t hw;
-    if (read_pico_init(&hw) != ESP_OK) return;
-    int vcom = 0;
-    bool vcom_ok = false;
-    for (int i = 0; i < 3 && hw.pmu_ready; i++) {
-        if (read_pico_pmu_vcom_get(&vcom) == ESP_OK) {
-            epd_set_vcom((uint16_t)vcom);
-            vcom_ok = true;
-            break;
-        }
-    }
-    if (!vcom_ok) ESP_LOGW(TAG, "panel VCOM unset, keeping board default");
-    tos_power_bind(hw.touch, hw.sensor);
+    // 板子带起来以后屏幕高压轨已经打开。/ The panel rails are on once the board is up.
+    tos_board_hw_t hw;
+    if (tos_board_init(&hw) != ESP_OK) return;
 
-    s_pmu_ok = hw.pmu_ready;
     s_hl = hw.hl;
     s_fb = hw.framebuffer;
     s_w = epd_rotated_display_width();
     s_h = epd_rotated_display_height();
 
-    epd_poweron();
-    read_pico_i2c_census_take();
     // 深睡唤醒：不清屏，锁屏壁纸一直留着（墨水屏断电也保持），桌面准备好了再清屏画桌面，中间没有长白屏；关机后开机
     // 照旧清屏、显示开机画面。/ Waking from deep sleep: no clear, so the lock wallpaper stays up (e-paper keeps it
     // unpowered) until the launcher is ready, then clear and draw it, with no long white screen; a boot after power-off
@@ -507,7 +464,7 @@ static void ui_run(void) {
     }
     // 刷屏期间由采样任务替主循环读触摸，点的下一下不丢。/ While presenting, the sampling task reads touch for the loop
     // so the next tap is not lost.
-    if (hw.touch_ready) app_touch_start(hw.touch);
+    if (hw.touch_ready) app_touch_start();
     // 拼音词库放进应用区里 JS 堆后面那段，跟着应用一起管。/ The pinyin lexicon goes into the app area after the JS
     // heap and is managed with the app.
     pinyin_ime_set_allocator(tos_js_native_calloc, tos_js_native_free);
@@ -550,7 +507,7 @@ static void ui_run(void) {
     int64_t key_down_ms = 0;
     int x0 = 0, y0 = 0, lx = 0, ly = 0;
     int64_t last_status_ms = esp_timer_get_time() / 1000;
-    int64_t last_pmu_ms = 0, ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
+    int64_t last_key_poll_ms = 0, ignore_key_until = esp_timer_get_time() / 1000 + KEY_IGNORE_MS;
     // 自动锁屏（照 Treader）：最后一次碰屏幕或按键以后过了设置的分钟数就锁；传文件、应用在等联网或后台文件操作时
     // 不算空闲。/ Auto-lock (after Treader): lock once the set minutes pass since the last touch or key; an open
     // transfer, an app waiting on the network or a background file job do not count as idle.
@@ -573,28 +530,28 @@ static void ui_run(void) {
             continue;
         }
 
-        cst836u_touch_t t = {0};
+        tos_touch_t t = {0};
         int64_t t_ms = 0;
-        if (hw.touch_ready && app_touch_read(hw.touch, &t, &t_ms) == ESP_OK) {
+        if (hw.touch_ready && app_touch_read(&t, &t_ms) == ESP_OK) {
             if (t.touched && !down) {
                 down = true;
                 x0 = lx = t.x;
                 y0 = ly = t.y;
-                const int k = key_hit(t.x, t.y);
+                const int k = tos_board_key_hit(t.x, t.y);
                 on_key_strip = k >= 0;
                 key_down = k;
                 key_down_ms = now;
                 key_held = false;
                 // 中键等松手（短按 Home）或按满 0.5 秒（整屏刷新）。/ The middle key waits for the release (Home)
                 // or a 0.5 s hold (full refresh).
-                if (on_key_strip && k != 1) on_key(k);
+                if (on_key_strip && k != TOS_KEY_HOME) on_key(k);
                 else if (!on_key_strip) present(tos_ui_press(t.x, t.y));
             } else if (t.touched) {
                 lx = t.x;
                 ly = t.y;
             } else if (down) {
                 down = false;
-                if (on_key_strip && key_down == 1 && !key_held) to_launcher(NULL);
+                if (on_key_strip && key_down == TOS_KEY_HOME && !key_held) to_launcher(NULL);
                 if (!on_key_strip) {
                     const int dx = lx - x0, dy = ly - y0;
                     tos_present_t out;
@@ -626,7 +583,7 @@ static void ui_run(void) {
             key_held = true;
             present(tos_ui_read_hold());
         }
-        if (down && on_key_strip && key_down == 1 && !key_held && now - key_down_ms >= HOME_HOLD_MS) {
+        if (down && on_key_strip && key_down == TOS_KEY_HOME && !key_held && now - key_down_ms >= HOME_HOLD_MS) {
             key_held = true;
             present(tos_ui_redraw(TOS_REFRESH_GC16));
         }
@@ -648,9 +605,9 @@ static void ui_run(void) {
         // page ahead so turning to it waits for neither the card nor the decoder (after Treader).
         if (!down) tos_ui_read_prefetch();
 
-        if (hw.pmu_ready && now - last_pmu_ms >= PMU_POLL_MS) {
-            last_pmu_ms = now;
-            if (read_pico_pmu_take_key_short()) {
+        if (now - last_key_poll_ms >= POWER_KEY_POLL_MS) {
+            last_key_poll_ms = now;
+            if (tos_board_take_power_key()) {
                 if (now < ignore_key_until) {
                     ESP_LOGI(TAG, "ignore power key right after wake");
                 } else if (tos_ui_xfer_active()) {

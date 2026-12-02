@@ -25,8 +25,8 @@
 
 #include <stdint.h>
 
-#include "cst836u.h"
 #include "esp_err.h"
+#include "tos_board.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,12 +34,12 @@ extern "C" {
 
 /// 起采样任务，并把调用它的任务（主循环）提到下载任务之上。只调一次。/ Start the sampling task and raise the calling
 /// task (the loop) above the download tasks. Call once.
-void app_touch_start(cst836u_handle_t tp);
+void app_touch_start(void);
 
-/// 主循环读一帧触摸：队列里有就按顺序拿最早的一帧，否则直接读芯片。*t_ms 是这一帧读到的时间（毫秒）。
-/// The loop reads one touch frame: the earliest queued frame in order if any, else the chip. *t_ms receives when the
+/// 主循环读一帧触摸：队列里有就按顺序拿最早的一帧，否则直接经板级接口读。*t_ms 是这一帧读到的时间（毫秒）。
+/// The loop reads one touch frame: the earliest queued frame in order if any, else straight through the board. *t_ms receives when the
 /// frame was read (ms).
-esp_err_t app_touch_read(cst836u_handle_t tp, cst836u_touch_t* out, int64_t* t_ms);
+esp_err_t app_touch_read(tos_touch_t* out, int64_t* t_ms);
 
 /// 丢掉排着的帧（切页、重画整页之后）。/ Discard queued frames (after a page switch or a whole redraw).
 void app_touch_flush(void);
@@ -52,7 +52,7 @@ void app_touch_resume(void);
 
 #ifdef APP_TOUCH_HOST_TEST
 /// 主机测试用：在 now_ms 跑一次采样任务的一步。/ Host tests: run one sampling-task step at now_ms.
-void app_touch_test_sample(cst836u_handle_t tp, int64_t now_ms);
+void app_touch_test_sample(int64_t now_ms);
 /// 主机测试用：回到初始状态。/ Host tests: return to the initial state.
 void app_touch_test_reset(void);
 #endif

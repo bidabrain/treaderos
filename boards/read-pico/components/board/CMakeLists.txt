@@ -1,0 +1,20 @@
+# 小纸 Pico 的板级实现（tos_board.h）。/ Read Pico's board implementation (tos_board.h).
+idf_component_register(
+    SRCS
+        "board.c"
+        "power.c"
+    REQUIRES
+        tos_board
+    PRIV_REQUIRES
+        read_pico
+        read_pico_pmu
+        e0470_epaper_waveform
+        cst836u
+        sc7a20h
+        epdiy
+        esp_driver_gpio
+        esp_hw_support
+        esp_timer
+        freertos
+        log
+)

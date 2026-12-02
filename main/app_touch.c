@@ -39,7 +39,7 @@
 #define SAMPLE_PRIORITY 6
 
 typedef struct {
-    cst836u_touch_t t;
+    tos_touch_t t;
     int64_t ms;          // 读到的时间 / When it was read
     uint32_t stroke;     // 属于第几笔 / Which stroke it belongs to
     int64_t stroke_ms;   // 这一笔按下的时间 / When that stroke was pressed
@@ -107,10 +107,10 @@ static bool push(frame_t f) {
     return true;
 }
 
-static void sample_locked(cst836u_handle_t tp, int64_t now) {
-    if (s_paused || tp == NULL || now - s_loop_ms < AWAY_MS) return;
+static void sample_locked(int64_t now) {
+    if (s_paused || now - s_loop_ms < AWAY_MS) return;
     frame_t f = { .ms = now };
-    if (cst836u_read(tp, &f.t) != ESP_OK) return;
+    if (tos_board_touch_read(&f.t) != ESP_OK) return;
     if (s_until_lift) {
         if (f.t.touched) return;
         s_until_lift = false;
@@ -130,7 +130,7 @@ static void sample_locked(cst836u_handle_t tp, int64_t now) {
     }
 }
 
-esp_err_t app_touch_read(cst836u_handle_t tp, cst836u_touch_t* out, int64_t* t_ms) {
+esp_err_t app_touch_read(tos_touch_t* out, int64_t* t_ms) {
     lock();
     const int64_t now = now_ms();
     s_loop_ms = now;
@@ -156,14 +156,12 @@ esp_err_t app_touch_read(cst836u_handle_t tp, cst836u_touch_t* out, int64_t* t_m
         return ESP_OK;
     }
     frame_t f = { .ms = now };
-    esp_err_t err = cst836u_read(tp, &f.t);
+    esp_err_t err = tos_board_touch_read(&f.t);
     if (err == ESP_OK && s_until_lift) {
         // 还按着暂停前那一笔：给主循环一帧“没按”，抬起之后照常。/ Still on the stroke from before the pause: hand the loop
         // an untouched frame, and carry on as usual after the lift.
         if (f.t.touched) {
-            const cst836u_touch_t held = f.t;
             memset(&f.t, 0, sizeof(f.t));
-            memcpy(f.t.raw, held.raw, sizeof(f.t.raw));
         } else {
             s_until_lift = false;
         }
@@ -208,8 +206,8 @@ void app_touch_resume(void) {
 }
 
 #ifdef APP_TOUCH_HOST_TEST
-void app_touch_test_sample(cst836u_handle_t tp, int64_t now) {
-    sample_locked(tp, now);
+void app_touch_test_sample(int64_t now) {
+    sample_locked(now);
 }
 
 void app_touch_test_reset(void) {
@@ -223,22 +221,22 @@ void app_touch_test_reset(void) {
     s_until_lift = false;
 }
 
-void app_touch_start(cst836u_handle_t tp) { (void)tp; }
+void app_touch_start(void) {}
 #else
 static const char* TAG = "app_touch";
 
 static void sample_task(void* arg) {
-    cst836u_handle_t tp = (cst836u_handle_t)arg;
+    (void)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SAMPLE_MS));
         lock();
-        sample_locked(tp, now_ms());
+        sample_locked(now_ms());
         unlock();
     }
 }
 
-void app_touch_start(cst836u_handle_t tp) {
-    if (s_lock != NULL || tp == NULL) return;
+void app_touch_start(void) {
+    if (s_lock != NULL) return;
     s_lock = xSemaphoreCreateMutex();
     if (s_lock == NULL) {
         ESP_LOGW(TAG, "no mutex; touch sampling off");
@@ -248,7 +246,7 @@ void app_touch_start(cst836u_handle_t tp) {
     s_loop_ms = now_ms();
     unlock();
     // I2C 驱动在栈上用信号量，栈放内部 RAM。/ The I2C driver blocks on semaphores from this stack; keep it internal.
-    if (xTaskCreate(sample_task, "touch_sample", 4096, tp, SAMPLE_PRIORITY, NULL) != pdPASS) {
+    if (xTaskCreate(sample_task, "touch_sample", 4096, NULL, SAMPLE_PRIORITY, NULL) != pdPASS) {
         ESP_LOGW(TAG, "touch sampling task not started");
     }
     // 主循环比下载任务高：后台解码、写卡时点一下也马上有反应。/ The loop outranks the download tasks, so a tap responds

@@ -4,8 +4,10 @@
 
 | 路径 / Path | 内容 / Contents |
 | --- | --- |
-| `main/` | 固件入口：开机、主循环、电源和睡眠、桌面应用（`main/apps/launcher.js`）/ Firmware entry: boot, main loop, power, launcher |
-| `components/` | 固件组件：渲染（`tos_ui`）、JS 运行时（`tos_js`）、应用包（`tos_pkg`）、联网（`tos_net`）、书和图片（`tos_book`）、字体、硬件驱动 / Firmware components |
+| `main/` | 固件入口：开机、主循环、刷屏、锁屏时机、桌面应用（`main/apps/launcher.js`），只经板级接口碰硬件 / Firmware entry: boot, main loop, refresh, lock timing, launcher; hardware only through the board interface |
+| `components/` | 系统组件，和硬件无关：渲染（`tos_ui`）、JS 运行时（`tos_js`）、应用包（`tos_pkg`）、联网（`tos_net`）、书和图片（`tos_book`）、字体、板级接口（`tos_board`）/ System components, hardware-independent, including the board interface |
+| `drivers/` | 芯片驱动，一颗芯片一个，哪块板用哪块板挑 / Chip drivers, one per chip, picked by each board |
+| `boards/` | 每块板一个目录：板级实现、这块板独有的组件和配置，见 [BOARDS.md](BOARDS.md) / One directory per board, see BOARDS.md |
 | `apps/` | 官方应用，见 [apps/README.md](../apps/README.md) / Official apps |
 | `community/` | 社区投稿的应用，见 [community/README.md](../community/README.md) / Community apps |
 | `host/` | 应用宿主（Node.js，Docker 部署），见 [host/README.md](../host/README.md) / The app host |
@@ -20,21 +22,33 @@
 
 Needs [ESP-IDF v6.1](https://docs.espressif.com/projects/esp-idf/) (the same as Treader, so the NVS format matches).
 
+按板型编译，每块板一个构建目录 `build-<板型>/`（先激活 ESP-IDF 环境）：
+
+Build per board, each in its own build directory `build-<board>/` (activate ESP-IDF first):
+
 ```
-idf.py set-target esp32s3
-idf.py build
+python tools/build_board.py --list
+python tools/build_board.py read-pico
 ```
 
-`sdkconfig.defaults` 是真机的产品配置（120 MHz flash、PSRAM 时序），依赖板上的 flash 型号，不要随意改。
+照旧 `idf.py build` 也能用，没指定板型时编小纸 Pico（`idf.py -DBOARD=<板型> build` 选别的板）。
 
-`sdkconfig.defaults` is the product configuration (120 MHz flash, PSRAM timing) for the board's flash part; leave it be.
+A plain `idf.py build` still works and builds Read Pico when no board is given (`idf.py -DBOARD=<board> build` picks
+another).
+
+配置分两层：仓库根的 `sdkconfig.defaults` 是所有板共用的，`boards/<板型>/sdkconfig.defaults` 是这块板的（小纸 Pico 的
+120 MHz flash、PSRAM 时序依赖板上的 flash 型号，不要随意改）。
+
+Configuration comes in two layers: `sdkconfig.defaults` at the root is shared by every board, and
+`boards/<board>/sdkconfig.defaults` is the board's own (Read Pico's 120 MHz flash and PSRAM timing depend on its flash
+part; leave them be).
 
 开发时只写主程序（设置和数据保留）：
 
 During development, write only the app (settings and data stay):
 
 ```
-python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x10000 build/TreaderOS.bin
+python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x10000 build-read-pico/TreaderOS.bin
 ```
 
 发布由 CI 做（`.github/workflows/firmware.yml`）：main 上固件或应用有改动就更新“最新构建”，版本号（`CMakeLists.txt` 的

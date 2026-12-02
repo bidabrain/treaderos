@@ -1,7 +1,6 @@
 idf_component_register(
     SRCS
         "tos_main.c"
-        "tos_power.c"
         "display.c"
         "app_touch.c"
         "tos_fonts.c"
@@ -19,12 +18,9 @@ idf_component_register(
         tos_transfer
         tos_book
         tos_font
-        read_pico
-        read_pico_pmu
+        tos_board
+        board
         epdiy
-        e0470_epaper_waveform
-        cst836u
-        sc7a20h
         app_update
         esp_app_format
         esp_hw_support

@@ -1,0 +1,140 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：小纸 Pico 的 tos_board.h 实现（睡眠和关机在 power.c）：开机、墨水屏扫描时序、触摸、屏下三键、PMU 电源键和电量、
+ * TF 卡。代码原样搬自 main/tos_main.c 和 main/display.c，行为不变。
+ *
+ * English: Read Pico's tos_board.h implementation (sleep and power-off are in power.c): bring-up, panel scan timing,
+ * touch, the three keys below the panel, the PMU power key and battery, and the TF card. The code moved as is from
+ * main/tos_main.c and main/display.c, with unchanged behavior.
+ *
+ * 冻结：VCOM 只从 PMU 读，不写；不写 SY7636A 的 VCOM / VLDO / 放电 / 延时。
+ * Frozen: VCOM is only read from the PMU, never written; no writes to the SY7636A VCOM / VLDO / discharge / delay.
+ */
+
+#include "tos_board.h"
+
+#include "board_priv.h"
+#include "e0470_epaper_waveform.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "read_pico_board.h"
+#include "read_pico_epd_timing.h"
+#include "read_pico_init.h"
+#include "read_pico_pmu.h"
+#include "read_pico_sd.h"
+
+// 日志标签沿用系统的，日志内容和搬家前一样。/ Keeps the system's log tag so logs read as before the move.
+static const char* TAG = "tos";
+
+// 屏下三键：触摸坐标 y ≥ 1300，每键 160 宽（同 Treader ui_menu）。/ Keys below the panel: touch y >= 1300, 160 wide each
+// (as in Treader ui_menu).
+#define KEY_AREA_TOP 1300
+#define KEY_PITCH 160
+#define KEY_COUNT 3
+
+static read_pico_handle_t s_hw;
+
+/* ---- 开机 / Bring-up ---- */
+
+esp_err_t tos_board_init(tos_board_hw_t* out) {
+    const esp_err_t err = read_pico_init(&s_hw);
+    if (err != ESP_OK) return err;
+    int vcom = 0;
+    bool vcom_ok = false;
+    for (int i = 0; i < 3 && s_hw.pmu_ready; i++) {
+        if (read_pico_pmu_vcom_get(&vcom) == ESP_OK) {
+            epd_set_vcom((uint16_t)vcom);
+            vcom_ok = true;
+            break;
+        }
+    }
+    if (!vcom_ok) ESP_LOGW(TAG, "panel VCOM unset, keeping board default");
+    board_power_bind(s_hw.touch, s_hw.sensor);
+
+    out->hl = s_hw.hl;
+    out->framebuffer = s_hw.framebuffer;
+    out->touch_ready = s_hw.touch_ready;
+
+    epd_poweron();
+    // 屏幕轨打开后 SY7636A 才在线，I2C 普查放在这之后。/ The SY7636A answers only with the rails on, so the I2C
+    // census comes after.
+    read_pico_i2c_census_take();
+    return ESP_OK;
+}
+
+/* ---- 墨水屏 / Panel ---- */
+
+const EpdWaveform* tos_board_waveform(void) { return &E0470_WAVEFORM; }
+
+const EpdWaveform* tos_board_follow_waveform(void) { return &E0470_FOLLOW_WAVEFORM; }
+
+// 20 相完整/原厂 DU 按厂家时序走 FULL；只有触摸笔迹用的 8 帧跟随 DU 走 FAST。
+// 20-phase full / vendor DU uses FULL timing; the 8-frame FOLLOW DU used for ink trails uses FAST.
+void tos_board_epd_prepare(const EpdWaveform* waveform, enum EpdDrawMode mode, bool bulk_io) {
+    const bool fast = (mode & 0xF) == MODE_DU && waveform == &E0470_FOLLOW_WAVEFORM;
+    read_pico_epd_use_scan(fast ? READ_PICO_EPD_SCAN_FAST : READ_PICO_EPD_SCAN_FULL);
+    // 高层刷新保持整屏扫描；两条63行可用队列在第127行入队前启动。后台联网时 TLS 和 Wi-Fi 缓冲都在 PSRAM，和喂行抢带宽。
+    // High-level updates scan the full panel; two 63-slot queues start before line 127 is enqueued. While online, TLS
+    // and Wi-Fi buffers in PSRAM compete with line feeding.
+    epd_lcd_set_prefill_lines(bulk_io ? 127 : (fast ? 64 : 32));
+}
+
+bool tos_board_epd_release_drive(void) { return read_pico_epd_release_drive(); }
+
+int tos_board_epd_underrun(void) {
+    read_pico_epd_set_pclk(READ_PICO_EPD_PCLK_MIN_MHZ);
+    return READ_PICO_EPD_PCLK_MIN_MHZ;
+}
+
+/* ---- 触摸和按键 / Touch and keys ---- */
+
+esp_err_t tos_board_touch_read(tos_touch_t* out) {
+    cst836u_touch_t t = {0};
+    const esp_err_t err = cst836u_read(s_hw.touch, &t);
+    if (err != ESP_OK) return err;
+    out->touched = t.touched;
+    out->count = t.count;
+    out->x = t.x;
+    out->y = t.y;
+    return ESP_OK;
+}
+
+int tos_board_key_hit(int x, int y) {
+    if (y < KEY_AREA_TOP) return -1;
+    const int k = x / KEY_PITCH;
+    return k < KEY_COUNT ? k : -1;
+}
+
+bool tos_board_take_power_key(void) { return s_hw.pmu_ready && read_pico_pmu_take_key_short(); }
+
+/* ---- 电源 / Power ---- */
+
+bool tos_board_battery(int* percent, bool* charging) {
+    if (!s_hw.pmu_ready || read_pico_pmu_refresh() != ESP_OK) return false;
+    const pmu_snapshot_t* p = read_pico_pmu_get();
+    int battery = (p->soc_permille + 5) / 10;
+    if (battery > 100) battery = 100;
+    *percent = battery;
+    *charging = p->charge_state == PMU_CHARGE_CHARGING;
+    return true;
+}
+
+/* ---- TF 卡 / TF card ---- */
+
+bool tos_board_card_ready(void) {
+    read_pico_sd_check();
+    read_pico_sd_info_t info;
+    esp_err_t err = read_pico_sd_get_info(&info);
+    for (int i = 0; i < 150 && err == ESP_ERR_NOT_FINISHED; i++) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        err = read_pico_sd_get_info(&info);
+    }
+    if (err == ESP_OK && info.mounted) return true;
+    if (!info.present) return false;
+    ESP_LOGI(TAG, "card present but not mounted, remounting");
+    if (read_pico_sd_remount() != ESP_OK) return false;
+    return read_pico_sd_get_info(&info) == ESP_OK && info.mounted;
+}
