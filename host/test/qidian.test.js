@@ -177,3 +177,29 @@ test("covers are grayed and released", async () => {
   assert.equal(blobs.size, 0);
   await assert.rejects(qd.cover(ctx, { bookId: "a/b" }));
 });
+
+test("an update check counts free chapters and keeps the shelf's chapter files past 30 days", async () => {
+  const fake = fakeQidian();
+  const { ctx, bg, files } = makeCtx(fake);
+  await downloadAll(ctx, bg, "1001");
+  await downloadAll(ctx, bg, "1003").catch(() => {});
+  // 假装 40 天前下的。/ Pretend it was downloaded 40 days ago.
+  const old = Date.now() - 40 * 86400e3;
+  const st = JSON.parse(files.get("dl/1001/state.json").toString("utf8"));
+  files.set("dl/1001/state.json", Buffer.from(JSON.stringify({ ...st, beat: old, kept: old })));
+  fake.seen.length = 0;
+  const r = await qd.updates(ctx, { ids: ["1001", "1001", "../x", "9999"] });
+  assert.deepEqual(r.totals, { 1001: 3 }, "free chapters only; unreadable books left out");
+  assert.deepEqual(fake.seen, ["/book/1001/catalog/", "/book/9999/catalog/"]);
+  assert.ok(files.has("dl/1001/21.txt"), "a checked book keeps its chapter files");
+  // 不在书架上、40 天没动的会被清掉。/ A book off the shelf, untouched for 40 days, is swept.
+  const st2 = JSON.parse(files.get("dl/1001/state.json").toString("utf8"));
+  files.set("dl/1001/state.json", Buffer.from(JSON.stringify({ ...st2, beat: old, kept: old })));
+  await qd.updates(ctx, { ids: [] });
+  assert.ok(!files.has("dl/1001/21.txt"), "an unchecked book's chapter files go after 30 days");
+  // 之后再下载就从头取，结果一样。/ A later download starts over with the same result.
+  fake.seen.length = 0;
+  const again = await downloadAll(ctx, bg, "1001", { fresh: true });
+  assert.equal(again.got, 3);
+  assert.equal(fake.seen.filter((x) => x.startsWith("/chapter/")).length, 3);
+});

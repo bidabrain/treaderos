@@ -1010,8 +1010,8 @@ int main(int argc, char** argv) {
         check("qidian opens", on("qidian.books"));
         shot("qidian_shelf");
         {
-            static const char* const want[] = {"书城", "搜索", "列表", "管理书架"};
-            at_scales("qidian_shelf", want, 4);
+            static const char* const want[] = {"书城", "搜索", "检查更新", "列表", "管理书架"};
+            at_scales("qidian_shelf", want, 5);
         }
         g_net_answer = qidian_host;
         tap_text("书城");

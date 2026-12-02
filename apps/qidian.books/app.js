@@ -1,14 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // 起点中文网（设备部分），只做免费章节，界面照晋江应用：书架、书城（榜单 × 分类 → 封面网格 → 书的详情 → 下载到
-// 书库）、搜索，点书用系统阅读页读（ui.read）。不用登录。联网都在宿主的 server.js 里；卡上一本书一个 TXT
+// 书库）、搜索、检查更新（只看免费章节），点书用系统阅读页读（ui.read）。不用登录。联网都在宿主的 server.js 里；卡上一本书一个 TXT
 // （books/书名.txt，重名加书号尾号），书城封面存在打包缓存 data:store.pack#<书号>。
 // Qidian (device half), free chapters only, laid out like the JJWXC app: the shelf, the store (rankings by category →
-// a cover grid → book detail → download to the library), search, and reading in the system reading page (ui.read).
+// a cover grid → book detail → download to the library), search, update checks that count free chapters only, and
+// reading in the system reading page (ui.read).
 // No sign-in. All networking is in server.js on the host; one TXT per book on the card (books/<title>.txt, with a
 // book-id suffix on a clash), and store covers in the pack cache data:store.pack#<id>.
 
-let books = storage.get("books", []);   // [{bookId, title, author, file, chapters, got, vip, pos}]
+let books = storage.get("books", []);   // [{bookId, title, author, file, chapters, got, vip, remote, pos}]
+                                        // chapters 是卡上这份的免费章数，remote 是起点上现在的 / chapters is the free
+                                        // count in the copy on the card, remote the count on Qidian now
 let page = "shelf";                     // shelf | store | rank | detail | search | book
 let ranks = null;                       // 书城的榜单和分类 / The store's rankings and categories
 let cats = [];
@@ -76,6 +79,7 @@ async function downloadOne(q) {
       book.chapters = r.chapters;
       book.got = r.got;
       book.vip = r.vip;
+      book.remote = Math.max(book.remote || 0, r.chapters);
       save();
       return r;
     }
@@ -122,6 +126,30 @@ async function work() {
   busy = "";
   note = failed ? "下载好 " + done + " 本，" + failed + " 本失败：" + lastError : "下载好 " + done + " 本（只有免费章节）";
   if (short) note += "；" + short + " 本有免费章节没取到，章名留着";
+  draw();
+}
+
+// 检查更新：只比免费章节数。宿主顺便把这些书的分章文件标成刚用过，以后更新只取新章。/ Update check: free chapter
+// counts only. The host also marks these books' chapter files as just used, so later updates fetch only new chapters.
+async function checkUpdates() {
+  const ids = books.filter((b) => b.file).map((b) => b.bookId);
+  if (!ids.length) {
+    note = "书架上还没有下好的书";
+    return draw();
+  }
+  busy = "正在检查更新（只看免费章节）…";
+  note = "";
+  draw();
+  try {
+    const r = await remote.call("updates", { ids });
+    for (const b of books) if (r.totals[b.bookId]) b.remote = r.totals[b.bookId];
+    save();
+    const n = books.filter((b) => b.file && (b.remote || 0) > (b.chapters || 0)).length;
+    note = n ? n + " 本有新的免费章节" : "都是最新的（新章节多是 VIP，不算更新）";
+  } catch (e) {
+    note = "检查更新失败：" + e.message;
+  }
+  busy = "";
   draw();
 }
 
@@ -269,6 +297,8 @@ async function openBook(b) {
 function status(b) {
   if (queue.some((q) => q.bookId === b.bookId) || nowId === b.bookId) return "等待下载";
   if (!b.file) return "还没下载";
+  const extra = (b.remote || 0) - (b.chapters || 0);
+  if (extra > 0) return "+" + extra + " 章";
   return b.pos ? b.pos.pct + "%" : "未读";
 }
 
@@ -294,6 +324,10 @@ function shelfPage() {
   const body = [];
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
+  const pending = books.filter((b) => b.file && (b.remote || 0) > (b.chapters || 0));
+  if (pending.length && !working) {
+    body.push({ type: "button", text: "下载 " + pending.length + " 本更新", primary: true, onTap() { for (const b of pending) enqueue(b.bookId, true); } });
+  }
   if (!books.length) body.push({ type: "text", text: "书架是空的。点下面的“书城”看榜单，或者“搜索”找书，在详情页点“下载到书库”。只下载免费章节。" });
   else body.push({ type: "section", text: (manage ? "点一本看详情、重新下载或删除 · " : "") + books.length + " 本" });
   if (grid) {
@@ -308,6 +342,7 @@ function shelfPage() {
     dock: [
       { text: "书城", icon: "store", onTap: openStore },
       { text: "搜索", icon: "search", onTap: doSearch },
+      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       viewButton(),
       { text: manage ? "管理完了" : "管理书架", icon: manage ? "check" : "gear", onTap() { manage = !manage; draw(); } },
     ],
@@ -443,14 +478,14 @@ function bookPage() {
   const b = current;
   const body = [
     { type: "row", text: "作者", value: b.author || "—" },
-    { type: "row", text: "免费章节", value: b.file ? (b.got != null && b.got < b.chapters ? b.got + " / " : "") + b.chapters + " 章" + (b.vip ? "（另有 VIP " + b.vip + " 章没下载）" : "") : "还没下载" },
+    { type: "row", text: "免费章节", value: b.file ? (b.got != null && b.got < b.chapters ? b.got + " / " : "") + b.chapters + " 章" + ((b.remote || 0) > b.chapters ? "，起点上有 " + b.remote + " 章" : "") + (b.vip ? "（另有 VIP " + b.vip + " 章没下载）" : "") : "还没下载" },
     { type: "row", text: "文件", value: b.file ? "books/" + b.file : "—" },
   ];
   if (note) body.push({ type: "text", text: note });
   if (b.file) body.push({ type: "button", text: "阅读" + (b.pos ? "（" + b.pos.pct + "%）" : ""), primary: true, onTap() { openBook(b); } });
   body.push({
     type: "button",
-    text: b.file ? "重新下载" : "下载",
+    text: b.file ? "下载更新（只取新的免费章节）" : "下载",
     disabled: queue.some((q) => q.bookId === b.bookId),
     onTap() { enqueue(b.bookId, true); page = "shelf"; draw(); },
   });

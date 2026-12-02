@@ -6,7 +6,9 @@
 // 可能失效。
 // - 下载：后台一章一章取（章与章之间随机等 1～2.5 秒，不并发），只取免费卷里的章；VIP 卷的章不去请求，书末写一行
 //   说明还有几章 VIP 没下载。每章存在宿主磁盘 dl/<书号>/，下完拼成一个 TXT 存成 blob 交给设备；分章文件留着，再下载
-//   只取新章节；30 天没动的删掉。
+//   只取新章节。
+// - 检查更新：只比免费章节数（新章节几乎都是 VIP，不算）。设备检查时把书架上的书号发来，这些书的分章文件就算“刚用
+//   过”；下载和检查更新都没碰过 30 天的才删，所以书在书架上就一直能增量更新。
 // Qidian (host half), free chapters only: the store (nine rankings by category, top 20 each), search, book details,
 // whole-book TXT downloads and covers. Everything comes from the data the Qidian mobile site (m.qidian.com) embeds when
 // a page is opened (vite-plugin-ssr_pageContext), with plain requests, no sign-in and no browser; interfaces that need
@@ -15,8 +17,10 @@
 // - Downloads run in the background one chapter at a time (a random 1 to 2.5 s between chapters, never in parallel)
 //   and take only chapters in free volumes; chapters in VIP volumes are never requested and a closing line says how
 //   many were left out. Each chapter is kept on the host disk under dl/<book id>/ and the finished book is joined into
-//   one TXT blob for the device; chapter files stay so a later download fetches only new ones; 30 days untouched, they
-//   go.
+//   one TXT blob for the device; chapter files stay so a later download fetches only new ones.
+// - Update checks compare free chapter counts only (new chapters are nearly all VIP and do not count). A check sends
+//   the shelf's book ids and marks their chapter files as just used; only files neither downloaded nor checked for 30
+//   days go, so a book on the shelf can always update incrementally.
 
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const M = "https://m.qidian.com";
@@ -286,7 +290,7 @@ async function sweep(ctx) {
   for (const id of ids) {
     if (ctx.isRunning(id)) continue;
     const st = await readJson(ctx, dlDir(id) + "/state.json");
-    if (!st || now - (st.beat || 0) > KEEP_DAYS * 86400e3) await dropDir(ctx, id);
+    if (!st || now - Math.max(st.beat || 0, st.kept || 0) > KEEP_DAYS * 86400e3) await dropDir(ctx, id);
   }
 }
 
@@ -303,7 +307,7 @@ async function downloadBook(ctx, bookId, title) {
     const m = /^(\d+)\.txt$/.exec(n.slice(dir.length + 1));
     if (m) have.add(m[1]);
   }
-  const st = { title, total: free.length, done: 0, beat: Date.now() };
+  const st = { title, total: free.length, done: 0, beat: Date.now(), kept: Date.now() };
   for (const c of free) if (have.has(c.id)) st.done++;
   progress.set(bookId, st);
   await ctx.files.write(dir + "/state.json", JSON.stringify(st));
@@ -404,6 +408,31 @@ export async function release(ctx, { bookId } = {}) {
     await ctx.kv.set("ready", ready);
   }
   return { ok: true };
+}
+
+/* ---- 检查更新 / Update checks ---- */
+
+// 检查更新：每本书现在有几章免费（一本一个请求，中间等一秒，最多 60 本），顺便把这些书的分章文件标成刚用过、清掉过期
+// 的。取不到的书不出现在结果里。/ Update check: each book's current free chapter count (one request per book, a second
+// apart, at most 60), marking those books' chapter files as just used and sweeping expired ones on the way. Books that
+// could not be read are left out of the result.
+export async function updates(ctx, { ids } = {}) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter((x) => /^\d{1,12}$/.test(x)))].slice(0, 60);
+  const now = Date.now();
+  for (const id of list) {
+    const st = await readJson(ctx, dlDir(id) + "/state.json");
+    if (st && st.finished) await ctx.files.write(dlDir(id) + "/state.json", JSON.stringify({ ...st, kept: now })).catch(() => {});
+  }
+  await sweep(ctx);
+  const totals = {};
+  for (let i = 0; i < list.length; i++) {
+    if (i) await sleep(1000);
+    try {
+      const d = await contents(ctx, list[i]);
+      if (d.chapters.length) totals[list[i]] = d.chapters.filter((c) => !c.vip).length;
+    } catch {}
+  }
+  return { totals };
 }
 
 /* ---- 封面 / Covers ---- */

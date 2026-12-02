@@ -366,14 +366,16 @@ host panel (used once for a token, never kept); the token stays on the host.
 
 ### 7.8.2 起点中文网 / Qidian
 
-`apps/qidian.books`，独立的 tpk，界面照晋江文学（书架、书城、榜单封面网格、详情、搜索），和番茄书库共用卡上 `books/`，一本书一个 TXT。只做免费章节，不登录。宿主 `server.js` 用普通请求打开起点手机版网页（m.qidian.com，手机浏览器的 UA），只读页面里带的数据 `vite-plugin-ssr_pageContext`：九个榜单按分类各取前 20 本（分类写在网址里，`/rank/<榜>/catid<号>/`），缓存 6 小时；搜索取第一页 20 本；目录里每卷标着免费还是 VIP。要页面脚本签名的接口（榜单翻页、加载更多）不用；起点要求浏览器验证（回 202）时直接报错，不绕过，也不用共享浏览器。下载在宿主后台一章一章取（章间随机等 1～2.5 秒，不并发），只请求免费卷的章，每章存在宿主 `dl/<书号>/`，拼成一个 TXT 交给设备，书末写一句还有几章 VIP 没下载；分章文件留 30 天，再下载不重取。封面按书号取 `bookcover.yuewen.com` 的 300×400 图，转灰度。网页改版后可能失效。
+`apps/qidian.books`，独立的 tpk，界面照晋江文学（书架、书城、榜单封面网格、详情、搜索），和番茄书库共用卡上 `books/`，一本书一个 TXT。只做免费章节，不登录。宿主 `server.js` 用普通请求打开起点手机版网页（m.qidian.com，手机浏览器的 UA），只读页面里带的数据 `vite-plugin-ssr_pageContext`：九个榜单按分类各取前 20 本（分类写在网址里，`/rank/<榜>/catid<号>/`），缓存 6 小时；搜索取第一页 20 本；目录里每卷标着免费还是 VIP。要页面脚本签名的接口（榜单翻页、加载更多）不用；起点要求浏览器验证（回 202）时直接报错，不绕过，也不用共享浏览器。下载在宿主后台一章一章取（章间随机等 1～2.5 秒，不并发），只请求免费卷的章，每章存在宿主 `dl/<书号>/`，拼成一个 TXT 交给设备，书末写一句还有几章 VIP 没下载；再下载只取新的免费章，拼好的整本覆盖卡上的旧文件（前面的章不变，阅读进度不受影响）。检查更新只比免费章节数（新章节几乎都是 VIP，不算），一本一个目录请求、间隔一秒；检查时设备把书架上的书号发给宿主，这些书的分章文件算“刚用过”，下载和检查都没碰过 30 天的才删，所以书在书架上就一直能增量更新，删了的从头下载。封面按书号取 `bookcover.yuewen.com` 的 300×400 图，转灰度。网页改版后可能失效。
 
 Qidian: a separate tpk laid out like JJWXC, sharing `books/` on the card; free chapters only, no sign-in. The host
 opens the Qidian mobile pages with plain requests and reads only the data they embed: nine rankings by category (top 20
 each, the category in the address), first-page search and the contents with each volume marked free or VIP.
 Interfaces that need a page-script signature are not used; a browser check (HTTP 202) is reported, not worked around,
 and the shared browser is not used. Downloads fetch only chapters in free volumes, one at a time 1 to 2.5 s apart, and
-end the TXT with a line counting the VIP chapters left out. Covers come from `bookcover.yuewen.com` by book id.
+end the TXT with a line counting the VIP chapters left out; later downloads fetch only new free chapters and replace
+the file whole. Update checks compare free chapter counts only and mark the shelf's chapter files as just used, so only
+files neither downloaded nor checked for 30 days are removed. Covers come from `bookcover.yuewen.com` by book id.
 
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
