@@ -155,6 +155,7 @@ typedef struct {
     int line0, line1;   // TEXT 的行范围 / TEXT line range
     int index;          // TAB 的分段 / TAB segment
     bool bw;            // 只有黑白，可以 DU / Black and white only, DU-safe
+    bool shown;         // 图已经画出来过，指纹里算过 / Its picture has been drawn and folded into the hash
     uint32_t hash;
 } box_t;
 
@@ -1424,7 +1425,25 @@ tos_present_t tos_ui_set_status(const tos_status_t* st) {
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = status_rect()};
 }
 
-static void draw_frame(const frame_t* f) {
+// 画完再看这一页每张卡片的图真的画出来没有，算进它的指纹：缩略图后到时路径没变，但卡片从灰块变成了图，要刷这一块。
+// 每次画当前页都记（翻页也是），不只在提交时记：不然翻到的新页在上次提交时还不在屏上、没记过，后台下一次重画时整页
+// 卡片都对不上，又整页刷一遍。/ After drawing, fold whether each card on this page really showed its picture into its
+// fingerprint: a thumbnail arriving later keeps the same path, but the card went from a gray block to a picture, so
+// that area must refresh. Noted on every draw of the current page (page turns too), not only on commits: otherwise a
+// page turned to was off screen at the last commit and never noted, and the next background redraw found every card
+// changed and refreshed the whole page again.
+static void note_shown(frame_t* f) {
+    for (int i = 0; i < f->boxes.n; i++) {
+        box_t* b = &f->boxes.v[i];
+        if (b->shown || b->page != s_page || !b->node || !b->node->value) continue;
+        if ((b->role == BX_CELL || b->node->kind == TOS_POST) && ticon_thumb_shown(b->node->value)) {
+            b->shown = true;
+            b->hash ^= 0x9E3779B9u;
+        }
+    }
+}
+
+static void draw_frame(frame_t* f) {
     fill((EpdRect){0, 0, s_w, s_h}, INK_WHITE);
     draw_status();
     const tos_node_t* page = f->tree ? f->tree->root : NULL;
@@ -1444,6 +1463,7 @@ static void draw_frame(const frame_t* f) {
     }
     for (int i = 0; i < f->boxes.n; i++)
         if (f->boxes.v[i].page == DIALOG_PAGE) draw_box(f, &f->boxes.v[i]);
+    note_shown(f);
 }
 
 /* ---- 给键盘用的绘制工具 / Drawing helpers for the keyboard ---- */
@@ -1638,15 +1658,6 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     draw_frame(&s_cur);
-    // 画完再看每张卡片的图真的画出来没有，算进它的指纹：缩略图后到时路径没变，但卡片从灰块变成了图，要刷这一块。
-    // After drawing, fold whether each card's picture really showed into its fingerprint: a thumbnail arriving later
-    // keeps the same path, but the card went from a gray block to a picture, so that area must refresh.
-    for (int i = 0; i < s_cur.boxes.n; i++) {
-        box_t* b = &s_cur.boxes.v[i];
-        if (b->node && b->node->value && (b->role == BX_CELL || b->node->kind == TOS_POST) &&
-            ticon_thumb_shown(b->node->value))
-            b->hash ^= 0x9E3779B9u;
-    }
     tos_present_t p;
     if (how == TOS_COMMIT_ENTER) p = full(TOS_REFRESH_GC16);
     else if (s_force_full) p = full(TOS_REFRESH_GL16);

@@ -162,6 +162,8 @@ static tos_present_t tap(int handler, int index) {
     return how < 0 ? out : commit(how);
 }
 
+void ticon_flush_thumbs(void);
+
 static void scenes(void) {
     demo_init();
     expect("enter home", commit(TOS_COMMIT_ENTER), TOS_REFRESH_GC16);
@@ -242,6 +244,16 @@ static void scenes(void) {
         while (tos_ui_page() > 0) tos_ui_turn(-1);
         tos_ui_turn(1);
         shot("posts_p2");
+        // 翻到第二页、图都画出来以后，应用在后台重画同样的内容（取别的缩略图时）不该再刷：以前第二页的卡片在上次提交时
+        // 不在屏上、没记过“图已显示”，这一下整页又刷一遍。/ After turning to page two with its pictures drawn, the app
+        // redrawing the same content in the background (while fetching other thumbnails) must not refresh: page two's
+        // cards used to be off screen at the last commit with no "picture shown" noted, so this refreshed the page again.
+        ticon_flush_thumbs();
+        commit(TOS_COMMIT_NAV);
+        tos_ui_turn(1);
+        expect("posts p2 redrawn unchanged", commit(TOS_COMMIT_UPDATE), TOS_REFRESH_NONE);
+        tos_ui_turn(1);
+        expect("posts p3 redrawn unchanged", commit(TOS_COMMIT_UPDATE), TOS_REFRESH_NONE);
     }
     demo_set_screen(DEMO_SETTINGS);
     commit(TOS_COMMIT_NAV);

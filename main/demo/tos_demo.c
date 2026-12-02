@@ -154,11 +154,15 @@ static void build_posts(tos_tree_t* t) {
         p->meta = tos_str(t, i % 2 ? "12:30 · 6 张图" : "11-28");
         p->foot = tos_str(t, "赞 1.2万 · 评论 345");
         p->num = i % 3 == 1 ? 6 : 3;
+        // 前三条和后面的换一种写法指同一张图（缓存按路径认）：翻页后缩略图缓存里才会有上一次提交时没画过的图。
+        // The first three and the rest name the same picture by different paths (the cache goes by path), so a page
+        // turn puts pictures in the thumbnail cache that the last commit never drew.
+        const char* pic = i < 3 ? "tools/render/fixtures/progressive-small.jpg" : "tools/render/fixtures/./progressive-small.jpg";
         if (i % 3 == 0) {
-            p->value = tos_str(t, "tools/render/fixtures/progressive-small.jpg");
+            p->value = tos_str(t, pic);
             p->flags |= TOS_F_SIDE;
         } else if (i % 3 == 1) {
-            p->value = tos_str(t, "tools/render/fixtures/progressive-small.jpg");
+            p->value = tos_str(t, pic);
         }
         if (i == 0) p->flags |= TOS_F_DOT;
         if (i == 8) {
