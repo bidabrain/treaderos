@@ -45,11 +45,14 @@ jobs:
           . $IDF_PATH/export.sh
           ver=$(sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' CMakeLists.txt)
           mkdir -p out
-          # S31 的引导程序在 0x2000。/ The S31 bootloader goes at 0x2000.
+          # 全量包从 0x2000 开始（S31 的引导程序在这里），写到 0x2000：不碰前两个扇区，0x9000～0x10000 填 0xFF 顺带清掉
+          # 原厂留下的 NVS、启动记录和校准数据。/ The full image starts at 0x2000 (where the S31 bootloader lives) and is
+          # written there: the first two sectors stay untouched, and 0x9000-0x10000 is 0xFF, clearing the stock NVS, boot
+          # record and calibration left there.
           cd build-metalio-e-ink4-plus
-          python -m esptool --chip esp32s31 merge-bin -o "../out/treaderos-metalio-e-ink4-plus-${ver}-untested-full.bin" \
-            --flash-mode keep --flash-freq keep --flash-size 16MB 0x2000 bootloader/bootloader.bin \
-            0x8000 partition_table/partition-table.bin 0x10000 TreaderOS.bin
+          python -m esptool --chip esp32s31 merge-bin -o "../out/treaderos-metalio-e-ink4-plus-${ver}-untested-full-at-0x2000.bin" \
+            --target-offset 0x2000 --flash-mode keep --flash-freq keep --flash-size 16MB \
+            0x2000 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x10000 TreaderOS.bin
           cd ..
           cp build-metalio-e-ink4-plus/TreaderOS.bin "out/treaderos-metalio-e-ink4-plus-${ver}-untested-upgrade.bin"
           echo "version=$ver" >> "$GITHUB_ENV"
