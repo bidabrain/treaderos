@@ -1709,7 +1709,10 @@ bool tos_ui_find(int handler, int index, int* x, int* y) {
 bool tos_ui_has_text(const char* needle) {
     for (int i = 0; needle && i < s_cur.boxes.n; i++) {
         const tos_node_t* n = s_cur.boxes.v[i].node;
-        if (n && ((n->text && strstr(n->text, needle)) || (n->value && strstr(n->value, needle)))) return true;
+        if (!n) continue;
+        const char* const fields[] = {n->text, n->value, n->sub, n->meta, n->foot};
+        for (int f = 0; f < 5; f++)
+            if (fields[f] && strstr(fields[f], needle)) return true;
     }
     return false;
 }

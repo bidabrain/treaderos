@@ -112,6 +112,28 @@ static const char* release_same(const char* path) {
     if (strcmp(path, "github:release")) return NULL;
     return "{\"name\":\"TreaderOS 0.0.10 · 最新构建 / latest build\",\"body\":\"\"}";
 }
+// 懂球帝用的宿主回答：两个分类、一页新闻（一条视频）。/ Host answers for Dongqiudi: two tabs and one page of news
+// (one a video).
+static const char* dqd_host(const char* path) {
+    if (strstr(path, "/call/tabs"))
+        return "{\"result\":{\"tabs\":[{\"id\":\"104\",\"name\":\"热门\"},{\"id\":\"1\",\"name\":\"头条\"},{\"id\":\"3\",\"name\":\"英超\"},"
+               "{\"id\":\"5\",\"name\":\"西甲\"},{\"id\":\"4\",\"name\":\"意甲\"},{\"id\":\"6\",\"name\":\"德甲\"},{\"id\":\"12\",\"name\":\"法甲\"},"
+               "{\"id\":\"56\",\"name\":\"中超\"},{\"id\":\"249\",\"name\":\"电竞\"}]}}";
+    if (strstr(path, "/call/list"))
+        return "{\"result\":{\"items\":[{\"id\":\"6721754\",\"title\":\"格拉利什回归首发，但仍需用表现回报信任\",\"time\":\"2026-12-02 15:10\","
+               "\"comments\":13,\"video\":false,\"label\":\"\",\"img\":\"\"},{\"id\":\"6721706\",\"title\":\"进球集锦\",\"time\":\"2026-12-02 14:47\","
+               "\"comments\":0,\"video\":true,\"label\":\"集锦\",\"img\":\"\"}],\"next\":\"https://api.dongqiudi.com/app/tabs/iphone/104.json?page=2\"}}";
+    if (strstr(path, "/call/article"))
+        return "{\"result\":{\"state\":\"done\",\"text\":true,\"title\":\"格拉利什回归首发，但仍需用表现回报信任\",\"body\":["
+               "\"据The Athletic报道，格拉利什在因违反俱乐部规定被弃用后，已重新进入埃弗顿首发阵容，并在周日的默西塞德德比中出场。\","
+               "\"比赛结束两小时后，格拉利什站在球场外，身边围着一群球迷。这样的场景在埃弗顿主场比赛后并不罕见。\","
+               "\"不过他仍需在赛季剩余时间内用表现证明自己的价值。\"]}}";
+    if (strstr(path, "/call/comments"))
+        return "{\"result\":{\"total\":13,\"list\":[{\"u\":\"蓝军球迷\",\"n\":25,\"t\":\"12-02 15:03\",\"c\":\"状态回来了，下一场继续首发吧\"},"
+               "{\"u\":\"太妃糖\",\"n\":4,\"t\":\"12-02 15:20\",\"c\":\"德比踢得不错，跑动很积极。\\n希望别再出状况了\"}]}}";
+    if (strstr(path, "/call/thumb")) return "{\"result\":{\"blob\":null}}";
+    return NULL;
+}
 void xfer_stub_received(const char* name);
 
 #define W 684
@@ -1087,6 +1109,55 @@ int main(int argc, char** argv) {
         pump();
         g_net_answer = NULL;
         check("cancelling the search keeps the shelf", on("qidian.books") && !tos_ui_kbd_active());
+    }
+
+    // 懂球帝：分类、新闻卡片（视频标出来）、加载更多、点开一篇进等待页、返回。/ Dongqiudi: tabs, news cards (videos
+    // marked), load more, opening one into the waiting page, and back.
+    {
+        int x, y;
+        put_inbox("dongqiudi.news-current.tpk");
+        launcher();
+        g_net_answer = dqd_host;
+        open_app("dongqiudi.news");
+        settle_net();
+        settle_net();
+        check("dongqiudi opens", on("dongqiudi.news"));
+        shot("dongqiudi_list");
+        check("the tabs and news cards show", tos_ui_find_text("英超", &x, &y) && tos_ui_has_text("格拉利什回归首发"));
+        check("a video entry is marked", tos_ui_has_text("视频"));
+        check("more can be loaded", find_any("加载更多"));
+        tap_text("刷新");
+        settle_net();
+        check("a refresh keeps the list", tos_ui_has_text("进球集锦"));
+        // 点开一篇纯文字文章：直接显示正文，切到评论是纯文字。/ Open a text-only article: the body shows directly,
+        // and the comments tab is plain text.
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        tap_text("懂球帝");   // 第一张卡片（作者行是“懂球帝”）/ The first card (its author line reads "懂球帝")
+        settle_net();
+        settle_net();
+        shot("dongqiudi_article");
+        check("a text-only article shows its body", tos_ui_has_text("默西塞德德比") && tos_ui_find_text("评论 13", &x, &y));
+        tap_text("评论 13");
+        shot("dongqiudi_comments");
+        check("comments are listed as text", tos_ui_has_text("状态回来了") && tos_ui_has_text("蓝军球迷"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back returns to the list", tos_ui_has_text("进球集锦"));
+        // 三档显示大小下“刷新”和分类都点得到。/ "刷新" and the tabs are reachable at all three display sizes.
+        static const int dq_scales[] = {115, 130, 100};
+        for (int k = 0; k < 3; k++) {
+            tos_ui_set_scale(dq_scales[k]);
+            if (dq_scales[k] == 100) break;
+            char what[96];
+            snprintf(what, sizeof(what), "dongqiudi at %d%%: refresh and tabs reachable", dq_scales[k]);
+            check(what, find_any("刷新") && find_any("热门"));
+            while (tos_ui_page() > 0) tos_ui_turn(-1);
+            snprintf(what, sizeof(what), "dongqiudi_list_%d", dq_scales[k]);
+            shot(what);
+        }
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
     }
 
     // 打包缓存：存取、覆盖、删除；写满轮换后卡上只有两个段文件；尾巴上半条记录当没有；目录被删后重建。

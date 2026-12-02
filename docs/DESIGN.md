@@ -377,6 +377,16 @@ end the TXT with a line counting the VIP chapters left out; later downloads fetc
 the file whole. Update checks compare free chapter counts only and mark the shelf's chapter files as just used, so only
 files neither downloaded nor checked for 30 days are removed. Covers come from `bookcover.yuewen.com` by book id.
 
+### 7.8.3 懂球帝 / Dongqiudi
+
+`apps/dongqiudi.news`，独立的 tpk，界面照虎扑：顶上新闻分类（取自懂球帝手机网页首页里带的数据，一天一次，取不到用内置的一份），下面新闻卡片（灰度封面、时间、评论数，视频标出来）和“加载更多”。宿主不定时拉，设备点什么才取什么，全是普通请求，不登录、不用浏览器：列表用懂球帝网页自己用的分类接口（`api.dongqiudi.com/app/tabs/…json`，带下一页地址，只认这个接口的地址），第一页缓存几分钟；文章打开手机网页的文章页、读 `window.__INITIAL_STATE__` 里的 `articleContent`，带图的正文连同灰度图片做成 EPUB，只有文字（不超过 5000 字）的直接把段落交给设备，视频文章只放封面和提示；评论用 `/v2/article/<编号>/comment`，只给用户名、赞数、时间和文字，不给 IP 属地。宿主缓存只是短时中转（文章半小时，有条数和大小上限），面板页能清空。接口和页面改版后可能失效。
+
+Dongqiudi: a separate tpk laid out like Hupu: news tabs from the mobile home page's embedded data (daily, with a
+built-in fallback), news cards and "load more". Fetched on demand with plain requests, no sign-in or browser: lists
+from the site's own tab interface (only its next-page addresses accepted), articles from the embedded
+`articleContent` (pictures make an EPUB, text-only bodies go to the device as paragraphs), comments as text without IP
+location. The host cache is a short stopover.
+
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
 三个独立的 tpk（`apps/xhs.notes`、`apps/weibo.posts`、`apps/x.posts`），设备部分同一个写法：分段列表（离线能看上次的）、刷新（宿主后台取，按各自的防风控节奏）、正文和评论、看图（宿主把图转灰度装进整屏、长图按屏切，打成 CBZ，一条帖子一个文件，设备存进 `data:cache/` 用阅读页看，最多留 30 条、合计不超过 48 MB，旧的先删；列表只有文字，不下缩略图；宿主上打好的图包设备取走就删，6 小时没取走也删；工具条“存图”把当前这张存进共享图片 `pictures/小红书/`、`pictures/微博/`、`pictures/X/`，可以拿来当锁屏壁纸）、暂停时显示原因和“继续”。都用宿主的共享浏览器，不加镜像：
