@@ -5,7 +5,7 @@
     "en": "WEBTOON"
   },
   "description": { "zh": "WEBTOON 发现、订阅和追更，长条漫画按屏切页存成 CBZ", "en": "Discover, subscribe to and follow WEBTOON comics, with strips cut per screen into CBZ" },
-  "version": "0.2.4",
+  "version": "0.2.5",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [
