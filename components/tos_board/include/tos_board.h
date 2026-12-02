@@ -1,0 +1,132 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Treader contributors
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * 中文：板级接口。系统（main/）只经这里碰硬件：开机、墨水屏的板级时序、触摸、屏外按键、电源键、电量、睡眠和关机、TF 卡。
+ * 每块板在 boards/<板型>/components/board/ 里实现一份；芯片驱动在 drivers/，由板子自己挑。墨水屏统一用 EPDiy，所以
+ * 屏幕尺寸、旋转和帧缓冲都经 EPDiy 拿。
+ *
+ * English: The board interface. The system (main/) touches hardware only through here: bring-up, the panel's board
+ * timing, touch, keys outside the panel, the power key, battery, sleep and power-off, and the TF card. Each board
+ * implements it once in boards/<board>/components/board/, picking its chip drivers from drivers/. Every panel goes
+ * through EPDiy, so the screen size, rotation and framebuffer come from EPDiy.
+ *
+ * 冻结：接口只说要做什么，不出现芯片名和引脚；板子没有的能力按各函数说明返回“没有”，不报错。
+ * Frozen: the interface says what to do, never naming chips or pins; a capability a board lacks answers "none" as
+ * each function describes, never an error.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "epd_highlevel.h"
+#include "epdiy.h"
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- 开机 / Bring-up ---- */
+
+/// 开机后板子交给系统的东西。/ What the board hands the system after bring-up.
+typedef struct {
+    EpdiyHighlevelState hl;   ///< 墨水屏高层状态，已经装好默认波形 / Panel high-level state with the default waveform
+    uint8_t* framebuffer;     ///< 帧缓冲（EPDiy 的） / The framebuffer (EPDiy's)
+    bool touch_ready;         ///< 触摸能用 / Touch works
+} tos_board_hw_t;
+
+/// 把整块板带起来：墨水屏（含 VCOM）、TF 卡探测、触摸、传感器、电源芯片。返回时屏幕高压轨已经打开。只有墨水屏起不来
+/// 才返回错误，别的外设失败只是对应能力没有。/ Bring the whole board up: the panel (VCOM included), the TF card probe,
+/// touch, sensors and the power chips. Returns with the panel rails on. Fails only when the panel cannot start; other
+/// peripherals that fail just leave that capability absent.
+esp_err_t tos_board_init(tos_board_hw_t* hw);
+
+/* ---- 墨水屏 / Panel ---- */
+
+/// 默认波形（整页、局部刷新都用它）。/ The default waveform, for page and partial refreshes.
+const EpdWaveform* tos_board_waveform(void);
+
+/// 跟手用的短波形；板子没有就返回 NULL。/ The short waveform for live tracking; NULL when the board has none.
+const EpdWaveform* tos_board_follow_waveform(void);
+
+/// 每次推屏、打开高压轨之前调：按这次的波形和模式调好板级扫描时序。bulk_io 为真表示后台在大量读写 PSRAM（联网），
+/// 需要给喂行多留余量。/ Call before every update, before the rails go on: set the board's scan timing for this
+/// waveform and mode. bulk_io means the background is moving a lot through PSRAM (networking), so line feeding needs
+/// more margin.
+void tos_board_epd_prepare(const EpdWaveform* waveform, enum EpdDrawMode mode, bool bulk_io);
+
+/// 每次推屏之后调：撤掉面板驱动和 VCOM（高压轨由系统按空闲超时关）。返回 false 表示没撤掉，系统稍后再调。
+/// Call after every update: release the panel drive and VCOM (the system drops the rails on its idle timeout).
+/// false means it did not take; the system calls again shortly.
+bool tos_board_epd_release_drive(void);
+
+/// 推屏供数不足（EPD_DRAW_EMPTY_LINE_QUEUE）时调：退回确定安全的像素时钟。返回退回后的 MHz。
+/// Call on an update underrun (EPD_DRAW_EMPTY_LINE_QUEUE): fall back to the known-safe pixel clock. Returns the MHz
+/// in use afterwards.
+int tos_board_epd_underrun(void);
+
+/* ---- 触摸和按键 / Touch and keys ---- */
+
+/// 一帧触摸，坐标是屏幕坐标（已按旋转换好）。/ One touch frame in screen coordinates (rotation applied).
+typedef struct {
+    bool touched;   ///< 有手指按着 / A finger is down
+    uint8_t count;  ///< 按着的点数 / Number of points down
+    uint16_t x;     ///< 第一个点 / First point
+    uint16_t y;
+} tos_touch_t;
+
+/// 读一帧触摸。板子没有触摸时不会被调用（tos_board_hw_t.touch_ready 为假）。/ Read one touch frame. Not called when
+/// the board has no touch (tos_board_hw_t.touch_ready is false).
+esp_err_t tos_board_touch_read(tos_touch_t* out);
+
+/// 屏外按键。/ Keys outside the panel.
+typedef enum {
+    TOS_KEY_BACK = 0,   ///< 返回 / Back
+    TOS_KEY_HOME = 1,   ///< 主页（短按回桌面，长按整屏刷新） / Home (tap: launcher; hold: full refresh)
+    TOS_KEY_RECENT = 2, ///< 最近用过 / Recent apps
+} tos_key_t;
+
+/// 触摸点落在屏外按键区就返回是哪个键（tos_key_t），否则 -1。板子没有这种按键区就总是 -1。
+/// If a touch point falls on a key area outside the panel, return which key (tos_key_t); otherwise -1. Always -1
+/// on a board without such an area.
+int tos_board_key_hit(int x, int y);
+
+/// 电源键短按过一次就返回 true（读走就清掉）。系统每 200 ms 问一次。/ True once per short press of the power key
+/// (cleared when read). The system asks every 200 ms.
+bool tos_board_take_power_key(void);
+
+/* ---- 电源 / Power ---- */
+
+/// 电量 0..100 和是否在充电；读不到返回 false。/ Battery 0..100 and whether it is charging; false when unknown.
+bool tos_board_battery(int* percent, bool* charging);
+
+/// 系统给板子用的“到内部内存栈上去跑”：进浅睡那一下会暂停 flash 缓存，不能在栈在 PSRAM 的任务上做。
+/// How the system lets the board run a step on an internal-memory stack: entering light sleep suspends the flash
+/// cache, which a task with its stack in PSRAM cannot do.
+typedef void (*tos_board_internal_call_t)(void (*fn)(void* arg), void* arg);
+
+/// 浅睡：关屏轨、停外设、睡到按电源键（pickup_wake 为真且板子能拿起唤醒时，拿起也行）才返回。调用前锁屏画面要画好。
+/// 返回是不是拿起唤醒的。/ Light sleep: drop the panel rails, park peripherals and sleep until the power key (or a
+/// lift, when pickup_wake is set and the board can sense it). Draw the lock face first. Returns whether a lift woke it.
+bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call);
+
+/// 深睡：断电，短按电源键重新开机。只在失败时返回。调用前锁屏画面要画好。/ Deep sleep: power is cut and a short
+/// press of the power key boots again. Returns only on failure. Draw the lock face first.
+esp_err_t tos_board_deep_sleep(void);
+
+/// 关机：断电，长按电源键开机。只在失败时返回。调用前关机画面要画好。/ Power off: power is cut and holding the power
+/// key boots. Returns only on failure. Draw the power-off face first.
+esp_err_t tos_board_power_off(void);
+
+/* ---- TF 卡 / TF card ---- */
+
+/// TF 卡能不能用（挂在 /sdcard）：开机探测还没完就等一会儿；插着却没挂上（拔了又插回）就重新挂载。
+/// Whether the TF card is usable (mounted at /sdcard): wait a little while the boot probe finishes; remount a card
+/// that is present but not mounted (pulled and reinserted).
+bool tos_board_card_ready(void);
+
+#ifdef __cplusplus
+}
+#endif

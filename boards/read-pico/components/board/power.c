@@ -2,19 +2,21 @@
  * SPDX-FileCopyrightText: 2026 mindreset
  * SPDX-License-Identifier: Apache-2.0
  *
- * 中文：锁屏浅睡与唤醒。按键唤醒走 PMU → IO 扩展器中断 → ESP 醒来再向 PMU 确认；设置里开了抬起唤醒时，加速度计的
- * 运动中断（INT1，自己的引脚）也能叫醒。逻辑来自 Treader main/sleep.c（去掉了深睡关机和页面相关的部分）。
+ * 中文：小纸 Pico 的睡眠和关机（tos_board.h 的电源部分，原 main/tos_power.c）。锁屏浅睡与唤醒。按键唤醒走
+ * PMU → IO 扩展器中断 → ESP 醒来再向 PMU 确认；设置里开了抬起唤醒时，加速度计的运动中断（INT1，自己的引脚）也能
+ * 叫醒。逻辑来自 Treader main/sleep.c（去掉了深睡关机和页面相关的部分）。
  *
- * English: Lock light sleep and wake. Key wake goes PMU -> IO expander interrupt -> ESP wakes and confirms with the
- * PMU; with lift-to-wake on in settings, the accelerometer's motion interrupt (INT1, its own pin) wakes too. The logic
- * comes from Treader main/sleep.c without host power-down and page concerns.
+ * English: Read Pico sleep and power-off (the power part of tos_board.h, formerly main/tos_power.c). Lock light
+ * sleep and wake. Key wake goes PMU -> IO expander interrupt -> ESP wakes and confirms with the PMU; with
+ * lift-to-wake on in settings, the accelerometer's motion interrupt (INT1, its own pin) wakes too. The logic comes
+ * from Treader main/sleep.c without host power-down and page concerns.
  *
  * 冻结：不写 NVS、不写 PMU 里会保留的配置；只读 VCOM。
  * Frozen: no NVS writes and no persistent PMU configuration writes; VCOM is read only.
  */
 
-#include "tos_power.h"
-#include "tos_net.h"
+#include "board_priv.h"
+#include "tos_board.h"
 
 #include "driver/gpio.h"
 #include "epdiy.h"
@@ -42,7 +44,7 @@ static sc7a20h_handle_t s_acc;
 static bool s_acc_was_on;
 static bool s_key_fallback;
 
-void tos_power_bind(cst836u_handle_t tp, sc7a20h_handle_t acc) {
+void board_power_bind(cst836u_handle_t tp, sc7a20h_handle_t acc) {
     s_tp = tp;
     s_acc = acc;
     // 没开 PM 时 IDF 不分配 CPU 保存区，这里手动申请一次。/ Without PM, IDF never allocates CPU retention; ask once.
@@ -225,7 +227,7 @@ static bool pickup_arm(sc7a20h_handle_t acc) {
     return true;
 }
 
-bool tos_power_light_sleep(bool pickup_wake) {
+bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
     wait_key_idle(800);
     epd_poweroff();
     ensure_panel_off();
@@ -277,7 +279,7 @@ bool tos_power_light_sleep(bool pickup_wake) {
         // 浅睡会暂停缓存，主循环的栈在 PSRAM 里，交给内部内存栈上的帮手去睡。/ Light sleep suspends the cache and
         // the loop's stack is in PSRAM, so the helper on an internal stack does the sleeping.
         const int64_t t0 = esp_timer_get_time();
-        tos_internal_call(light_sleep_call, NULL);
+        internal_call(light_sleep_call, NULL);
         slept = true;
         const int64_t dt_ms = (esp_timer_get_time() - t0) / 1000;
         const bool by_timer = (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_TIMER)) != 0;
@@ -331,7 +333,7 @@ bool tos_power_light_sleep(bool pickup_wake) {
 // and the host stops before that; still powered after this long counts as a failure.
 #define HOST_EN_DROP_WAIT_MS 5000
 
-esp_err_t tos_power_off(void) {
+esp_err_t tos_board_power_off(void) {
     // 先关屏轨和 VCOM，再让 PMU 断主机（同 Treader：否则面板会慢慢变黑）。/ Drop the panel rails and VCOM before the
     // PMU cuts the host (as in Treader; otherwise the panel slowly darkens).
     wait_key_idle(800);
@@ -349,7 +351,7 @@ esp_err_t tos_power_off(void) {
     return err;
 }
 
-esp_err_t tos_power_deep_sleep(void) {
+esp_err_t tos_board_deep_sleep(void) {
     // 先关屏轨和 VCOM，再让 PMU 断主机（同 Treader：否则面板会慢慢变黑）。/ Drop the panel rails and VCOM before the
     // PMU cuts the host (as in Treader; otherwise the panel slowly darkens).
     wait_key_idle(800);

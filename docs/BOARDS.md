@@ -1,0 +1,83 @@
+# 板型 / Boards
+
+TreaderOS 的系统代码和硬件分开：系统（`main/`、`components/`）只经板级接口 `tos_board.h` 碰硬件，每块板在
+`boards/<板型>/` 里实现一份。应用和宿主看到的只有系统，同一个应用在每块板上都能跑。
+
+TreaderOS keeps the system apart from the hardware: the system (`main/`, `components/`) reaches hardware only through
+the board interface `tos_board.h`, implemented once per board under `boards/<board>/`. Apps and the host only see the
+system, so the same app runs on every board.
+
+## 目录 / Layout
+
+| 路径 / Path | 放什么 / Holds |
+| --- | --- |
+| `components/` | 系统组件，和硬件无关；`tos_board/` 是板级接口（只有头文件）/ System components, hardware-independent; `tos_board/` is the board interface (a header only) |
+| `drivers/` | 芯片驱动，一颗芯片一个，只管这颗芯片，不知道自己在哪块板上 / Chip drivers, one per chip, unaware of the board they sit on |
+| `boards/<板型>/board.cmake` | 目标芯片（`BOARD_TARGET`）/ The target chip |
+| `boards/<板型>/sdkconfig.defaults` | 这块板的配置，叠在仓库根的共用配置之后 / The board's configuration, applied after the shared one at the root |
+| `boards/<板型>/components/board/` | 板级接口的实现；在 `PRIV_REQUIRES` 里列出用到的驱动 / The interface implementation; lists the drivers it uses in `PRIV_REQUIRES` |
+| `boards/<板型>/components/…` | 只有这块板有的东西（BSP、引脚、板上单片机的协议）/ What only this board has (BSP, pins, the protocol of an on-board MCU) |
+
+编译只带 `main` 用到的组件：`drivers/` 里这块板没用的驱动不编译、不进固件。
+
+A build includes only what `main` needs: drivers this board does not use are neither compiled nor linked.
+
+## 编译 / Build
+
+```
+python tools/build_board.py --list
+python tools/build_board.py <板型 / board>
+```
+
+每块板一个构建目录 `build-<板型>/`，配置文件也在里面。/ Each board has its own build directory `build-<board>/`,
+with its sdkconfig inside.
+
+## 板级接口 / The board interface
+
+见 [`components/tos_board/include/tos_board.h`](../components/tos_board/include/tos_board.h)。分几块：
+
+See the header for details. It covers:
+
+- 开机：`tos_board_init()` 带起整块板，交回 EPDiy 的高层状态和帧缓冲。/ Bring-up, handing back EPDiy's state and
+  framebuffer.
+- 墨水屏：默认波形、跟手波形、每次推屏前后的板级时序、供数不足时退回安全时钟。屏幕尺寸和旋转经 EPDiy 拿。/ Panel:
+  waveforms, per-update board timing, the underrun fallback. Size and rotation come from EPDiy.
+- 触摸和按键：一帧触摸（屏幕坐标）、屏外按键区（返回 / 主页 / 最近）、电源键短按。/ Touch, keys outside the panel
+  (back / home / recent) and the power key.
+- 电源：电量和充电、浅睡（可选拿起唤醒）、深睡、关机。/ Battery, light sleep (optional pickup wake), deep sleep,
+  power-off.
+- TF 卡：能不能用，必要时重新挂载。/ Whether the TF card is usable, remounting when needed.
+
+板子没有的能力不报错：没有屏外按键区就总是 -1，没有电量计就返回 false，不能拿起唤醒就只等电源键。
+
+A missing capability is never an error: no key area always answers -1, no gauge answers false, and without pickup
+sensing light sleep waits for the power key only.
+
+## 加一块板 / Adding a board
+
+1. 新建 `boards/<板型>/`，写 `board.cmake`、`sdkconfig.defaults` 和 `README.md`（硬件、芯片、引脚）。
+   / Create `boards/<board>/` with `board.cmake`, `sdkconfig.defaults` and a `README.md` (hardware, chips, pins).
+2. 缺的芯片驱动加进 `drivers/`，驱动里不写引脚和板名。/ Add missing chip drivers to `drivers/`, without pins or
+   board names in them.
+3. 在 `boards/<板型>/components/board/` 实现 `tos_board.h` 的全部函数。/ Implement every function of `tos_board.h`.
+4. `python tools/build_board.py <板型>` 编过，再在 CI 里加上这块板。/ Build it, then add the board to CI.
+
+`main/` 和 `components/` 不用改；`main/` 里不许 include 板级或芯片头文件，CI 会检查。
+
+`main/` and `components/` need no change; `main/` must not include board or chip headers, which CI checks.
+
+## 给应用加硬件接口 / Hardware APIs for apps
+
+只有部分板子有的功能（比如前光、震动）做成新增的接口：板子没有就什么都不做、返回不支持，另给一个能力查询让应用决定显不显示
+相应按钮。现有接口不改，老应用不受影响；新应用用之前先判断接口在不在，旧固件上也能跑。
+
+A feature only some boards have (a front light, a vibration motor) becomes a new API that does nothing and reports
+"unsupported" on boards without it, with a capability query so apps can decide whether to show its controls. Existing
+APIs stay as they are, so old apps are unaffected; new apps check that the API exists first, so they still run on older
+firmware.
+
+## 现有板型 / Boards
+
+| 板型 / Board | 芯片 / Chip | 说明 / Notes |
+| --- | --- | --- |
+| [`read-pico`](../boards/read-pico/README.md) | ESP32-S3 | 小纸 Pico / Read Pico |

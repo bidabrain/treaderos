@@ -32,18 +32,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 系统代码（main/）只经 tos_board.h 碰硬件，不许直接用芯片驱动。/ The system (main/) reaches hardware only
+      # through tos_board.h, never a chip driver directly.
+      - name: board boundary
+        shell: bash
+        run: |
+          if grep -rnE '#include "(read_pico|cst836u|sc7a20h|sy7636a|fca9555|e0470_|pwm_audio)' main; then
+            echo "main/ must use tos_board.h, not board or chip headers"; exit 1
+          fi
+
+      # 每块板一个构建目录（tools/build_board.py）。第 1 步只有小纸 Pico，发布文件名不变。/ One build directory per board
+      # (tools/build_board.py). Only Read Pico for now; release file names are unchanged.
       - name: build
         shell: bash
         run: |
           . $IDF_PATH/export.sh
-          idf.py set-target esp32s3
-          idf.py build
+          python tools/build_board.py read-pico build
 
       - name: size
         shell: bash
         run: |
           . $IDF_PATH/export.sh
-          idf.py size
+          python tools/build_board.py read-pico size
 
       - name: package
         id: pkg
@@ -52,7 +62,7 @@ jobs:
           . $IDF_PATH/export.sh
           ver=$(sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' CMakeLists.txt)
           mkdir -p out
-          cd build
+          cd build-read-pico
           # 全量包：引导程序、分区表、主程序（约 3 MB）。只有一个程序分区，开机直接从它启动。NVS 那段是 0xFF，从 0x0
           # 整个写会清空设置；第一次安装本来就要擦除。/ Full image: bootloader, partition table and app (about 3 MB). There
           # is one app partition, booted directly. The NVS range is 0xFF, so writing it whole from 0x0 clears settings; a
