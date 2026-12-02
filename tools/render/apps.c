@@ -1241,12 +1241,16 @@ int main(int argc, char** argv) {
         tos_js_event(ev);
         pump();
         shot("board_one");
-        printf("      board tap -> %dx%d+%d+%d\n", s_last_commit.area.width, s_last_commit.area.height, s_last_commit.area.x,
-               s_last_commit.area.y);
-        // 只刷那一格和下面那行字（不刷整块棋盘）。/ Only that square and the status line below (not the whole board).
-        check("a move refreshes only what changed",
-              s_last_commit.mode == TOS_REFRESH_GL16 && s_last_commit.area.width <= cw && s_last_commit.area.height < ch &&
-                  s_last_commit.area.x >= cx && s_last_commit.area.y >= cy + 4 * 64 - 1);
+        printf("      board tap -> %dx%d+%d+%d, %d more\n", s_last_commit.area.width, s_last_commit.area.height,
+               s_last_commit.area.x, s_last_commit.area.y, s_last_commit.more_n);
+        // 只刷那一格和下面那行字，分开刷、不刷中间。/ Only that square and the status line, separately, not the space
+        // between.
+        {
+            long total = (long)s_last_commit.area.width * s_last_commit.area.height;
+            for (int k = 0; k < s_last_commit.more_n; k++) total += (long)s_last_commit.more[k].width * s_last_commit.more[k].height;
+            check("a move refreshes only what changed",
+                  s_last_commit.mode == TOS_REFRESH_GL16 && s_last_commit.more_n >= 1 && total < 64 * 64 * 2 + 300 * 50);
+        }
         check("the stone shows", tos_ui_has_text("第 2 手 · 白方走"));
         tos_ui_press(cx + 4 * 64 + 20, cy + 4 * 64 + 30);
         tos_js_event(tos_ui_release(true, &o));

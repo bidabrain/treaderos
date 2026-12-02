@@ -152,9 +152,15 @@ typedef enum {
 } tos_refresh_t;
 
 /// 要推屏的区域和方式。/ Where and how to present.
+#define TOS_PRESENT_MORE 3
 typedef struct {
     tos_refresh_t mode;
     EpdRect area;
+    /// 另外几块要用同一方式刷的地方（画布里隔得远的几处变化分开刷，不刷中间）；more_n 为 0 时只有 area。
+    /// / Further areas to present the same way (far-apart changes on a canvas are refreshed separately, not the space
+    /// between); with more_n 0 there is only area.
+    EpdRect more[TOS_PRESENT_MORE];
+    int more_n;
 } tos_present_t;
 
 typedef enum {

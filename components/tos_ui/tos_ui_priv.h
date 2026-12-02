@@ -64,8 +64,8 @@ void ticon_flush_thumbs(void);
 void tcanvas_draw(const tos_canvas_t* cv, const char* sheet, EpdRect r);
 uint32_t tcanvas_hash(const tos_canvas_t* cv, const char* sheet);
 EpdRect tcanvas_op_box(const tos_canvas_t* cv, const tos_canvas_op_t* op);
-EpdRect tcanvas_dirty(const tos_canvas_t* old, const char* old_sheet, const tos_canvas_t* now, const char* now_sheet,
-                      int width, int height);
+int tcanvas_dirty(const tos_canvas_t* old, const char* old_sheet, const tos_canvas_t* now, const char* now_sheet,
+                  int width, int height, EpdRect* out, int max);
 bool tcanvas_has_text(const tos_canvas_t* cv, const char* needle);
 void tcanvas_flush(void);
 

@@ -232,34 +232,66 @@ static EpdRect grow(EpdRect a, EpdRect b) {
     return (EpdRect){x0, y0, x1 - x0, y1 - y0};
 }
 
-// 新旧两份指令比一比：只在一边有的指令（按内容配对，顺序不算）合起来的范围就是要刷的地方（画布坐标）。比不了（内存
-// 不够、图集或背景变了）返回整块。没变返回空。/ Compare old and new ops: the union of ops present on only one side
-// (paired by content, order ignored) is the area to refresh (canvas coordinates). When the comparison is impossible
-// (no memory, sheet or background changed) the whole canvas comes back; nothing changed gives an empty rect.
-EpdRect tcanvas_dirty(const tos_canvas_t* old, const char* old_sheet, const tos_canvas_t* now, const char* now_sheet,
-                      int width, int height) {
+// 把一块变化并进已有的几块：碰到或挨着（8 像素内）的并在一起，否则另起一块；超过 max 块就全部合成一块。
+// Merge one change into the areas so far: it joins one it touches or nearly touches (within 8 px), else starts a new
+// one; past max areas, everything becomes one.
+static int add_area(EpdRect* out, int n, int max, EpdRect r) {
+    if (r.width <= 0 || r.height <= 0) return n;
+    for (int i = 0; i < n; i++) {
+        const EpdRect a = out[i];
+        if (r.x <= a.x + a.width + 8 && a.x <= r.x + r.width + 8 && r.y <= a.y + a.height + 8 && a.y <= r.y + r.height + 8) {
+            out[i] = grow(a, r);
+            // 长大了可能又碰到别的：重新并一遍。/ Grown, it may now touch another: merge again.
+            const EpdRect m = out[i];
+            out[i] = out[--n];
+            return add_area(out, n, max, m);
+        }
+    }
+    if (n < max) {
+        out[n] = r;
+        return n + 1;
+    }
+    for (int i = 1; i < n; i++) out[0] = grow(out[0], out[i]);
+    out[0] = grow(out[0], r);
+    return 1;
+}
+
+// 新旧两份指令比一比：只在一边有的指令（按内容配对，顺序不算）占的地方就是要刷的，相近的并成一块，最多 max 块
+// （画布坐标）。比不了（内存不够、图集或背景变了）给整块。没变给 0。/ Compare old and new ops: the areas of ops
+// present on only one side (paired by content, order ignored) are what to refresh, nearby ones merged, at most max
+// areas (canvas coordinates). When the comparison is impossible (no memory, sheet or background changed) the whole
+// canvas comes back; nothing changed gives 0.
+int tcanvas_dirty(const tos_canvas_t* old, const char* old_sheet, const tos_canvas_t* now, const char* now_sheet,
+                  int width, int height, EpdRect* out, int max) {
     const EpdRect all = {0, 0, width, height};
     if (!old || !now || old->bg != now->bg || old->cell != now->cell || old->scale != now->scale ||
-        strcmp(old_sheet ? old_sheet : "", now_sheet ? now_sheet : ""))
-        return all;
+        strcmp(old_sheet ? old_sheet : "", now_sheet ? now_sheet : "")) {
+        out[0] = all;
+        return 1;
+    }
     keyed_t* a = keyed(old);
     keyed_t* b = keyed(now);
-    EpdRect d = {0};
-    if (!a || !b) d = all;
-    else {
+    int n = 0;
+    if (!a || !b) {
+        out[0] = all;
+        n = 1;
+    } else {
         int i = 0, j = 0;
         while (i < old->op_n || j < now->op_n) {
-            if (j >= now->op_n || (i < old->op_n && a[i].h < b[j].h)) d = grow(d, tcanvas_op_box(old, &old->ops[a[i++].i]));
-            else if (i >= old->op_n || b[j].h < a[i].h) d = grow(d, tcanvas_op_box(now, &now->ops[b[j++].i]));
+            EpdRect r = {0};
+            if (j >= now->op_n || (i < old->op_n && a[i].h < b[j].h)) r = tcanvas_op_box(old, &old->ops[a[i++].i]);
+            else if (i >= old->op_n || b[j].h < a[i].h) r = tcanvas_op_box(now, &now->ops[b[j++].i]);
             else {
                 i++;
                 j++;
+                continue;
             }
+            n = add_area(out, n, max, clip_rect(r, all));
         }
     }
     heap_caps_free(a);
     heap_caps_free(b);
-    return clip_rect(d, all);
+    return n;
 }
 
 bool tcanvas_has_text(const tos_canvas_t* cv, const char* needle) {

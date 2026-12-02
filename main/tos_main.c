@@ -94,9 +94,14 @@ static void present(tos_present_t p) {
         break;
     }
     guard_draw_result(&s_hl, err);
-    ESP_LOGI(TAG, "present %s %dx%d+%d+%d in %lld ms",
+    // 画布里隔得远的几处：一块一块局部刷。/ Far-apart canvas spots: one partial refresh each.
+    for (int i = 0; i < p.more_n && i < TOS_PRESENT_MORE && p.mode != TOS_REFRESH_GC16; i++) {
+        err = update_display_area_with(&s_hl, &E0470_WAVEFORM, p.mode == TOS_REFRESH_DU ? MODE_DU : MODE_GL16, p.more[i]);
+        guard_draw_result(&s_hl, err);
+    }
+    ESP_LOGI(TAG, "present %s %dx%d+%d+%d%s in %lld ms",
              p.mode == TOS_REFRESH_DU ? "DU" : p.mode == TOS_REFRESH_GC16 ? "GC16" : "GL16", p.area.width,
-             p.area.height, p.area.x, p.area.y, (esp_timer_get_time() - t0) / 1000);
+             p.area.height, p.area.x, p.area.y, p.more_n ? " (+ more)" : "", (esp_timer_get_time() - t0) / 1000);
 }
 
 static void launch(const tos_js_app_t* app, bool boot);

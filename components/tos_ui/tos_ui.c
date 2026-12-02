@@ -1597,14 +1597,20 @@ static const box_t* canvas_at(const frame_t* f, const box_t* b) {
 
 static tos_present_t diff(void) {
     dirty_t d = {0};
+    // 画布里的变化先单独收着：只有画布变了、几处又隔得远时分开刷，不刷中间。/ Canvas changes are kept apart first:
+    // when only the canvas changed and the spots are far apart, they are refreshed separately, not the space between.
+    EpdRect areas[1 + TOS_PRESENT_MORE];
+    int area_n = 0;
     for (int i = 0; i < s_cur.boxes.n; i++) {
         box_t* b = &s_cur.boxes.v[i];
         if (b->role != BX_CANVAS || !on_screen(b) || found(&s_prev, b->page, b)) continue;
         const box_t* o = canvas_at(&s_prev, b);
         if (!o) continue;
-        const EpdRect cd = tcanvas_dirty(o->node->canvas, o->node->value, b->node->canvas, b->node->value, b->r.width,
-                                         b->r.height);
-        if (cd.width > 0) dirty_add(&d, (EpdRect){b->r.x + cd.x, b->r.y + cd.y, cd.width, cd.height}, false);
+        EpdRect cd[1 + TOS_PRESENT_MORE];
+        const int n = tcanvas_dirty(o->node->canvas, o->node->value, b->node->canvas, b->node->value, b->r.width,
+                                    b->r.height, cd, 1 + TOS_PRESENT_MORE);
+        for (int k = 0; k < n && area_n < 1 + TOS_PRESENT_MORE; k++)
+            areas[area_n++] = (EpdRect){b->r.x + cd[k].x, b->r.y + cd[k].y, cd[k].width, cd[k].height};
         // 处理过了：下面的整块比较当它没变。/ Handled: the whole-box comparison below treats it as unchanged.
         b->hash = o->hash;
     }
@@ -1619,6 +1625,22 @@ static tos_present_t diff(void) {
     }
     if (s_cur.pages != s_prev.pages) dirty_add(&d, pager_rect(), false);
     if (s_pending.width > 0) dirty_add(&d, s_pending, true);
+    // 只有画布里几处变化：合起来比各自加起来大一倍以上就分开刷。/ Only a few canvas spots changed: present them
+    // separately when their union is over twice their total.
+    if (!d.count && area_n > 1) {
+        long sum = 0;
+        EpdRect u = {0};
+        for (int k = 0; k < area_n; k++) {
+            sum += (long)areas[k].width * areas[k].height;
+            u = union_rect(u, areas[k]);
+        }
+        if ((long)u.width * u.height > sum * 2) {
+            tos_present_t p = {.mode = TOS_REFRESH_GL16, .area = areas[0], .more_n = area_n - 1};
+            for (int k = 1; k < area_n; k++) p.more[k - 1] = areas[k];
+            return p;
+        }
+    }
+    for (int k = 0; k < area_n; k++) dirty_add(&d, areas[k], false);
     return plan(d);
 }
 
