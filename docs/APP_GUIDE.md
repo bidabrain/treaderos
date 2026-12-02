@@ -324,8 +324,22 @@ fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封�
 | `comics:` | `comics/`（共享漫画） | `comics` |
 | `pictures:` | `pictures/`（共享图片） | `pictures` |
 | `card:` | 整张卡（文件管理器用） | `files` |
+| `app:` | 应用自己包里的文件（只读，只给积木的图片用，固件 0.0.11 起） | 无 |
 
 路径里不许有 `..`、`\` 和空段。
+
+**应用自带的图片：`app:`（固件 0.0.11 起）**。积木里的图片（`grid` 格子、`post` 卡片的 `image`）可以直接用应用包里的文件，写成 `app:` 加包里的路径，比如 `image: "app:assets/sun.png"`。图片随 `.tpk` 一起装到卡上，不用联网、不用先复制进 `data:`，适合天气图标、固定插图这类不变的东西。
+- 只读，只给积木的图片用；`fs`、`remote.save`、`ui.read` 不认 `app:`。
+- 包里的文件就是 `.tpk` 里的相对路径（和 `manifest.json` 同级算起），同样不许 `..`、`\`、空段。
+- 图片和别的图一样会转灰度、按格子大小缩放；JPEG、PNG 都行，做成灰度、尺寸接近显示大小最省事（`grid` 格子是 3:4，铺满裁中间）。
+- 0.0.11 以前的固件不认 `app:`：图片当成没有，不报错，积木的其余部分照常显示。要在老固件上也好看，用 `os.info().version` 判断（见下面的例子），老固件换成纯文字的写法。
+
+```js
+// 固件够新才用包里的图。/ Use package pictures only on new enough firmware.
+const ver = os.info().version.split(".").map(Number);
+const appImages = ver[0] > 0 || ver[1] > 0 || ver[2] >= 11;
+body.push({ type: "grid", cells: days.map((d) => ({ text: d.label, image: appImages ? "app:assets/" + d.icon + ".png" : undefined })) });
+```
 
 **打包缓存**：很多小东西（列表缩略图、头像这类）不要一个一个存成小文件。TF 卡上建、删小文件很慢，会拖慢整个系统。路径写成 `<名字>.pack#<key>`（如 `data:thumbs.pack#123`），系统把它们追加进两个大的段文件（`thumbs.pack.0` / `.1`），写满一段（3 MB）就清空另一段接着写，旧的自动作废，卡上永远只有两个文件。
 - `remote.save(blob, "data:thumbs.pack#123")` 直接存进去（单条最多 2 MB）。

@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.11
+
+- 应用可以直接显示自己安装包里的图片（`app:` 路径），比如天气应用的天气图标，不用联网下载。
+
 ## 0.0.10
 
 - 设置里点“版本”可以检查更新：连 GitHub 查最新固件，有新版本时显示版本号和更新内容，并给出网页刷机的二维码（不自动下载、不自动升级）。

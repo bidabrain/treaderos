@@ -469,12 +469,31 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap);
 static void build_block(build_t* b, tos_node_t* parent, JSValueConst o);
 
 // 积木里的图片路径（data: / books: / comics: / pictures:）换成卡上路径；没权限或路径不对就当没有，不抛错。
-// A picture path in a block (data: / books: / comics: / pictures:) mapped to the card; without permission or with a
-// bad path it is simply left out, without throwing.
+// app: 是应用自己包里的文件（固件 0.0.11 起，只读、只给积木的图片用），比如 app:assets/sun.png；内置应用没有包，
+// 当没有。/ A picture path in a block (data: / books: / comics: / pictures:) mapped to the card; without permission or
+// with a bad path it is simply left out, without throwing. app: is a file in the app's own package (from firmware
+// 0.0.11, read only and for block pictures only), such as app:assets/sun.png; built-in apps have no package and get
+// nothing.
 static const char* prop_card_path(build_t* b, JSValueConst o, const char* name) {
     const char* in = prop_str(b, o, name);
     if (!in) return NULL;
     char out[400];
+    if (!strncmp(in, "app:", 4)) {
+        if (!s_app || !s_app->dir) return NULL;
+        // 用 data: 的检查（不许 ..、\、//、太长），再换成包的目录。/ Reuse the data: checks (no .., \, // or overlong
+        // paths), then swap in the package folder.
+        char probe[200];
+        snprintf(probe, sizeof(probe), "data:%s", in + 4);
+        if (!card_path(s_ctx, probe, out, sizeof(out))) {
+            JS_FreeValue(s_ctx, JS_GetException(s_ctx));
+            return NULL;
+        }
+        const char* rest = in + 4;
+        while (*rest == '/') rest++;
+        if (!*rest) return NULL;
+        snprintf(out, sizeof(out), "%s/%s", s_app->dir, rest);
+        return tos_str(b->t, out);
+    }
     if (!card_path(s_ctx, in, out, sizeof(out))) {
         JS_FreeValue(s_ctx, JS_GetException(s_ctx));
         return NULL;

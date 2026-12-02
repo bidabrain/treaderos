@@ -134,6 +134,19 @@ static const char* dqd_host(const char* path) {
     if (strstr(path, "/call/thumb")) return "{\"result\":{\"blob\":null}}";
     return NULL;
 }
+// 天气用的宿主回答：一个搜索结果、一份预报。/ Host answers for the weather app: one search result and a forecast.
+static const char* weather_host(const char* path) {
+    if (strstr(path, "/call/search"))
+        return "{\"result\":{\"places\":[{\"id\":\"1796236\",\"name\":\"上海\",\"region\":\"上海市，中国\",\"lat\":31.2222,\"lon\":121.4581}]}}";
+    if (strstr(path, "/call/forecast"))
+        return "{\"result\":{\"at\":\"2026-12-02T15:45\",\"now\":{\"icon\":\"partly\",\"text\":\"少云\",\"temp\":23,\"feels\":22,\"humidity\":57,"
+               "\"wind\":\"西南风 3 级\"},\"hours\":[{\"time\":\"16:00\",\"temp\":22,\"rain\":10,\"icon\":\"cloudy\",\"text\":\"多云\"},"
+               "{\"time\":\"17:00\",\"temp\":21,\"rain\":0,\"icon\":\"cloudy\",\"text\":\"多云\"}],\"days\":["
+               "{\"date\":\"2026-12-02\",\"label\":\"今天\",\"max\":24,\"min\":16,\"rain\":14,\"sunrise\":\"06:35\",\"sunset\":\"16:51\",\"icon\":\"partly\",\"text\":\"少云\"},"
+               "{\"date\":\"2026-12-03\",\"label\":\"明天\",\"max\":21,\"min\":13,\"rain\":80,\"sunrise\":\"\",\"sunset\":\"\",\"icon\":\"thunder\",\"text\":\"雷阵雨\"},"
+               "{\"date\":\"2026-12-04\",\"label\":\"周五\",\"max\":2,\"min\":-3,\"rain\":60,\"sunrise\":\"\",\"sunset\":\"\",\"icon\":\"snow\",\"text\":\"小雪\"}]}}";
+    return NULL;
+}
 void xfer_stub_received(const char* name);
 
 #define W 684
@@ -1155,6 +1168,52 @@ int main(int argc, char** argv) {
             snprintf(what, sizeof(what), "dongqiudi_list_%d", dq_scales[k]);
             shot(what);
         }
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
+    }
+
+    // 天气：搜索地点保存，新固件用包里的天气图（app: 路径换成应用的代码目录），老固件换成纯文字；切换页能看到地点。
+    // Weather: search and save a place; new firmware uses the package's weather pictures (app: mapped to the app's code
+    // folder), old firmware gets text only; the switch page lists the place.
+    {
+        int x, y;
+        put_inbox("weather.now-current.tpk");
+        launcher();
+        tos_js_set_info("0.0.11", "");
+        g_net_answer = weather_host;
+        open_app("weather.now");
+        settle_net();
+        check("weather opens with a hint", on("weather.now") && tos_ui_has_text("还没有地点"));
+        tap_text("搜索");
+        check("weather search asks with the keyboard", tos_ui_kbd_active());
+        type_keys("shanghai\n");
+        settle_net();
+        shot("weather_results");
+        check("search lists the place", tos_ui_find_text("上海", &x, &y));
+        tap_text("上海");
+        settle_net();
+        settle_net();
+        shot("weather_main");
+        tos_ui_turn(1);
+        shot("weather_main_p2");
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        check("the weather shows", tos_ui_has_text("西南风 3 级") && tos_ui_has_text("雷阵雨"));
+        check("pictures come from the package", tos_ui_has_text("/assets/partly.png") && tos_ui_has_text("/assets/snow.png"));
+        tap_text("切换");
+        shot("weather_places");
+        check("the switch page lists the place", tos_ui_has_text("上海市，中国"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        // 老固件：同一个应用，图换成文字。/ Old firmware: the same app with text instead of pictures.
+        tos_js_set_info("0.0.10", "");
+        launcher();
+        open_app("weather.now");
+        settle_net();
+        shot("weather_old_firmware");
+        check("old firmware gets text only", !tos_ui_has_text("/assets/") && tos_ui_has_text("升级固件到 0.0.11"));
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         g_net_answer = NULL;

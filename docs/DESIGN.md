@@ -335,7 +335,7 @@ ui.render({
 
 `books/`、`comics/`、`pictures/` 是**共享目录**：不属于哪个应用，谁有权限谁就能读写，卸载应用也不删；应用自己的东西放 `data:`。往共享目录存东西时各用一个子文件夹（比如 `pictures/小红书/`），方便认出来源。
 Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`books/`, `library` permission), `comics:` (`comics/`, `comics` permission) and `pictures:` (`pictures/`, `pictures` permission). `books/`, `comics/` and `pictures/` are shared folders: no app owns them, any app with the permission reads and writes them, and uninstalling keeps them; an app's own files go in `data:`. Apps saving into a shared folder use a subfolder of their own (such as `pictures/小红书/`).
-有 `files` 权限还能用 `card:`（整张卡，文件管理器用）。`fs.makeCover(src, dst)` 把书的封面（EPUB 里的封面图、CBZ 的第一页或一张 JPEG / PNG）铺满裁成 300×400 灰度存成 `.cov`（`TRC1` + 宽高 + 每像素一字节），`grid` 的 `image` 直接能用。`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`fs.copy(src, dstDir, {onProgress})` 把文件或整个文件夹复制进 `dstDir`（同名改成“名字 (2)”）、`fs.removeTree(path, {onProgress})` 删掉文件或整个文件夹，都返回 Promise，在主循环里每轮做 40 ms（不卡界面），大约每半秒报一次进度，同一时间一个，应用退出就停（复制到一半的删掉），最多 2 万项，卡根不许删；`remote.save(blobRef, dest, {onProgress})` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise；固件 0.0.7 起 `onProgress({done, total})` 大约每半秒报一次已收字节。
+有 `files` 权限还能用 `card:`（整张卡，文件管理器用）。积木里的图片还能写 `app:`（固件 0.0.11 起）：应用自己包里的文件（`Apps/<id>/code/<版本>/` 下），只读、只给积木的图片用，`fs` 和 `remote.save` 不认；老固件把它当成没有图，不报错。`fs.makeCover(src, dst)` 把书的封面（EPUB 里的封面图、CBZ 的第一页或一张 JPEG / PNG）铺满裁成 300×400 灰度存成 `.cov`（`TRC1` + 宽高 + 每像素一字节），`grid` 的 `image` 直接能用。`fs.list(dir)`、`fs.stat(path)`、`fs.remove(path)` 是同步的；`fs.copy(src, dstDir, {onProgress})` 把文件或整个文件夹复制进 `dstDir`（同名改成“名字 (2)”）、`fs.removeTree(path, {onProgress})` 删掉文件或整个文件夹，都返回 Promise，在主循环里每轮做 40 ms（不卡界面），大约每半秒报一次进度，同一时间一个，应用退出就停（复制到一半的删掉），最多 2 万项，卡根不许删；`remote.save(blobRef, dest, {onProgress})` 把 server.js 用 `ctx.blob.put` 存的文件下载到卡上（先写 `.part` 再改名），返回 Promise；固件 0.0.7 起 `onProgress({done, total})` 大约每半秒报一次已收字节。
 
 ### 7.6 番茄书库 / Tomato
 
@@ -386,6 +386,16 @@ built-in fallback), news cards and "load more". Fetched on demand with plain req
 from the site's own tab interface (only its next-page addresses accepted), articles from the embedded
 `articleContent` (pictures make an EPUB, text-only bodies go to the device as paragraphs), comments as text without IP
 location. The host cache is a short stopover.
+
+### 7.8.4 天气 / Weather
+
+`apps/weather.now`，独立的 tpk。宿主用 Open-Meteo（免费、不用密钥）查地名（中文，最多 10 个，带省份和国家）和天气（当前、接下来 12 小时、未来 7 天），只在设备要时查，同一地点 10 分钟内不重复请求；WMO 天气代码换成图名和中文（夜里的晴和少云用月亮版），风速换成风向和风力等级。设备上保存最多 12 个地点，每个地点的天气存在 `storage` 里，没联网也能看上次的，打开时超过一小时就顺手更新；底栏“搜索 | 更新 | 切换”。13 种天气图（3:4 灰度 PNG）放在应用包 `assets/` 里，用 `app:` 路径直接显示（固件 0.0.11 起），不用联网；老固件不认 `app:`，按 `os.info().version` 换成纯文字的写法。
+
+Weather: the host asks Open-Meteo (free, no key) for Chinese place search and the forecast (now, 12 hours, 7 days)
+only on request, caching a place for ten minutes; weather codes become picture names and Chinese. The device keeps up to
+12 places with their last weather for offline viewing, updating on open when over an hour old, under a "搜索 | 更新 |
+切换" dock. Thirteen weather pictures ship in the package and show through `app:` paths (firmware 0.0.11); older
+firmware gets a text-only layout chosen by `os.info().version`.
 
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
