@@ -629,3 +629,35 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     *pixels = out; *width = (uint16_t)dw; *height = (uint16_t)dh;
     return true;
 }
+
+// 画布图集：整张解成灰度加 alpha，原尺寸，不缩放。/ Canvas tile sheets: the whole image as gray plus alpha at its own
+// size, unscaled.
+bool book_image_decode_alpha(const uint8_t* data, size_t len, size_t max_pixels, uint8_t** pixels, uint16_t* width,
+                             uint16_t* height) {
+    *pixels = NULL;
+    *width = *height = 0;
+    s_why[0] = 0;
+    uint16_t pw = 0, ph = 0;
+    if (!data || !len || !book_image_probe(data, len, &pw, &ph) || !pw || !ph || (size_t)pw * ph > max_pixels) {
+        snprintf(s_why, sizeof(s_why), "图集认不出或太大（%u×%u）", (unsigned)pw, (unsigned)ph);
+        return false;
+    }
+    int w = 0, h = 0, channels = 0;
+    uint8_t* ga = stbi_load_from_memory(data, (int)len, &w, &h, &channels, 2);
+    if (!ga) {
+        snprintf(s_why, sizeof(s_why), "图集解不开：%s", stbi_failure_reason() ? stbi_failure_reason() : "内存不够");
+        return false;
+    }
+    const size_t n = (size_t)w * h * 2;
+    uint8_t* out = heap_caps_malloc(n, PSRAM_CAPS);
+    if (out) memcpy(out, ga, n);
+    stbi_image_free(ga);
+    if (!out) {
+        snprintf(s_why, sizeof(s_why), "图集内存不够");
+        return false;
+    }
+    *pixels = out;
+    *width = (uint16_t)w;
+    *height = (uint16_t)h;
+    return true;
+}

@@ -141,7 +141,7 @@ static void pump(int force) {
     if (tos_js_take_read(&rr)) {
         tos_ui_read_comic(rr.rtl, rr.prev, rr.next);
         const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir);
-        if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
+        if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){.handler = TOS_H_READ_DONE, .index = 1});
         else present(p);
     }
     // 应用开着 ui.transfer：画（或更新）系统传文件页。/ An app has ui.transfer open: draw (or update) the system
@@ -157,7 +157,7 @@ static void pump(int force) {
 static void xfer_stop(void) {
     if (!tos_ui_xfer_active()) return;
     present(tos_ui_xfer_close());
-    tos_js_event((tos_event_t){TOS_H_XFER_STOP, 0});
+    tos_js_event((tos_event_t){.handler = TOS_H_XFER_STOP, .index = 0});
     pump(-1);
 }
 
@@ -206,17 +206,17 @@ static int key_hit(int x, int y) {
 static void to_launcher(const char* page) {
     if (tos_ui_xfer_active()) {
         tos_ui_xfer_close();
-        tos_js_event((tos_event_t){TOS_H_XFER_STOP, 0});
+        tos_js_event((tos_event_t){.handler = TOS_H_XFER_STOP, .index = 0});
         tos_js_tick();
     }
     if (tos_ui_read_active()) {
         tos_ui_read_close();
-        tos_js_event((tos_event_t){TOS_H_READ_DONE, 0});
+        tos_js_event((tos_event_t){.handler = TOS_H_READ_DONE, .index = 0});
         tos_js_tick();
     }
     if (tos_ui_kbd_active()) {
         tos_ui_kbd_cancel();
-        tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
+        tos_js_event((tos_event_t){.handler = TOS_H_KBD_CANCEL, .index = 0});
         tos_js_tick();
     }
     tos_js_set_start_page(page);
@@ -238,15 +238,15 @@ static void on_key(int k) {
             bool done = false;
             present(tos_ui_read_back(&done));
             if (done) {
-                tos_js_event((tos_event_t){TOS_H_READ_DONE, 0});
+                tos_js_event((tos_event_t){.handler = TOS_H_READ_DONE, .index = 0});
                 pump(-1);
             }
         } else if (tos_ui_kbd_active()) {
             present(tos_ui_kbd_cancel());
-            tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
+            tos_js_event((tos_event_t){.handler = TOS_H_KBD_CANCEL, .index = 0});
             pump(-1);
         } else {
-            tos_js_event((tos_event_t){TOS_H_BACK, 0});
+            tos_js_event((tos_event_t){.handler = TOS_H_BACK, .index = 0});
             pump(-1);
         }
     } else if (k == 2) {
@@ -630,7 +630,7 @@ static void ui_run(void) {
         pump(-1);
         // 阅读页翻了几页或换了章：把位置报给应用。/ The reading page turned a few pages or changed chapter: report the
         // position to the app.
-        if (tos_ui_read_take_report()) tos_js_event((tos_event_t){TOS_H_READ_PROGRESS, 0});
+        if (tos_ui_read_take_report()) tos_js_event((tos_event_t){.handler = TOS_H_READ_PROGRESS, .index = 0});
         // 状态栏每分钟更新一次（联网状态变了也会在这一轮显示）。/ The status bar updates once a minute (network
         // changes show up on that round too).
         if (!down && now - last_status_ms >= 60000) {

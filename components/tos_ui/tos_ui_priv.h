@@ -60,6 +60,15 @@ void ticon_badge(int x0, int y0, int size, const char* icon);
 /// large picture, or when memory runs short); they are read from the card again when needed.
 void ticon_flush_thumbs(void);
 
+// 画布（tos_canvas.c）。/ Canvas (tos_canvas.c).
+void tcanvas_draw(const tos_canvas_t* cv, const char* sheet, EpdRect r);
+uint32_t tcanvas_hash(const tos_canvas_t* cv, const char* sheet);
+EpdRect tcanvas_op_box(const tos_canvas_t* cv, const tos_canvas_op_t* op);
+EpdRect tcanvas_dirty(const tos_canvas_t* old, const char* old_sheet, const tos_canvas_t* now, const char* now_sheet,
+                      int width, int height);
+bool tcanvas_has_text(const tos_canvas_t* cv, const char* needle);
+void tcanvas_flush(void);
+
 /* ---- 键盘（tos_kbd.c）/ Keyboard (tos_kbd.c) ---- */
 
 typedef struct {

@@ -195,11 +195,15 @@ static void put_inbox(const char* name) {
     fclose(b);
 }
 
+// 最近一次提交的刷新方式和区域（看画布是不是只刷了变的那一格）。/ The last commit's refresh (to see that a canvas
+// refreshed only the square that changed).
+static tos_present_t s_last_commit;
+
 static void pump(void) {
     for (int guard = 0; guard < 6; guard++) {
         tos_commit_t how;
         tos_tree_t* t = tos_js_take(&how);
-        if (t) tos_ui_commit(t, how);
+        if (t) s_last_commit = tos_ui_commit(t, how);
         tos_js_kbd_req_t kr;
         if (tos_js_take_kbd(&kr)) tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese);
         static tos_js_read_req_t rr;
@@ -1217,6 +1221,43 @@ int main(int argc, char** argv) {
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         g_net_answer = NULL;
+    }
+
+    // 画布棋盘（runtime 2）：图集从应用包里读，点格子放子只局部刷那一格，撤销、清空。/ Canvas board (runtime 2):
+    // the sheet comes from the package, a tap places a stone refreshing only that square, undo and clear.
+    {
+        put_inbox("demo.board-current.tpk");
+        launcher();
+        open_app("demo.board");
+        check("the canvas board opens", on("demo.board") && tos_ui_has_text("第 1 手"));
+        shot("board_empty");
+        int cx = 0, cy = 0, cw = 0, ch = 0;
+        check("the canvas is laid out", tos_ui_canvas_rect(&cx, &cy, &cw, &ch) && cw == 512 && ch == 572);
+        // 点第 4 列第 5 行（从 0 数是 3、4）。/ Tap column 4, row 5 (3 and 4 counted from 0).
+        tos_ui_press(cx + 3 * 64 + 20, cy + 4 * 64 + 30);
+        tos_present_t o;
+        const tos_event_t ev = tos_ui_release(true, &o);
+        check("a canvas tap carries canvas coordinates", ev.x == 3 * 64 + 20 && ev.y == 4 * 64 + 30);
+        tos_js_event(ev);
+        pump();
+        shot("board_one");
+        printf("      board tap -> %dx%d+%d+%d\n", s_last_commit.area.width, s_last_commit.area.height, s_last_commit.area.x,
+               s_last_commit.area.y);
+        // 只刷那一格和下面那行字（不刷整块棋盘）。/ Only that square and the status line below (not the whole board).
+        check("a move refreshes only what changed",
+              s_last_commit.mode == TOS_REFRESH_GL16 && s_last_commit.area.width <= cw && s_last_commit.area.height < ch &&
+                  s_last_commit.area.x >= cx && s_last_commit.area.y >= cy + 4 * 64 - 1);
+        check("the stone shows", tos_ui_has_text("第 2 手 · 白方走"));
+        tos_ui_press(cx + 4 * 64 + 20, cy + 4 * 64 + 30);
+        tos_js_event(tos_ui_release(true, &o));
+        pump();
+        shot("board_two");
+        tap_text("撤销");
+        check("undo takes back the last move", tos_ui_has_text("第 2 手"));
+        tap_text("清空");
+        check("clear empties the board", tos_ui_has_text("第 1 手"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
     }
 
     // 打包缓存：存取、覆盖、删除；写满轮换后卡上只有两个段文件；尾巴上半条记录当没有；目录被删后重建。

@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 画布示例：8×8 棋盘，点格子轮流放黑白子，底栏“撤销 | 清空”。棋盘格和棋子是应用包里的图集（app:assets/tiles.png，
+// 32×32 一块，放大 2 倍），画布只把变了的那一格局部刷新。要固件 0.0.12（runtime 2）。
+// Canvas example: an 8x8 board where taps place black and white stones in turn, with "撤销 | 清空" in the dock. The board
+// squares and stones come from a tile sheet in the package (app:assets/tiles.png, 32x32 tiles enlarged twice), and the
+// canvas refreshes only the square that changed. Needs firmware 0.0.12 (runtime 2).
+
+const N = 8;
+const CELL = 32;
+const SCALE = 2;
+const SIDE = CELL * SCALE;          // 一格 64 像素 / 64 px per square
+const BOARD = N * SIDE;
+const STATUS_H = 60;
+
+let stones = storage.get("stones", []);   // 落子顺序 [{x, y, c}]，c 1 黑 2 白 / Moves in order; c 1 black, 2 white
+
+function at(x, y) {
+  const s = stones.find((m) => m.x === x && m.y === y);
+  return s ? s.c : 0;
+}
+
+function draw() {
+  const ops = [];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) ops.push({ tile: 0, x, y });
+  for (const m of stones) ops.push({ tile: m.c, x: m.x, y: m.y });
+  // 最后一手画个框，好找。/ Box the last move so it is easy to spot.
+  const last = stones[stones.length - 1];
+  if (last) ops.push({ rect: [last.x * SIDE + 4, last.y * SIDE + 4, SIDE - 8, SIDE - 8], stroke: 0, width: 3 });
+  const next = stones.length % 2 ? "白方" : "黑方";
+  ops.push({ text: "第 " + (stones.length + 1) + " 手 · " + next + "走", px: 0, py: BOARD + 14, size: 28, gray: 0 });
+  ui.render({
+    title: "画布棋盘",
+    back: true,
+    body: [{
+      type: "canvas",
+      width: BOARD,
+      height: BOARD + STATUS_H,
+      sheet: "app:assets/tiles.png",
+      cell: CELL,
+      scale: SCALE,
+      bg: 15,
+      ops,
+      onTap(px, py) {
+        const x = Math.floor(px / SIDE), y = Math.floor(py / SIDE);
+        if (x < 0 || y < 0 || x >= N || y >= N || at(x, y)) return;
+        stones.push({ x, y, c: stones.length % 2 ? 2 : 1 });
+        storage.set("stones", stones);
+        draw();
+      },
+    }],
+    dock: [
+      { text: "撤销", icon: "refresh", onTap() { stones.pop(); storage.set("stones", stones); draw(); } },
+      { text: "清空", icon: "trash", onTap() { stones = []; storage.set("stones", stones); draw(); } },
+    ],
+  });
+}
+
+draw();

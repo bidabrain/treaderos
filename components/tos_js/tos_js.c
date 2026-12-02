@@ -238,7 +238,7 @@ static bool s_read_req_on;   // 键盘确定后要调的 onSubmit / onSubmit to 
 
 // 点按回调：一次 render 里的函数，按编号存。/ Tap callbacks: the functions of one render, stored by id.
 #define MAX_HANDLERS 160
-typedef enum { HK_TAP, HK_INDEX, HK_TOGGLE, HK_INPUT } hkind_t;
+typedef enum { HK_TAP, HK_INDEX, HK_TOGGLE, HK_INPUT, HK_POINT } hkind_t;
 typedef struct {
     JSValue fn;
     hkind_t kind;
@@ -457,7 +457,7 @@ static tos_kind_t kind_of(const char* t) {
         {"section", TOS_SECTION}, {"tabs", TOS_TABS},       {"row", TOS_ROW},         {"text", TOS_TEXT},
         {"button", TOS_BUTTON},   {"toggle", TOS_TOGGLE},   {"progress", TOS_PROGRESS}, {"input", TOS_INPUT},
         {"grid", TOS_GRID},       {"stack", TOS_STACK},     {"divider", TOS_DIVIDER}, {"spacer", TOS_SPACER},
-        {"qr", TOS_QR},           {"apps", TOS_APPS},       {"post", TOS_POST},
+        {"qr", TOS_QR},           {"apps", TOS_APPS},       {"post", TOS_POST},       {"canvas", TOS_CANVAS},
     };
     for (size_t i = 0; t && i < sizeof(K) / sizeof(K[0]); i++)
         if (!strcmp(t, K[i].name)) return K[i].kind;
@@ -501,6 +501,115 @@ static const char* prop_card_path(build_t* b, JSValueConst o, const char* name) 
     return tos_str(b->t, out);
 }
 
+/* ---- 画布 / Canvas ---- */
+
+#define CANVAS_OPS_MAX 2048
+
+static int clamp_int(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+// 一条指令：{tile, x, y | px, py}、{rect: [x, y, w, h], gray | stroke, width | pattern}、{text, px, py, size, gray}。
+// 认不出的跳过。/ One op: {tile, x, y | px, py}, {rect: [x, y, w, h], gray | stroke, width | pattern}, {text, px, py,
+// size, gray}. Unrecognised ones are skipped.
+static bool canvas_op(build_t* b, const tos_canvas_t* cv, JSValueConst o, tos_canvas_op_t* op) {
+    memset(op, 0, sizeof(*op));
+    const int step = cv->cell * cv->scale;
+    JSValue v = JS_GetPropertyStr(s_ctx, o, "tile");
+    const bool tile = JS_IsNumber(v);
+    JS_FreeValue(s_ctx, v);
+    JSValue rect = JS_GetPropertyStr(s_ctx, o, "rect");
+    JSValue text = JS_GetPropertyStr(s_ctx, o, "text");
+    bool ok = true;
+    if (tile) {
+        op->kind = TOS_OP_TILE;
+        op->tile = (uint16_t)clamp_int(prop_int(o, "tile", 0), 0, 65535);
+        JSValue px = JS_GetPropertyStr(s_ctx, o, "px");
+        const bool pixels = JS_IsNumber(px);
+        JS_FreeValue(s_ctx, px);
+        op->x = (int16_t)clamp_int(pixels ? prop_int(o, "px", 0) : prop_int(o, "x", 0) * step, -4096, 4096);
+        op->y = (int16_t)clamp_int(pixels ? prop_int(o, "py", 0) : prop_int(o, "y", 0) * step, -4096, 4096);
+    } else if (JS_IsArray(rect)) {
+        int r[4] = {0};
+        for (int i = 0; i < 4; i++) {
+            JSValue e = JS_GetPropertyUint32(s_ctx, rect, (uint32_t)i);
+            int32_t x = 0;
+            JS_ToInt32(s_ctx, &x, e);
+            JS_FreeValue(s_ctx, e);
+            r[i] = clamp_int(x, -4096, 4096);
+        }
+        op->x = (int16_t)r[0];
+        op->y = (int16_t)r[1];
+        op->w = (int16_t)(r[2] < 0 ? 0 : r[2]);
+        op->h = (int16_t)(r[3] < 0 ? 0 : r[3]);
+        JSValue st = JS_GetPropertyStr(s_ctx, o, "stroke"), pat = JS_GetPropertyStr(s_ctx, o, "pattern");
+        if (JS_IsNumber(st)) {
+            op->kind = TOS_OP_STROKE;
+            op->gray = (uint8_t)clamp_int(prop_int(o, "stroke", 0), 0, 15);
+            op->width = (uint8_t)clamp_int(prop_int(o, "width", 1), 1, 32);
+        } else if (JS_IsString(pat)) {
+            const char* ps = JS_ToCString(s_ctx, pat);
+            op->kind = TOS_OP_PATTERN;
+            op->pattern = ps && !strcmp(ps, "lines") ? 1 : 0;
+            op->gray = (uint8_t)clamp_int(prop_int(o, "gray", 0), 0, 15);
+            if (ps) JS_FreeCString(s_ctx, ps);
+        } else {
+            op->kind = TOS_OP_FILL;
+            op->gray = (uint8_t)clamp_int(prop_int(o, "gray", 0), 0, 15);
+        }
+        JS_FreeValue(s_ctx, st);
+        JS_FreeValue(s_ctx, pat);
+    } else if (JS_IsString(text)) {
+        op->kind = TOS_OP_TEXT;
+        op->text = prop_str(b, o, "text");
+        op->x = (int16_t)clamp_int(prop_int(o, "px", 0), -4096, 4096);
+        op->y = (int16_t)clamp_int(prop_int(o, "py", 0), -4096, 4096);
+        op->size = (uint16_t)clamp_int(prop_int(o, "size", 24), 12, 96);
+        op->gray = (uint8_t)clamp_int(prop_int(o, "gray", 0), 0, 15);
+    } else {
+        ok = false;
+    }
+    JS_FreeValue(s_ctx, rect);
+    JS_FreeValue(s_ctx, text);
+    return ok;
+}
+
+static void build_canvas(build_t* b, tos_node_t* n, JSValueConst o) {
+    tos_canvas_t* cv = tos_alloc(b->t, sizeof(*cv));
+    if (!cv) {
+        b->failed = true;
+        return;
+    }
+    cv->width = clamp_int(prop_int(o, "width", 0), 0, 2000);
+    cv->height = clamp_int(prop_int(o, "height", 0), 0, 2000);
+    cv->cell = clamp_int(prop_int(o, "cell", 32), 1, 512);
+    cv->scale = clamp_int(prop_int(o, "scale", 1), 1, 4);
+    cv->bg = clamp_int(prop_int(o, "bg", 15), 0, 15);
+    n->value = prop_card_path(b, o, "sheet");
+    n->canvas = cv;
+    JSValue ops = JS_GetPropertyStr(s_ctx, o, "ops");
+    int64_t count = 0;
+    if (JS_IsArray(ops)) JS_GetLength(s_ctx, ops, &count);
+    if (count > CANVAS_OPS_MAX) {
+        ESP_LOGW(TAG, "%s: canvas has %lld ops, drawing the first %d", s_app ? s_app->id : "?", (long long)count, CANVAS_OPS_MAX);
+        count = CANVAS_OPS_MAX;
+    }
+    tos_canvas_op_t* list = count ? tos_alloc(b->t, sizeof(*list) * (size_t)count) : NULL;
+    if (count && !list) {
+        b->failed = true;
+        JS_FreeValue(s_ctx, ops);
+        return;
+    }
+    int used = 0;
+    for (int64_t i = 0; i < count && !b->failed; i++) {
+        JSValue e = JS_GetPropertyUint32(s_ctx, ops, (uint32_t)i);
+        if (JS_IsObject(e) && canvas_op(b, cv, e, &list[used])) used++;
+        JS_FreeValue(s_ctx, e);
+    }
+    JS_FreeValue(s_ctx, ops);
+    cv->ops = list;
+    cv->op_n = used;
+    n->on_tap = prop_fn(o, "onTap", HK_POINT, 0);
+}
+
 static void build_list(build_t* b, tos_node_t* parent, JSValueConst arr) {
     if (!JS_IsArray(arr)) return;
     int64_t n = 0;
@@ -527,6 +636,8 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
     n->text = prop_str(b, o, "text");
     n->sub = prop_str(b, o, "sub");
     switch (kind) {
+    // 画布（runtime 2）：{type:"canvas", width, height, sheet, cell, scale, bg, ops, onTap(x, y)}。/ Canvas.
+    case TOS_CANVAS: build_canvas(b, n, o); break;
     case TOS_ROW:
         n->value = prop_str(b, o, "value");
         // icon：左边的图标（照 Treader 设置页）；图片路径只认 os.apps() 给的、只有桌面能用。pill：右边小胶囊。
@@ -1703,6 +1814,9 @@ static JSValue js_info(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     JSValue o = JS_NewObject(c);
     JS_SetPropertyStr(c, o, "version", JS_NewString(c, s_info_version));
     JS_SetPropertyStr(c, o, "font", JS_NewString(c, s_info_font));
+    // 设备支持的应用运行时版本（固件 0.0.12 起；没有这一项就是 1）。/ The app runtime version the device supports
+    // (from firmware 0.0.12; absent means 1).
+    JS_SetPropertyStr(c, o, "runtime", JS_NewInt32(c, TOS_RUNTIME_VERSION));
     struct stat st;
     JS_SetPropertyStr(c, o, "ime", JS_NewBool(c, stat("/sdcard/ime/pinyin-v1.bin", &st) == 0));
     return o;
@@ -3078,6 +3192,13 @@ void tos_js_event(tos_event_t ev) {
         return;
     }
     JSValue fn = JS_DupValue(s_ctx, h.fn);
+    // 画布：onTap(x, y)，画布坐标。/ Canvas: onTap(x, y) in canvas coordinates.
+    if (h.kind == HK_POINT) {
+        JSValue xy[2] = {JS_NewInt32(s_ctx, ev.x), JS_NewInt32(s_ctx, ev.y)};
+        call0(fn, 2, xy);
+        if (s_ctx) JS_FreeValue(s_ctx, fn);
+        return;
+    }
     JSValue arg;
     int argc = 0;
     if (h.kind == HK_INDEX) {

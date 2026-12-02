@@ -313,7 +313,7 @@ ui.render({
 | `dialog` / `toast` | `ui.dialog({...})` 确认框；`ui.toast("…")` 提示 |
 | 原生组件 | `reader`、`comic`、`qr`（§8） |
 
-不支持任意坐标绘图；需要自由绘图的场景（如小游戏）在 runtime 2 再加 `canvas` 积木。
+自由绘图用 `canvas` 积木（runtime 2，固件 0.0.12 起）：JS 只交出绘制指令（贴图块、填充 / 边框 / 图案矩形、文字），解码和绘制都在 C 里（`components/tos_ui/tos_canvas.c`），不占 JS 堆和 2 秒限额。图集（`app:` 或卡上的 JPEG / PNG）整张解成灰度加 alpha 放 PSRAM，按路径缓存一份，打开别的应用时放掉；图块按 alpha 一半二值透明、整数倍最近邻放大。新旧两帧同一位置的画布不整块比较，而是把两边的指令各算指纹、排序后配对，只在一边有的指令占的范围合起来作为刷新区（灰度，走 GL16 局部刷新）；比不了（图集、背景、切块变了）整块刷。点按事件多了画布坐标（`tos_event_t.x / y`），JS 里是 `onTap(x, y)`。坐标是屏幕像素，不跟显示大小缩放；最多 2048 条指令。设备的 `TOS_RUNTIME_VERSION` 和宿主的 `RUNTIME_VERSION` 都是 2；桌面同步时跳过 runtime 比本机高的应用，提示先更新固件。
 
 ### 7.3 渲染与刷新
 

@@ -58,6 +58,9 @@ typedef enum {
                     ///< 放得下的全部），value 图片的卡上路径，foot 底边灰字 / Post card (after Treader's Xiaohongshu, Weibo
                     ///< and X lists): sub author, meta the gray line under it, text the body (num lines, 0 for all that
                     ///< fit), value the picture's card path, foot the gray bottom line
+    TOS_CANVAS,     ///< 画布（runtime 2）：canvas 指向尺寸、图集和绘制指令，value 是图集的卡上路径，点按带画布坐标
+                    ///< / Canvas (runtime 2): canvas points at the size, tile sheet and draw ops, value is the sheet's
+                    ///< card path, and taps carry canvas coordinates
 } tos_kind_t;
 
 #define TOS_F_BACK 0x01      ///< 页面：左上角返回 / Page: back arrow
@@ -70,6 +73,39 @@ typedef enum {
 #define TOS_F_SIDE 0x80      ///< 帖子：图片在左边（小红书），不写在正文下面 / Post: picture on the left (Xiaohongshu),
                              ///< else below the text
 #define TOS_F_NOAVATAR 0x100 ///< 帖子：不画头像（评论）/ Post: no avatar (comments)
+
+/// 画布的一条绘制指令。/ One canvas draw op.
+typedef enum {
+    TOS_OP_TILE = 1,   ///< 贴图集里的一块（带透明）/ A tile from the sheet (with transparency)
+    TOS_OP_FILL,       ///< 填充矩形 / Filled rectangle
+    TOS_OP_STROKE,     ///< 矩形边框 / Rectangle outline
+    TOS_OP_PATTERN,    ///< 图案填充（抖点、斜线），当半透明高亮 / Patterned fill (dots, hatching) as a see-through highlight
+    TOS_OP_TEXT,       ///< 文字 / Text
+} tos_op_kind_t;
+
+typedef struct {
+    uint8_t kind;      ///< tos_op_kind_t
+    uint8_t gray;      ///< 灰度 0（黑）～15（白）/ Gray 0 (black) to 15 (white)
+    uint8_t width;     ///< 边框粗细（像素）/ Outline width (px)
+    uint8_t pattern;   ///< 图案：0 抖点，1 斜线 / Pattern: 0 dots, 1 hatching
+    int16_t x, y;      ///< 画布像素坐标 / Canvas pixel position
+    int16_t w, h;      ///< 矩形大小；图块和文字由渲染层算 / Rectangle size; worked out for tiles and text
+    uint16_t tile;     ///< 图块号 / Tile number
+    uint16_t size;     ///< 字号（像素）/ Font size (px)
+    const char* text;  ///< 文字（树里的字符串）/ Text (a string in the tree)
+} tos_canvas_op_t;
+
+/// 画布积木的内容。坐标都是屏幕像素，不跟显示大小缩放。/ A canvas block's content. Coordinates are screen pixels and do
+/// not follow the display size.
+typedef struct {
+    int width, height;          ///< 画布大小，0 是占满（宽度最多正文宽，高度最多正文剩下的）/ Size; 0 fills (width up
+                                ///< to the body width, height up to the body left)
+    int cell;                   ///< 图集按 cell×cell 切块 / The sheet is cut into cell x cell tiles
+    int scale;                  ///< 图块放大倍数（1～4，最近邻）/ Tile enlargement (1 to 4, nearest neighbour)
+    int bg;                     ///< 背景灰度 0～15 / Background gray 0-15
+    int op_n;
+    const tos_canvas_op_t* ops;
+} tos_canvas_t;
 
 typedef struct tos_node tos_node_t;
 struct tos_node {
@@ -84,6 +120,7 @@ struct tos_node {
     int num;
     int flags;
     int on_tap;                 ///< 点按的处理编号，0 表示不响应 / Tap handler id, 0 for none
+    const tos_canvas_t* canvas; ///< 画布的内容（只有 CANVAS 用）/ Canvas content (CANVAS only)
     tos_node_t* child;
     tos_node_t* last;
     tos_node_t* next;
@@ -182,6 +219,7 @@ tos_present_t tos_ui_turn(int dir);
 typedef struct {
     int handler;   ///< on_tap 编号或 TOS_H_* / on_tap id or TOS_H_*
     int index;     ///< TABS 的分段、其他为 0 / TABS segment, otherwise 0
+    int x, y;      ///< 画布上点的位置（画布坐标），其他为 0 / Where a canvas was tapped (canvas coordinates), else 0
 } tos_event_t;
 
 /// 手指按下：命中可点的东西就画按下态，返回要立刻刷的区域（DU）。/ Finger down: on a hit, draw the pressed state
@@ -305,6 +343,9 @@ bool tos_ui_find_text(const char* text, int* x, int* y);
 /// 当前页面（所有页）有没有哪一块的文字含 needle，不管能不能点（测试用）。/ Whether any box on the current page (all
 /// pages) has text containing needle, tappable or not (for tests).
 bool tos_ui_has_text(const char* needle);
+/// 当前页上画布的位置（测试用）；没有画布给 false。/ Where the canvas sits on the current page (for tests); false
+/// without one.
+bool tos_ui_canvas_rect(int* x, int* y, int* w, int* h);
 
 #ifdef __cplusplus
 }

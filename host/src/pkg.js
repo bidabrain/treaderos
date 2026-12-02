@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { unzip } from "./zip.js";
 
-export const RUNTIME_VERSION = 1;
+export const RUNTIME_VERSION = 2;
 const ID_RE = /^[a-z0-9_.-]{3,64}$/;
 
 export class PackageError extends Error {}

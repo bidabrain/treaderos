@@ -6,6 +6,11 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.12
+
+- 新增画布积木：应用可以按坐标贴图块、画矩形和文字，点哪里就知道点在哪，只刷新变了的地方；用来做棋盘、小游戏（应用清单写 runtime 2）。
+- 从宿主同步应用时，要更新固件才能装的应用先跳过，并提示先更新固件。
+
 ## 0.0.11
 
 - 应用可以直接显示自己安装包里的图片（`app:` 路径），比如天气应用的天气图标，不用联网下载。

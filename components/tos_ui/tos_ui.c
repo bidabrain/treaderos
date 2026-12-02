@@ -145,7 +145,7 @@ static int content_w(void) { return s_w - 2 * MARGIN; }
 
 /* ---- 格子 / Boxes ---- */
 
-typedef enum { BX_HEADER, BX_BLOCK, BX_SWITCH, BX_TAB, BX_CELL, BX_PAGER, BX_DIALOG, BX_APP, BX_DOCK } box_role_t;
+typedef enum { BX_HEADER, BX_BLOCK, BX_SWITCH, BX_TAB, BX_CELL, BX_PAGER, BX_DIALOG, BX_APP, BX_DOCK, BX_CANVAS } box_role_t;
 
 typedef struct {
     const tos_node_t* node;
@@ -711,8 +711,25 @@ static void layout_chips(cursor_t* c, const tos_node_t* n) {
     c->y += rows * chip_step() + S(4);
 }
 
+// 画布：宽度最多正文宽，高度最多一页正文；不写就占满；放不下当前页剩下的就从下一页开始。不跟显示大小缩放。
+// Canvas: width up to the body width and height up to one page of body; unset fills; it starts on the next page when
+// the rest of this one is too short. Not scaled with the display size.
+static void layout_canvas(cursor_t* c, const tos_node_t* n) {
+    const tos_canvas_t* cv = n->canvas;
+    const int max_h = body_bottom() - body_top();
+    int w = cv && cv->width > 0 ? cv->width : content_w();
+    if (w > content_w()) w = content_w();
+    int h = cv && cv->height > 0 ? cv->height : body_bottom() - c->y;
+    if (h > max_h) h = max_h;
+    if (h < S(40)) h = max_h;
+    need(c, h);
+    place(c, n, BX_CANVAS, (EpdRect){MARGIN + (content_w() - w) / 2, c->y, w, h});
+    c->y += h + S(12);
+}
+
 static void layout_block(cursor_t* c, const tos_node_t* n) {
     switch (n->kind) {
+    case TOS_CANVAS: layout_canvas(c, n); return;
     case TOS_POST: layout_post(c, n); return;
     case TOS_ACTION:
     case TOS_DIALOG: return;
@@ -915,6 +932,7 @@ static uint32_t box_hash(const box_t* b) {
             h = mix_int(h, b->line1);
             h = mix_int(h, b->line0);
         }
+        if (n->kind == TOS_CANVAS) h = mix_int(h, (int)tcanvas_hash(n->canvas, n->value));
         if (b->role == BX_TAB) {
             h = mix_int(h, b->index);
             h = mix_str(h, b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "更多 ›");
@@ -1126,6 +1144,10 @@ static void draw_box(const frame_t* f, const box_t* b) {
     const tos_node_t* n = b->node;
     const EpdRect r = b->r;
     char buf[256];
+    if (b->role == BX_CANVAS) {
+        tcanvas_draw(n->canvas, n->value, r);
+        return;
+    }
     switch (b->role) {
     case BX_TAB: {
         const bool on = b->index >= 0 && n->num == b->index;
@@ -1563,8 +1585,29 @@ static tos_present_t plan(dirty_t d) {
     return (tos_present_t){.mode = TOS_REFRESH_GL16, .area = d.area};
 }
 
+// 新旧两帧里同一位置的画布：只把变了的指令占的地方算进去。/ A canvas at the same place in both frames: only the
+// area of the ops that changed counts.
+static const box_t* canvas_at(const frame_t* f, const box_t* b) {
+    for (int i = 0; i < f->boxes.n; i++) {
+        const box_t* o = &f->boxes.v[i];
+        if (o->role == BX_CANVAS && o->page == b->page && same_rect(o->r, b->r)) return o;
+    }
+    return NULL;
+}
+
 static tos_present_t diff(void) {
     dirty_t d = {0};
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        box_t* b = &s_cur.boxes.v[i];
+        if (b->role != BX_CANVAS || !on_screen(b) || found(&s_prev, b->page, b)) continue;
+        const box_t* o = canvas_at(&s_prev, b);
+        if (!o) continue;
+        const EpdRect cd = tcanvas_dirty(o->node->canvas, o->node->value, b->node->canvas, b->node->value, b->r.width,
+                                         b->r.height);
+        if (cd.width > 0) dirty_add(&d, (EpdRect){b->r.x + cd.x, b->r.y + cd.y, cd.width, cd.height}, false);
+        // 处理过了：下面的整块比较当它没变。/ Handled: the whole-box comparison below treats it as unchanged.
+        b->hash = o->hash;
+    }
     if (header_hash(&s_cur) != header_hash(&s_prev)) dirty_add(&d, (EpdRect){0, 0, s_w, header_h()}, false);
     for (int i = 0; i < s_cur.boxes.n; i++) {
         box_t* b = &s_cur.boxes.v[i];
@@ -1608,7 +1651,11 @@ static struct {
 } s_keep[KEEP_N];
 static uint32_t s_keep_tick;
 
-void tos_ui_forget_pages(void) { memset(s_keep, 0, sizeof(s_keep)); }
+void tos_ui_forget_pages(void) {
+    memset(s_keep, 0, sizeof(s_keep));
+    // 换了应用：上一个应用的画布图集放掉。/ Another app: free the previous app's canvas sheet.
+    tcanvas_flush();
+}
 
 static void keep_save(const char* key, int page) {
     int slot = 0;
@@ -1706,10 +1753,24 @@ bool tos_ui_find(int handler, int index, int* x, int* y) {
     return false;
 }
 
+bool tos_ui_canvas_rect(int* x, int* y, int* w, int* h) {
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        const box_t* b = &s_cur.boxes.v[i];
+        if (b->role != BX_CANVAS || !on_screen(b)) continue;
+        *x = b->r.x;
+        *y = b->r.y;
+        *w = b->r.width;
+        *h = b->r.height;
+        return true;
+    }
+    return false;
+}
+
 bool tos_ui_has_text(const char* needle) {
     for (int i = 0; needle && i < s_cur.boxes.n; i++) {
         const tos_node_t* n = s_cur.boxes.v[i].node;
         if (!n) continue;
+        if (n->kind == TOS_CANVAS && tcanvas_has_text(n->canvas, needle)) return true;
         const char* const fields[] = {n->text, n->value, n->sub, n->meta, n->foot};
         for (int f = 0; f < 5; f++)
             if (fields[f] && strstr(fields[f], needle)) return true;
@@ -1840,11 +1901,16 @@ boxes:
         s_pressed_kind = 1;
         target = b->r;
         bar = b->node->kind == TOS_ROW;
+        if (b->role == BX_CANVAS) {
+            s_read_x = x - b->r.x;
+            s_read_y = y - b->r.y;
+        }
     }
     if (!s_pressed_kind) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新。/ Switches, segments and check rows change
     // look right away, so skip the separate pressed-state refresh.
     if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB || s_pressed->role == BX_DOCK
+                      || s_pressed->role == BX_CANVAS
                       || (s_pressed->node->kind == TOS_ROW && (s_pressed->node->flags & TOS_F_CHECK)))) {
         s_pressed_mark = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
@@ -1947,7 +2013,7 @@ bool tos_ui_read_take_report(void) {
 }
 
 static tos_event_t read_release(bool inside, tos_present_t* out) {
-    tos_event_t ev = {TOS_H_NONE, 0};
+    tos_event_t ev = {.handler = TOS_H_NONE};
     tos_present_t p = {.mode = TOS_REFRESH_NONE, .area = {0}};
     if (inside) {
         bool settle = false;
@@ -1984,7 +2050,7 @@ static tos_present_t kbd_close_redraw(void) {
 }
 
 static tos_event_t kbd_release(bool inside, tos_present_t* out) {
-    tos_event_t ev = {TOS_H_NONE, 0};
+    tos_event_t ev = {.handler = TOS_H_NONE};
     EpdRect area;
     bool gray;
     const tkbd_result_t r = tkbd_release(inside, &area, &gray);
@@ -2022,7 +2088,7 @@ void tos_ui_kbd_reset(void) {
 }
 
 tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
-    tos_event_t ev = {TOS_H_NONE, 0};
+    tos_event_t ev = {.handler = TOS_H_NONE};
     if (out) *out = (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     if (!s_pressed_kind) return ev;
     if (s_pressed_kind == 6) {
@@ -2072,6 +2138,11 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
         }
         ev.handler = b->node->on_tap;
         ev.index = b->role == BX_TAB ? b->index : 0;
+        // 画布：带上按下时在画布上的位置。/ Canvas: carry where it was pressed on the canvas.
+        if (b->role == BX_CANVAS) {
+            ev.x = s_read_x;
+            ev.y = s_read_y;
+        }
         if (out) *out = clear;
         // 输入框：直接打开键盘，并告诉应用一声好记下 onSubmit。/ Input: open the keyboard right away and tell the app
         // so it keeps the onSubmit.

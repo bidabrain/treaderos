@@ -270,7 +270,12 @@ async function syncApps() {
     if (cat.status === 401) throw new Error("宿主不认这台设备，请重新配对");
     if (cat.status !== 200) throw new Error("宿主出错（" + cat.status + "）");
     const local = os.apps();
+    // 要更新固件才能装的（runtime 比本机高）先不下，免得每次同步都下了装不上。/ Apps needing newer firmware (a higher
+    // runtime than this device) are not downloaded, so a sync does not fetch them only to fail every time.
+    const rt = os.info().runtime || 1;
+    const later = cat.body.apps.filter((a) => (a.runtime || 1) > rt);
     const todo = cat.body.apps.filter((a) => {
+      if ((a.runtime || 1) > rt) return false;
       const mine = local.find((x) => x.id === a.id);
       return !mine || mine.hash !== a.short;
     });
@@ -284,6 +289,7 @@ async function syncApps() {
     results = os.install();
     busy = "";
     note = todo.length ? "装好了 " + results.filter((r) => r.ok).length + " 个应用" : "已经是最新的了";
+    if (later.length) note += "；" + later.map((a) => a.name).join("、") + " 要先更新固件才能装";
   } catch (e) {
     busy = "";
     note = "同步失败：" + e.message;

@@ -49,3 +49,10 @@ const char* book_image_last_error(void);
 
 bool book_image_decode_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h, bool cover,
                            uint8_t** pixels, uint16_t* width, uint16_t* height);
+
+/// 整张原尺寸解成灰度加透明（每像素两字节：灰度、alpha；JPEG 的 alpha 全是 255），给画布的图集用。边长最多 4096、
+/// 像素最多 max_pixels，超了给 false。输出用 heap_caps_free 放掉。/ Decode the whole image at its own size into gray
+/// plus alpha (two bytes per pixel: gray, alpha; JPEG alpha is all 255) for canvas tile sheets. Sides up to 4096 and
+/// at most max_pixels pixels, else false. Free the output with heap_caps_free.
+bool book_image_decode_alpha(const uint8_t* data, size_t len, size_t max_pixels, uint8_t** pixels, uint16_t* width,
+                             uint16_t* height);
