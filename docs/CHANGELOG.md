@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.14
+
+- 内存用得多的应用（比如游戏）长时间运算后不再因为内存不足闪退：用量接近上限时，系统会在两次操作之间及时回收不用的内存。
+
 ## 0.0.13
 
 - 画布：画面回到之前出现过的样子时（比如地图来回平移）不再偶尔不刷新、看着像卡住。

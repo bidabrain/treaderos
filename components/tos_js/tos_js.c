@@ -376,6 +376,28 @@ static void store_flush(void);
 
 // 结束一次进入：处理异常、超时、Promise。返回 false 表示应用已经被结束。/ Finish one entry: exceptions, timeouts
 // and Promise jobs. False means the app has been ended.
+// 垃圾回收的保险。QuickJS 每回收完一次，把下次回收的门槛设成当时用量的 1.5 倍；常驻内存大的应用（常驻 1 MB 多）
+// 这个门槛会超过 JS 内存区的容量（容量按物理算，连每块的开销），临时垃圾等不到回收就先把内存区占满，应用内存溢出退出。
+// 所以每次回调结束时：内存区用了八成以上就在这里（时限之外）回收一次；门槛高过容量的 88% 就压回来，但至少比现在的
+// 用量多 64 KB，免得常驻本身就大的应用每分配一次就回收一次。用量离容量远的应用不受影响。
+// A garbage-collection guard. After each collection QuickJS sets the next threshold to 1.5 times the memory in use;
+// for an app with a large resident set (over 1 MB) that lands beyond the capacity of the JS heap (physical, with
+// per-block overhead), so short-lived garbage fills the heap before any collection and the app quits out of memory. So
+// when each entry ends: with the heap over 80% used, collect here (outside the time limit); a threshold above 88% of
+// the capacity is pulled back, but kept at least 64 KB above current use so an app whose resident set is itself large
+// does not collect on every allocation. Apps far below the capacity are unaffected.
+static void gc_guard(void) {
+    if (!s_rt || !s_heap_size) return;
+    if (heap_used() > s_heap_size / 100 * 80) {
+        const int64_t t0 = now_ms();
+        JS_RunGC(s_rt);
+        ESP_LOGI(TAG, "%s: gc %lld ms, %u KB in use", s_app ? s_app->id : "?", (long long)(now_ms() - t0),
+                 (unsigned)(heap_used() / 1024));
+    }
+    const size_t cap = s_heap_size / 100 * 88, floor_ = heap_used() + 64 * 1024;
+    if (JS_GetGCThreshold(s_rt) > cap) JS_SetGCThreshold(s_rt, cap > floor_ ? cap : floor_);
+}
+
 static bool leave(JSValue result) {
     bool ok = true;
     if (JS_IsException(result)) {
@@ -389,6 +411,7 @@ static bool leave(JSValue result) {
     // timing out.
     const int64_t used = now_ms() - s_entered;
     if (used > TOS_JS_SLICE_MS / 2) ESP_LOGW(TAG, "%s: one entry took %lld ms", s_app ? s_app->id : "?", (long long)used);
+    if (ok) gc_guard();
     // 这次进入里 storage.set 过的，在这里一次写卡，不算进应用的执行时间。/ Whatever storage.set changed during this
     // entry goes to the card once here, outside the app's time limit.
     store_flush();
