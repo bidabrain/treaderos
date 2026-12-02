@@ -11,7 +11,7 @@ name: host image
 on:
   push:
     branches: [main]
-    paths: ["host/**", "!host/android/**", "apps/**", ".github/workflows/host-image.yml"]
+    paths: ["host/**", "!host/android/**", "apps/**", "tools/gen_compose_cn.py", ".github/workflows/host-image.yml"]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      # 国内版 compose 必须是官方版重新生成的（只差镜像地址）。/ The mainland China compose must be regenerated from
+      # the official one (only image addresses differ).
+      - name: compose files in sync
+        run: python3 tools/gen_compose_cn.py --check
 
       - uses: actions/setup-node@v4
         with:

@@ -12,7 +12,8 @@ name: pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", "apps/**", "community/**", "tools/store.py", "tools/tpk.py", ".github/workflows/pages.yml"]
+    paths: ["site/**", "apps/**", "community/**", "host/docker-compose.yml", "host/docker-compose.cn.yml", "host/.env.example",
+            "tools/store.py", "tools/tpk.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -43,6 +44,10 @@ jobs:
           pip install pillow
           cp -r site _site
           python tools/store.py -o _site/store
+          # 部署宿主要下载的文件也放一份在网页上（国内打不开 raw.githubusercontent.com 时用）。/ The files for deploying
+          # the host also go on the site (for when raw.githubusercontent.com does not open in mainland China).
+          mkdir -p _site/host
+          cp host/docker-compose.yml host/docker-compose.cn.yml host/.env.example _site/host/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

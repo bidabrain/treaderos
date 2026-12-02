@@ -37,6 +37,7 @@ h1{font:clamp(44px,6vw,80px)/1 var(--serif);letter-spacing:-.06em;margin:22px 0 
 .step{display:grid;grid-template-columns:120px 1fr;gap:28px;padding:54px 0;border-top:1px solid var(--line)}
 .step .num{font:11px var(--mono);color:var(--muted);letter-spacing:.06em;padding-top:10px}
 .step h2{font:clamp(28px,3.4vw,40px)/1.1 var(--serif);letter-spacing:-.04em;font-weight:500;margin:0 0 16px}
+.step h3{font:clamp(20px,2.2vw,26px)/1.2 var(--serif);letter-spacing:-.02em;font-weight:500;margin:34px 0 12px}
 .step p,.step li{font-size:15px;line-height:1.85;color:#3f433c}
 .step ol,.step ul{padding-left:20px;margin:10px 0}
 code{font:13px var(--mono);background:#e3e4dc;padding:1px 5px;border-radius:3px}
@@ -114,6 +115,15 @@ curl -fsSL -o .env.example https://raw.githubusercontent.com/bidabrain/treaderos
 mkdir data</code></pre>
     <p class="note" lang="zh">镜像由 GitHub 自动构建，发布在 <code>ghcr.io/bidabrain/treaderos-host</code>，NAS 上直接拉，不用编译。</p>
     <p class="note" lang="en">The image is built by GitHub and published as <code>ghcr.io/bidabrain/treaderos-host</code>; the NAS pulls it, no build needed.</p>
+    <h3 id="cn"><span lang="zh">在中国大陆</span><span lang="en">In mainland China</span></h3>
+    <p lang="zh">国内直连 GitHub 拉镜像很慢，用<b>国内版</b> <a href="host/docker-compose.cn.yml" target="_blank" rel="noreferrer"><code>docker-compose.cn.yml</code></a>，<b>下载后存成 <code>docker-compose.yml</code></b>，其余步骤完全一样。它和官方版只差镜像地址：宿主通过南京大学开源镜像站拉，番茄下载器通过 dockerproxy.cool（Docker Hub 代理）拉。两个文件也可以从本站下载，不用访问 raw.githubusercontent.com：</p>
+    <p lang="en">Pulling from GitHub is slow in mainland China. Use the <b>China edition</b> <a href="host/docker-compose.cn.yml" target="_blank" rel="noreferrer"><code>docker-compose.cn.yml</code></a>, <b>saved as <code>docker-compose.yml</code></b>; every other step is the same. It differs from the official file only in image addresses: the host is pulled through Nanjing University's open-source mirror and the Tomato downloader through dockerproxy.cool (a Docker Hub mirror). Both files can also be fetched from this site instead of raw.githubusercontent.com:</p>
+<pre><code>mkdir -p /volume1/docker/treaderos-host && cd /volume1/docker/treaderos-host
+curl -fsSL -o docker-compose.yml https://bidabrain.github.io/treaderos/host/docker-compose.cn.yml
+curl -fsSL -o .env.example https://bidabrain.github.io/treaderos/host/.env.example
+mkdir data</code></pre>
+    <p class="note" lang="zh">这两个都是第三方公益镜像，偶尔可能限速或打不开；拉不动时给 Docker 配上代理，再改用官方版。第一次要下载约 500 MB（大部分是浏览器和字体），以后升级通常只下载几十 MB 的更新部分。</p>
+    <p class="note" lang="en">Both are third-party public mirrors and may be slow or down at times; if a pull stalls, set up a proxy for Docker and use the official file. The first pull is about 500 MB (mostly the browser and fonts); later upgrades usually fetch only a few dozen MB.</p>
   </div>
 </section>
 

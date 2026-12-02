@@ -37,6 +37,21 @@ ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is no
 
 升级宿主：再执行一次 `docker compose pull` 和 `docker compose up -d`，`data` 和 `.env` 不动。/ To upgrade, run the same two commands again; `data` and `.env` stay.
 
+### 在中国大陆 / In mainland China
+
+国内直连 GitHub 拉镜像很慢，第 1 步改用国内版 [`docker-compose.cn.yml`](docker-compose.cn.yml)，**存成 `docker-compose.yml`**，其余步骤完全一样。它由 `tools/gen_compose_cn.py` 从官方版生成，只差镜像地址：宿主走 `ghcr.nju.edu.cn`（南京大学开源镜像站），番茄下载器走 `dockerproxy.cool`（Docker Hub 代理）。打不开 raw.githubusercontent.com 时，两个文件从网页下载：
+
+Pulling from GitHub is slow in mainland China. In step 1 use the China edition [`docker-compose.cn.yml`](docker-compose.cn.yml), **saved as `docker-compose.yml`**; every other step is the same. `tools/gen_compose_cn.py` generates it from the official file and only the image addresses differ: the host through `ghcr.nju.edu.cn` (Nanjing University's open-source mirror) and the Tomato downloader through `dockerproxy.cool` (a Docker Hub mirror). When raw.githubusercontent.com does not open, fetch both files from the site:
+
+```bash
+curl -fsSL -o docker-compose.yml https://bidabrain.github.io/treaderos/host/docker-compose.cn.yml
+curl -fsSL -o .env.example https://bidabrain.github.io/treaderos/host/.env.example
+```
+
+这两个都是第三方公益镜像，偶尔可能限速或打不开；拉不动时给 Docker 配上代理，再改用官方版。第一次要下载约 500 MB（大部分是浏览器和字体），以后升级通常只下载几十 MB 的更新部分。改了官方 `docker-compose.yml` 要运行 `python tools/gen_compose_cn.py` 重新生成国内版，CI 会检查两份是否同步。
+
+Both are third-party public mirrors and may be slow or down at times; if a pull stalls, set up a proxy for Docker and use the official file. The first pull is about 500 MB (mostly the browser and fonts); later upgrades usually fetch only a few dozen MB. After changing the official `docker-compose.yml`, run `python tools/gen_compose_cn.py` to regenerate the China edition; CI checks that the two are in sync.
+
 ## 在安卓手机上运行 / Run on an Android phone
 
 **没有 NAS 或服务器时，装一个 App 就能把安卓手机（arm64，Android 8+）变成宿主**：App 里跑的是同一份宿主代码，内置番茄下载器，手机开热点让设备连上就能用；小红书、微博、X 用手机自带的 WebView 当浏览器，登录在手机上进行，X 在手机上只能导入 Cookie 登录；没有 Python、远程画面和外网隧道。见 [android/README.md](android/README.md) 和网页教程 [安卓宿主](https://bidabrain.github.io/treaderos/android.html)。

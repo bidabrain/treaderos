@@ -97,12 +97,13 @@ the pinyin lexicon and the five bundled apps (Books, Comics, Gallery, To-do, Fil
 
 ## 4. 宿主（可选）/ Host (optional)
 
-联网应用要一个宿主：在 NAS 或任何能跑 Docker 的机器上部署，见 [host/README.md](../host/README.md)；没有 NAS 或服务器，装一个 App 把安卓手机变成宿主，见 [host/android/README.md](../host/android/README.md)。部署好以后：
+联网应用要一个宿主：在 NAS 或任何能跑 Docker 的机器上部署，见 [host/README.md](../host/README.md)（在中国大陆用国内版 `docker-compose.cn.yml`，见其中“在中国大陆”一节）；没有 NAS 或服务器，装一个 App 把安卓手机变成宿主，见 [host/android/README.md](../host/android/README.md)。部署好以后：
 
 1. 设备上 **设置 › 宿主** 填宿主地址，点 **配对**，在宿主面板上批准；
 2. 在宿主面板上传 `-apps.zip` 里的应用包（或单独的 `.tpk`），设备上点 **从宿主同步应用**。
 
-The online apps need a host on a NAS or any Docker machine (see [host/README.md](../host/README.md)), or, without one, an
+The online apps need a host on a NAS or any Docker machine (see [host/README.md](../host/README.md); in mainland China use
+the China edition `docker-compose.cn.yml`, see its "In mainland China" section), or, without one, an
 Android phone running the host app (see [host/android/README.md](../host/android/README.md)). Then enter the host
 address under **Settings › Host** on the device, pair and approve it in the host panel, upload the app packages from
 `-apps.zip` in the panel and sync apps on the device.
