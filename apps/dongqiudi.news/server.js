@@ -171,8 +171,14 @@ export async function list(ctx, { tab, next = "", fresh = false } = {}) {
   if (next && !nextOk(next)) throw fail("下一页地址不对", 400);
   const load = async () => {
     const d = await get(ctx, next || API + "/app/tabs/iphone/" + tab + ".json?mark=gif&version=576", "json");
-    if (!d || !Array.isArray(d.articles)) throw fail(STRUCT);
-    return { items: d.articles.map(row).filter(Boolean), next: nextOk(d.next) ? str(d.next) : "" };
+    // 一般分类是 articles 一个列表；“热门”按天分组：contents: [{day, articles}]。/ Most tabs give one articles list;
+    // "热门" groups by day: contents: [{day, articles}].
+    const groups = Array.isArray(d?.contents) ? d.contents.filter((g) => g && Array.isArray(g.articles)) : [];
+    if (!d || (!Array.isArray(d.articles) && !groups.length)) throw fail(STRUCT);
+    const all = Array.isArray(d.articles) ? d.articles : groups.flatMap((g) => g.articles);
+    const seen = new Set();
+    const items = all.map(row).filter((b) => b && !seen.has(b.id) && seen.add(b.id));
+    return { items, next: nextOk(d.next) ? str(d.next) : "" };
   };
   return next ? { ...(await load()), at: Date.now() } : cached(ctx, "tab" + tab, CFG.listTtl * 60e3, fresh, load);
 }

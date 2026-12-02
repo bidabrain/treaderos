@@ -28,6 +28,15 @@ function fakeDqd() {
       if (fake.homeBroken) return new Response("<html>no data</html>");
       return new Response(state({ initStore: { appInit: { menus: { news: [{ id: "104", label: "热门" }, { id: "3", label: "英超" }, { id: "x", label: "坏" }] } } } }));
     }
+    // “热门”按天分组。/ "热门" groups by day.
+    if (u.hostname === "api.dongqiudi.com" && u.pathname === "/app/tabs/iphone/104.json")
+      return Response.json({
+        contents: [
+          { day: "今天", articles: [{ id: 501, title: "今天热门一" }, { id: 502, title: "今天热门二" }] },
+          { day: "昨天", articles: [{ id: 502, title: "重复的" }, { id: 503, title: "昨天热门" }] },
+        ],
+        next: "https://api.dongqiudi.com/app/tabs/iphone/104.json?after=4768.8&page=2&mark=gif&version=576",
+      });
     if (u.hostname === "api.dongqiudi.com" && u.pathname === "/app/tabs/iphone/3.json") {
       const page2 = u.searchParams.get("page") === "2";
       return Response.json({
@@ -177,4 +186,11 @@ test("a text-only article skips the EPUB, and comments are text without IP", asy
   assert.deepEqual(c.list, [{ u: "球迷甲", n: 5, t: "12-02 15:03", c: "好球\n真好" }]);
   assert.ok(!JSON.stringify(c).includes("广东"), "no IP location");
   await assert.rejects(dq.comments(ctx, { id: "x" }));
+});
+
+test("the hot tab's day groups are read as one list", async () => {
+  const { ctx } = makeCtx(fakeDqd());
+  const r = await dq.list(ctx, { tab: "104" });
+  assert.deepEqual(r.items.map((b) => b.id), ["501", "502", "503"], "flattened, duplicates dropped");
+  assert.match(r.next, /104\.json\?after=/);
 });
