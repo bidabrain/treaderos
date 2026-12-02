@@ -78,6 +78,28 @@ static const char* jjwxc_host(const char* path) {
     if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
     return NULL;
 }
+// 起点中文网用的宿主回答：书城（榜单和分类）、一个榜单、书的详情。/ Host answers for Qidian: the store (rankings and
+// categories), one ranking and book details.
+static const char* qidian_host(const char* path) {
+    if (strstr(path, "/call/home"))
+        return "{\"result\":{\"ranks\":[{\"key\":\"yuepiao\",\"name\":\"月票榜\"},{\"key\":\"hotsales\",\"name\":\"畅销榜\"},"
+               "{\"key\":\"readindex\",\"name\":\"阅读指数榜\"},{\"key\":\"rec\",\"name\":\"推荐榜\"},{\"key\":\"newfans\",\"name\":\"书友榜\"},"
+               "{\"key\":\"update\",\"name\":\"更新榜\"},{\"key\":\"sign\",\"name\":\"签约作家新书榜\"},{\"key\":\"newbook\",\"name\":\"公众作家新书榜\"},"
+               "{\"key\":\"newauthor\",\"name\":\"新人作家新书榜\"}],\"cats\":[{\"id\":-1,\"name\":\"全站\"},{\"id\":21,\"name\":\"玄幻\"},"
+               "{\"id\":1,\"name\":\"奇幻\"},{\"id\":2,\"name\":\"武侠\"},{\"id\":22,\"name\":\"仙侠\"},{\"id\":4,\"name\":\"都市\"},"
+               "{\"id\":15,\"name\":\"现实\"},{\"id\":6,\"name\":\"军事\"},{\"id\":5,\"name\":\"历史\"},{\"id\":7,\"name\":\"游戏\"},"
+               "{\"id\":8,\"name\":\"体育\"},{\"id\":9,\"name\":\"科幻\"},{\"id\":10,\"name\":\"悬疑灵异\"},{\"id\":20109,\"name\":\"诸天无限\"},"
+               "{\"id\":12,\"name\":\"轻小说\"}]}}";
+    if (strstr(path, "/call/rank"))
+        return "{\"result\":{\"books\":[{\"bookId\":\"2001\",\"title\":\"山海行记\",\"author\":\"作者甲\",\"intro\":\"一句话简介\",\"tags\":\"仙侠 古典仙侠\",\"words\":6599247,\"finished\":false,\"thumb\":\"\",\"rank\":1},"
+               "{\"bookId\":\"2002\",\"title\":\"镜中青玄\",\"author\":\"作者乙\",\"intro\":\"\",\"tags\":\"\",\"words\":0,\"finished\":false,\"thumb\":\"\",\"rank\":2},"
+               "{\"bookId\":\"2003\",\"title\":\"夜行人\",\"author\":\"作者丙\",\"intro\":\"\",\"tags\":\"\",\"words\":0,\"finished\":true,\"thumb\":\"\",\"rank\":3}]}}";
+    if (strstr(path, "/call/book"))
+        return "{\"result\":{\"bookId\":\"2001\",\"title\":\"山海行记\",\"author\":\"作者甲\",\"finished\":false,\"updated\":\"2026-12-01\",\"chapters\":1729,"
+               "\"free\":111,\"vip\":1618,\"thumb\":\"\"}}";
+    if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
+    return NULL;
+}
 void xfer_stub_received(const char* name);
 
 #define W 684
@@ -974,6 +996,51 @@ int main(int argc, char** argv) {
         pump();
         g_net_answer = NULL;
         check("cancelling the search keeps the shelf", on("jjwxc.books") && !tos_ui_kbd_active());
+    }
+
+    // 起点中文网：书架、书城（分类和榜单）、榜单网格（顶上分类）、书的详情（免费 / VIP 章数）、搜索。/ Qidian: the
+    // shelf, the store (categories and rankings), a ranking grid with categories on top, book details (free and VIP
+    // counts) and search.
+    {
+        int x, y;
+        put_inbox("qidian.books-current.tpk");
+        launcher();
+        open_app("qidian.books");
+        settle_net();
+        check("qidian opens", on("qidian.books"));
+        shot("qidian_shelf");
+        {
+            static const char* const want[] = {"书城", "搜索", "列表", "管理书架"};
+            at_scales("qidian_shelf", want, 4);
+        }
+        g_net_answer = qidian_host;
+        tap_text("书城");
+        settle_net();
+        shot("qidian_store");
+        check("the store shows rankings and categories", tos_ui_find_text("月票榜", &x, &y) && tos_ui_find_text("玄幻", &x, &y));
+        tap_text("畅销榜");
+        settle_net();
+        shot("qidian_rank");
+        check("a ranking opens as a grid", tos_ui_find_text("山海行记", &x, &y));
+        tap_text("山海行记");
+        settle_net();
+        settle_net();
+        shot("qidian_detail");
+        check("the detail offers free chapters", find_any("下载免费章节到书库"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back returns to the shelf", tos_ui_find_text("管理书架", &x, &y));
+        tap_text("搜索");
+        check("qidian search asks with the keyboard", tos_ui_kbd_active());
+        tos_ui_kbd_cancel();
+        tos_js_event((tos_event_t){TOS_H_KBD_CANCEL, 0});
+        pump();
+        g_net_answer = NULL;
+        check("cancelling the search keeps the shelf", on("qidian.books") && !tos_ui_kbd_active());
     }
 
     // 打包缓存：存取、覆盖、删除；写满轮换后卡上只有两个段文件；尾巴上半条记录当没有；目录被删后重建。

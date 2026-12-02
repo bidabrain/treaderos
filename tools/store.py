@@ -92,6 +92,20 @@ def last_change(d):
         return ""
 
 
+# 入库时间：这个文件夹第一次进仓库的那次提交（Unix 秒）；还没提交的当成现在（本机预览时排最新）。/ When the app
+# arrived: the first commit that brought in its folder (Unix seconds); an uncommitted one counts as now (newest in a
+# local preview).
+def first_added(d):
+    try:
+        out = subprocess.run(["git", "log", "--reverse", "--format=%ct", "--", str(d)], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        first = out.stdout.split()
+        if first:
+            return int(first[0])
+    except Exception:
+        pass
+    return int(datetime.now(timezone.utc).timestamp())
+
+
 def describe(d, source, out):
     m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
     app_id = m["id"]
@@ -132,6 +146,7 @@ def describe(d, source, out):
         "size": pkg.stat().st_size,
         "hash": digest[:16],
         "updated": last_change(d),
+        "added": first_added(d),
         "download": "store/tpk/" + pkg.name,
         "code": f"{REPO}/tree/main/{source if source == 'community' else 'apps'}/{app_id}",
     }

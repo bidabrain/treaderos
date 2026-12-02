@@ -364,6 +364,17 @@ updates fetch only new ones, and hand the device one TXT. Free chapters need no 
 when bought, others keep their title and a note. Sign-in is a QR code on the device or an account and password on the
 host panel (used once for a token, never kept); the token stays on the host.
 
+### 7.8.2 起点中文网 / Qidian
+
+`apps/qidian.books`，独立的 tpk，界面照晋江文学（书架、书城、榜单封面网格、详情、搜索），和番茄书库共用卡上 `books/`，一本书一个 TXT。只做免费章节，不登录。宿主 `server.js` 用普通请求打开起点手机版网页（m.qidian.com，手机浏览器的 UA），只读页面里带的数据 `vite-plugin-ssr_pageContext`：九个榜单按分类各取前 20 本（分类写在网址里，`/rank/<榜>/catid<号>/`），缓存 6 小时；搜索取第一页 20 本；目录里每卷标着免费还是 VIP。要页面脚本签名的接口（榜单翻页、加载更多）不用；起点要求浏览器验证（回 202）时直接报错，不绕过，也不用共享浏览器。下载在宿主后台一章一章取（章间随机等 1～2.5 秒，不并发），只请求免费卷的章，每章存在宿主 `dl/<书号>/`，拼成一个 TXT 交给设备，书末写一句还有几章 VIP 没下载；分章文件留 30 天，再下载不重取。封面按书号取 `bookcover.yuewen.com` 的 300×400 图，转灰度。网页改版后可能失效。
+
+Qidian: a separate tpk laid out like JJWXC, sharing `books/` on the card; free chapters only, no sign-in. The host
+opens the Qidian mobile pages with plain requests and reads only the data they embed: nine rankings by category (top 20
+each, the category in the address), first-page search and the contents with each volume marked free or VIP.
+Interfaces that need a page-script signature are not used; a browser check (HTTP 202) is reported, not worked around,
+and the shared browser is not used. Downloads fetch only chapters in free volumes, one at a time 1 to 2.5 s apart, and
+end the TXT with a line counting the VIP chapters left out. Covers come from `bookcover.yuewen.com` by book id.
+
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
 三个独立的 tpk（`apps/xhs.notes`、`apps/weibo.posts`、`apps/x.posts`），设备部分同一个写法：分段列表（离线能看上次的）、刷新（宿主后台取，按各自的防风控节奏）、正文和评论、看图（宿主把图转灰度装进整屏、长图按屏切，打成 CBZ，一条帖子一个文件，设备存进 `data:cache/` 用阅读页看，最多留 30 条、合计不超过 48 MB，旧的先删；列表只有文字，不下缩略图；宿主上打好的图包设备取走就删，6 小时没取走也删；工具条“存图”把当前这张存进共享图片 `pictures/小红书/`、`pictures/微博/`、`pictures/X/`，可以拿来当锁屏壁纸）、暂停时显示原因和“继续”。都用宿主的共享浏览器，不加镜像：
