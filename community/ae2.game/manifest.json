@@ -1,0 +1,18 @@
+{
+  "id": "ae2.game",
+  "name": {
+    "zh": "远古帝国",
+    "en": "Ancient Empires"
+  },
+  "description": {
+    "zh": "远古帝国（Ancient Empires II）是塞班和 Java 手机时代的经典回合制战棋 移植开源重制版 Ancient Empires Reloaded",
+    "en": "Ancient Empires II, skirmish and campaigns"
+  },
+  "version": "0.2.6",
+  "icon": "assets/icon.png",
+  "runtime": 2,
+  "permissions": [
+    "storage"
+  ],
+  "memory": "1.5M"
+}
