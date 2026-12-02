@@ -18,6 +18,14 @@ listed above.
 
 - output_lcd/render_lcd.c：扫描未消费完即结束时中止相位，汇合生产者后清理行队列，防止下一相位死锁。
   Abort incomplete scan phases and clear queues after joining producers to prevent next-phase deadlock.
+- ESP32-S31 支持（Metalio E-Ink4-Plus），S3 编出来的固件逐字节不变：新增 output_lcd/lcd_driver_s31.c 和
+  output_common/riscv_ve.c（只在 S31 上编译），lut.c / render_context.c 的 S31 像素位序和 64K 像素对查找表，
+  rmt_compat.c、render.c、highlevel.c、epd_board.h、render_method.h 里的 S31 条件分支。参照 Free-Ink epdiy
+  （esp32s31 分支 edc78157，LGPL-3.0）和 Metalio E-Ink4-Plus 官方固件。
+  ESP32-S31 support (Metalio E-Ink4-Plus) with a byte-identical S3 build: new output_lcd/lcd_driver_s31.c and
+  output_common/riscv_ve.c (S31 only), the S31 pixel order and 64K pixel-pair LUT in lut.c / render_context.c, and
+  S31 branches in rmt_compat.c, render.c, highlevel.c, epd_board.h and render_method.h. Based on Free-Ink epdiy
+  (esp32s31 branch, edc78157, LGPL-3.0) and the Metalio E-Ink4-Plus stock firmware.
 
 The full text of the GNU Lesser General Public License version 3 is available at
 https://www.gnu.org/licenses/lgpl-3.0.txt and applies to all files in this

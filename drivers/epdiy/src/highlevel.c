@@ -40,16 +40,16 @@ EpdiyHighlevelState epd_hl_init(const EpdWaveform* waveform) {
     );
 #endif
     EpdiyHighlevelState state;
-    state.back_fb = heap_caps_aligned_alloc(16, fb_size, MALLOC_CAP_SPIRAM);
+    state.back_fb = heap_caps_aligned_alloc(EPD_FB_ALIGN, fb_size, MALLOC_CAP_SPIRAM);
     assert(state.back_fb != NULL);
-    state.front_fb = heap_caps_aligned_alloc(16, fb_size, MALLOC_CAP_SPIRAM);
+    state.front_fb = heap_caps_aligned_alloc(EPD_FB_ALIGN, fb_size, MALLOC_CAP_SPIRAM);
     assert(state.front_fb != NULL);
-    state.difference_fb = heap_caps_aligned_alloc(16, 2 * fb_size, MALLOC_CAP_SPIRAM);
+    state.difference_fb = heap_caps_aligned_alloc(EPD_FB_ALIGN, 2 * fb_size, MALLOC_CAP_SPIRAM);
     assert(state.difference_fb != NULL);
     state.dirty_lines = malloc(epd_height() * sizeof(bool));
     assert(state.dirty_lines != NULL);
     state.dirty_columns
-        = heap_caps_aligned_alloc(16, epd_width() / 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        = heap_caps_aligned_alloc(EPD_FB_ALIGN, epd_width() / 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     assert(state.dirty_columns != NULL);
     state.waveform = waveform;
 

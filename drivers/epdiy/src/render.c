@@ -228,7 +228,7 @@ enum EpdDrawError IRAM_ATTR epd_draw_base(
         return EPD_DRAW_INVALID_CROP;
     }
 
-#ifdef RENDER_METHOD_LCD
+#if defined(RENDER_METHOD_LCD) && !defined(CONFIG_IDF_TARGET_ESP32S31)
     if (mode & MODE_PACKING_1PPB_DIFFERENCE && render_context.conversion_lut_size > 1 << 10) {
         ESP_LOGI(
             "epdiy",
@@ -362,7 +362,7 @@ void epd_renderer_init(enum EpdInitOptions options) {
 
     ESP_LOGI("epd", "Space used for waveform LUT: %dK", lut_size / 1024);
     render_context.conversion_lut
-        = (uint8_t*)heap_caps_malloc(lut_size, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+        = (uint8_t*)heap_caps_malloc(lut_size, MALLOC_CAP_8BIT | EPD_LUT_MEM_CAP);
     if (render_context.conversion_lut == NULL) {
         ESP_LOGE("epd", "could not allocate LUT!");
         abort();
@@ -388,8 +388,8 @@ void epd_renderer_init(enum EpdInitOptions options) {
     } else if (options & EPD_FEED_QUEUE_8) {
         queue_len = 8;
     }
-    if (epd_get_display()->bus_width == 16) {
-        queue_len = 64;
+    if (epd_get_display()->bus_width == 16 || EPD_QUEUE_LEN_MIN > 32) {
+        queue_len = EPD_QUEUE_LEN_MIN > 64 ? EPD_QUEUE_LEN_MIN : 64;
     }
 
     if (render_context.conversion_lut == NULL) {

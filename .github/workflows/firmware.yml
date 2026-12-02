@@ -25,6 +25,40 @@ permissions:
   contents: write
 
 jobs:
+  # Metalio E-Ink4-Plus（ESP32-S31）：还没在实物上验证，只编译、上传构建产物给测试用，不发布。
+  # Metalio E-Ink4-Plus (ESP32-S31): not yet verified on hardware, so build and upload the artifacts for testing only;
+  # nothing is published.
+  metalio:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          python tools/build_board.py metalio-e-ink4-plus build
+          python tools/build_board.py metalio-e-ink4-plus size
+      - name: package
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          ver=$(sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' CMakeLists.txt)
+          mkdir -p out
+          # S31 的引导程序在 0x2000。/ The S31 bootloader goes at 0x2000.
+          cd build-metalio-e-ink4-plus
+          python -m esptool --chip esp32s31 merge-bin -o "../out/treaderos-metalio-e-ink4-plus-${ver}-untested-full.bin" \
+            --flash-mode keep --flash-freq keep --flash-size 16MB 0x2000 bootloader/bootloader.bin \
+            0x8000 partition_table/partition-table.bin 0x10000 TreaderOS.bin
+          cd ..
+          cp build-metalio-e-ink4-plus/TreaderOS.bin "out/treaderos-metalio-e-ink4-plus-${ver}-untested-upgrade.bin"
+          echo "version=$ver" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: treaderos-metalio-e-ink4-plus-untested-${{ env.version }}
+          path: out/*
+          if-no-files-found: error
+
   build:
     runs-on: ubuntu-latest
     # 钉在 v6.1 发布点，和本地构建一致。/ Pinned to the v6.1 release, matching local builds.

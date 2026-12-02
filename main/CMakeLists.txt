@@ -27,6 +27,7 @@ idf_component_register(
         esp_timer
         esp_driver_gpio
         heap
+        esp_psram
         nvs_flash
         pinyin_ime
 )

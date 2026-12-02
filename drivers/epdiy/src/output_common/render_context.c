@@ -100,10 +100,19 @@ void epd_populate_line_mask(uint8_t* line_mask, const uint8_t* dirty_columns, in
         int pixels = mask_len * 4;
         for (int c = 0; c < pixels / 2; c += 2) {
             uint8_t mask = 0;
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+            // S31 一个字节里第一个像素在 bit7:6（和下面 S3 的顺序相反）。/ On the S31 the first pixel of a byte is
+            // bits 7:6 (the reverse of the S3 order below).
+            mask |= (dirty_columns[c] & 0x0F) != 0 ? 0xC0 : 0x00;
+            mask |= (dirty_columns[c] & 0xF0) != 0 ? 0x30 : 0x00;
+            mask |= (dirty_columns[c + 1] & 0x0F) != 0 ? 0x0C : 0x00;
+            mask |= (dirty_columns[c + 1] & 0xF0) != 0 ? 0x03 : 0x00;
+#else
             mask |= (dirty_columns[c + 1] & 0xF0) != 0 ? 0xC0 : 0x00;
             mask |= (dirty_columns[c + 1] & 0x0F) != 0 ? 0x30 : 0x00;
             mask |= (dirty_columns[c] & 0xF0) != 0 ? 0x0C : 0x00;
             mask |= (dirty_columns[c] & 0x0F) != 0 ? 0x03 : 0x00;
+#endif
             line_mask[c / 2] = mask;
         }
     }

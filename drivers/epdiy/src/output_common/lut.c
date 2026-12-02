@@ -145,10 +145,18 @@ __attribute__((optimize("O3"))) static inline uint8_t lookup_pixels_in_VE_LUT(
     const uint32_t in, const uint8_t* conversion_lut
 ) {
     uint32_t* padded_lut = (uint32_t*)conversion_lut;
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+    // S31：第一个像素放 bit7:6。/ S31: the first pixel goes to bits 7:6.
+    uint8_t out = padded_lut[(in >> 0) & 0xFF] << 6;
+    out |= padded_lut[(in >> 8) & 0xFF] << 4;
+    out |= padded_lut[(in >> 16) & 0xFF] << 2;
+    out |= padded_lut[(in >> 24) & 0xFF];
+#else
     uint8_t out = padded_lut[(in >> 24) & 0xFF] << 6;
     out |= padded_lut[(in >> 16) & 0xFF] << 4;
     out |= padded_lut[(in >> 8) & 0xFF] << 2;
     out |= padded_lut[(in >> 0) & 0xFF];
+#endif
     return out;
 }
 
@@ -345,6 +353,49 @@ epd_build_1ppB_lut_1k(uint8_t* lut, const EpdWaveformPhases* phases, int frame) 
     }
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+// S31 上 1K 表每行（1216 像素）要约 37 µs，超过每个生产者 34 µs 的预算，会供数不足；按像素对查的 64K 表减半读次数
+// （约 21 µs）。它每个相位从 1K 表展开，动作和 S31 位序（第一个像素在 bit7:6）和 lookup_pixels_in_VE_LUT 完全一样。
+// 改编自 Free-Ink epdiy（esp32s31 分支）。
+// On the S31 the 1K table costs about 37 us per 1216-pixel row, over the 34 us budget per producer, so the stream
+// underruns; a 64K table indexed by a pixel pair halves the loads (about 21 us). It is expanded from the 1K table
+// each phase, so its actions and S31 bit order (first pixel in bits 7:6) match lookup_pixels_in_VE_LUT exactly.
+// Adapted from Free-Ink epdiy (esp32s31 branch).
+__attribute__((optimize("O3"))) static void IRAM_ATTR expand_1k_to_pairs_s31(uint8_t* lut) {
+    // 1K 表每项的动作在 32 位槽的低字节；先收成按第一个像素预移位、四个一字。/ Each 1K action sits in the low
+    // byte of a 32-bit slot; gather them pre-shifted for the first pixel, four to a word.
+    uint32_t first[64];
+    uint8_t second[256];
+    for (int i = 0; i < 256; i++) second[i] = lut[i << 2];
+    for (int w = 0; w < 64; w++) {
+        first[w] = (uint32_t)second[4 * w] << 2 | (uint32_t)second[4 * w + 1] << 10
+            | (uint32_t)second[4 * w + 2] << 18 | (uint32_t)second[4 * w + 3] << 26;
+    }
+    // 第 (p1 << 8 | p0) 项是两个像素字节按小端读出来的；每个相位前都要重写，按字写。/ Entry (p1 << 8 | p0) is a
+    // little-endian load of the two pixel bytes; rewritten word by word before every phase.
+    uint32_t* lut32 = (uint32_t*)lut;
+    for (int p1 = 0; p1 < 256; p1++) {
+        const uint32_t splat = second[p1] * 0x01010101u;
+        uint32_t* row = lut32 + (p1 << 6);
+        for (int w = 0; w < 64; w++) row[w] = first[w] | splat;
+    }
+}
+
+static void IRAM_ATTR build_1ppB_pairs_s31(uint8_t* lut, const EpdWaveformPhases* phases, int frame) {
+    epd_build_1ppB_lut_1k(lut, phases, frame);
+    expand_1k_to_pairs_s31(lut);
+}
+
+__attribute__((optimize("O3"))) static void IRAM_ATTR calc_epd_input_1ppB_pairs_s31(
+    const uint32_t* ld, uint8_t* epd_input, const uint8_t* conversion_lut, uint32_t epd_width
+) {
+    const uint16_t* pairs = (const uint16_t*)ld;
+    for (uint32_t j = 0; j < epd_width / 4; j++) {
+        epd_input[j] = (uint8_t)(conversion_lut[pairs[2 * j]] << 4 | conversion_lut[pairs[2 * j + 1]]);
+    }
+}
+#endif
+
 /**
  * Build a 16-bit LUT from the waveform if the previous color is
  * known, e.g. all white or all black.
@@ -423,6 +474,13 @@ LutFunctionPair find_lut_functions(enum EpdDrawMode mode, uint32_t lut_size) {
     pair.lookup_func = NULL;
 
     if (mode & MODE_PACKING_1PPB_DIFFERENCE) {
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+        if (!(mode & MODE_FORCE_NO_PIE) && lut_size >= 1 << 16) {
+            pair.build_func = &build_1ppB_pairs_s31;
+            pair.lookup_func = &calc_epd_input_1ppB_pairs_s31;
+            return pair;
+        }
+#endif
         if (!(mode & MODE_FORCE_NO_PIE) && lut_size >= 1024) {
             pair.build_func = &epd_build_1ppB_lut_1k;
             pair.lookup_func = &calc_epd_input_1ppB_1k_S3_VE;

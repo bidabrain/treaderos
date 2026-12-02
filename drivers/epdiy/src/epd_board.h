@@ -9,7 +9,21 @@
 #include <stdint.h>
 
 #include <esp_err.h>
+#include "sdkconfig.h"
+#if __XTENSA__
 #include <xtensa/core-macros.h>
+#define EPD_CCOUNT() XTHAL_GET_CCOUNT()
+#else
+#include <esp_cpu.h>
+#define EPD_CCOUNT() esp_cpu_get_cycle_count()
+#endif
+// 帧缓冲对齐：S31 的缓存行 64 字节（LCD 走 AXI-GDMA），S3 照旧 16。/ Framebuffer alignment: 64 on the S31 (64-byte
+// cache lines, LCD on AXI-GDMA), 16 on the S3 as before.
+#if defined(CONFIG_IDF_TARGET_ESP32S31)
+#define EPD_FB_ALIGN 64
+#else
+#define EPD_FB_ALIGN 16
+#endif
 
 /**
  * State of display control pins.

@@ -25,8 +25,8 @@ const EpdBoardDefinition* epd_board = NULL;
  * IRAM_ATTR 表示放入指令 RAM，加快执行速度。
  */
 void IRAM_ATTR epd_busy_delay(uint32_t cycles) {
-    volatile unsigned long counts = XTHAL_GET_CCOUNT() + cycles;
-    while (XTHAL_GET_CCOUNT() < counts) {
+    volatile unsigned long counts = EPD_CCOUNT() + cycles;
+    while (EPD_CCOUNT() < counts) {
     };
 }
 

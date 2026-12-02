@@ -110,6 +110,9 @@ int tos_board_key_hit(int x, int y) {
 
 bool tos_board_take_power_key(void) { return s_hw.pmu_ready && read_pico_pmu_take_key_short(); }
 
+// 小纸 Pico 没有实体翻页键。/ Read Pico has no physical page keys.
+int tos_board_take_page_key(void) { return 0; }
+
 /* ---- 电源 / Power ---- */
 
 bool tos_board_battery(int* percent, bool* charging) {

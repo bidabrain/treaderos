@@ -46,6 +46,8 @@ See the header for details. It covers:
   (back / home / recent) and the power key.
 - 电源：电量和充电、浅睡（可选拿起唤醒）、深睡、关机。/ Battery, light sleep (optional pickup wake), deep sleep,
   power-off.
+- 实体翻页键：有的板子拿音量键翻页，只在阅读和看图时用。/ Physical page keys (volume keys on some boards), used only
+  while reading or viewing pictures.
 - TF 卡：能不能用，必要时重新挂载。/ Whether the TF card is usable, remounting when needed.
 
 板子没有的能力不报错：没有屏外按键区就总是 -1，没有电量计就返回 false，不能拿起唤醒就只等电源键。
@@ -61,6 +63,11 @@ sensing light sleep waits for the power key only.
    board names in them.
 3. 在 `boards/<板型>/components/board/` 实现 `tos_board.h` 的全部函数。/ Implement every function of `tos_board.h`.
 4. `python tools/build_board.py <板型>` 编过，再在 CI 里加上这块板。/ Build it, then add the board to CI.
+
+应用区上限跟着 PSRAM 容量走（容量减 3.5 MB），内存大的板子应用能用得更多，不用改系统。
+
+The app area cap follows the PSRAM size (size minus 3.5 MB), so boards with more memory give apps more without
+system changes.
 
 `main/` 和 `components/` 不用改；`main/` 里不许 include 板级或芯片头文件，CI 会检查。
 
@@ -81,3 +88,4 @@ firmware.
 | 板型 / Board | 芯片 / Chip | 说明 / Notes |
 | --- | --- | --- |
 | [`read-pico`](../boards/read-pico/README.md) | ESP32-S3 | 小纸 Pico / Read Pico |
+| [`metalio-e-ink4-plus`](../boards/metalio-e-ink4-plus/README.md) | ESP32-S31 | Metalio E-Ink4-Plus；只编译，未在实物上验证，不发布 / compile-only, not yet verified on hardware, not published |

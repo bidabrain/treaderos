@@ -24,6 +24,7 @@
 #include "epd_highlevel.h"
 #include "epdiy.h"
 #include "esp_heap_caps.h"
+#include "esp_psram.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
 #include "esp_system.h"
@@ -450,13 +451,16 @@ static void ui_run(void) {
         const tos_status_t st = read_status();
         tos_ui_set_status(&st);
     }
-    // 应用区：开机就划出来，之后每个应用都用它，不会因为碎片打不开。给系统（联网、图片、字体）留 1.5 MB，最多 4.5 MB。
-    // App area: carved at boot and used by every app from then on, so fragmentation never blocks a launch. Leaves
-    // 1.5 MB for the system (networking, images, fonts), at most 4.5 MB.
+    // 应用区：开机就划出来，之后每个应用都用它，不会因为碎片打不开。给系统（联网、图片、字体）留 1.5 MB；上限是 PSRAM
+    // 容量减 3.5 MB（8 MB 的板子是 4.5 MB，16 MB 的是 12.5 MB）。/ App area: carved at boot and used by every app from
+    // then on, so fragmentation never blocks a launch. Leaves 1.5 MB for the system (networking, images, fonts); capped
+    // at the PSRAM size minus 3.5 MB (4.5 MB on 8 MB boards, 12.5 MB on 16 MB ones).
     {
         const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        const size_t psram = esp_psram_get_size();
+        const size_t cap = psram > 3584 * 1024 ? psram - 3584 * 1024 : 0;
         size_t area = largest > 1536 * 1024 ? largest - 1536 * 1024 : 0;
-        if (area > 4608 * 1024) area = 4608 * 1024;
+        if (area > cap) area = cap;
         area &= ~(size_t)0xFFF;
         const bool ok = area >= 1024 * 1024 && tos_js_reserve_area(area);
         ESP_LOGI(TAG, "app area %s: %u KB (PSRAM largest block was %u KB)", ok ? "reserved" : "NOT reserved",
@@ -607,6 +611,13 @@ static void ui_run(void) {
 
         if (now - last_key_poll_ms >= POWER_KEY_POLL_MS) {
             last_key_poll_ms = now;
+            // 实体翻页键（有的板子拿音量键当）只在阅读和看图时翻页。/ Physical page keys (volume keys on some boards)
+            // turn pages only while reading or viewing pictures.
+            const int page = tos_board_take_page_key();
+            if (page != 0 && tos_ui_read_active()) {
+                last_input_ms = now;
+                present(tos_ui_turn(page));
+            }
             if (tos_board_take_power_key()) {
                 if (now < ignore_key_until) {
                     ESP_LOGI(TAG, "ignore power key right after wake");

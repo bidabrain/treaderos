@@ -255,7 +255,7 @@ lcd_calculate_frame(RenderContext_t* ctx, int thread_id) {
         uint32_t* lp = (uint32_t*)input_line;
         const uint8_t* ptr = ptr_start + bytes_per_line * (l - min_y);
 
-        Cache_Start_DCache_Preload((uint32_t)ptr, ctx->display_width, 0);
+        EPD_DCACHE_PRELOAD(ptr, ctx->display_width);
 
         lp = (uint32_t*)ptr;
 

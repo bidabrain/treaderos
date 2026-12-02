@@ -1,0 +1,25 @@
+# Metalio E-Ink4-Plus 的板级实现（tos_board.h）。/ Metalio E-Ink4-Plus board implementation (tos_board.h).
+idf_component_register(
+    SRCS
+        "board.c"
+    REQUIRES
+        tos_board
+    PRIV_REQUIRES
+        epdiy
+        e0470_epaper_waveform
+        tps65185
+        ft6336u
+        bq27220
+        cx25601n
+        fca9555
+        sc7a20h
+        esp_driver_gpio
+        esp_driver_i2c
+        esp_driver_sdmmc
+        sdmmc
+        fatfs
+        esp_hw_support
+        esp_timer
+        freertos
+        log
+)

@@ -63,6 +63,10 @@ static void rmt_compat_set_periph_clock_enabled(bool enable) {
 #if CONFIG_IDF_TARGET_ESP32S3
     RMT.sys_conf.clk_en = enable;
     RMT.sys_conf.mem_clk_force_on = enable;
+#elif CONFIG_IDF_TARGET_ESP32S31
+    // S31 的 RMT 内存要强制上电，否则写进去的波形读不出来。/ The S31 RMT memory must be forced on, or written
+    // items do not play.
+    if (enable) rmt_ll_mem_force_power_on(&RMT);
 #endif
 #else
     rmt_ll_enable_periph_clock(&RMT, enable);
