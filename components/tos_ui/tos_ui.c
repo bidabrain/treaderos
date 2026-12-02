@@ -18,6 +18,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -125,6 +126,8 @@ tos_node_t* tos_add(tos_tree_t* t, tos_node_t* parent, tos_kind_t kind, const ch
 /* ---- 尺寸 / Metrics ---- */
 
 static uint8_t* s_fb;
+static uint8_t* s_dot_save;   // 按下态网点前存下的那块 / The area saved before the pressed dots
+static EpdRect s_dot_r;
 static int s_w, s_h, s_scale = 100;
 
 void tos_ui_set_scale(int pct) { s_scale = pct < 100 ? 100 : pct > 150 ? 150 : pct; }
@@ -959,6 +962,19 @@ static const lines_t* text_lines(const frame_t* f, const tos_node_t* n) {
     return NULL;
 }
 
+// 行右边的值：让着名字，最多占名字剩下的地方（至少三分之一），放不下用省略号截短；返回名字能用到的右边界。
+// The value on a row's right: it yields to the name, taking at most what the name leaves (a third at least) and
+// shortened with an ellipsis when it won't fit; returns the right edge left for the name.
+static int draw_row_value(const tos_node_t* n, int x, int right, EpdRect r) {
+    const int avail = right - x, lw = n->text ? ttf_text_width_px(S(32), n->text) : 0;
+    int vmax = avail - lw - S(20);
+    if (vmax < avail / 3) vmax = avail / 3;
+    char buf[256];
+    const char* v = fit(n->value, S(26), vmax, buf, sizeof(buf));
+    text_at(right, r.y + (r.height - S(28)) / 2, S(26), v, EPD_DRAW_ALIGN_RIGHT, INK_SUB, INK_WHITE, false);
+    return right - ttf_text_width_px(S(26), v) - S(20);
+}
+
 // 照 Treader 设置页的一行：左边浅灰圆底图标，粗体名字，下面灰字摘要，右边灰色“›”、值或小胶囊。
 // A row as on Treader's settings: a leading icon on a light gray circle, the bold name, a gray summary below, and a
 // gray chevron, value or small capsule on the right.
@@ -987,10 +1003,7 @@ static void draw_icon_row(const box_t* b) {
         bold(false);
         right -= pw + S(20);
     }
-    if (n->value) {
-        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_SUB, INK_WHITE, false);
-        right -= ttf_text_width_px(S(26), n->value) + S(20);
-    }
+    if (n->value) right = draw_row_value(n, x, right, r);
     const int tw = right - x;
     bold(true);
     text_at(x, r.y + (n->sub ? S(26) : (r.height - S(36)) / 2), S(32), fit(n->text, S(32), tw, buf, sizeof(buf)),
@@ -1028,10 +1041,7 @@ static void draw_row(const box_t* b) {
         right -= S(36);
     }
     char buf[256];
-    if (n->value) {
-        text_at(right, r.y + (r.height - S(28)) / 2, S(26), n->value, EPD_DRAW_ALIGN_RIGHT, INK_SUB, INK_WHITE, false);
-        right -= ttf_text_width_px(S(26), n->value) + S(20);
-    }
+    if (n->value) right = draw_row_value(n, x, right, r);
     const int tw = right - x;
     const uint8_t ink = dis ? INK_GRAY : INK_BLACK;
     if (n->sub) {
@@ -1211,9 +1221,10 @@ static void draw_box(const frame_t* f, const box_t* b) {
     }
     case BX_DOCK: {
         const int g = S(50), cy = r.y + S(12) + g / 2;
-        ticon_glyph(r.x + r.width / 2, cy, g, n->value, INK_BLACK);
+        const uint8_t ink = (n->flags & TOS_F_DISABLED) ? INK_GRAY : INK_BLACK;   // 变灰不能点 / Grayed out
+        ticon_glyph(r.x + r.width / 2, cy, g, n->value, ink);
         text_at(r.x + r.width / 2, cy + g / 2 + S(8), S(22), fit(n->text, S(22), r.width - S(8), buf, sizeof(buf)),
-                EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT, true);
+                EPD_DRAW_ALIGN_CENTER, ink, INK_LIGHT, true);
         return;
     }
     case BX_CELL: {
@@ -1705,14 +1716,25 @@ static int keep_find(const char* key) {
     return 0;
 }
 
+// 毫秒时钟，只给日志里的排版、绘制耗时用。/ A millisecond clock, only for the layout and drawing times in the log.
+static int64_t ui_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
+    const int64_t t0 = ui_ms();
     frame_free(&s_prev);
     s_prev = s_cur;
     memset(&s_cur, 0, sizeof(s_cur));
     s_cur.tree = tree;
+    free(s_dot_save);   // 整页要重画，存的那块不用贴回 / The page is redrawn; no need to paste back
+    s_dot_save = NULL;
     s_pressed = NULL;
     s_pressed_kind = 0;
     layout(&s_cur);
+    const int64_t t1 = ui_ms();
     for (int i = 0; i < s_cur.boxes.n; i++) s_cur.boxes.v[i].hash = box_hash(&s_cur.boxes.v[i]);
     const char* out_key = how != TOS_COMMIT_ENTER && s_prev.tree ? s_prev.tree->keep : "";
     const char* in_key = tree ? tree->keep : "";
@@ -1740,10 +1762,12 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     else p = diff();
     s_pending = (EpdRect){0};
     s_force_full = false;
-    ESP_LOGI(TAG, "commit %s: %d boxes, page %d/%d -> %s %dx%d+%d+%d",
+    const int64_t t2 = ui_ms();
+    ESP_LOGI(TAG, "commit %s: %d boxes, page %d/%d -> %s %dx%d+%d+%d (layout %d ms, draw %d ms)",
              how == TOS_COMMIT_ENTER ? "enter" : how == TOS_COMMIT_NAV ? "nav" : "update", s_cur.boxes.n, s_page + 1,
              s_cur.pages, p.mode == TOS_REFRESH_DU ? "DU" : p.mode == TOS_REFRESH_GL16 ? "GL16" :
-             p.mode == TOS_REFRESH_GC16 ? "GC16" : "none", p.area.width, p.area.height, p.area.x, p.area.y);
+             p.mode == TOS_REFRESH_GC16 ? "GC16" : "none", p.area.width, p.area.height, p.area.x, p.area.y,
+             (int)(t1 - t0), (int)(t2 - t1));
     (void)s_updates_since_settle;
     return p;
 }
@@ -1874,6 +1898,86 @@ static void draw_mark(EpdRect m, bool bar, bool on) {
 
 static bool s_mark_bar;
 
+// 按下态网点（B 方案）：按下的那块先原样存起来，浅色点按 2×2 铺一个黑点（远看浅灰），深底按钮反过来铺白点；
+// 松手原样贴回。只用黑白两色，按下、松手都只要一次 DU。存取直接按帧缓冲的排布（竖屏倒装），其他排布退回描边。
+// Pressed-state dots (option B): save the pressed area as is, put one black dot per 2x2 on light pixels (light gray
+// from a distance), white dots on dark buttons instead, and paste the area back on release. Black and white only, so
+// press and release each take one DU. Pixels are read straight from the framebuffer layout (inverted portrait);
+// other layouts fall back to the outline.
+
+static uint8_t* fb_nibble(int x, int y, bool* hi) {
+    const int px = y, py = s_w - 1 - x;
+    *hi = px & 1;
+    return &s_fb[(size_t)py * (size_t)(s_h / 2) + (size_t)(px / 2)];
+}
+
+static bool dots_on(EpdRect r, int rad, bool dark) {
+    if (epd_get_rotation() != EPD_ROT_INVERTED_PORTRAIT || epd_height() != s_w || epd_width() != s_h) return false;
+    if (r.x < 0) { r.width += r.x; r.x = 0; }
+    if (r.y < 0) { r.height += r.y; r.y = 0; }
+    if (r.x + r.width > s_w) r.width = s_w - r.x;
+    if (r.y + r.height > s_h) r.height = s_h - r.y;
+    if (r.width <= 0 || r.height <= 0) return false;
+    free(s_dot_save);
+    s_dot_save = malloc((size_t)r.width * (size_t)r.height);
+    if (!s_dot_save) return false;
+    if (rad * 2 > r.height) rad = r.height / 2;
+    s_dot_r = r;
+    for (int dy = 0; dy < r.height; dy++) {
+        const int y = r.y + dy, in = corner_inset(dy, r.height, rad);
+        for (int dx = 0; dx < r.width; dx++) {
+            const int x = r.x + dx;
+            bool hi;
+            uint8_t* b = fb_nibble(x, y, &hi);
+            const uint8_t v = hi ? (uint8_t)(*b >> 4) : (uint8_t)(*b & 0x0F);
+            s_dot_save[(size_t)dy * (size_t)r.width + (size_t)dx] = v;
+            if (dx < in || dx >= r.width - in || (x | y) & 1) continue;
+            uint8_t nv;
+            if (!dark && v >= 0xC) nv = 0x0;
+            else if (dark && v <= 0x3) nv = 0xF;
+            else continue;
+            *b = hi ? (uint8_t)((*b & 0x0F) | (nv << 4)) : (uint8_t)((*b & 0xF0) | nv);
+        }
+    }
+    return true;
+}
+
+static void dots_off(void) {
+    if (!s_dot_save) return;
+    const EpdRect r = s_dot_r;
+    for (int dy = 0; dy < r.height; dy++)
+        for (int dx = 0; dx < r.width; dx++) {
+            bool hi;
+            uint8_t* b = fb_nibble(r.x + dx, r.y + dy, &hi);
+            const uint8_t v = s_dot_save[(size_t)dy * (size_t)r.width + (size_t)dx];
+            *b = hi ? (uint8_t)((*b & 0x0F) | (v << 4)) : (uint8_t)((*b & 0xF0) | v);
+        }
+    free(s_dot_save);
+    s_dot_save = NULL;
+}
+
+// 按下的那块和它的圆角：行整行（让开分隔线）、按钮是胶囊、底栏在胶囊里面，其余圆角方块。/ The pressed shape and
+// its corners: a whole row (clear of the divider), a pill for buttons, inside the capsule on the dock, a rounded
+// box otherwise.
+static EpdRect dots_shape(EpdRect t, int* rad, bool* dark) {
+    *rad = S(16);
+    *dark = false;
+    if (!s_pressed) return t;
+    const tos_node_t* n = s_pressed->node;
+    if (s_pressed->role == BX_DOCK) {
+        *rad = S(24);
+        return (EpdRect){t.x + S(4), t.y, t.width - S(8), t.height};
+    }
+    if (n->kind == TOS_ROW) return (EpdRect){t.x, t.y + S(3), t.width, t.height - S(6)};
+    if (n->kind == TOS_BUTTON) {
+        const EpdRect in = {t.x, t.y + S(6), t.width, t.height - S(12)};
+        *rad = in.height / 2;
+        *dark = (n->flags & TOS_F_PRIMARY) && !(n->flags & TOS_F_DISABLED);
+        return in;
+    }
+    return t;
+}
+
 tos_present_t tos_ui_press(int x, int y) {
     s_pressed = NULL;
     s_pressed_kind = 0;
@@ -1937,13 +2041,19 @@ boxes:
     if (!s_pressed_kind) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新。/ Switches, segments and check rows change
     // look right away, so skip the separate pressed-state refresh.
-    if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB || s_pressed->role == BX_DOCK
-                      || s_pressed->role == BX_CANVAS
+    if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB || s_pressed->role == BX_CANVAS
                       || (s_pressed->node->kind == TOS_ROW && (s_pressed->node->flags & TOS_F_CHECK)))) {
         s_pressed_mark = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     s_mark_bar = bar;
+    int rad;
+    bool dark;
+    const EpdRect shape = dots_shape(target, &rad, &dark);
+    if (dots_on(shape, rad, dark)) {
+        s_pressed_mark = s_dot_r;
+        return (tos_present_t){.mode = TOS_REFRESH_DU, .area = s_pressed_mark};
+    }
     s_pressed_mark = press_mark(target, bar);
     draw_mark(s_pressed_mark, bar, true);
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = s_pressed_mark};
@@ -2109,6 +2219,7 @@ tos_present_t tos_ui_kbd_open(const char* title, const char* value, const char* 
     return full(TOS_REFRESH_GL16);
 }
 bool tos_ui_kbd_key(int c, int* x, int* y) { return tkbd_active() && tkbd_find(c, x, y); }
+const char* tos_ui_kbd_cand(int i) { return tkbd_active() ? tkbd_cand(i) : NULL; }
 void tos_ui_kbd_reset(void) {
     if (tkbd_active()) tkbd_close();
     if (tread_active()) tread_close();
@@ -2137,7 +2248,8 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     }
     const bool marked = s_pressed_mark.width > 0;
     if (marked) {
-        draw_mark(s_pressed_mark, s_mark_bar, false);
+        if (s_dot_save) dots_off();
+        else draw_mark(s_pressed_mark, s_mark_bar, false);
         s_pending = union_rect(s_pending, s_pressed_mark);
     }
     const tos_present_t clear = {.mode = marked ? TOS_REFRESH_DU : TOS_REFRESH_NONE, .area = s_pressed_mark};

@@ -32,7 +32,7 @@ Every block and API an app can use, in one table; details follow in the sections
 | 在哪 / Where | 名字 / Name | 做什么 / What | 见 / See |
 | --- | --- | --- | --- |
 | 设备页面 | `title`、`back` | 标题、左上角返回箭头 | 3.1 |
-| 设备页面 | `dock` | 底部胶囊栏，最多 5 个 `{text, icon, onTap}`；**应用的操作按钮都放这里** | 3.1 |
+| 设备页面 | `dock` | 底部胶囊栏，最多 5 个 `{text, icon, onTap, disabled}`（`disabled` 变灰不能点，固件 0.0.15 起）；**应用的操作按钮都放这里** | 3.1 |
 | 设备页面 | `dialog` | 确认框，最多 3 个按钮 | 3.1 |
 | 设备页面 | `actions` | 右上角文字按钮（旧写法，新应用用 `dock`） | 3.1 |
 | 设备积木 | `section` | 小标题 | 3.2 |
@@ -139,7 +139,7 @@ check fails without it); `author` is optional. Icons show as on the device: buil
 
 ### 2.3 内置图标名
 
-`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格），也可以用上面任意一个。图标是 Firefox OS 风格的圆形灰色图块加白色扁平图形；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
+`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格）；设置类分组用的 `server`（服务器）、`display`（显示器）、`lock`（锁）、`info`（信息）、`clock`（时钟）（固件 0.0.15 起），也可以用上面任意一个。图标是 Firefox OS 风格的圆形灰色图块加白色扁平图形；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
 
 ### 2.4 最小的 app.js（官方样板）
 
@@ -206,7 +206,7 @@ python tools/tpk.py pack apps/my.hello -o build/tpk
 三种装法：
 
 1. **Wi-Fi 安装**：设备桌面底栏中间“应用” › 底栏“Wi-Fi 安装”，手机扫码打开网页把 `.tpk` 传上去，点“停止”就装好。
-2. **宿主面板**：面板“应用”页上传 `.tpk`，设备“设置 › 从宿主同步应用”。有 `server.js` 的应用必须走这条（宿主要装它的服务器端）。
+2. **宿主面板**：面板“应用”页上传 `.tpk`，设备桌面“应用”页底栏点“从宿主同步应用”（固件 0.0.15 起；更早的版本在“设置”里）。有 `server.js` 的应用必须走这条（宿主要装它的服务器端）。
 3. **TF 卡**：把 `.tpk` 拷进卡上的 `Apps/.inbox/`，回到桌面自动安装。
 
 升级：同一个 id、新版本照样装，数据保留；新版本在“试用期”内连续崩溃会自动退回上一版。
@@ -239,7 +239,7 @@ ui.render({
   actions: [{ text: "搜索", onTap }],   // 右上角文字按钮，最多 3 个（旧写法，新应用把按钮放 dock）
   body: [ /* 积木 */ ],
   dialog: { title, text, buttons: [{ text, primary, onTap }] },   // 确认框，最多 3 个按钮；出现时只有它能点
-  dock: [{ text, icon, onTap }],        // 底部胶囊栏，最多 5 个（桌面那种），应用的常用操作都放这里
+  dock: [{ text, icon, onTap, disabled }], // 底部胶囊栏，最多 5 个（桌面那种），应用的常用操作都放这里；disabled 变灰不能点（0.0.15 起）
 });
 ```
 
@@ -432,7 +432,7 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `os.info()` | `{version, font, ime, runtime}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1） |
 | `os.open(id)` | 打开另一个应用 |
 
-`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。
+`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。
 
 ---
 

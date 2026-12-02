@@ -184,6 +184,29 @@ static const prim_t G_GRID[] = {
     RECT(0.32f, -0.80f, 0.80f, -0.08f, 0.08f),   RECT(-0.80f, 0.08f, -0.32f, 0.80f, 0.08f),
     RECT(-0.24f, 0.08f, 0.24f, 0.80f, 0.08f),    RECT(0.32f, 0.08f, 0.80f, 0.80f, 0.08f),
 };
+// 设置页的分类图形：服务器（宿主）、显示器（显示）、锁（睡眠与锁屏）、信息（关于）。
+// Settings category pictograms: server (host), monitor (display), lock (sleep and lock) and info (about).
+static const prim_t G_SERVER[] = {
+    RECT(-0.72f, -0.66f, 0.72f, -0.08f, 0.12f), RECT(-0.72f, 0.08f, 0.72f, 0.66f, 0.12f),
+    HOLE(0.42f, -0.37f, 0.10f), HOLE(0.42f, 0.37f, 0.10f),
+    CUT(-0.48f, -0.37f, 0.12f, -0.37f, 0.10f), CUT(-0.48f, 0.37f, 0.12f, 0.37f, 0.10f),
+};
+static const prim_t G_DISPLAY[] = {
+    RECT(-0.80f, -0.62f, 0.80f, 0.36f, 0.10f), CLEAR(-0.64f, -0.46f, 0.64f, 0.20f, 0.04f),
+    SEG(0.00f, 0.36f, 0.00f, 0.60f, 0.18f), SEG(-0.36f, 0.64f, 0.36f, 0.64f, 0.16f),
+};
+static const prim_t G_LOCK[] = {
+    ARC(0.00f, -0.16f, 0.34f, 0.15f, 180, 360),
+    SEG(-0.34f, -0.18f, -0.34f, 0.06f, 0.15f), SEG(0.34f, -0.18f, 0.34f, 0.06f, 0.15f),
+    RECT(-0.60f, 0.02f, 0.60f, 0.74f, 0.12f), HOLE(0.00f, 0.30f, 0.11f), CUT(0.00f, 0.30f, 0.00f, 0.52f, 0.09f),
+};
+static const prim_t G_CLOCK[] = {
+    ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), SEG(0.00f, 0.00f, 0.00f, -0.44f, 0.15f), SEG(0.00f, 0.00f, 0.32f, 0.20f, 0.15f),
+    DISC(0.00f, 0.00f, 0.10f),
+};
+static const prim_t G_INFO[] = {
+    ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), DISC(0.00f, -0.36f, 0.11f), SEG(0.00f, -0.08f, 0.00f, 0.42f, 0.17f),
+};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -217,6 +240,8 @@ static const struct {
     G("quote", G_QUOTE),     G("download", G_DOWNLOAD), G("app", G_APP),     G("folder", G_FOLDER),
     G("search", G_SEARCH),   G("refresh", G_REFRESH), G("trash", G_TRASH), G("store", G_STORE),
     G("list", G_LIST),       G("grid", G_GRID),
+    G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
+    G("clock", G_CLOCK),
     GT("x", G_X, 0x30, 0x08, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x9A, 0x6A, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xFA, 0xE4, 0x30, 0x80, NULL),

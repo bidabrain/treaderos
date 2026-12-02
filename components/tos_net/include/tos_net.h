@@ -51,6 +51,9 @@ typedef struct {
     int lock_mode;          ///< 锁屏：0 浅睡、1 关机、2 深睡 / Locking: 0 light sleep, 1 power off, 2 deep sleep
     int text_depth;         ///< 文字深浅：0 标准、1 深、2 更深 / Text darkness: 0 standard, 1 dark, 2 darker
     bool pickup_wake;       ///< 浅睡锁屏时拿起就唤醒（默认关）/ Lift to wake from the light-sleep lock (off by default)
+    bool time_auto;         ///< 联网时自动校时（默认开）/ Sync the clock when online (on by default)
+    int tz;                 ///< 时区序号，见 tos_time.h（默认 0）/ Zone index, see tos_time.h (0 by default)
+    bool tarot;             ///< 锁屏显示今日塔罗（默认关）/ Show the daily tarot on the lock screen (off by default)
 } tos_net_status_t;
 void tos_net_status(tos_net_status_t* out);
 
@@ -71,6 +74,9 @@ typedef struct {
     int text_depth;          ///< 文字深浅：0 不改，1 标准，2 深，3 更深（存成 0～2）/ Text darkness: 0 keeps, 1 standard,
                              ///< 2 dark, 3 darker (stored as 0-2)
     int pickup;              ///< 抬起唤醒：0 不改，1 关，2 开 / Lift to wake: 0 keeps, 1 off, 2 on
+    int time_auto;           ///< 自动校时：0 不改，1 关，2 开 / Auto time: 0 keeps, 1 off, 2 on
+    int tz;                  ///< 时区：0 不改，n 是第 n-1 个 / Zone: 0 keeps, n is zone n-1
+    int tarot;               ///< 今日塔罗：0 不改，1 关，2 开 / Daily tarot: 0 keeps, 1 off, 2 on
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
 

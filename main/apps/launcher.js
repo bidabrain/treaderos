@@ -162,7 +162,11 @@ function managePage() {
   const apps = os.apps().filter((a) => !a.builtin);
   // 照 Treader 设置页：每个应用一行，左边它的图标，粗体名字，下面灰字版本和 id，右边“卸载”小胶囊。/ As Treader's
   // settings: one row per app with its icon, the bold name, version and id in gray below, and an "uninstall" capsule.
-  const body = [{ type: "section", text: apps.length ? "已装的应用 · " + apps.length + " 个" : "已装的应用" }];
+  const body = [];
+  // 从宿主同步的进度和结果显示在最上面。/ Sync progress and results show at the top.
+  if (busy) body.push({ type: "text", text: busy });
+  if (note) body.push({ type: "text", text: note });
+  body.push({ type: "section", text: apps.length ? "已装的应用 · " + apps.length + " 个" : "已装的应用" });
   if (!apps.length) body.push({ type: "text", text: "TF 卡上还没有装应用。点下面的“Wi-Fi 安装”从手机传，或者把 .tpk 放进 TF 卡的 Apps/.inbox 再点“检查收件箱”。" });
   for (const a of apps) {
     body.push({
@@ -213,6 +217,8 @@ function managePage() {
     dock: [
       { text: "Wi-Fi 安装", icon: "wifi", onTap: wifiInstall },
       { text: "检查收件箱", icon: "download", onTap() { results = os.install(); go("home"); } },
+      // 没配对宿主时变灰：在“设置 › 宿主”里填地址、配对。/ Grayed out until a host is paired in Settings › Host.
+      { text: "从宿主同步应用", icon: "refresh", disabled: !os.host.status().paired || !!busy, onTap: syncApps },
     ],
   });
 }
@@ -299,10 +305,69 @@ async function syncApps() {
 
 /* ---- 设置 / Settings ---- */
 
+const DEPTH_NAMES = ["标准", "深", "更深"];
+
+// 设置首页：照 Treader 分成几大类，每类一行（左边图标，名字下面一行灰字是现在的状态），点进去才是具体设置。
+// Settings home: grouped into a few categories as in Treader, one row each (an icon on the left and the current state
+// in gray under the name); the actual settings are one tap in.
 function settingsPage() {
   const st = os.host.status();
   const info = os.info();
-  const body = [{ type: "section", text: "宿主" }];
+  const pw = os.power.get();
+  const wp = os.wallpaper.get();
+  const host = st.host.replace(/^https?:\/\//, "");
+  const idle = IDLE_NAMES[Math.max(0, IDLE_MIN.indexOf(pw.idle))];
+  const body = [
+    {
+      type: "row",
+      icon: "server",
+      text: "宿主",
+      sub: st.paired ? "已配对 · " + host : st.hasHost ? "未配对 · " + host : "还没填宿主地址",
+      chevron: true,
+      onTap() { go("set_host"); },
+    },
+    {
+      type: "row",
+      icon: "display",
+      text: "显示",
+      sub: "显示大小" + SCALE_NAMES[Math.max(0, SCALES.indexOf(os.display.scale()))] + " · 文字" +
+        DEPTH_NAMES[os.display.textDepth()] + " · 壁纸" + (wp ? wp.split("/").pop() : "不用"),
+      chevron: true,
+      onTap() { go("set_display"); },
+    },
+    {
+      type: "row",
+      icon: "lock",
+      text: "睡眠与锁屏",
+      sub: (pw.idle ? idle + "后自动锁屏" : "不自动锁屏") + " · 锁屏时" + LOCK_NAMES[Math.max(0, LOCK_MODES.indexOf(pw.mode))] +
+        (pw.pickup ? " · 抬起唤醒" : ""),
+      chevron: true,
+      onTap() { go("set_sleep"); },
+    },
+    {
+      type: "row",
+      icon: "clock",
+      text: "时间与时区",
+      sub: timeSummary(),
+      chevron: true,
+      onTap() { go("set_time"); },
+    },
+    {
+      type: "row",
+      icon: "info",
+      text: "关于 TreaderOS",
+      sub: "版本 " + info.version + " · 字体" + (info.font || "内置"),
+      chevron: true,
+      onTap() { go("set_about"); },
+    },
+  ];
+  ui.render({ title: "设置", back: true, body });
+}
+
+// 宿主：地址、配对、同步。/ Host: the address, pairing and sync.
+function hostPage() {
+  const st = os.host.status();
+  const body = [];
   body.push({
     type: "input",
     text: "宿主地址",
@@ -321,42 +386,56 @@ function settingsPage() {
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   if (st.hasHost && !st.paired) body.push({ type: "button", text: "配对", primary: true, onTap: startPairing });
-  if (st.paired) {
-    body.push({
-      type: "stack",
-      items: [
-        { type: "button", text: "从宿主同步应用", primary: true, onTap: syncApps },
-        { type: "button", text: "解除配对", onTap() { os.host.unpair(); note = "已解除配对"; draw(); } },
-      ],
-    });
-  }
+  if (st.paired) body.push({ type: "button", text: "解除配对", onTap() { os.host.unpair(); note = "已解除配对"; draw(); } });
+  const dialog = pairing && {
+    title: "配对码 " + pairing.code,
+    text: "打开宿主面板的“设备”页，核对配对码一致后点“批准”。批准后这里会自动完成。",
+    buttons: [{ text: "取消", onTap() { stopPairing(); draw(); } }],
+  };
+  ui.render({ title: "宿主", back: true, body, dialog });
+}
 
-  body.push({ type: "section", text: "显示大小" });
+// 显示：显示大小、文字深浅、锁屏壁纸、桌面排列。/ Display: size, text darkness, lock wallpaper and launcher order.
+function displayPage() {
+  const wp = os.wallpaper.get();
+  const body = [];
+  body.push({ type: "row", text: "显示大小" });
   body.push({
     type: "tabs",
     items: SCALE_NAMES,
     value: Math.max(0, SCALES.indexOf(os.display.scale())),
     onChange(i) { os.display.setScale(SCALES[i]); draw(); },
   });
-
   // 文字深浅（照 Treader）：越深次要文字越黑、正文越粗。/ Text darkness (as Treader): darker makes secondary text
   // blacker and the body bolder.
-  body.push({ type: "section", text: "文字深浅" });
+  body.push({ type: "row", text: "文字深浅" });
   body.push({
     type: "tabs",
-    items: ["标准", "深", "更深"],
+    items: DEPTH_NAMES,
     value: os.display.textDepth(),
     onChange(i) { os.display.setTextDepth(i); draw(); },
   });
-
-  body.push({ type: "section", text: "桌面" });
+  body.push({ type: "row", text: "锁屏壁纸", value: wp ? wp.split("/").pop() : "不用", chevron: true, onTap() { go("wallpaper"); } });
+  // 今日塔罗（照 Treader）：锁屏上显示今天的牌，按日期每天一张。/ Daily tarot (after Treader): the lock screen shows
+  // today's card, one a day by date.
+  const tarot = os.display.tarot();
+  body.push({
+    type: "row",
+    text: "今日塔罗",
+    sub: "锁屏上显示今天的塔罗牌，每天一张",
+    check: tarot,
+    onTap() { os.display.setTarot(!tarot); draw(); },
+  });
   body.push({ type: "row", text: "桌面排列", value: orderedApps().length + " 个应用", chevron: true, onTap() { go("order"); } });
+  ui.render({ title: "显示", back: true, body });
+}
 
-  // 睡眠与锁屏（照 Treader）：多久不碰自动锁屏；按电源键（和自动锁屏）是浅睡还是关机。/ Sleep and lock (after
-  // Treader): how long idle before an automatic lock; whether the power key (and the automatic lock) light-sleeps or
-  // powers off.
+// 睡眠与锁屏（照 Treader）：多久不碰自动锁屏；按电源键（和自动锁屏）是浅睡、深睡还是关机；抬起唤醒。/ Sleep and
+// lock (after Treader): how long idle before an automatic lock; whether the power key (and the automatic lock)
+// light-sleeps, deep-sleeps or powers off; lift to wake.
+function sleepPage() {
   const pw = os.power.get();
-  body.push({ type: "section", text: "睡眠与锁屏" });
+  const body = [];
   body.push({ type: "row", text: "多久不碰自动锁屏" });
   body.push({
     type: "tabs",
@@ -381,21 +460,111 @@ function settingsPage() {
     check: !!pw.pickup,
     onTap() { os.power.set({ pickup: !pw.pickup }); draw(); },
   });
+  ui.render({ title: "睡眠与锁屏", back: true, body });
+}
 
-  body.push({ type: "section", text: "锁屏" });
-  const wp = os.wallpaper.get();
+/* ---- 时间与时区（照 Treader）/ Time and zone (after Treader) ---- */
+
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+function timeSummary() {
+  const t = os.time.get();
+  const z = t.zones[t.zone] || { name: "", offset: "" };
+  const d = new Date(t.now);
+  return (t.valid ? pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : "时间没设置") + " · " + z.name + " " + z.offset +
+    (t.auto ? " · 自动校时" : "");
+}
+
+function timePage() {
+  const t = os.time.get();
+  const z = t.zones[t.zone] || { name: "", offset: "" };
+  const d = new Date(t.now);
+  const body = [];
   body.push({
     type: "row",
-    text: "锁屏壁纸",
-    value: wp ? wp.split("/").pop() : "不用",
-    chevron: true,
-    onTap() { go("wallpaper"); },
+    text: "自动校时",
+    sub: "联网时顺便对时",
+    check: t.auto,
+    onTap() { os.time.set({ auto: !t.auto }); draw(); },
   });
+  body.push({ type: "row", text: "时区", value: z.name + " " + z.offset, chevron: true, onTap() { go("set_tz"); } });
+  body.push({
+    type: "row",
+    text: "手动设置时间",
+    value: t.auto ? "关掉自动校时后可调" : t.valid ?
+      d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : "没设置",
+    chevron: !t.auto,
+    onTap: t.auto ? undefined : () => { tset = null; go("set_tset"); },
+  });
+  body.push({ type: "text", text: "自动校时开着时，设备每次联网都会顺便对一次时，按上面的时区显示。关掉后只用手动设置的时间。时间存在板上的时钟里，断电也继续走。" });
+  ui.render({ title: "时间与时区", back: true, body });
+}
 
-  body.push({ type: "section", text: "系统" });
+function zonePage() {
+  const t = os.time.get();
+  const body = t.zones.map((z, i) => ({
+    type: "row",
+    text: z.name,
+    value: z.offset + (i === t.zone ? " · 当前" : ""),
+    onTap() { os.time.set({ zone: i }); go("set_time"); },
+  }));
+  ui.render({ title: "时区", back: true, body });
+}
+
+// 手动设置时间：年月日时分五栏，每栏上下各一个加减（照 Treader）。/ Setting the time by hand: five columns for year,
+// month, day, hour and minute, each with plus and minus (after Treader).
+let tset = null;
+const TSET_UNITS = ["年", "月", "日", "时", "分"];
+
+function tsetPage() {
+  if (!tset) {
+    const t = os.time.get();
+    const d = t.valid ? new Date(t.now) : new Date(2026, 0, 1, 8, 0);
+    tset = [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()];
+  }
+  const days = new Date(tset[0], tset[1], 0).getDate();
+  if (tset[2] > days) tset[2] = days;
+  const LIMITS = [[2025, 2099], [1, 12], [1, days], [0, 23], [0, 59]];
+  const step = (k, by) => {
+    const [lo, hi] = LIMITS[k];
+    let v = tset[k] + by;
+    if (v > hi) v = lo;
+    if (v < lo) v = hi;
+    tset[k] = v;
+    draw();
+  };
+  const t = os.time.get();
+  const z = t.zones[t.zone] || { name: "", offset: "" };
+  const body = [];
+  body.push({ type: "stack", items: TSET_UNITS.map((u, k) => ({ type: "button", text: "+", onTap() { step(k, 1); } })) });
+  body.push({
+    type: "stack",
+    items: TSET_UNITS.map((u, k) => ({ type: "button", text: (k === 0 ? tset[k] : pad2(tset[k])) + " " + u })),
+  });
+  body.push({ type: "stack", items: TSET_UNITS.map((u, k) => ({ type: "button", text: "−", onTap() { step(k, -1); } })) });
+  body.push({
+    type: "button",
+    text: "保存",
+    primary: true,
+    onTap() {
+      note = os.time.setLocal(tset[0], tset[1], tset[2], tset[3], tset[4]) ? "" : "没设上，换个时间再试";
+      if (!note) go("set_time");
+      else draw();
+    },
+  });
+  if (note) body.push({ type: "text", text: note });
+  body.push({ type: "text", text: "按" + z.name + " " + z.offset + "的本地时间填写，保存后立刻生效。" });
+  ui.render({ title: "手动设置时间", back: true, body });
+}
+
+// 关于：版本（检查更新）、字体、拼音词库，重启和关机。/ About: version (update check), font, pinyin lexicon, restart
+// and power off.
+function aboutPage() {
+  const info = os.info();
+  const body = [];
   body.push({ type: "row", text: "版本", value: info.version, chevron: true, onTap() { go("update"); } });
   body.push({ type: "row", text: "字体", value: info.font || "内置" });
-  body.push({ type: "row", text: "拼音词库", value: info.ime ? "有" : "没有（放 ime/pinyin-v1.bin）" });
+  body.push({ type: "row", text: "拼音词库", value: "内置" });
   body.push({ type: "text", text: "换 TF 卡或拷完应用后，关机或重启再开。" });
   body.push({
     type: "stack",
@@ -404,13 +573,7 @@ function settingsPage() {
       { type: "button", text: "关机", onTap() { os.powerOff(); } },
     ],
   });
-
-  const dialog = pairing && {
-    title: "配对码 " + pairing.code,
-    text: "打开宿主面板的“设备”页，核对配对码一致后点“批准”。批准后这里会自动完成。",
-    buttons: [{ text: "取消", onTap() { stopPairing(); draw(); } }],
-  };
-  ui.render({ title: "设置", back: true, body, dialog });
+  ui.render({ title: "关于 TreaderOS", back: true, body });
 }
 
 /* ---- 固件更新 / Firmware updates ---- */
@@ -606,55 +769,90 @@ function pictures() {
   return out.sort();
 }
 
-async function previewPicture(name) {
-  const r = await ui.read({ src: "pictures:" + name });
-  if (r.error) note = "打不开：" + r.error;
+// 照 Treader 的壁纸页：上面是当前壁纸和“不用壁纸”，下面是卡上 pictures 里所有图的封面网格；点一张弹出
+// 取消 / 删除 / 设为壁纸，删除要再点一次“确认删除”；底栏“手机上传”用系统传文件页把图传进 pictures。
+// After Treader's wallpaper page: the current wallpaper and "不用壁纸" on top, then a cover grid of every picture in
+// pictures/ on the card; a tap offers cancel / delete / set, a delete needs a second tap on "确认删除", and the dock's
+// "手机上传" takes pictures into pictures/ through the system transfer page.
+let delArm = false;   // 删除点过一次，等确认 / Delete tapped once, waiting for the confirm
+
+async function uploadPictures() {
+  const r = await ui.transfer({ title: "手机上传壁纸", folders: [{ path: "pictures:", label: "图片", exts: [".jpg", ".jpeg", ".png"] }] });
+  note = r.count ? "收到 " + r.count + " 张图，点一张设为壁纸" : "";
   draw();
+}
+
+function deletePicture(name) {
+  const wasCurrent = name === os.wallpaper.get();
+  if (!fs.remove("pictures:" + name)) note = "删不掉（图不在了，或者卡写不进）";
+  else if (wasCurrent) note = os.wallpaper.set("") ? "已删除，锁屏改回 TreaderOS" : "已删除";
+  else note = "已删除";
 }
 
 function wallpaperPage() {
   const cur = os.wallpaper.get();
   const list = pictures();
   const body = [];
-  if (note) body.push({ type: "text", text: note });
   body.push({
     type: "row",
-    text: "不用壁纸",
-    sub: "锁屏显示 TreaderOS",
-    value: cur ? "" : "使用中",
-    onTap() { note = os.wallpaper.set("") ? "锁屏不用壁纸了" : "写不进 TF 卡"; draw(); },
+    text: "当前壁纸",
+    sub: cur ? cur.split("/").pop() : "不用壁纸（锁屏显示 TreaderOS）",
+    pill: cur ? "不用壁纸" : undefined,
+    onTap() {
+      if (!cur) return;
+      note = os.wallpaper.set("") ? "锁屏不用壁纸了" : "写不进 TF 卡";
+      draw();
+    },
   });
-  body.push({ type: "section", text: "pictures 文件夹里的图（" + list.length + " 张）" });
+  if (note) body.push({ type: "text", text: note });
   if (!list.length)
-    body.push({ type: "text", text: "卡上的 pictures 文件夹里还没有图。在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。竖的、和屏幕一样大（684×1216）的图最合适。" });
-  for (const name of list) {
-    const i = name.lastIndexOf("/");
+    body.push({ type: "text", text: "卡上的 pictures 文件夹里还没有图。点下面“手机上传”用手机浏览器传上来；也可以在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。竖的、和屏幕一样大（684×1216）的图最合适。" });
+  else
     body.push({
-      type: "row",
-      text: name.slice(i + 1),
-      sub: i > 0 ? name.slice(0, i) : undefined,
-      value: name === cur ? "使用中" : "",
-      onTap() { picking = name; draw(); },
+      type: "grid",
+      cells: list.map((name) => ({
+        text: name.split("/").pop().replace(PIC, ""),
+        badge: name === cur ? "当前" : undefined,
+        image: "pictures:" + name,
+        onTap() { picking = name; delArm = false; draw(); },
+      })),
     });
-  }
   const dialog = picking && {
     title: picking.split("/").pop(),
-    text: "设成锁屏壁纸前可以先整屏看一下。",
+    text: (picking === cur ? "这是现在的锁屏壁纸。" : "") + (picking.includes("/") ? "在 pictures/" + picking.slice(0, picking.lastIndexOf("/")) + " 里。" : "在 pictures 里。"),
     buttons: [
-      { text: "看一下", onTap() { const n = picking; picking = null; previewPicture(n); } },
+      { text: "取消", onTap() { picking = null; delArm = false; draw(); } },
+      {
+        text: delArm ? "确认删除" : "删除",
+        primary: delArm,
+        onTap() {
+          if (!delArm) { delArm = true; draw(); return; }
+          deletePicture(picking);
+          picking = null;
+          delArm = false;
+          draw();
+        },
+      },
       {
         text: "设为壁纸",
-        primary: true,
-        onTap() { note = os.wallpaper.set(picking) ? "锁屏壁纸已换好" : "没设上（图不在了，或者卡写不进）"; picking = null; draw(); },
+        primary: !delArm,
+        onTap() { note = os.wallpaper.set(picking) ? "锁屏壁纸已换好" : "没设上（图不在了，或者卡写不进）"; picking = null; delArm = false; draw(); },
       },
     ],
   };
-  ui.render({ title: "锁屏壁纸", back: true, body, dialog });
+  ui.render({ title: "锁屏壁纸", back: true, body, dialog, dock: [{ text: "手机上传", icon: "wifi", onTap: uploadPictures }] });
 }
 
 function draw() {
   if (page === "manage") managePage();
   else if (page === "settings") settingsPage();
+  else if (page === "set_host") hostPage();
+  else if (page === "set_display") displayPage();
+  else if (page === "set_sleep") sleepPage();
+  else if (page === "set_about") aboutPage();
+  else if (page === "set_time") timePage();
+  else if (page === "set_tz") zonePage();
+  else if (page === "set_tset") tsetPage();
   else if (page === "wifi") wifiPage();
   else if (page === "update") updatePage();
   else if (page === "wallpaper") wallpaperPage();
@@ -668,10 +866,13 @@ app.onBack(() => {
   else if (confirming) confirming = null;
   else if (netPick) netPick = null;
   else if (forgetting) forgetting = null;
-  else if (picking) picking = null;
+  else if (picking) { picking = null; delArm = false; }
   else if (moving) moving = null;
   else if (pairing) stopPairing();
-  else if (page === "wallpaper" || page === "order" || page === "update") page = "settings";
+  else if (page === "wallpaper" || page === "order") page = "set_display";
+  else if (page === "update") page = "set_about";
+  else if (page === "set_tz" || page === "set_tset") page = "set_time";
+  else if (page.startsWith("set_")) page = "settings";
   else if (page !== "home") page = "home";
   note = "";
   draw();

@@ -6,6 +6,19 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.15
+
+- 拼音词库内置在固件里：打中文不用 TF 卡上的 ime 文件夹，也不再占应用的内存，大应用能用的内存多了约 1 MB。
+- 输入法会记住你的选择：选过两次的字词排到最前面，一串拼音分几次选完的整句会记成一个词；记录存在 TF 卡的 TreaderOS/ime-user.bin，删掉就从头再学。
+- 设置页重新整理：分成宿主、显示、睡眠与锁屏、关于四类，每类一页，首页显示各类现在的设置。
+- “从宿主同步应用”挪到应用页底栏，没配对宿主时变灰，同步进度显示在应用列表上方。
+- 时间与时区：照 Treader 可以选时区、开关自动校时（连上 Wi-Fi 时直接向阿里云 NTP 对时，不经过宿主）、手动设时间；时间存进板上断电也走的时钟。
+- 今日塔罗：设置 › 显示里打开后，锁屏上显示今天的塔罗牌，每天一张，有没有壁纸都显示。
+- 锁屏壁纸页照 Treader 重做：卡上 pictures 里的图排成网格，点一张可以设为壁纸或删除（删除要再点一次确认），底栏“手机上传”用手机传图。
+- 按下按钮的反馈从黑框改成浅灰网点，底栏按钮按下也有反馈了。
+- 深睡唤醒快很多：唤醒后先显示深睡前准备好的桌面，系统在后面接着起来；打开桌面也不再每次重新读一遍所有应用。
+- 设置行右边的值太长时用省略号截短，不再盖住左边的名字。
+
 ## 0.0.14
 
 - 内存用得多的应用（比如游戏）长时间运算后不再因为内存不足闪退：用量接近上限时，系统会在两次操作之间及时回收不用的内存。

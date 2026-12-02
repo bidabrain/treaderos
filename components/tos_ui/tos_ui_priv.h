@@ -94,6 +94,8 @@ typedef enum { TKBD_NONE, TKBD_CHANGED, TKBD_RELAYOUT, TKBD_SUBMIT, TKBD_CANCEL 
 tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray);
 const char* tkbd_text(void);
 bool tkbd_find(int c, int* x, int* y);
+// 测试用：第 i 个候选的文字，没有就 NULL。/ Tests: the text of candidate i, or NULL.
+const char* tkbd_cand(int i);
 
 /* ---- 传文件页（tos_xfer.c）/ Transfer page (tos_xfer.c) ---- */
 

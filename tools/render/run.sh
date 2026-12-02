@@ -5,8 +5,8 @@
 # 再用设备同一份包管理和 JS 运行时测应用的安装和运行（包要先用 tools/render/make_test_tpks.py 造到 build/tpk-test）。
 #   python tools/render/make_test_tpks.py
 #   docker run --rm -v "$PWD:/w" -w /w gcc:14 bash tools/render/run.sh
-# 要测拼音：再挂上词库 -v "<Treader 仓库>/sdcard/ime:/sdcard/ime:ro"，没有就只测英文键盘。
-# For pinyin, also mount the lexicon with -v "<Treader repo>/sdcard/ime:/sdcard/ime:ro"; otherwise only English is tested.
+# 拼音词库和设备一样编进程序（sdcard/ime/pinyin-v1.bin），不用另外挂载。
+# The pinyin lexicon is built in as on the device (sdcard/ime/pinyin-v1.bin); nothing extra to mount.
 # Run from the repository root: draw the three sizes with the device's renderer and demo code into build/render/ and
 # check the refresh modes; then test installing and running apps with the device's package manager and JS runtime
 # (build the packages into build/tpk-test with tools/render/make_test_tpks.py first), inside a gcc container as shown.
@@ -17,26 +17,29 @@ mkdir -p "$OUT" "$OBJ"
 INC="-Icomponents/tos_book/include -Icomponents/tos_pkg/include -Icomponents/tos_book -Icomponents/tos_book/vendor -Icomponents/pinyin_ime/include -Itools/render/stubs -Idrivers/epdiy/src -Idrivers/epdiy/include -Icomponents/tos_ui/include -Icomponents/tos_font/include -Icomponents/tos_font -Imain/demo"
 CFLAGS="-std=gnu11 -O1 -g -w -fno-pie -no-pie"
 (cd components/tos_font/assets && ld -r -b binary -o "../../../$OBJ/builtin_ttf.o" builtin.ttf)
-gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_kbd.c components/tos_pkg/zip_reader.c \
+# 拼音词库和设备一样编进程序（内置词库）。/ The pinyin lexicon is built in, as on the device.
+(cd sdcard/ime && ld -r -b binary -o "../../$OBJ/pinyin_lexicon.o" pinyin-v1.bin)
+CFLAGS="$CFLAGS -DPINYIN_IME_BUILTIN=1"
+gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_kbd.c components/tos_pkg/zip_reader.c \
     components/pinyin_ime/pinyin_ime.c components/tos_font/ttf_font.c \
     components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
     components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
-    main/demo/tos_demo.c "$OBJ/builtin_ttf.o" -lz -lm -o "$OBJ/render"
+    main/demo/tos_demo.c "$OBJ/builtin_ttf.o" "$OBJ/pinyin_lexicon.o" -lz -lm -o "$OBJ/render"
 "$OBJ/render" "$OUT"
 
 # 应用：设备同一份包管理、QuickJS 和 tos_js。/ Apps with the device's own package manager, QuickJS and tos_js.
 gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -Icomponents/quickjs/include \
     -Icomponents/tos_pkg/include -Icomponents/tos_pkg -Icomponents/tos_json/include -Icomponents/tos_net/include -Icomponents/tos_transfer/include \
     tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
-    components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_kbd.c \
+    components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_kbd.c \
     components/pinyin_ime/pinyin_ime.c \
     components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
     components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
-    components/tos_json/tos_json.c tools/render/net_stub.c tools/render/transfer_stub.c components/tos_transfer/transfer_rules.c \
+    components/tos_json/tos_json.c components/tos_net/tos_time.c tools/render/net_stub.c tools/render/transfer_stub.c components/tos_transfer/transfer_rules.c \
     components/tos_font/ttf_font.c components/quickjs/quickjs-amalgam.c \
-    "$OBJ/builtin_ttf.o" -lz -lm -lpthread -o "$OBJ/apps"
+    "$OBJ/builtin_ttf.o" "$OBJ/pinyin_lexicon.o" -lz -lm -lpthread -o "$OBJ/apps"
 "$OBJ/apps" "$OUT"

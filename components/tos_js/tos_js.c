@@ -26,6 +26,7 @@
 #include <strings.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "esp_heap_caps.h"
@@ -34,6 +35,7 @@
 #include "quickjs.h"
 #include "tos_json.h"
 #include "tos_net.h"
+#include "tos_time.h"
 #include "tos_pack.h"
 #include "tos_pkg.h"
 #include "tos_transfer.h"
@@ -305,6 +307,16 @@ void tos_js_refresh_apps(void) {
                                        s_pkgs[i].dir};
     for (int i = s_recent_n - 1; i >= 0; i--)
         if (!tos_js_find(s_recent[i])) recent_remove(s_recent[i]);
+}
+
+// 应用列表是缓存的（不每次重扫卡）：试用通过、退回标记清掉时就地改这一条。/ The app list is cached (the card is
+// not rescanned each time): when a trial passes or the rolled-back mark clears, update that entry in place.
+static void pkg_flags_clear(const char* id, bool trial, bool rolled_back) {
+    for (int i = 0; i < s_pkg_n; i++)
+        if (!strcmp(s_pkgs[i].id, id)) {
+            if (trial) s_pkgs[i].trial = false;
+            if (rolled_back) s_pkgs[i].rolled_back = false;
+        }
 }
 
 static const tos_pkg_app_t* pkg_of(const tos_js_app_t* a) {
@@ -869,6 +881,8 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
                 bn->text = prop_str(&b, it, "text");
                 bn->value = prop_str(&b, it, "icon");
                 bn->on_tap = prop_fn(it, "onTap", HK_TAP, 0);
+                // 变灰不能点（比如没配对宿主时的同步）。/ Grayed out and not tappable (such as sync before pairing).
+                if (prop_bool(it, "disabled")) bn->flags |= TOS_F_DISABLED;
             }
             JS_FreeValue(c, it);
         }
@@ -1133,7 +1147,12 @@ static JSValue js_install(JSContext* c, JSValueConst t, int argc, JSValueConst* 
     s_deadline = 0;
     const int n = tos_pkg_install_inbox(res, 8);
     s_deadline = saved ? now_ms() + TOS_JS_SLICE_MS : 0;
-    tos_js_refresh_apps();
+    // 收件箱里真有包才重新列应用：列一遍要逐个读卡上的清单，桌面每次打开都会调这里，开机时系统也刚列过。
+    // Re-list apps only when the inbox had packages: listing reads every manifest on the card, the launcher calls
+    // this every time it opens, and boot has just listed them.
+    bool any_ok = false;
+    for (int i = 0; i < n; i++) any_ok |= res[i].ok;
+    if (any_ok) tos_js_refresh_apps();
     JSValue arr = JS_NewArray(c);
     for (int i = 0; i < n; i++) {
         JSValue o = JS_NewObject(c);
@@ -1188,6 +1207,7 @@ static void confirm_now(void) {
     if (s_confirmed || !s_app) return;
     s_confirmed = true;
     tos_pkg_confirm(s_app->id);
+    pkg_flags_clear(s_app->id, true, false);
 }
 
 static JSValue js_exit(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
@@ -1875,6 +1895,67 @@ static JSValue js_display_set_depth(JSContext* c, JSValueConst t, int argc, JSVa
     tos_ui_set_text_depth(level);
     const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .text_depth = level + 1};
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
+// os.display.tarot() 读锁屏的今日塔罗开没开；os.display.setTarot(bool) 改并存进 config.json，只有桌面能改。
+// os.display.tarot() reads whether the lock screen shows the daily tarot; os.display.setTarot(bool) changes it and
+// saves it to config.json, launcher only.
+static JSValue js_display_tarot(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    return JS_NewBool(c, st.tarot);
+}
+static JSValue js_display_set_tarot(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .tarot = argc > 0 && JS_ToBool(c, argv[0]) ? 2 : 1};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
+// os.time.get() → {auto, zone, valid, now, zones}：自动校时、时区序号、时间有没有设过、现在（毫秒）、时区表
+// [{name, offset}]；os.time.set({auto, zone}) 改并存进 config.json；os.time.setLocal(年, 月, 日, 时, 分) 按当前时区
+// 手动设时间。只有桌面能改。/ os.time.get() → {auto, zone, valid, now, zones}: auto time, the zone index, whether the
+// time is set, now (ms) and the zone table [{name, offset}]; os.time.set({auto, zone}) changes and saves to
+// config.json; os.time.setLocal(year, month, day, hour, minute) sets the time by hand in the current zone. Launcher
+// only for changes.
+static JSValue js_time_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "auto", JS_NewBool(c, st.time_auto));
+    JS_SetPropertyStr(c, o, "zone", JS_NewInt32(c, st.tz));
+    JS_SetPropertyStr(c, o, "valid", JS_NewBool(c, tos_time_valid()));
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    JS_SetPropertyStr(c, o, "now", JS_NewFloat64(c, (double)tv.tv_sec * 1000.0 + tv.tv_usec / 1000));
+    JSValue zones = JS_NewArray(c);
+    for (int i = 0; i < tos_time_zone_count(); i++) {
+        JSValue z = JS_NewObject(c);
+        JS_SetPropertyStr(c, z, "name", JS_NewString(c, tos_time_zone_name(i)));
+        JS_SetPropertyStr(c, z, "offset", JS_NewString(c, tos_time_zone_offset(i)));
+        JS_SetPropertyUint32(c, zones, (uint32_t)i, z);
+    }
+    JS_SetPropertyStr(c, o, "zones", zones);
+    return o;
+}
+static JSValue js_time_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "os.time.set({auto, zone})");
+    tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1};
+    JSValue a = JS_GetPropertyStr(c, argv[0], "auto");
+    if (JS_IsBool(a)) cfg.time_auto = JS_ToBool(c, a) ? 2 : 1;
+    JS_FreeValue(c, a);
+    JSValue z = JS_GetPropertyStr(c, argv[0], "zone");
+    int32_t zone;
+    if (JS_IsNumber(z) && !JS_ToInt32(c, &zone, z) && zone >= 0 && zone < tos_time_zone_count()) cfg.tz = zone + 1;
+    JS_FreeValue(c, z);
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+static JSValue js_time_set_local(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t v[5] = {0};
+    for (int i = 0; i < 5; i++)
+        if (argc <= i || JS_ToInt32(c, &v[i], argv[i])) return JS_ThrowTypeError(c, "os.time.setLocal(y, m, d, h, min)");
+    return JS_NewBool(c, tos_time_set_local(v[0], v[1], v[2], v[3], v[4]) == ESP_OK);
 }
 
 // os.wallpaper.get() → 锁屏壁纸（pictures/ 下的相对路径，"" 是不用）；os.wallpaper.set(name) 改并存进 config.json，
@@ -2931,7 +3012,14 @@ static void install_api(void) {
     put_fn(display, "setScale", js_display_set_scale, 1);
     put_fn(display, "textDepth", js_display_depth, 0);
     put_fn(display, "setTextDepth", js_display_set_depth, 1);
+    put_fn(display, "tarot", js_display_tarot, 0);
+    put_fn(display, "setTarot", js_display_set_tarot, 1);
     JS_SetPropertyStr(s_ctx, os, "display", display);
+    JSValue tm = JS_NewObject(s_ctx);
+    put_fn(tm, "get", js_time_get, 0);
+    put_fn(tm, "set", js_time_set, 1);
+    put_fn(tm, "setLocal", js_time_set_local, 5);
+    JS_SetPropertyStr(s_ctx, os, "time", tm);
     JSValue power = JS_NewObject(s_ctx);
     put_fn(power, "get", js_power_get, 0);
     put_fn(power, "set", js_power_set, 1);
@@ -3026,6 +3114,7 @@ bool tos_js_start(const tos_js_app_t* app) {
     }
     if (pkg_of(app)) {
         tos_pkg_started(app->id);
+        pkg_flags_clear(app->id, false, true);
         char mp[240];
         snprintf(mp, sizeof(mp), "%s/manifest.json", app->dir);
         s_manifest = read_text(mp, 16 * 1024);
@@ -3255,6 +3344,7 @@ void tos_js_tick(void) {
     if (!s_confirmed && now - s_started_ms > 10000) {
         s_confirmed = true;
         tos_pkg_confirm(s_app->id);
+        pkg_flags_clear(s_app->id, true, false);
     }
     for (int i = 0; i < MAX_TIMERS && s_ctx; i++) {
         jtimer_t* t = &s_timers[i];

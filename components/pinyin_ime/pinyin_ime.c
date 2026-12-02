@@ -4,10 +4,13 @@
  *
  * 拼音引擎实现。算法与词库格式来自 XH View OS For Pico（Apache-2.0）的笔记输入法，
  * 这里拆成与界面无关的组件：词库载入校验、二分查找、按代价的整句 DP 与末尾补全。
+ * 词库默认编进固件（PINYIN_IME_BUILTIN），在 flash 里直接按地址读；也能从文件读进内存。
  *
  * Pinyin engine. The algorithm and lexicon format come from the note input of
  * XH View OS For Pico (Apache-2.0), split out here as a UI-free component:
  * lexicon load/validation, binary search, cost-based sentence DP and tail completion.
+ * The lexicon is built into the firmware by default (PINYIN_IME_BUILTIN) and read in place from flash; it can also be
+ * read from a file into RAM.
  *
  * 词库格式 PICOIME1（小端）：32 字节头 = "PICOIME1" + 词条数 + 负载字节 + FNV-1a 校验 + 12 保留；
  * 负载 = 全拼序偏移表 + 九键序偏移表 + 记录；记录 = 拼音长、文字长、频率惩罚、拼音\0、文字\0。
@@ -51,7 +54,10 @@ void pinyin_ime_set_allocator(void* (*alloc_zeroed)(size_t), void (*release)(voi
 
 /* ---- 词库 / Lexicon ---- */
 
-static uint8_t* s_blob;
+// 正在用的词库：内置的直接指向 flash，从文件读的指向 s_owned。/ The lexicon in use: the built-in one points straight
+// into flash, one read from a file points at s_owned.
+static const uint8_t* s_blob;
+static uint8_t* s_owned;
 static uint32_t s_count;
 static uint32_t s_bytes;
 static char s_path[96];
@@ -156,40 +162,82 @@ static bool validate(const uint8_t* blob, uint32_t count, uint32_t bytes) {
     return true;
 }
 
+// 头部校验和 FNV-1a 校验和。/ Header checks and the FNV-1a checksum.
+static bool header_ok(const uint8_t* header, uint32_t* count, uint32_t* bytes) {
+    if (memcmp(header, "PICOIME1", 8)) return false;
+    *count = rd32(header + 8);
+    *bytes = rd32(header + 12);
+    return *count && *count <= IME_MAX_ENTRIES && *bytes > *count * 8 && *bytes <= IME_MAX_BYTES;
+}
+
+static bool hash_ok(const uint8_t* header, const uint8_t* blob, uint32_t bytes) {
+    uint32_t hash = 2166136261u;
+    for (uint32_t i = 0; i < bytes; i++) hash = (hash ^ blob[i]) * 16777619u;
+    return hash == rd32(header + 16);
+}
+
+#ifdef PINYIN_IME_BUILTIN
+// 编进固件的词库（sdcard/ime/pinyin-v1.bin），在 flash 里，直接按地址读，不占内存。/ The lexicon built into the
+// firmware (sdcard/ime/pinyin-v1.bin), read in place from flash and taking no RAM.
+extern const uint8_t builtin_start[] asm("_binary_pinyin_v1_bin_start");
+extern const uint8_t builtin_end[] asm("_binary_pinyin_v1_bin_end");
+// 0 还没校验，1 好，-1 坏；只校验一次。/ 0 unchecked, 1 good, -1 bad; checked only once.
+static int s_builtin_state;
+
+static bool load_builtin(void) {
+    if (s_blob && !strcmp(s_path, "builtin")) return true;
+    const size_t n = (size_t)(builtin_end - builtin_start);
+    uint32_t count = 0, bytes = 0;
+    if (s_builtin_state == 0) {
+        const bool ok = n >= 32 && header_ok(builtin_start, &count, &bytes) && n == 32u + bytes &&
+                        hash_ok(builtin_start, builtin_start + 32, bytes) && validate(builtin_start + 32, count, bytes);
+        s_builtin_state = ok ? 1 : -1;
+    }
+    if (s_builtin_state < 0) return false;
+    header_ok(builtin_start, &count, &bytes);
+    pinyin_ime_unload();
+    s_blob = builtin_start + 32;
+    s_count = count;
+    s_bytes = bytes;
+    snprintf(s_path, sizeof(s_path), "builtin");
+    return true;
+}
+#endif
+
 bool pinyin_ime_load(const char* path) {
+#ifdef PINYIN_IME_BUILTIN
+    if (!path) return load_builtin();
+#endif
     if (!path) path = PINYIN_IME_DEFAULT_PATH;
     if (s_blob && !strcmp(path, s_path)) return true;
     if (!strcmp(path, s_failed)) return false;
     FILE* f = fopen(path, "rb");
     if (!f) return false;   // 文件不存在不记失败，插卡后还能再试 / A missing file is not remembered; retry after inserting a card
     uint8_t header[32];
-    bool ok = fread(header, 1, sizeof(header), f) == sizeof(header) && !memcmp(header, "PICOIME1", 8);
-    uint32_t count = ok ? rd32(header + 8) : 0;
-    uint32_t bytes = ok ? rd32(header + 12) : 0;
-    ok = ok && count && count <= IME_MAX_ENTRIES && bytes > count * 8 && bytes <= IME_MAX_BYTES;
+    uint32_t count = 0, bytes = 0;
+    bool ok = fread(header, 1, sizeof(header), f) == sizeof(header) && header_ok(header, &count, &bytes);
     uint8_t* blob = ok ? IME_ALLOC(bytes) : NULL;
     ok = ok && blob && fread(blob, 1, bytes, f) == bytes && fgetc(f) == EOF;
     fclose(f);
-    if (ok) {
-        uint32_t hash = 2166136261u;
-        for (uint32_t i = 0; i < bytes; i++) hash = (hash ^ blob[i]) * 16777619u;
-        ok = hash == rd32(header + 16) && validate(blob, count, bytes);
-    }
+    ok = ok && hash_ok(header, blob, bytes) && validate(blob, count, bytes);
     if (!ok) {
         IME_FREE(blob);
         snprintf(s_failed, sizeof(s_failed), "%s", path);
         return false;
     }
     pinyin_ime_unload();
-    s_blob = blob;
+    s_blob = s_owned = blob;
     s_count = count;
     s_bytes = bytes;
     snprintf(s_path, sizeof(s_path), "%s", path);
     return true;
 }
 
+// 内置词库在 flash 里，只是不再用它；从文件读的才释放。/ The built-in lexicon lives in flash and is merely
+// dropped; only one read from a file is freed.
 void pinyin_ime_unload(void) {
-    IME_FREE(s_blob);
+    IME_FREE(s_owned);
+    s_owned = NULL;
     s_blob = NULL;
     s_count = s_bytes = 0;
     s_path[0] = 0;
@@ -198,6 +246,147 @@ void pinyin_ime_unload(void) {
 
 bool pinyin_ime_ready(void) { return s_blob != NULL; }
 uint32_t pinyin_ime_entry_count(void) { return s_count; }
+
+/* ---- 学习记录 / Learned words ---- */
+
+// 用户选过的字词：全拼记拼音字母，九键记数字串。全拼学到的换成数字后九键也能用；九键学到的只在九键里用（数字换不回
+// 拼音）。表放系统那份 PSRAM，不进应用区；打开键盘时从 TF 卡读，关键盘时有改动才写回。
+// Words the user picked: full pinyin keeps the letters, T9 keeps the digits. Letters learned on the full keyboard map
+// to digits for T9 too; digits learned on T9 stay T9-only (they cannot map back to letters). The table lives in the
+// system share of PSRAM, not the app area; it is read from the TF card when the keyboard opens and written back on
+// close only if it changed.
+#define USER_MAX 1000
+#define USER_CODE 24
+#define USER_TEXT 48
+
+typedef struct {
+    uint8_t t9;       // 1 = 编码是九键数字 / 1 = the code is T9 digits
+    uint8_t unused;
+    uint16_t count;   // 选过几次 / Times picked
+    uint32_t last;    // 最近一次的序号，满了挤掉最小的 / Sequence of the latest pick; the smallest is evicted when full
+    char code[USER_CODE];
+    char text[USER_TEXT];
+} user_word_t;
+_Static_assert(sizeof(user_word_t) == 80, "user word record must stay 80 bytes (file format)");
+
+static user_word_t* s_user;
+static int s_user_n;
+static uint32_t s_user_clock;
+static bool s_user_dirty;
+static char s_user_path[96];
+
+static bool code_ok(const char* code, bool t9) {
+    if (!code[0]) return false;
+    for (const char* c = code; *c; c++) {
+        if (t9 ? (*c < '2' || *c > '9') : (*c < 'a' || *c > 'z')) return false;
+    }
+    return true;
+}
+
+static bool user_record_ok(const user_word_t* u) {
+    if (u->t9 > 1 || !memchr(u->code, 0, USER_CODE) || !memchr(u->text, 0, USER_TEXT)) return false;
+    return code_ok(u->code, u->t9) && u->text[0] && u8_valid((const uint8_t*)u->text, strlen(u->text));
+}
+
+// 文件：8 字节 "PICOUSR1"、条数、序号，再接定长记录。/ File: 8-byte "PICOUSR1", count, sequence, then fixed records.
+static bool user_read(const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    uint8_t head[16];
+    bool ok = fread(head, 1, sizeof(head), f) == sizeof(head) && !memcmp(head, "PICOUSR1", 8);
+    const uint32_t n = ok ? rd32(head + 8) : 0;
+    ok = ok && n <= USER_MAX && fread(s_user, sizeof(user_word_t), n, f) == n && fgetc(f) == EOF;
+    fclose(f);
+    for (uint32_t i = 0; ok && i < n; i++) ok = user_record_ok(&s_user[i]);
+    if (!ok) return false;
+    s_user_n = (int)n;
+    s_user_clock = rd32(head + 12);
+    return true;
+}
+
+bool pinyin_ime_user_load(const char* path) {
+    if (!path) return false;
+    if (s_user && !strcmp(path, s_user_path)) return true;
+    pinyin_ime_user_unload();
+    s_user = default_alloc(sizeof(user_word_t) * USER_MAX);
+    if (!s_user) return false;
+    snprintf(s_user_path, sizeof(s_user_path), "%s", path);
+    // 写到一半断电时只剩临时文件：用它。坏文件当成空表，下次保存时覆盖。/ If power failed mid-save only the
+    // temporary file is left: use it. A bad file counts as empty and is overwritten on the next save.
+    char tmp[104];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (!user_read(path) && !user_read(tmp)) {
+        s_user_n = 0;
+        s_user_clock = 0;
+    }
+    s_user_dirty = false;
+    return true;
+}
+
+bool pinyin_ime_user_save(void) {
+    if (!s_user || !s_user_dirty) return true;
+    char tmp[104];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", s_user_path);
+    FILE* f = fopen(tmp, "wb");
+    if (!f) return false;
+    uint8_t head[16] = {'P', 'I', 'C', 'O', 'U', 'S', 'R', '1'};
+    const uint32_t n = (uint32_t)s_user_n, clock = s_user_clock;
+    for (int i = 0; i < 4; i++) {
+        head[8 + i] = (uint8_t)(n >> (8 * i));
+        head[12 + i] = (uint8_t)(clock >> (8 * i));
+    }
+    bool ok = fwrite(head, 1, sizeof(head), f) == sizeof(head) && fwrite(s_user, sizeof(user_word_t), n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    // FAT 上改名不能覆盖：先删旧的再改名；中间断电时 load 会用临时文件。/ On FAT a rename cannot overwrite: remove
+    // the old file, then rename; if power fails in between, load uses the temporary file.
+    if (ok) {
+        remove(s_user_path);
+        ok = rename(tmp, s_user_path) == 0;
+    }
+    if (ok) s_user_dirty = false;
+    return ok;
+}
+
+void pinyin_ime_user_unload(void) {
+    default_free(s_user);
+    s_user = NULL;
+    s_user_n = 0;
+    s_user_path[0] = 0;
+    s_user_dirty = false;
+}
+
+void pinyin_ime_learn(const char* composition, size_t consumed, pinyin_ime_mode_t mode, const char* text) {
+    if (!s_user || !composition || !text || !text[0]) return;
+    const bool t9 = mode == PINYIN_IME_T9;
+    char code[USER_CODE];
+    size_t n = 0;
+    for (size_t i = 0; i < consumed && composition[i]; i++) {
+        if (composition[i] == '\'') continue;
+        if (n + 1 >= sizeof(code)) return;   // 太长不记 / Too long to keep
+        code[n++] = composition[i];
+    }
+    code[n] = 0;
+    if (!code_ok(code, t9) || strlen(text) >= USER_TEXT || !u8_valid((const uint8_t*)text, strlen(text))) return;
+    s_user_clock++;
+    s_user_dirty = true;
+    int oldest = 0;
+    for (int i = 0; i < s_user_n; i++) {
+        user_word_t* u = &s_user[i];
+        if (u->t9 == t9 && !strcmp(u->code, code) && !strcmp(u->text, text)) {
+            if (u->count < UINT16_MAX) u->count++;
+            u->last = s_user_clock;
+            return;
+        }
+        if (u->last < s_user[oldest].last) oldest = i;
+    }
+    user_word_t* u = s_user_n < USER_MAX ? &s_user[s_user_n++] : &s_user[oldest];
+    memset(u, 0, sizeof(*u));
+    u->t9 = t9;
+    u->count = 1;
+    u->last = s_user_clock;
+    snprintf(u->code, sizeof(u->code), "%s", code);
+    snprintf(u->text, sizeof(u->text), "%s", text);
+}
 
 /* ---- 候选生成 / Candidate search ---- */
 
@@ -328,6 +517,17 @@ static void scan_from(ime_work_t* w, int start) {
     }
 }
 
+// 学过的字词也当词条用：选过两次以上排到同码的最前面，只选过一次的略靠前。在词库之前加，同分时排在词库前面。
+// Learned words act as entries too: picked twice or more they lead their code, picked once they rise a little. They are
+// added before the lexicon, so on equal scores they come first.
+static void scan_user(ime_work_t* w, int start) {
+    for (int i = 0; i < s_user_n; i++) {
+        const user_word_t* u = &s_user[i];
+        if (u->t9 && !w->t9) continue;
+        try_entry(w, u->code, u->text, u->count >= 2 ? 0 : 4, start);
+    }
+}
+
 int pinyin_ime_query(const char* composition, pinyin_ime_mode_t mode, pinyin_ime_cand_t* out, int max) {
     if (!s_blob || !composition || !out || max <= 0) return 0;
     // 工作区约 3 KB，放静态区，避免压主循环栈。/ ~3 KB workspace kept static to spare the loop stack.
@@ -352,6 +552,7 @@ int pinyin_ime_query(const char* composition, pinyin_ime_mode_t mode, pinyin_ime
     w.path[0].cost = 0;
     for (int start = 0; start < w.n; start++) {
         if (start && w.path[start].cost >= IME_INF) continue;
+        scan_user(&w, start);
         scan_from(&w, start);
     }
     if (w.path[w.n].cost < IME_INF) {

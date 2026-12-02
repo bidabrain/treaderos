@@ -13,6 +13,7 @@
  * namespace tos is written.
  */
 #include "tos_net.h"
+#include "tos_time.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -60,6 +61,10 @@ static int s_scale;
 static char s_wallpaper[200];
 static int s_lock_idle = 2, s_lock_mode, s_text_depth;
 static bool s_pickup;
+// 时间与时区、今日塔罗（照 Treader）：自动校时默认开，时区默认第 0 个（北京、上海），塔罗默认关。/ Time and zone and the
+// daily tarot (after Treader): auto time on by default, zone 0 (Beijing, Shanghai) by default, tarot off by default.
+static bool s_time_auto = true, s_tarot;
+static int s_tz;
 static volatile bool s_hold;      // 传文件时一直开着，不按空闲关 / Kept on for a transfer, no idle shutdown
 static volatile bool s_ap;        // 开着设备热点 / The device hotspot is on
 static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
@@ -127,10 +132,16 @@ void tos_net_reload(void) {
     bool has_wifi = false, from_treader = false;
     int scale = 0;
     char wallpaper[200] = "";
-    int lock_idle = 2, lock_mode = 0, text_depth = 0;
-    bool pickup = false;
+    int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0;
+    bool pickup = false, time_auto = true, tarot = false;
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
+        const char* ta = tos_json_find(cfg, "time_auto");
+        if (ta) time_auto = atoi(ta) != 0;
+        const char* zn = tos_json_find(cfg, "tz");
+        if (zn) tz = atoi(zn) >= 0 && atoi(zn) < tos_time_zone_count() ? atoi(zn) : 0;
+        const char* tr = tos_json_find(cfg, "tarot");
+        tarot = tr && atoi(tr) == 1;
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* sc = tos_json_find(cfg, "scale");
@@ -173,7 +184,11 @@ void tos_net_reload(void) {
     s_lock_mode = lock_mode;
     s_text_depth = text_depth;
     s_pickup = pickup;
+    s_time_auto = time_auto;
+    s_tz = tz;
+    s_tarot = tarot;
     xSemaphoreGive(s_lock);
+    tos_time_apply(tz, time_auto);
     memset(token, 0, sizeof(token));
     ESP_LOGI(TAG, "config: wifi %s%s, host %s, %s", has_wifi ? ssid : "none", from_treader ? " (Treader)" : "",
              host[0] ? host : "not set", s_token[0] ? "paired" : "not paired");
@@ -199,9 +214,15 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     bool wifi = false;
     int scale = 0;
     char wallpaper[200] = "";
-    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1;
+    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1;
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
+        const char* ta = tos_json_find(cfg, "time_auto");
+        if (ta) time_auto = atoi(ta) != 0;
+        const char* zn = tos_json_find(cfg, "tz");
+        if (zn) tz = atoi(zn);
+        const char* tr = tos_json_find(cfg, "tarot");
+        if (tr) tarot = atoi(tr) == 1;
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* td = tos_json_find(cfg, "text_depth");
@@ -230,6 +251,9 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->lock_mode >= 0) lock_mode = c->lock_mode;
     if (c->text_depth > 0) text_depth = c->text_depth - 1;
     if (c->pickup > 0) pickup = c->pickup == 2;
+    if (c->time_auto > 0) time_auto = c->time_auto == 2;
+    if (c->tz > 0 && c->tz <= tos_time_zone_count()) tz = c->tz - 1;
+    if (c->tarot > 0) tarot = c->tarot == 2;
     if (c->clear_wifi) {
         wifi_changed = wifi;
         wifi = false;
@@ -259,6 +283,9 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (lock_mode >= 0) fprintf(f, ",\n  \"lock_mode\": %d", lock_mode);
         if (text_depth >= 0) fprintf(f, ",\n  \"text_depth\": %d", text_depth);
         if (pickup >= 0) fprintf(f, ",\n  \"pickup_wake\": %d", pickup);
+        if (time_auto >= 0) fprintf(f, ",\n  \"time_auto\": %d", time_auto);
+        if (tz >= 0) fprintf(f, ",\n  \"tz\": %d", tz);
+        if (tarot >= 0) fprintf(f, ",\n  \"tarot\": %d", tarot);
         if (wallpaper[0]) {
             fputs(",\n  \"wallpaper\": ", f);
             put_json_str(f, wallpaper);
@@ -307,6 +334,9 @@ void tos_net_status(tos_net_status_t* out) {
     out->lock_mode = s_lock_mode;
     out->pickup_wake = s_pickup;
     out->text_depth = s_text_depth;
+    out->time_auto = s_time_auto;
+    out->tz = s_tz;
+    out->tarot = s_tarot;
     xSemaphoreGive(s_lock);
 }
 
@@ -504,6 +534,8 @@ static esp_err_t wifi_up(void) {
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "wifi up: %s", joined);
     tos_wifi_joined(joined);
+    // 开着自动校时就顺便对一次时（同 Treader）。/ With auto time on, sync the clock on the way (as Treader).
+    tos_time_sync_online(3000);
     return ESP_OK;
 }
 

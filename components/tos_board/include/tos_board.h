@@ -125,6 +125,18 @@ esp_err_t tos_board_deep_sleep(void);
 /// key boots. Returns only on failure. Draw the power-off face first.
 esp_err_t tos_board_power_off(void);
 
+/* ---- 时钟 / Clock ---- */
+
+/// 读断电也在走的时钟（UTC 秒）。板子没有这种时钟或它还没设过时返回 false。只在主循环里调。/ Read the clock that keeps
+/// running without power (UTC seconds). false when the board has none or it was never set. Call from the main loop
+/// only.
+bool tos_board_rtc_get(int64_t* unix_sec);
+
+/// 把现在的时间写进这个时钟（联网对时或手动设置之后）。没有时钟返回 ESP_ERR_NOT_SUPPORTED。只在主循环里调。/ Write
+/// the current time to that clock (after a network sync or a manual set). ESP_ERR_NOT_SUPPORTED without one. Call
+/// from the main loop only.
+esp_err_t tos_board_rtc_set(int64_t unix_sec);
+
 /* ---- TF 卡 / TF card ---- */
 
 /// TF 卡能不能用（挂在 /sdcard）：开机探测还没完就等一会儿；插着却没挂上（拔了又插回）就重新挂载。

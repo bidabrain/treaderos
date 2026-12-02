@@ -3,13 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * 中文：系统键盘页。从 Treader 的 tr_kbd 搬来：26 键全拼、九键、英文、数字符号四种布局，带拼音候选条；
- * 上半屏是标题和输入框，下半屏是键盘。按键几何在绘制和命中之间共用。拼音词库打开键盘时从 TF 卡读进当前应用的
- * 应用区（tos_js 设的分配器），关键盘就放掉。
+ * 上半屏是标题和输入框，下半屏是键盘。按键几何在绘制和命中之间共用。拼音词库编进固件（pinyin_ime）；学习记录
+ * 打开中文键盘时从 TF 卡读进系统内存，关键盘时有改动才写回。
  *
  * English: The system keyboard page, ported from Treader's tr_kbd: full pinyin, T9, English and symbol layouts with
  * a pinyin candidate bar; the title and the field fill the top, the keyboard the bottom. Key geometry is shared by
- * drawing and hit testing. The pinyin lexicon is read from the TF card into the running app's area (the allocator
- * tos_js sets) when the keyboard opens and freed when it closes.
+ * drawing and hit testing. The pinyin lexicon is built into the firmware (pinyin_ime); the learned words are read
+ * from the TF card into system memory when the Chinese keyboard opens and written back on close only if they changed.
  *
  * 冻结：键盘只改自己的文字，交给应用只在按确定的那一刻；取消时输入框的 onSubmit 不调用（ui.keyboard 的 Promise
  * 得到 null）。
@@ -19,6 +19,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "pinyin_ime.h"
 #include "tos_ui_priv.h"
@@ -30,6 +31,9 @@
 
 #define TEXT_MAX 256
 #define CANDS 24
+// 学习记录放在卡上 TreaderOS 文件夹里。/ The learned words live in the TreaderOS folder on the card.
+#define IME_USER_DIR "/sdcard/TreaderOS"
+#define IME_USER_PATH IME_USER_DIR "/ime-user.bin"
 
 typedef enum { M_PINYIN = 0, M_T9, M_ENGLISH, M_SYMBOL } mode_t_;
 
@@ -45,6 +49,11 @@ static struct {
     bool sym2;   // 第二页符号 / Second symbol page
     pinyin_ime_cand_t cands[CANDS];
     int cand_count, cand_first;
+    // 一串拼音分几次选完时攒起来的整句，选完再记成一个词。/ The whole phrase gathered while one composition is picked
+    // in several parts, learned as one word once it is used up.
+    char phrase_code[PINYIN_IME_MAX_INPUT + 8];
+    char phrase_text[PINYIN_IME_CAND_TEXT];
+    int phrase_picks;
     // 按下的东西：键编号，或候选、返回。/ What is pressed: a key id, a candidate or back.
     int pressed;
     int press_x, press_y;
@@ -195,13 +204,29 @@ static bool append_text(const char* s) {
     return true;
 }
 
+// 选一个候选：记下这次选择，同一串拼音分几次选完的再把整句记成一个词。/ Pick a candidate: learn this pick, and
+// when one composition was used up in several picks, learn the whole phrase as one word.
 static void pick(int index) {
     if (index < 0 || index >= K.cand_count) return;
     if (!append_text(K.cands[index].text)) return;
     const size_t len = strlen(K.comp);
     size_t used = K.cands[index].consumed;
     if (used > len) used = len;
+    const pinyin_ime_mode_t m = K.mode == M_T9 ? PINYIN_IME_T9 : PINYIN_IME_QWERTY;
+    pinyin_ime_learn(K.comp, used, m, K.cands[index].text);
+    if (K.phrase_picks >= 0) {
+        const size_t pc = strlen(K.phrase_code), pt = strlen(K.phrase_text), t = strlen(K.cands[index].text);
+        if (pc + used < sizeof(K.phrase_code) && pt + t < sizeof(K.phrase_text)) {
+            memcpy(K.phrase_code + pc, K.comp, used);
+            K.phrase_code[pc + used] = 0;
+            memcpy(K.phrase_text + pt, K.cands[index].text, t + 1);
+            K.phrase_picks++;
+        } else {
+            K.phrase_picks = -1;
+        }
+    }
     memmove(K.comp, K.comp + used, len - used + 1);
+    if (!K.comp[0] && K.phrase_picks >= 2) pinyin_ime_learn(K.phrase_code, strlen(K.phrase_code), m, K.phrase_text);
     refresh_cands();
 }
 
@@ -236,6 +261,7 @@ static void next_language(void) {
     if (!K.ime_ok && K.mode == M_ENGLISH) {
         K.want_ime = true;
         K.ime_ok = pinyin_ime_load(NULL);
+        if (K.ime_ok) pinyin_ime_user_load(IME_USER_PATH);
     }
     if (K.mode == M_PINYIN) K.mode = M_T9;
     else if (K.mode == M_T9) K.mode = M_ENGLISH;
@@ -253,6 +279,7 @@ void tkbd_open(const tkbd_open_t* o) {
     snprintf(K.text, sizeof(K.text), "%s", o->value ? o->value : "");
     K.want_ime = o->chinese;
     K.ime_ok = o->chinese && pinyin_ime_load(NULL);
+    if (K.ime_ok) pinyin_ime_user_load(IME_USER_PATH);
     K.mode = K.ime_ok ? M_PINYIN : M_ENGLISH;
     K.letters = K.mode;
     K.on = true;
@@ -263,6 +290,11 @@ const char* tkbd_text(void) { return K.text; }
 
 void tkbd_close(void) {
     K.on = false;
+    // TreaderOS 文件夹被删了也能写：先建上（已有就什么都不做）。/ Saving works even if the TreaderOS folder was
+    // deleted: create it first (a no-op when it exists).
+    mkdir(IME_USER_DIR, 0775);
+    pinyin_ime_user_save();
+    pinyin_ime_user_unload();
     pinyin_ime_unload();
 }
 
@@ -479,6 +511,9 @@ static void handle_key(int id) {
     case K_BACK:
         if (composing() && K.comp[0]) {
             K.comp[strlen(K.comp) - 1] = 0;
+            // 改了拼音串，攒到一半的整句就对不上了，不记。/ The composition changed, so a half-gathered phrase no
+            // longer matches; drop it.
+            K.phrase_picks = -1;
             refresh_cands();
         } else {
             backspace_text();
@@ -506,6 +541,11 @@ static void handle_key(int id) {
     default:
         if (composing()) {
             const size_t len = strlen(K.comp);
+            if (!len) {
+                // 新的一串拼音：整句从头攒。/ A new composition: start gathering the phrase afresh.
+                K.phrase_code[0] = K.phrase_text[0] = 0;
+                K.phrase_picks = 0;
+            }
             size_t letters = 0;
             for (size_t i = 0; i < len; i++) letters += K.comp[i] != '\'';
             if (letters < PINYIN_IME_MAX_INPUT && len + 1 < sizeof(K.comp)) {
@@ -591,12 +631,14 @@ tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray) {
 
 // 键的中心：字符键用字符本身，'\n' 确定，' ' 空格，'\b' 删除，1 第一个候选。/ A key's centre: the character itself for
 // character keys, '\n' Go, ' ' space, '\b' delete, 1 the first candidate.
+const char* tkbd_cand(int i) { return i >= 0 && i < K.cand_count ? K.cands[i].text : NULL; }
+
 bool tkbd_find(int c, int* x, int* y) {
-    if (c == 1) {
+    if (c >= 1 && c <= 4) {
         int xs[CANDS], ws[CANDS];
         bool more = false;
-        if (!composing() || !K.cand_count || cand_visible(xs, ws, &more) < 1) return false;
-        *x = xs[0] + ws[0] / 2;
+        if (!composing() || !K.cand_count || cand_visible(xs, ws, &more) < c) return false;
+        *x = xs[c - 1] + ws[c - 1] / 2;
         *y = CAND_Y + CAND_H / 2;
         return true;
     }

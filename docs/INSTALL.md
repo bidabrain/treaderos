@@ -89,11 +89,13 @@ the settings.
 ## 3. TF 卡 / TF card
 
 把 `-sdcard.zip` 解压，把**里面的全部内容**复制到 FAT32 格式 TF 卡的根目录，插进设备开机。里面有中文字体、拼音词库和
-书架、漫画、图库、待办、文件管理五个自带应用（开机后自动安装）。详细说明见 [sdcard/README.md](../sdcard/README.md)。
+书架、漫画、图库、待办、文件管理五个自带应用（开机后自动安装）。固件 0.0.15 起拼音词库内置在固件里，卡上的 `ime/`
+不再需要（留着给旧版本用）。详细说明见 [sdcard/README.md](../sdcard/README.md)。
 
 Unzip `-sdcard.zip` and copy **everything inside** to the root of a FAT32 TF card, then power on. It holds the font,
-the pinyin lexicon and the five bundled apps (Books, Comics, Gallery, To-do, Files), installed at boot. See
-[sdcard/README.md](../sdcard/README.md).
+the pinyin lexicon and the five bundled apps (Books, Comics, Gallery, To-do, Files), installed at boot. From firmware
+0.0.15 the pinyin lexicon is built into the firmware and `ime/` on the card is no longer needed (it stays for older
+versions). See [sdcard/README.md](../sdcard/README.md).
 
 ## 4. 宿主（可选）/ Host (optional)
 

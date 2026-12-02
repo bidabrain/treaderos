@@ -327,6 +327,33 @@ static bool file_has(const char* path, const char* needle) {
 int host_px(int x, int y);
 #define fb_px host_px
 
+// 全屏指纹：比较按下前后和松手后是不是逐像素一样。/ A whole-screen fingerprint to compare before, during and after
+// a press pixel by pixel.
+static uint64_t screen_sum(void) {
+    uint64_t h = 1469598103934665603ull;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) h = (h ^ (uint64_t)fb_px(x, y)) * 1099511628211ull;
+    return h;
+}
+
+// 按住一段文字拍一张，再在外面松手：按下要变样，松手要逐像素复原。/ Press on a text and take a shot, then release
+// outside: the press must change the screen and the release restore it pixel for pixel.
+static void press_check(const char* text, const char* name) {
+    int x, y;
+    if (!tos_ui_find_text(text, &x, &y)) {
+        printf("CHECK \"%s\" not found for the press check\n", text);
+        s_bad++;
+        return;
+    }
+    const uint64_t before = screen_sum();
+    tos_ui_press(x, y);
+    shot(name);
+    check("a press shows the dots", screen_sum() != before);
+    tos_present_t out;
+    tos_ui_release(false, &out);
+    check("releasing restores the screen", screen_sum() == before);
+}
+
 static bool on(const char* id) { return tos_js_current() && !strcmp(tos_js_current()->id, id); }
 
 // 翻页找这段文字（不点）。/ Turn pages looking for the text (no tap).
@@ -468,9 +495,6 @@ static int showcase(void) {
 
     launcher();
     tap_text("设置");
-    tap_text("宿主地址");
-    type_keys("nas");
-    type_keys("\n");
     shot("showcase_settings");
 
     open_app("library.todo");
@@ -576,6 +600,40 @@ int main(int argc, char** argv) {
     check("Go closes the keyboard", !tos_ui_kbd_active());
     check("onSubmit adds the typed item", file_has(ROOT "/library.todo/data/store.json", ime ? "你好书" : "abc"));
     check("the lexicon is freed with the keyboard", !pinyin_ime_ready());
+    if (ime) {
+        // 学习：同一个拼音连着两次选第三个候选，第三次它就排到第一；学习记录写在卡上 TreaderOS/ime-user.bin。
+        // Learning: picking the third candidate for the same pinyin twice puts it first the third time; the learned
+        // words are written to TreaderOS/ime-user.bin on the card.
+        remove("/sdcard/TreaderOS/ime-user.bin");
+        char picked[64] = "";
+        for (int round = 0; round < 2; round++) {
+            tos_ui_kbd_open("学习", "", "", true);
+            type_keys("shu");
+            // 第一次选第三个；第二次按文字找回同一个字（学过一次它已经往前挪了）。/ First pick the third; the second
+            // time find the same word by text (one pick already moved it up).
+            int at = 2;
+            for (int i = 0; round && i < 4; i++)
+                if (tos_ui_kbd_cand(i) && !strcmp(tos_ui_kbd_cand(i), picked)) at = i;
+            const char key[2] = {(char)(at + 1), 0};
+            type_keys(key);
+            snprintf(picked, sizeof(picked), "%s", tos_ui_kbd_text());
+            tos_ui_kbd_cancel();
+        }
+        printf("      learned: shu -> %s\n", picked);
+        check("the learned words are saved on the card", exists("/sdcard/TreaderOS/ime-user.bin"));
+        tos_ui_kbd_open("学习", "", "", true);
+        type_keys("shu");
+        type_keys("\x01");
+        check("a word picked twice comes first", picked[0] && !strcmp(tos_ui_kbd_text(), picked));
+        tos_ui_kbd_cancel();
+        // 删掉学习记录：照常打字，从空表开始。/ Deleting the learned words: typing works as usual, starting empty.
+        remove("/sdcard/TreaderOS/ime-user.bin");
+        tos_ui_kbd_open("学习", "", "", true);
+        type_keys("shu");
+        type_keys("\x01");
+        check("typing works after the learned words are deleted", tos_ui_kbd_text()[0] && strcmp(tos_ui_kbd_text(), picked));
+        tos_ui_kbd_cancel();
+    }
     shot("todo_after_kbd");
     tap(1);
     type_keys("xy");
@@ -634,9 +692,11 @@ int main(int argc, char** argv) {
     // 管理页：点卸载先弹确认框，取消不卸，确定才卸。/ Manage page: uninstall asks first; cancel keeps the app,
     // confirm removes it.
     launcher();
+    press_check("应用", "press_dock");   // 底栏按钮 / A dock button
     tap_text("应用");   // 底栏中间：应用管理 / The dock's middle button: app management
     tap_text("Test");   // demo.crashy 那一行 / The demo.crashy row
     shot("launcher_confirm");
+    press_check("删除数据", "press_dialog");   // 对话框里的描边按钮 / An outlined dialog button
     int ids[3], found = 0, x, y;
     for (int id = 1; id < 60 && found < 3; id++)
         if (tos_ui_find(id, 0, &x, &y)) ids[found++] = id;
@@ -667,6 +727,10 @@ int main(int argc, char** argv) {
     tap_text("设置");
     shot("launcher_settings");
     check("settings page opens", on("os.launcher"));
+    // 设置首页分四类，点进“显示”。/ The settings home has four categories; open "显示".
+    press_check("显示", "press_row");   // 设置行 / A settings row
+    tap_text("显示");
+    shot("launcher_settings_display");
     // 文字深浅：点“更深”马上生效、存进设置，再点“标准”回来。/ Text darkness: "更深" applies at once and is saved; "标准"
     // goes back.
     tap_text("更深");
@@ -678,9 +742,20 @@ int main(int argc, char** argv) {
     }
     tap_text("标准");
     check("text depth back to standard", tos_ui_text_depth() == 0 && ttf_base_weight() == 500);
+    tap_text("大");
+    check("display size changes to 115%", tos_ui_scale() == 115);
+    shot("launcher_settings_large");
+    tap_text("正常");
+    check("display size back to 100%", tos_ui_scale() == 100);
+    tap_xy(40, 50);
+    {
+        int hx, hy;
+        check("back returns to the settings home", tos_ui_find_text("宿主", &hx, &hy));
+    }
 
-    // 设置：填宿主地址（英文键盘，自动补 http://）、显示大小、Wi-Fi 搜索和保存。/ Settings: the host address (English
-    // keyboard, http:// added), the display size, Wi-Fi scan and save.
+    // 宿主：填地址（英文键盘，自动补 http://）。/ Host: the address (English keyboard, http:// added).
+    tap_text("宿主");
+    shot("launcher_settings_host");
     tap_text("宿主地址");
     check("host address opens the keyboard", tos_ui_kbd_active() && !pinyin_ime_ready());
     type_keys("nas");
@@ -692,12 +767,9 @@ int main(int argc, char** argv) {
         check("host address saved with http://", !strcmp(st.host, "http://nas"));
     }
     shot("launcher_host_saved");   // 填好地址后出现“配对” / "配对" appears once the address is set
-    tap_text("大");
-    check("display size changes to 115%", tos_ui_scale() == 115);
-    shot("launcher_settings_large");
-    tap_text("正常");
-    check("display size back to 100%", tos_ui_scale() == 100);
+    tap_xy(40, 50);
     // 睡眠与锁屏：自动锁屏选 5 分钟、锁屏时选关机，都存进设置。/ Sleep and lock: 5 minutes and power off, both saved.
+    tap_text("睡眠与锁屏");
     tap_find("5 分钟");
     tap_find("深睡");
     {
@@ -713,11 +785,28 @@ int main(int argc, char** argv) {
         tos_net_status(&st);
         check("light sleep and 2 minutes come back", st.lock_idle == 2 && st.lock_mode == 0);
     }
+    tap_xy(40, 50);
+    shot("launcher_settings_home_after");
+    tap_text("关于 TreaderOS");
+    shot("launcher_settings_about");
+    check("the pinyin lexicon reads as built in", tos_ui_has_text("内置"));
+    // 应用页底栏：没配对宿主时“从宿主同步应用”是灰的。/ The apps page dock: "从宿主同步应用" is gray before pairing.
+    launcher();
+    tap_text("应用");
+    shot("launcher_manage");
+    {
+        int sx, sy;
+        check("the apps page offers sync from the host", tos_ui_find_text("从宿主同步应用", &sx, &sy));
+    }
+    launcher();
+    tap_text("设置");
+    tap_text("关于 TreaderOS");
     // 检查更新：没联网给出原因；已是最新；有新版时列出比当前新的两段更新记录和刷机网页二维码。/ Update check: a
     // reason when offline; up to date; with a newer build, the two newer changelog sections and the flashing QR code.
     tos_js_set_info("0.0.10", "");
     tap_text("版本");
     shot("launcher_update");
+    press_check("检查更新", "press_primary");   // 黑底按钮铺白点 / A black button gets white dots
     check("the update page offers a check", find_any("检查更新"));
     tap_text("检查更新");
     settle_net();
@@ -1582,19 +1671,19 @@ int main(int argc, char** argv) {
         settle_net();
         launcher();
         tap_text("设置");
+        tap_text("显示");
         tap_find("锁屏壁纸");
         shot("wallpaper_list");
-        tap_text("comic-test-1.png");
-        tap_text("看一下");
-        check("a picture previews in the reader", tos_ui_read_active());
-        shot("wallpaper_preview");
-        tap_xy(W / 2, H / 2);
-        tap_xy(40, 50);
-        settle_net();
-        check("leaving the preview returns to the list", !tos_ui_read_active() && on("os.launcher"));
-        tap_text("comic-test-1.png");
-        tap_text("设为壁纸");
+        // 点一张弹出取消 / 删除 / 设为壁纸；取消什么都不动。/ A tap offers cancel / delete / set; cancel changes
+        // nothing.
+        tap_text("comic-test-1");
+        shot("wallpaper_dialog");
+        tap_text("取消");
         tos_net_status_t st;
+        tos_net_status(&st);
+        check("cancel leaves the wallpaper alone", !st.wallpaper[0] && exists("/sdcard/pictures/测试/comic-test-1.png"));
+        tap_text("comic-test-1");
+        tap_text("设为壁纸");
         tos_net_status(&st);
         check("the wallpaper is saved in the settings", !strcmp(st.wallpaper, "测试/comic-test-1.png"));
         shot("wallpaper_set");
@@ -1614,10 +1703,39 @@ int main(int argc, char** argv) {
             check("the wallpaper reaches the top and bottom rows (no white bars)", top > W / 4 && bottom > W / 4);
         }
         check("a missing wallpaper falls back", !tos_ui_draw_wallpaper("/sdcard/pictures/none.png"));
-        tap_text("不用壁纸");
+        // 显示页上壁纸名再长，“锁屏壁纸”几个字也看得见。/ However long the wallpaper name, the display page still
+        // shows "锁屏壁纸".
+        {
+            const tos_net_config_t c = {.wallpaper = "测试/一张名字特别特别长的壁纸图片用来检查显示页这一行会不会把名字挤掉.png"};
+            tos_net_configure(&c);
+        }
+        tap_xy(40, 50);
+        shot("wallpaper_display_row");
+        {
+            int lx, ly;
+            check("the display page keeps the 锁屏壁纸 label", tos_ui_find_text("锁屏壁纸", &lx, &ly));
+        }
+        tap_find("锁屏壁纸");
+        {
+            const tos_net_config_t c = {.wallpaper = "测试/comic-test-1.png"};
+            tos_net_configure(&c);
+        }
+        tap_text("当前壁纸");   // 这一行的“不用壁纸”胶囊 / The row's "不用壁纸" pill
         tos_net_status(&st);
         check("no wallpaper clears it", !st.wallpaper[0]);
-        remove("/sdcard/pictures/测试/comic-test-1.png");
+        // 删除当前壁纸：先点“删除”变成“确认删除”，再点才删，锁屏改回不用壁纸。/ Deleting the current wallpaper:
+        // "删除" turns into "确认删除" first, the second tap deletes and the lock face goes back to no wallpaper.
+        tap_text("comic-test-1");
+        tap_text("设为壁纸");
+        tap_text("comic-test-1");
+        tap_text("删除");
+        shot("wallpaper_delete_confirm");
+        check("one tap does not delete yet", exists("/sdcard/pictures/测试/comic-test-1.png"));
+        tap_text("确认删除");
+        tos_net_status(&st);
+        check("confirm deletes the picture", !exists("/sdcard/pictures/测试/comic-test-1.png"));
+        check("deleting the current wallpaper clears it", !st.wallpaper[0]);
+        shot("wallpaper_deleted");
         rmdir("/sdcard/pictures/测试");
     }
 
@@ -1632,6 +1750,7 @@ int main(int argc, char** argv) {
         check("icons show on the launcher", tos_ui_find_text("书架", &ax, &ay) && tos_ui_find_text("漫画", &bx, &by));
         const bool books_first = ay < by || (ay == by && ax < bx);
         tap_text("设置");
+        tap_text("显示");
         tap_find("桌面排列");
         shot("launcher_order");
         // 排列页按页显示：翻到那一行所在的页。/ The order page is paged: turn to the row's page.

@@ -11,7 +11,7 @@ TF 卡根目录/
 │   └── .inbox/       自带应用（书架、漫画、图库、待办、文件管理）；开机回到桌面时自动安装，装好后从这里移走
 ├── fonts/            中文字体 ChillDuanSansVF.ttf（建议放，否则用内置字体，很多字缺）
 ├── pictures/         共享图片：小红书、微博、X 看图时“存图”存到这里（各一个文件夹），设置里的锁屏壁纸从这里选；也可以用电脑拷 JPEG、PNG 进来
-└── ime/              拼音词库 pinyin-v1.bin（键盘打中文要它，没有只能打英文）
+└── ime/              拼音词库 pinyin-v1.bin（0.0.15 起内置在固件里，只有更早的固件要它）
 ```
 
 - `Apps/.inbox/` 是“收件箱”：以后自己装应用，也是把 `.tpk` 拷进这里，回到桌面就会安装。装好的应用在 `Apps/<应用 id>/`（代码和数据都在里面）。书架（`library.books`）列出卡上 `books/` 里的 TXT、EPUB，漫画（`library.comics`）列出 `comics/` 里的系列和 CBZ，图库（`library.pictures`）看 `pictures/` 里的图、按住可以删除或设锁屏壁纸，待办（`library.todo`）记待办事项，文件管理（`library.files`）从卡根目录看文件、复制、粘贴、删除，都不用宿主；不想要哪个，删掉它的 `.tpk` 就行。

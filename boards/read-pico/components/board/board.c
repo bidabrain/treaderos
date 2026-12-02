@@ -24,6 +24,7 @@
 #include "read_pico_epd_timing.h"
 #include "read_pico_init.h"
 #include "read_pico_pmu.h"
+#include "read_pico_pmu_protocol.h"
 #include "read_pico_sd.h"
 
 // 日志标签沿用系统的，日志内容和搬家前一样。/ Keeps the system's log tag so logs read as before the move.
@@ -123,6 +124,24 @@ bool tos_board_battery(int* percent, bool* charging) {
     *percent = battery;
     *charging = p->charge_state == PMU_CHARGE_CHARGING;
     return true;
+}
+
+/* ---- 时钟 / Clock ---- */
+
+// 时钟在 PMU 里（CW32 的 RTC），断电也走。/ The clock lives in the PMU (the CW32 RTC) and runs without power.
+bool tos_board_rtc_get(int64_t* unix_sec) {
+    if (!s_hw.pmu_ready || read_pico_pmu_cmd(PMU_CMD_TIME_GET, NULL, 0) != ESP_OK) return false;
+    const pmu_snapshot_t* p = read_pico_pmu_get();
+    if (!p || !p->time_synced || !p->unix_sec) return false;
+    *unix_sec = p->unix_sec;
+    return true;
+}
+
+esp_err_t tos_board_rtc_set(int64_t unix_sec) {
+    if (!s_hw.pmu_ready) return ESP_ERR_INVALID_STATE;
+    const uint32_t t = (uint32_t)unix_sec;
+    const uint8_t payload[4] = {(uint8_t)t, (uint8_t)(t >> 8), (uint8_t)(t >> 16), (uint8_t)(t >> 24)};
+    return read_pico_pmu_cmd(PMU_CMD_TIME_SYNC, payload, sizeof(payload));
 }
 
 /* ---- TF 卡 / TF card ---- */

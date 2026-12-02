@@ -251,10 +251,12 @@ tos_present_t tos_ui_kbd_open(const char* title, const char* value, const char* 
 /// 应用退出时：关掉键盘（放掉词库）和阅读页，不画。/ On app exit: close the keyboard (freeing the lexicon) and the
 /// reading page without drawing.
 void tos_ui_kbd_reset(void);
-/// 测试用：键盘上某个键的中心。c 是字符本身，换行是确定，空格是空格，退格是删除，1 是第一个候选。
+/// 测试用：键盘上某个键的中心。c 是字符本身，换行是确定，空格是空格，退格是删除，1～4 是第几个候选。
 /// / Tests: a key's centre on the keyboard; c is the character itself, newline is Go, space is space, backspace is
-/// delete and 1 is the first candidate.
+/// delete and 1-4 are the candidates in order.
 bool tos_ui_kbd_key(int c, int* x, int* y);
+/// 测试用：第 i 个候选的文字（从 0 数），没有就 NULL。/ Tests: the text of candidate i (from 0), or NULL.
+const char* tos_ui_kbd_cand(int i);
 
 /// 阅读页（原生组件 reader，书本层在 tos_book）：整屏显示 TXT / EPUB，自己处理翻页、工具条、目录和字号。
 /// 打开失败返回 NONE，原因用 tos_ui_read_error 取。退出时发 TOS_H_READ_DONE。
@@ -337,6 +339,18 @@ bool tos_ui_draw_wallpaper(const char* path);
 int tos_ui_wallpaper_lum(int x0, int y0, int x1, int y1);
 /// 同上，图在内存里（编进固件的开机画面）。/ The same with the picture in memory (the boot splash in the firmware).
 bool tos_ui_draw_picture_mem(const uint8_t* data, size_t len);
+
+/// 今日塔罗（照 Treader，tos_tarot.c）：按本地日期和设备 MAC 算今天的牌，结果记在 TF 卡 TreaderOS/tarot.bin（一天最多
+/// 写一次）。时间没对过时用记下的那张；从没抽过返回 false。/ Daily tarot (after Treader, tos_tarot.c): work out
+/// today's card from the local date and the device MAC, kept in TreaderOS/tarot.bin on the TF card (written at most
+/// once a day). Without a valid time the stored card is reused; false when none was ever drawn.
+bool tos_ui_tarot_today(void);
+/// 把今天的牌画进当前帧缓冲，从下往上排，底部分隔线在 bottom_y；每样东西按底下壁纸的亮度选黑字白边或白字黑边，
+/// 没画壁纸时黑字白底。先调 tos_ui_tarot_today 且返回 true。/ Draw today's card into the current framebuffer, stacked
+/// upward with its bottom divider at bottom_y; each item is black with a white outline or white with a black outline
+/// by the wallpaper brightness beneath it, plain black on white without a wallpaper. Call after tos_ui_tarot_today
+/// returned true.
+void tos_ui_draw_tarot(int bottom_y);
 
 /// 调试用：最近一次提交的格子数和页数。/ Debug: boxes and pages of the last commit.
 int tos_ui_box_count(void);

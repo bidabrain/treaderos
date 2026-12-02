@@ -68,7 +68,7 @@ release the first time a `PROJECT_VER` appears. See [INSTALL.md](INSTALL.md) for
 
 ```
 python tools/render/make_test_tpks.py
-docker run --rm -v "$PWD:/w" -w /w -v "$PWD/sdcard/ime:/sdcard/ime:ro" gcc:14 bash tools/render/run.sh
+docker run --rm -v "$PWD:/w" -w /w gcc:14 bash tools/render/run.sh
 ```
 
 加 `-e TOS_FONT=/w/sdcard/fonts/ChillDuanSansVF.ttf` 用完整字体画（内置字体缺字）。跑过一次以后，可以用阅读页预览任意一本书

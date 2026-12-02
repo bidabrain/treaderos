@@ -632,6 +632,21 @@ esp_err_t tos_board_power_off(void) {
     return tos_board_deep_sleep();
 }
 
+/* ---- 时钟 / Clock ---- */
+
+// 板上有 PCF8563（0x51），驱动等实物到了再接；现在当作没有时钟，时间只靠联网对时和手动设置。/ The board has a
+// PCF8563 (0x51); its driver comes with the hardware. For now there is no clock, so time comes only from network sync
+// and manual setting.
+bool tos_board_rtc_get(int64_t* unix_sec) {
+    (void)unix_sec;
+    return false;
+}
+
+esp_err_t tos_board_rtc_set(int64_t unix_sec) {
+    (void)unix_sec;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
 /* ---- TF 卡 / TF card ---- */
 
 // 没有卡检测脚：挂不上就隔 2 秒再试，免得每次问都卡一下。/ No card-detect pin: after a failed mount wait 2 s before
