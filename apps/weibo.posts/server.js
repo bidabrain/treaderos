@@ -289,15 +289,34 @@ async function imagesOf(ctx, id) {
   const p = st.posts[id];
   if (!p) throw fail("没有这条微博", 404);
   const imgs = [];
-  for (const url of p.images) {
+  imgs.push(...(await fetchAll(p.images, async (url) => {
     const r = await ctx.fetch(url, { headers: { "user-agent": UA, referer: M + "/" } });
-    if (r.ok) imgs.push(Buffer.from(await r.arrayBuffer()));
-  }
+    return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+  })));
   const { cbz, pages } = await packImages(ctx, imgs);
   const blob = await ctx.blob.put(cbz, "application/vnd.comicbook+zip");
   const ready = (await ctx.kv.get("ready")) || {};
   ready[id] = { blob, pages, t: Date.now() };
   await ctx.kv.set("ready", ready);
+}
+
+// 同时最多下 3 张图，按原来的顺序放回；下不到的跳过。/ Download at most three pictures at once, returned in their
+// original order; ones that fail are skipped.
+async function fetchAll(urls, get) {
+  const out = new Array(urls.length).fill(null);
+  let next = 0;
+  async function worker() {
+    while (next < urls.length) {
+      const k = next++;
+      try {
+        out[k] = await get(urls[k]);
+      } catch {
+        out[k] = null;
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  return out.filter(Boolean);
 }
 
 function job(ctx, key, fn) {

@@ -5,7 +5,7 @@
     "en": "X"
   },
   "description": { "zh": "X 的为你推荐和正在关注，全文、看图和回复", "en": "X For You and Following, full text, pictures and replies" },
-  "version": "0.3.14",
+  "version": "0.3.17",
   "icon": "x",
   "runtime": 1,
   "permissions": [

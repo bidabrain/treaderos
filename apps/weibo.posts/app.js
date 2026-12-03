@@ -3,8 +3,9 @@
 // 内容流应用的设备部分（小红书、微博、X 三个共用这一份写法，只是 APP 不同），界面照 Treader 的这三个标签：
 // - 列表是帖子卡片：头像、粗体作者、时间和图数，正文几行，底边赞和评论；小红书封面在左，微博、X 的第一张图在正文
 //   下面；没看过的头像上有黑点。缩略图由宿主裁好转灰度，存在应用数据的打包缓存里（两个 3 MB 段文件轮换）。
-// - 点开一条：顶上分段“图片 N | 正文 | 评论 N”；图片是宿主打成一屏一页的 CBZ，用阅读页看（存在应用缓存里，只留最近
-//   30 条）；正文和评论按页翻。
+// - 点开一条：顶上分段“图片 N | 正文 | 评论 N”，停在正文，先显示列表里的文字，“获取更多”才取完整正文，点到评论自动
+//   取；同时宿主在后台准备大图，点“图片”才下到设备，是宿主打成一屏一页的 CBZ，用阅读页看（存在应用缓存里，只留最近
+//   30 条）。
 // - 刷新由宿主在后台用共享浏览器取（按它的防风控节奏）；暂停时显示原因和“继续”。列表存在应用数据里，离线也能看。
 // The device half of the feed apps (Xiaohongshu, Weibo and X share this code with a different APP), laid out after
 // Treader's three tabs:
@@ -12,8 +13,10 @@
 //   bottom; the Xiaohongshu cover sits on the left, the first Weibo / X picture below the text; unseen posts have a
 //   dot on the avatar. Thumbnails are cropped and grayed by the host and kept in a pack cache in the app's data (two
 //   3 MB segment files written in turn).
-// - Opening one: a "Pictures N | Text | Comments N" segment on top; pictures are a one-page-per-screen CBZ from the
-//   host read in the reading page (kept in the app cache, last 30 posts only); text and comments turn by page.
+// - Opening one: a "Pictures N | Text | Comments N" segment on top, landing on the text with the list's text first;
+//   "获取更多" fetches the full text and the comments tab fetches by itself. Meanwhile the host prepares the pictures,
+//   which reach the device only on "图片": a one-page-per-screen CBZ read in the reading page (kept in the app cache,
+//   last 30 posts only).
 // - Refreshes are fetched by the host in the background with the shared browser (at its anti-risk pace); a pause shows
 //   its reason and "continue". Lists are kept in the app's data for offline reading.
 
@@ -39,6 +42,14 @@ let seg = storage.get("seg", APP.segs[0][0]);
 let lists = storage.get("lists", {});   // seg → [brief]
 let cached = storage.get("cached", []); // 存在卡上的图包 id，新的在前 / image packs on the card, newest first
 let seen = storage.get("seen", []);     // 看过的帖子 id，新的在前 / posts opened, newest first
+// 查“看过没有”用集合，一次一步（以前每张卡片在最多 600 个 id 里挨个找）。/ "Seen" lookups use a set, one step each
+// (each card used to search up to 600 ids in turn).
+let seenSet = new Set(seen);
+// 列表一次只画前面这么多张卡片，末尾“显示更多”再加一批：几百条全画一遍要一两秒，点按会等很久。/ The list draws only
+// this many cards at first, with "显示更多" at the end adding a batch: drawing several hundred took a second or two and
+// taps waited that long.
+const SHOW = 60;
+const shown = {};                       // seg → 现在画几张 / seg → cards drawn now
 let ended = storage.get("ended", {});   // seg → 宿主说这一条后面没有更早的了 / seg → the entry after which the host has
                                         // nothing older
 // 每个分段在设备上最多留多少条（照 Treader：刷新把新的一批放上面，旧的接在后面）。/ Most entries kept per segment on
@@ -75,12 +86,28 @@ function save() {
   storage.set("ended", ended);
 }
 
-// 今天的写时分，别的写月日（照 Treader）。/ Today shows hours and minutes; other days show month and day (as Treader).
+// 今天的写时分，别的写月日（照 Treader）。每个时间只换算一次（设备上建 Date、按时区换算很慢，几百张卡片每次重画都算
+// 要几百毫秒），“今天”一分钟算一次。/ Today shows hours and minutes; other days show month and day (as Treader). Each
+// time is converted once (creating Dates and time-zone conversion are slow on the device, and several hundred cards
+// per redraw cost hundreds of ms), and "today" once a minute.
+const whenMemo = new Map();
+let today = "", todayAt = 0;
 function when(ms) {
   if (!ms || ms < 1e9) return "";
-  const t = new Date(ms > 1e11 ? ms : ms * 1000), now = new Date(os.now());
-  const p = (n) => String(n).padStart(2, "0");
-  return t.toDateString() === now.toDateString() ? p(t.getHours()) + ":" + p(t.getMinutes()) : p(t.getMonth() + 1) + "-" + p(t.getDate());
+  let w = whenMemo.get(ms);
+  if (!w) {
+    const t = new Date(ms > 1e11 ? ms : ms * 1000);
+    const p = (n) => String(n).padStart(2, "0");
+    w = [t.toDateString(), p(t.getHours()) + ":" + p(t.getMinutes()), p(t.getMonth() + 1) + "-" + p(t.getDate())];
+    if (whenMemo.size > 2000) whenMemo.clear();
+    whenMemo.set(ms, w);
+  }
+  const now = os.now();
+  if (now - todayAt > 60000) {
+    today = new Date(now).toDateString();
+    todayAt = now;
+  }
+  return w[0] === today ? w[1] : w[2];
 }
 
 const join = (parts) => parts.filter(Boolean).join(" · ");
@@ -102,7 +129,10 @@ async function loadFeed() {
     const old = lists[seg] || [];
     // 第一次取到的整批算看过，以后新来的才标黑点（照 Treader）。/ A first fetch counts as seen; only later arrivals get
     // the dot (as Treader).
-    if (!old.length) seen = [...fresh.map((b) => b.id), ...seen].slice(0, 600);
+    if (!old.length) {
+      seen = [...fresh.map((b) => b.id), ...seen].slice(0, 600);
+      seenSet = new Set(seen);
+    }
     const ids = new Set(fresh.map((b) => b.id));
     const had = new Set(old.map((b) => b.id));
     const added = old.length ? fresh.filter((b) => !had.has(b.id)).length : fresh.length;
@@ -266,14 +296,26 @@ async function openPost(b) {
   tab = 1;
   post = { brief: b, detail: null };
   seen = [b.id, ...seen.filter((x) => x !== b.id)].slice(0, 600);
+  seenSet = new Set(seen);
   storage.set("seen", seen);
   note = "";
   busy = "";
-  // 先看图（照 Treader 小红书）：有图就直接进看图，不先拉正文；看完回到正文页时才拉正文。没图直接拉正文。
-  // Pictures first (as Treader's Xiaohongshu): with pictures go straight to them without fetching the text; the text is
-  // fetched on returning to the text page. Without pictures, fetch the text right away.
-  if (APP.hasPictures(b)) await showImages(b);
-  if (page === "post" && post && post.brief.id === b.id) await loadText(b);
+  // 停在正文页，先显示列表里已有的文字，不联网；卡上存过完整正文就直接用。完整正文点“获取更多”才取，点到评论分段
+  // 自动取。有图的帖子同时请宿主在后台准备大图（只在宿主上准备，点“图片”时才下到设备，免得切去别的帖子时被这个下载
+  // 挡住）。/ Stay on the text page showing the text the list already has, without the network; a full text kept on
+  // the card is used as is. The full text is fetched only on "获取更多", and automatically on the comments tab. For
+  // posts with pictures the host is asked to prepare them in the background (on the host only; they reach the device
+  // only when "图片" is tapped, so switching to another post is never held up by that download).
+  const kept = fs.readText(postPath(b.id));
+  if (kept) {
+    try {
+      post.detail = JSON.parse(kept);
+    } catch {
+      post.detail = null;
+    }
+  }
+  draw();
+  if (APP.hasPictures(b) && !cached.includes(b.id)) remote.call("images", { id: b.id }).catch(() => {});
 }
 
 // 正文和评论：卡上有就直接读，没有向宿主要并存下。/ Text and comments: read from the card when kept, else ask the host
@@ -288,7 +330,7 @@ async function loadText(b) {
       post.detail = null;
     }
   }
-  busy = "正在取正文…";
+  busy = tab === 2 ? "正在取评论…" : "正在取完整正文…";
   draw();
   try {
     for (let i = 0; i < 40; i++) {
@@ -300,7 +342,9 @@ async function loadText(b) {
         if (json && !json.includes("没取到")) fs.writeText(postPath(b.id), json);
         break;
       }
-      await sleep(3000);
+      // 前几次每秒问一次，宿主取好了马上拿到；再往后放慢。/ Ask every second at first so a finished result arrives
+      // at once, then slow down.
+      await sleep(i < 4 ? 1000 : 3000);
       if (page !== "post" || !post || post.brief.id !== b.id) return;
     }
     if (!post.detail) note = "等太久了，过一会儿再点开";
@@ -321,7 +365,9 @@ async function showImages(b) {
       for (let i = 0; i < 60; i++) {
         r = await remote.call("images", { id: b.id });
         if (r.state !== "working") break;
-        await sleep(3000);
+        // 前几次每秒问一次，宿主取好了马上拿到；再往后放慢。/ Ask every second at first so a finished result arrives
+      // at once, then slow down.
+      await sleep(i < 4 ? 1000 : 3000);
       }
       if (r.state === "failed") throw new Error(r.error);
       if (r.state !== "done") throw new Error("等太久了");
@@ -375,7 +421,7 @@ function card(b) {
     lines: APP.lines,
     image: img,
     imageLeft: APP.imageLeft,
-    dot: !seen.includes(b.id),
+    dot: !seenSet.has(b.id),
     foot: APP.foot(b),
     onTap() { openPost(b); },
   };
@@ -390,7 +436,9 @@ function listPage() {
     async onChange(i) {
       seg = APP.segs[i][0];
       note = "";
-      save();
+      // 只记分段，不重写整份列表（几百 KB，要几百毫秒）。/ Only the segment is kept; the whole list (hundreds of KB,
+      // hundreds of ms) is not rewritten.
+      storage.set("seg", seg);
       draw();
       await loadFeed();
       draw();
@@ -409,10 +457,14 @@ function listPage() {
   if (!busy && info.some(Boolean)) body.push({ type: "section", text: join(info) });
   const items = lists[seg] || [];
   if (!items.length && !busy) body.push({ type: "text", text: APP.empty[seg] || "还没有内容，点“刷新”。" });
-  for (const b of items) body.push(card(b));
+  const n = Math.min(items.length, shown[seg] || SHOW);
+  for (let i = 0; i < n; i++) body.push(card(items[i]));
+  if (n < items.length) {
+    body.push({ type: "button", text: "显示更多（还有 " + (items.length - n) + " 条）", onTap() { shown[seg] = n + SHOW; draw(); } });
+  }
   // 列表最后：向宿主要更早的（照 Treader）。/ At the end of the list: ask the host for older entries (as Treader).
   const tail = items[items.length - 1];
-  if (tail && !busy) {
+  if (tail && !busy && n === items.length) {
     if (ended[seg] === tail.id) body.push({ type: "section", text: "没有更早的了" });
     else body.push({ type: "button", text: "加载更早的", onTap: loadOlder });
   }
@@ -446,21 +498,49 @@ function postPage() {
       }
       tab = i;
       draw();
+      // 点到评论分段：还没取过完整内容就自动去取。/ On the comments tab, fetch the full content when not yet fetched.
+      if (i === 2 && !post.detail && !busy) loadText(b);
     },
   });
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   if (tab === 1) {
+    // 顶上一行作者和时间（小红书带标题），下面是正文，正文后面紧跟列表里那张缩略图（点了和“图片”一样进大图）。文字
+    // 长时系统接着往后排，图跟在最后一页文字后面；那页剩下的放不下整张图就先把图压矮塞进去，不留一大截空白。
+    // / An author and time line on top (with the title on Xiaohongshu), the text below, and right after it the list
+    // thumbnail (tapping it opens the pictures like "图片"). Long text continues over the following pages and the
+    // picture follows the last of it; when the rest of that page cannot hold it whole, the picture is made shorter to
+    // fit rather than leaving a large gap.
+    const pics = nImg > 0 || APP.hasPictures(b);
     body.push({
       type: "post",
       author: b.author || b.user || APP.title + "用户",
       meta: join([when(b.at || b.fetched), b.likes ? "赞 " + b.likes : "", d && d.commentCount ? "评论 " + d.commentCount : ""]),
       text: APP.titled && b.title ? b.title : "",
-      lines: 2,
+      lines: 3,
     });
-    const text = d ? d.body || d.text || "" : "";
-    if (text) body.push({ type: "text", text });
-    else if (d) body.push({ type: "text", text: "这条没有文字。" });
+    if (d) {
+      const text = d.body || d.text || "";
+      body.push({ type: "text", text: text || "这条没有文字。" });
+    } else {
+      // 还没取完整内容：先显示列表里的文字（很多时候就是正文的短版），下面“获取更多”。/ No full content yet: the
+      // list's text first (often a short version of the body), with "获取更多" below.
+      // 小红书标题已经在上面那行，只补和标题不同的文字；微博、X 和列表卡片一样，哪个有用哪个。/ Xiaohongshu shows the
+      // title in the line above, so only add text that differs from it; Weibo and X use whichever field has text, as
+      // the list cards do.
+      const short = APP.titled ? (b.text && b.text !== b.title ? b.text : "") : b.text || b.title || "";
+      if (short) body.push({ type: "text", text: short });
+      body.push({ type: "button", text: "获取更多", disabled: !!busy, onTap() { loadText(b); } });
+    }
+    if (pics && APP.hasThumb(b)) {
+      body.push({
+        type: "post",
+        avatar: false,
+        author: nImg ? "点图看 " + nImg + " 张大图" : "点图看大图",
+        image: thumbPath(b.id),
+        onTap: () => showImages(b),
+      });
+    }
   } else if (d) {
     if (!comments.length) body.push({ type: "text", text: "宿主没有存这条的评论。" });
     for (const c of comments) {

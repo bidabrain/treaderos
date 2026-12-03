@@ -95,12 +95,16 @@ function prune(st) {
 /* ---- 浏览器 / Browser ---- */
 
 class Pause extends Error {}
+// 后台准备大图时，等到浏览器发现设备已经打开了别的笔记：这一篇不再取，悄悄跳过。/ Preparing pictures in the background,
+// the browser's turn came after the device opened another note: this one is skipped quietly.
+class Skip extends Error {}
 
 // 打开一页、像人一样停一停、滚一滚，读出 pick 要的数据；遇到要登录或验证就暂停并请人处理。
 // Open a page, pause and scroll a little like a person, and read what pick wants; a sign-in or verification wall
 // pauses everything and asks for a person.
-async function visit(ctx, url, pick, arg) {
+async function visit(ctx, url, pick, arg, wanted) {
   return ctx.browser.use(async (page) => {
+    if (wanted && !(await wanted())) throw new Skip("跳过");
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
     await sleep(rand(1500, 3500));
     const where = page.url();
@@ -252,14 +256,16 @@ async function recRound(ctx) {
   await save(ctx, st);
 }
 
-async function detailOf(ctx, id) {
+async function detailOf(ctx, id, wanted) {
   const st = await load(ctx);
   const n = st.notes[id];
   if (!n) throw fail("没有这条笔记", 404);
+  // 已经不要了就不花今天的次数。/ No longer wanted: do not spend today's quota.
+  if (wanted && !(await wanted())) throw new Skip("跳过");
   spend(st, n.source === "rec");
   const url = `${BASE}/explore/${id}?xsec_token=${encodeURIComponent(n.token)}&xsec_source=pc_feed`;
   const d = await guarded(ctx, st, () =>
-    visit(ctx, url, new Function("id", `const u=${UNWRAP};const m=u(window.__INITIAL_STATE__.note.noteDetailMap)||{};const x=u(m[id])||{};return JSON.parse(JSON.stringify({note:u(x.note),comments:u(x.comments)}));`), id),
+    visit(ctx, url, new Function("id", `const u=${UNWRAP};const m=u(window.__INITIAL_STATE__.note.noteDetailMap)||{};const x=u(m[id])||{};return JSON.parse(JSON.stringify({note:u(x.note),comments:u(x.comments)}));`), id, wanted),
   );
   const note = (d && d.note) || {};
   if (note.type && note.type !== "normal") throw fail("这是视频笔记，看不了", 415);
@@ -284,16 +290,18 @@ async function imagesOf(ctx, id) {
   // fetch the detail first when missing (the device opens pictures first without waiting for the text).
   let st = await load(ctx);
   if (st.notes[id] && !st.notes[id].detail) {
-    await detailOf(ctx, id);
+    // 只为设备最近打开的那一篇排浏览器；排到时设备已经换了一篇就跳过（点“图片”时会重新排上）。/ Queue for the
+    // browser only for the note the device opened last; when the turn comes and the device has moved on, skip it
+    // (tapping "图片" queues it again).
+    await detailOf(ctx, id, async () => (await ctx.kv.get("want")) === id);
     st = await load(ctx);
   }
   const n = st.notes[id];
   if (!n || !n.detail) throw fail("没取到这条笔记", 400);
-  const images = [];
-  for (const url of n.detail.images) {
+  const images = await fetchAll(n.detail.images, async (url) => {
     const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });
-    if (r.ok) images.push(Buffer.from(await r.arrayBuffer()));
-  }
+    return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+  });
   const { cbz, pages } = await packImages(ctx, images);
   const blob = await ctx.blob.put(cbz, "application/vnd.comicbook+zip");
   const ready = (await ctx.kv.get("ready")) || {};
@@ -302,12 +310,32 @@ async function imagesOf(ctx, id) {
 }
 
 // 后台跑一件事，失败记下来下次告诉设备。/ Run a job in the background, keeping a failure to tell the device next time.
+// 同时最多下 3 张图，按原来的顺序放回；下不到的跳过。/ Download at most three pictures at once, returned in their
+// original order; ones that fail are skipped.
+async function fetchAll(urls, get) {
+  const out = new Array(urls.length).fill(null);
+  let next = 0;
+  async function worker() {
+    while (next < urls.length) {
+      const k = next++;
+      try {
+        out[k] = await get(urls[k]);
+      } catch {
+        out[k] = null;
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  return out.filter(Boolean);
+}
+
 function job(ctx, key, fn) {
   if (ctx.isRunning(key)) return;
   ctx.background(key, async () => {
     try {
       await fn();
     } catch (e) {
+      if (e instanceof Skip) return;
       const errs = (await ctx.kv.get("errors")) || {};
       errs[key] = e.message;
       await ctx.kv.set("errors", errs);
@@ -448,6 +476,7 @@ export async function images(ctx, { id } = {}) {
   if (ready) return { state: "done", blob: ready.blob, pages: ready.pages };
   const err = await takeError(ctx, "img:" + id);
   if (err) return { state: "failed", error: err };
+  await ctx.kv.set("want", String(id));
   job(ctx, "img:" + id, () => imagesOf(ctx, String(id)));
   return { state: "working" };
 }

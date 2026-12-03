@@ -1824,6 +1824,27 @@ int main(int argc, char** argv) {
             char name[64];
             snprintf(name, sizeof(name), "feed_%s", feeds[i][1]);
             shot(name);
+            // 点开一条：停在正文，显示列表里的文字和“获取更多”，不跳去看图；点到评论分段自己去取（离线取不到也不崩）。
+            // Opening one: it stays on the text with the list's text and "获取更多", not jumping to the pictures; the
+            // comments tab fetches by itself (offline it fails without crashing).
+            tap_text("山里人");
+            settle_net();
+            snprintf(what, sizeof(what), "%s opens a post on its text with 获取更多", feeds[i][1]);
+            check(what, on(feeds[i][1]) && !tos_ui_read_active() && find_any("获取更多"));
+            snprintf(name, sizeof(name), "feed_post_%s", feeds[i][1]);
+            shot(name);
+            // 点正文下面的缩略图：和“图片”一样去取大图（离线取不到，说一声）。/ Tapping the thumbnail below the text
+            // fetches the pictures like "图片" (offline it says it failed).
+            tap_text("点图看 3 张大图");
+            settle_net();
+            snprintf(what, sizeof(what), "%s card opens the pictures", feeds[i][1]);
+            check(what, on(feeds[i][1]) && tos_ui_has_text("图片没取到"));
+            tap_text("评论 345");
+            settle_net();
+            snprintf(what, sizeof(what), "%s comments tab fetches by itself", feeds[i][1]);
+            check(what, on(feeds[i][1]) && (tos_ui_has_text("取不到") || tos_ui_has_text("正在取评论")));
+            tos_js_event((tos_event_t){TOS_H_BACK, 0});
+            pump();
         }
     }
 
