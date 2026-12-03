@@ -29,6 +29,7 @@ Build per board, each in its own build directory `build-<board>/` (activate ESP-
 ```
 python tools/build_board.py --list
 python tools/build_board.py read-pico
+python tools/build_board.py metalio-e-ink4-plus
 ```
 
 照旧 `idf.py build` 也能用，没指定板型时编小纸 Pico（`idf.py -DBOARD=<板型> build` 选别的板）。
@@ -59,6 +60,16 @@ release the first time a `PROJECT_VER` appears. See [INSTALL.md](INSTALL.md) for
 
 ## 测试 / Tests
 
+**Metalio 板级回归（无需设备或额外 Python 包）：** 编译真实 RTC、前光、SC7A20H、显示高层和按键/睡眠状态机，
+使用记录传输的硬件替身验证失败路径。需要系统 C 编译器；桌面能力和设置检查需要 Node.js。
+
+```
+python3 tools/board_tests/run.py
+node tools/board_tests/test_launcher.js
+```
+
+这些检查不能验证实际波形、前光起亮、触摸校准和唤醒电流；见 [Metalio 验收项目](../boards/metalio-e-ink4-plus/README.md)。
+
 **渲染和应用测试**：用设备同一份渲染层、JS 运行时和包管理，在电脑上画出三档显示大小的截图（`build/render/`），并检查
 刷新方式、安装卸载、阅读页、打包缓存等。测试专用的几个小应用在 `tools/render/test-apps/`。
 
@@ -70,6 +81,10 @@ release the first time a `PROJECT_VER` appears. See [INSTALL.md](INSTALL.md) for
 python tools/render/make_test_tpks.py
 docker run --rm -v "$PWD:/w" -w /w gcc:14 bash tools/render/run.sh
 ```
+
+macOS 可直接用系统 C 编译器运行 `bash tools/render/run.sh`。主机测试的 `/sdcard` 文件访问映射到
+仓库 `build/sdcard/`，不要求写系统根目录；生成的所有截图和临时文件仍在 `build/`。
+只复跑应用部分可用 `TOS_APPS_ONLY=1 bash tools/render/run.sh`。同一仓库内串行运行测试，避免共用的临时书籍相互覆盖。
 
 加 `-e TOS_FONT=/w/sdcard/fonts/ChillDuanSansVF.ttf` 用完整字体画（内置字体缺字）。跑过一次以后，可以用阅读页预览任意一本书
 （比如宿主做出来的 EPUB），前几页存进指定的文件夹：

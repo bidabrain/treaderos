@@ -23,3 +23,5 @@ const char* tos_json_read_str(const char* p, char* out, size_t cap);
 const char* tos_json_skip(const char* p);
 /// obj[key] 是字符串就读出来。/ Read obj[key] when it is a string.
 bool tos_json_get_str(const char* obj, const char* key, char* out, size_t cap);
+/// Validate a complete JSON value (including trailing bytes); nesting is bounded to 16.
+bool tos_json_valid(const char* json);

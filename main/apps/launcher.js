@@ -428,6 +428,10 @@ function hostPage() {
 function displayPage() {
   const wp = os.wallpaper.get();
   const body = [];
+  if (os.frontlight && os.frontlight.get().available) {
+    const fl = os.frontlight.get();
+    body.push({ type: "row", text: "前光", value: fl.enabled ? fl.brightness + "%" : "关闭", chevron: true, onTap() { go("frontlight"); } });
+  }
   body.push({ type: "row", text: "显示大小" });
   body.push({
     type: "tabs",
@@ -510,6 +514,25 @@ function soundPage() {
 // 睡眠与锁屏（照 Treader）：多久不碰自动锁屏；按电源键（和自动锁屏）是浅睡、深睡还是关机；抬起唤醒。/ Sleep and
 // lock (after Treader): how long idle before an automatic lock; whether the power key (and the automatic lock)
 // light-sleeps, deep-sleeps or powers off; lift to wake.
+function frontlightPage() {
+  const fl = os.frontlight.get();
+  if (!fl.available) { go("set_display"); return; }
+  const levels = [0, 10, 25, 50, 75, 100];
+  const warmth = [0, 25, 50, 75, 100];
+  function change(value) {
+    note = os.frontlight.set(value) ? "" : "前光未能保存，请检查 TF 卡";
+    draw();
+  }
+  ui.render({ title: "前光", back: true, body: [
+    { type: "row", text: "开启前光", check: fl.enabled, onTap() { change({ enabled: !fl.enabled }); } },
+    { type: "row", text: "亮度", value: fl.brightness + "%" },
+    { type: "tabs", items: levels.map(v => v + "%"), value: levels.indexOf(fl.brightness), onChange(i) { change({ brightness: levels[i] }); } },
+    { type: "row", text: "冷暖", value: fl.warmth === 0 ? "冷光" : fl.warmth === 100 ? "暖光" : fl.warmth + "% 暖光" },
+    { type: "tabs", items: ["冷", "偏冷", "均衡", "偏暖", "暖"], value: warmth.indexOf(fl.warmth), onChange(i) { change({ warmth: warmth[i] }); } },
+    { type: "text", text: note || "锁屏时自动熄灭，唤醒后恢复。" },
+  ] });
+}
+
 function sleepPage() {
   const pw = os.power.get();
   const body = [];
@@ -639,6 +662,7 @@ function tsetPage() {
 function aboutPage() {
   const info = os.info();
   const body = [];
+  if (info.device) body.push({ type: "row", text: "设备", value: info.device });
   body.push({ type: "row", text: "版本", value: info.version, chevron: true, onTap() { go("update"); } });
   body.push({ type: "row", text: "字体", value: info.font || "内置" });
   body.push({ type: "row", text: "拼音词库", value: "内置" });
@@ -706,6 +730,11 @@ async function checkUpdate() {
 function updatePage() {
   const info = os.info();
   const body = [{ type: "row", text: "当前版本", value: info.version }];
+  if (info.firmwareUpdates === false) {
+    body.push({ type: "text", text: "此设备目前使用测试固件，尚未提供正式更新。请使用对应板型的测试安装包。" });
+    ui.render({ title: "固件更新", back: true, body });
+    return;
+  }
   if (!update || update.state === "error") {
     if (update) body.push({ type: "text", text: "没查成：" + update.error });
     body.push({ type: "button", text: "检查更新", primary: true, onTap: checkUpdate });
@@ -937,6 +966,7 @@ function draw() {
   else if (page === "settings") settingsPage();
   else if (page === "set_host") hostPage();
   else if (page === "set_display") displayPage();
+  else if (page === "frontlight") frontlightPage();
   else if (page === "set_sleep") sleepPage();
   else if (page === "set_sound") soundPage();
   else if (page === "set_about") aboutPage();
@@ -959,7 +989,7 @@ app.onBack(() => {
   else if (picking) { picking = null; delArm = false; }
   else if (moving) moving = null;
   else if (pairing) stopPairing();
-  else if (page === "wallpaper" || page === "order") page = "set_display";
+  else if (page === "wallpaper" || page === "order" || page === "frontlight") page = "set_display";
   else if (page === "update") page = "set_about";
   else if (page === "set_tz" || page === "set_tset") page = "set_time";
   else if (page.startsWith("set_")) page = "settings";

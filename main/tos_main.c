@@ -129,6 +129,24 @@ static tos_status_t read_status(void) {
 // buffers in PSRAM compete with presenting, so give the refresh more margin (as in Treader).
 static void on_net(bool online) { display_set_bulk_io(online); }
 
+static bool frontlight_get(bool* enabled, int* brightness, int* warmth) {
+    tos_frontlight_t state;
+    if (!tos_board_frontlight_get(&state)) return false;
+    *enabled=state.enabled; *brightness=state.brightness; *warmth=state.warmth;
+    return true;
+}
+static bool frontlight_set(bool enabled, int brightness, int warmth) {
+    tos_frontlight_t previous;
+    if (!tos_board_frontlight_get(&previous)) return false;
+    const tos_frontlight_t next={enabled,brightness,warmth};
+    if (tos_board_frontlight_set(&next) != ESP_OK) return false;
+    const tos_net_config_t cfg={.lock_idle=-1,.lock_mode=-1,
+        .frontlight_enabled=enabled?2:1,.frontlight_brightness=brightness+1,.frontlight_warmth=warmth+1};
+    if (tos_net_configure(&cfg) == ESP_OK) return true;
+    (void)tos_board_frontlight_set(&previous);
+    return false;
+}
+
 // 取走应用交出的树并推屏；有切换请求就换应用。force >= 0 时用它当提交方式。/ Take the app's tree and present it;
 // switch apps on request. force >= 0 overrides the commit kind.
 static void pump(int force) {
@@ -521,6 +539,7 @@ static void mark(const char* what) { ESP_LOGI(TAG, "time %s: %lld ms", what, (lo
 static void ui_run(void) {
     // 板子带起来以后屏幕高压轨已经打开。/ The panel rails are on once the board is up.
     tos_board_hw_t hw;
+    tos_board_set_internal_call(tos_internal_call);
     if (tos_board_init(&hw) != ESP_OK) return;
 
     s_hl = hw.hl;
@@ -560,6 +579,16 @@ static void ui_run(void) {
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
+    tos_js_set_frontlight(frontlight_get,frontlight_set);
+    tos_js_set_device(TOS_BOARD_NAME,TOS_BOARD_RELEASED!=0);
+    {
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        const tos_frontlight_t state={ns.frontlight_enabled,ns.frontlight_brightness,ns.frontlight_warmth};
+        tos_frontlight_t available;
+        if (tos_board_frontlight_get(&available) && tos_board_frontlight_set(&state) != ESP_OK)
+            ESP_LOGW(TAG,"frontlight restore failed");
+    }
     // 时区跟着联网服务读的设置生效了；系统时间还没设（刚上电）就从板上断电也走的时钟读回（照 Treader）。/ The zone took
     // effect with the settings the network service read; with no system time yet (just powered on), read it back from
     // the board clock that keeps running without power (after Treader).
@@ -828,7 +857,11 @@ static void ui_task(void* unused) {
 }
 
 void app_main(void) {
-    if (tos_internal_start() != ESP_OK) ESP_LOGE(TAG, "internal helper did not start");
+    if (tos_internal_start() != ESP_OK) {
+        ESP_LOGE(TAG, "internal helper did not start, running UI on main's internal stack");
+        ui_run();
+        return;
+    }
     if (xTaskCreatePinnedToCoreWithCaps(ui_task, "tos_ui", UI_STACK, NULL, 1, NULL, 0,
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         // PSRAM 不够就照旧在主任务上跑。/ Without PSRAM, run on the main task as before.

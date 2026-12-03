@@ -109,7 +109,7 @@ static bool key_get(const char* ns, const char* name, uint8_t key[WIFI_VAULT_KEY
 
 // 读一个加密列表；读不开当空列表。IO 失败返回 false（这时不能覆盖）。/ Read an encrypted list; an unreadable one is
 // empty. false on an I/O failure (then it must not be overwritten).
-static bool vault_read(const char* path, const char* ns, const char* name, wifi_vault_t* v) {
+static bool vault_read_direct(const char* path, const char* ns, const char* name, wifi_vault_t* v) {
     memset(v, 0, sizeof(*v));
     uint8_t key[WIFI_VAULT_KEY_LEN];
     if (!key_get(ns, name, key, false)) return true;
@@ -119,13 +119,50 @@ static bool vault_read(const char* path, const char* ns, const char* name, wifi_
     return err != WIFI_VAULT_ERR_IO;
 }
 
-static esp_err_t own_write(const wifi_vault_t* v) {
+typedef struct {
+    const char* path;
+    const char* ns;
+    const char* name;
+    wifi_vault_t* vault;
+    bool ok;
+} vault_read_arg_t;
+
+static void vault_read_call(void* p) {
+    vault_read_arg_t* a = p;
+    a->ok = vault_read_direct(a->path, a->ns, a->name, a->vault);
+}
+
+// S31 AES-GCM uses stack-local DMA scratch buffers. Both encryption and decryption
+// must run on an internal stack, including calls made by the PSRAM UI task.
+static bool vault_read(const char* path, const char* ns, const char* name, wifi_vault_t* v) {
+    vault_read_arg_t a = {path, ns, name, v, false};
+    tos_internal_call(vault_read_call, &a);
+    return a.ok;
+}
+
+static esp_err_t own_write_direct(const wifi_vault_t* v) {
     uint8_t key[WIFI_VAULT_KEY_LEN];
     if (!key_get("tos", "wkey", key, true)) return ESP_FAIL;
     mkdir("/sdcard/TreaderOS", 0755);
     const wifi_vault_err_t err = wifi_vault_save(OWN_PATH, key, v);
     wifi_vault_wipe(key, sizeof(key));
     return err == WIFI_VAULT_OK ? ESP_OK : ESP_FAIL;
+}
+
+typedef struct {
+    const wifi_vault_t* vault;
+    esp_err_t err;
+} vault_write_arg_t;
+
+static void own_write_call(void* p) {
+    vault_write_arg_t* a = p;
+    a->err = own_write_direct(a->vault);
+}
+
+static esp_err_t own_write(const wifi_vault_t* v) {
+    vault_write_arg_t a = {v, ESP_FAIL};
+    tos_internal_call(own_write_call, &a);
+    return a.err;
 }
 
 /* ---- 其他来源 / Other sources ---- */

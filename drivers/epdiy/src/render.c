@@ -44,6 +44,8 @@ const int clear_cycle_time = 15;
 static RenderContext_t render_context;
 
 void epd_push_pixels(EpdRect area, short time, int color) {
+    const EpdBoardDefinition* board = epd_current_board();
+    if (board && board->power_ready && !board->power_ready()) return;
     render_context.area = area;
     epd_push_pixels_lcd(&render_context, time, color);
 }
@@ -192,6 +194,8 @@ enum EpdDrawError IRAM_ATTR epd_draw_base(
     const uint8_t* drawn_columns,
     const EpdWaveform* waveform
 ) {
+    const EpdBoardDefinition* board = epd_current_board();
+    if (board && board->power_ready && !board->power_ready()) return EPD_DRAW_POWER_NOT_READY;
     if (waveform == NULL) {
         return EPD_DRAW_NO_PHASES_AVAILABLE;
     }

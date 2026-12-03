@@ -2,6 +2,7 @@
 idf_component_register(
     SRCS
         "board.c"
+        "metalio_sleep.c"
     REQUIRES
         tos_board
     PRIV_REQUIRES
@@ -13,6 +14,8 @@ idf_component_register(
         cx25601n
         fca9555
         sc7a20h
+        pcf8563
+        frontlight_pwm
         esp_driver_gpio
         esp_driver_i2c
         esp_driver_sdmmc

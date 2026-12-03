@@ -31,3 +31,4 @@ idf_component_register(
         nvs_flash
         pinyin_ime
 )
+target_compile_definitions(${COMPONENT_LIB} PRIVATE TOS_BOARD_NAME="${BOARD_DISPLAY_NAME}" TOS_BOARD_RELEASED=${BOARD_RELEASED})

@@ -11,6 +11,12 @@ TreaderOS is an embedded open app system for Read Pico, running directly on its 
 only handles the hardware, the display and running apps; **books, comics, Tomato, WeRead, Xiaohongshu, Weibo, X and
 everything else are apps you install, update and remove on their own**.
 
+另提供 [Metalio E-Ink4-Plus 的实验性适配](boards/metalio-e-ink4-plus/README.md)，含前光、RTC 与拿起唤醒；
+目前通过编译和主机检查，桌面与触摸已实机确认，完整硬件验收中；测试包与小纸 Pico 固件不能混刷。
+
+An experimental Metalio E-Ink4-Plus port includes frontlight, RTC and pickup wake. Builds and host checks pass;
+hardware validation is pending. Its test images are separate from Read Pico firmware.
+
 ## 设计理念 / Design
 
 - **系统小，应用多。** 固件只提供渲染、触摸、阅读页、存储和联网这些底层能力，功能都放进应用，加功能不用重新刷机。

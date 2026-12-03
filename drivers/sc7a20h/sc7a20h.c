@@ -73,6 +73,7 @@ struct sc7a20h_dev_t {
     uint8_t mg_lsb;
     uint8_t ctrl3;
     uint8_t ctrl5;
+    uint8_t irq_mode;
     bool fifo_8bit;
     bool powered;
     bool int1_isr;
@@ -97,8 +98,8 @@ static esp_err_t int1_as_input(sc7a20h_handle_t h) {
     gpio_config_t io = {
         .pin_bit_mask = 1ULL << h->int1_gpio,
         .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .pull_up_en = (h->irq_mode & 2) ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+        .pull_down_en = (h->irq_mode & 2) ? GPIO_PULLDOWN_DISABLE : GPIO_PULLDOWN_ENABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
     return gpio_config(&io);
@@ -445,7 +446,7 @@ esp_err_t sc7a20h_config_light_sleep_wakeup(sc7a20h_handle_t h) {
     if (h == NULL || !gpio_ok(h->int1_gpio)) return ESP_ERR_INVALID_ARG;
     esp_err_t err = int1_as_input(h);
     if (err != ESP_OK) return err;
-    err = gpio_wakeup_enable(h->int1_gpio, GPIO_INTR_HIGH_LEVEL);
+    err = gpio_wakeup_enable(h->int1_gpio, (h->irq_mode & 2) ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
     if (err != ESP_OK) return err;
     return esp_sleep_enable_gpio_wakeup();
 }
@@ -458,6 +459,27 @@ esp_err_t sc7a20h_ack_int(sc7a20h_handle_t h) {
     if ((err = read_regs(h, SC7A20H_REG_AOI1_SRC, &discard, 1)) != ESP_OK) return err;
     if ((err = read_regs(h, SC7A20H_REG_AOI2_SRC, &discard, 1)) != ESP_OK) return err;
     return ESP_OK;
+}
+
+esp_err_t sc7a20h_set_interrupt_mode(sc7a20h_handle_t h, bool open_drain, bool active_low) {
+    if (!h || !h->dev) return ESP_ERR_INVALID_ARG;
+    const uint8_t mode=(open_drain?1:0) | (active_low?2:0);
+    // Keep the requested electrical policy for a later cleanup/retry even if this transfer is uncertain.
+    h->irq_mode=mode;
+    return write_reg(h,SC7A20H_REG_CTRL6,mode);
+}
+esp_err_t sc7a20h_motion_pending(sc7a20h_handle_t h, bool* pending) {
+    if (!h || !pending) return ESP_ERR_INVALID_ARG;
+    uint8_t source=0;
+    esp_err_t err=read_regs(h,SC7A20H_REG_AOI1_SRC,&source,1);
+    if (err==ESP_OK) *pending=(source&0x40)!=0;
+    return err;
+}
+esp_err_t sc7a20h_disable_motion(sc7a20h_handle_t h) {
+    if (!h) return ESP_ERR_INVALID_ARG;
+    esp_err_t err=sc7a20h_int_route(h,0);
+    if (err==ESP_OK) err=sc7a20h_ack_int(h);
+    return err;
 }
 
 esp_err_t sc7a20h_config_ext1_wakeup(sc7a20h_handle_t h) {
@@ -869,7 +891,7 @@ esp_err_t sc7a20h_int_route(sc7a20h_handle_t h, uint8_t mask) {
     h->ctrl3 = (uint8_t)((mask & 0xF6) | (h->fifo_8bit ? CTRL3_FIFO_8BIT : 0));
     esp_err_t err = write_reg(h, SC7A20H_REG_CTRL3, h->ctrl3);
     if (err != ESP_OK) return err;
-    return write_reg(h, SC7A20H_REG_CTRL6, 0x00);
+    return write_reg(h, SC7A20H_REG_CTRL6, h->irq_mode);
 }
 
 static void IRAM_ATTR int1_isr(void* arg) {

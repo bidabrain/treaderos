@@ -517,7 +517,7 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `setTimeout` / `setInterval` / `clear…` | 最多 16 个；应用退出全部取消 |
 | `console.log` | 写到串口日志 |
 | `os.now()` | 现在的毫秒时间戳（对过时之前不准） |
-| `os.info()` | `{version, font, ime, runtime}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1） |
+| `os.info()` | `{version, font, ime, runtime, device, firmwareUpdates}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1）；新增 `device` 是设备名，`firmwareUpdates=false` 表示该板尚无正式固件更新通道 |
 | `os.open(id)` | 打开另一个应用 |
 | `os.sound.available()` | 能不能发声：板子有发声硬件、设置里“声音”开着。为假时其它发声调用什么也不做、返回 `false`。固件 0.0.20 起（老固件没有 `os.sound`，先判断 `os.sound &&`） |
 | `os.sound.beep(hz, ms)` | 响一声，默认 2000 Hz、120 ms，马上返回 |
@@ -535,6 +535,11 @@ if (os.sound && os.sound.available()) {
 `os.sound.supported()`、`enabled()` / `setEnabled(bool)`（应用提示音）、`touch()` / `setTouch(bool)`（触摸音）、`volume()` / `setVolume(1..3)`（音量，触摸音和应用提示音共用）给设置页用，改设置只有桌面能做。触摸音由系统自己放，应用不用管；应用正在放声音时触摸音不打断它。
 
 `os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。
+
+前光为可选新增能力：`os.frontlight.get()` 返回 `{available, enabled, brightness, warmth}`，亮度和暖色比例均为 0..100。
+只有桌面能调用 `os.frontlight.set({enabled?, brightness?, warmth?})`；省略字段保留原值，成功返回 true，
+不支持或硬件/配置写入失败返回 false，非法类型/范围抛错。旧固件可能没有 `os.frontlight`，先判断接口是否存在；
+没有前光的板型返回 `available:false`。偏好存于 TF 卡 `TreaderOS/config.json`，睡眠临时关灯不改偏好。
 
 ---
 

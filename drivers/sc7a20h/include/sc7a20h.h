@@ -180,6 +180,11 @@ esp_err_t sc7a20h_config_ext1_wakeup(sc7a20h_handle_t h);
 /// 读锁存的 INT 源，好让 INT1 落下。
 /// / Read latched INT sources so INT1 can fall.
 esp_err_t sc7a20h_ack_int(sc7a20h_handle_t h);
+// Electrical mode survives motion-route reconfiguration. Defaults remain push-pull/high.
+esp_err_t sc7a20h_set_interrupt_mode(sc7a20h_handle_t h, bool open_drain, bool active_low);
+// Reads/acknowledges the AOI1 latch; call before generic acknowledgement when classifying a wake.
+esp_err_t sc7a20h_motion_pending(sc7a20h_handle_t h, bool* pending);
+esp_err_t sc7a20h_disable_motion(sc7a20h_handle_t h);
 
 esp_err_t sc7a20h_soft_reset(sc7a20h_handle_t h);
 esp_err_t sc7a20h_version(sc7a20h_handle_t h, uint8_t* whoami, uint8_t* version);

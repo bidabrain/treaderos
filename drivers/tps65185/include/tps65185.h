@@ -47,6 +47,8 @@ extern "C" {
 
 /// ENABLE 寄存器：全部高压轨和 VCOM 都开。/ ENABLE register value with every rail and VCOM on.
 #define TPS65185_ENABLE_ALL 0x3F
+// TI TPS65185 datasheet 8.6.2: ENABLE bit 4 controls the VCOM buffer.
+#define TPS65185_ENABLE_VCOM 0x10
 /// PG 寄存器里四路高压轨（VPOS / VNEG / VGH / VGL）电源好的位。/ PG bits of the four HV rails.
 #define TPS65185_PG_RAILS 0xFA
 /// VCOM 可设范围（mV，绝对值，10 mV 一档）。/ VCOM range (absolute mV, 10 mV steps).

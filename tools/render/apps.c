@@ -515,7 +515,7 @@ static void write_text(const char* path, const char* text) {
 }
 
 static int showcase(void) {
-    system("rm -rf /sdcard/books /sdcard/comics");
+    system("rm -rf build/sdcard/books build/sdcard/comics");
     mkdir("/sdcard", 0755);
     mkdir("/sdcard/books", 0755);
     write_text("/sdcard/books/西游记.txt",
@@ -585,6 +585,43 @@ static int showcase(void) {
     return 0;
 }
 
+static bool test_light_enabled;
+static int test_light_brightness=50,test_light_warmth=50,test_light_calls;
+static bool test_light_get(bool* enabled,int* brightness,int* warmth) {
+    *enabled=test_light_enabled; *brightness=test_light_brightness; *warmth=test_light_warmth; return true;
+}
+static bool test_light_set(bool enabled,int brightness,int warmth) {
+    test_light_calls++;
+    test_light_enabled=enabled; test_light_brightness=brightness; test_light_warmth=warmth; return true;
+}
+static void frontlight_api_checks(const tos_js_app_t* catalog, int count) {
+    tos_js_app_t probe={"os.launcher","light probe",
+        "if(os.frontlight.get().available || os.frontlight.set({enabled:true})) throw Error('unexpected capability');",512*1024,NULL};
+    tos_js_set_catalog(&probe,1);
+    check("frontlight absent without system callbacks",tos_js_start(&probe));
+    tos_js_stop();
+    tos_js_set_frontlight(test_light_get,test_light_set);
+    probe.code="if(!os.frontlight.get().available || !os.frontlight.set({enabled:true,brightness:25,warmth:75})) throw Error('set failed');"
+        "for(const x of [-1,101,1.5,NaN,'20']) {let caught=false;try{os.frontlight.set({brightness:x})}catch(e){caught=true}if(!caught)throw Error('invalid accepted')}";
+    check("frontlight validates percentages and applies through callback",tos_js_start(&probe));
+    check("frontlight callback receives complete settings",test_light_enabled && test_light_brightness==25 && test_light_warmth==75 && test_light_calls==1);
+    tos_js_stop();
+    tos_js_app_t ordinary=probe;
+    ordinary.id="demo.light";
+    ordinary.code="let caught=false;try{os.frontlight.set({enabled:false})}catch(e){caught=true}if(!caught)throw Error('unauthorized set');";
+    check("ordinary apps cannot change frontlight",tos_js_start(&ordinary) && test_light_calls==1);
+    tos_js_stop();
+    tos_js_set_catalog(catalog,count);
+    launcher();
+    tap_text("设置");
+    tap_text("显示");
+    tap_text("前光");
+    shot("metalio_frontlight");
+    check("frontlight settings render on a capable board",find_any("开启前光"));
+    tos_js_set_frontlight(NULL,NULL);
+    tos_js_stop();
+}
+
 int main(int argc, char** argv) {
     s_out = argc > 1 ? argv[1] : "build/render";
     mkdir("build", 0755);
@@ -621,6 +658,7 @@ int main(int argc, char** argv) {
     tos_js_set_data_root(ROOT);
     tos_pkg_set_root(ROOT);
     tos_js_refresh_apps();
+    frontlight_api_checks(builtin,1);
     if (getenv("TOS_SHOWCASE")) return showcase();
 
     // 空卡：桌面提示怎么装。/ Empty card: the launcher explains how to install.

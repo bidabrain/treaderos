@@ -168,6 +168,7 @@ enum EpdDrawError {
     ///
     /// Reduce the display clock speed.
     EPD_DRAW_EMPTY_LINE_QUEUE = 0x400,
+    EPD_DRAW_POWER_NOT_READY = 0x800,
 };
 
 /// The default draw mode (non-flashy refresh, whith previously white screen).

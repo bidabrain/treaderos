@@ -129,6 +129,10 @@ bool tos_board_battery(int* percent, bool* charging) {
 /* ---- 时钟 / Clock ---- */
 
 // 时钟在 PMU 里（CW32 的 RTC），断电也走。/ The clock lives in the PMU (the CW32 RTC) and runs without power.
+bool tos_board_frontlight_get(tos_frontlight_t* out) { (void)out; return false; }
+void tos_board_set_internal_call(tos_board_internal_call_t call) { (void)call; }
+esp_err_t tos_board_frontlight_set(const tos_frontlight_t* state) { (void)state; return ESP_ERR_NOT_SUPPORTED; }
+
 bool tos_board_rtc_get(int64_t* unix_sec) {
     if (!s_hw.pmu_ready || read_pico_pmu_cmd(PMU_CMD_TIME_GET, NULL, 0) != ESP_OK) return false;
     const pmu_snapshot_t* p = read_pico_pmu_get();
