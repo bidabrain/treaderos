@@ -5,7 +5,8 @@
  * 中文：系统阅读页（原生组件 reader）。书本层（tos_book，从 Treader 搬来）负责解析和分页，这里只管整屏显示、翻页、
  * 工具条、目录和字号。点左边三分之一上一页，其余下一页，点中间一条出工具条；章首往前翻进上一章末页。
  * 每章先排到要显示的那一页，之后翻页时再一点点排完。EPUB 插图排在文字中间：排到一张图时只读文件头量大小，画哪一页
- * 才把这一页的图解成显示大小（别的页的图先放掉），解之前看 PSRAM 够不够，不够就画一个框，不会把内存用爆。
+ * 才把这一页的图解成显示大小（别的页的图先放掉），解之前看 PSRAM 够不够，不够先解小一点再放大，还不够才画一个框，不会把
+ * 内存用爆。
  *
  * English: The system reading page (native component reader). The book layer (tos_book, from Treader) parses and
  * paginates; this file only shows the full screen, turns pages and handles the toolbar, contents and font size. A tap
@@ -13,7 +14,8 @@
  * chapter's first page opens the previous chapter's last. Each chapter is paginated up to the shown page first and the
  * rest a little at each turn. EPUB pictures sit inline in the text: pagination reads only an image's header for its
  * size, and drawing a page decodes just that page's pictures at display size (releasing other pages' first) after
- * checking PSRAM; when it is short a frame is drawn instead, so memory never runs out.
+ * checking PSRAM; when it is short the picture is decoded smaller and scaled up, and only failing that is a frame
+ * drawn, so memory never runs out.
  *
  * 打开 .cbz 时是看漫画：一屏一张图，图按文件名的自然顺序排；每次只解当前这一页，铺满整屏（等比，小图放大），翻页和
  * 工具条同看书，位置是第几页。
@@ -245,10 +247,13 @@ static struct {
     bool saved;            // 这一页已经存过 / This page has been saved
 } R;
 
+// 书名和页码在顶上一条，底下只留一道细进度线；正文的高度和以前一样（只是整体往下挪），分页位置不变。/ The title and
+// page number sit in a strip at the top and only a thin progress line at the bottom; the body keeps its old height
+// (just moved down), so page breaks do not change.
 static int footer_h(void) { return S(56); }
 static EpdRect body_rect(void) {
     const int m = MARGIN_PX[s_style[2]];
-    return (EpdRect){m, 24, W - 2 * m, H - footer_h() - 8 - 24};
+    return (EpdRect){m, footer_h() + 8, W - 2 * m, H - footer_h() - 8 - 24};
 }
 
 /* ---- 插图 / Inline pictures ---- */
@@ -299,9 +304,13 @@ static void drop_pic(blk_t* b) {
     b->pix_width = b->pix_height = 0;
 }
 
-// 画这一页之前：放掉不在这页上的图，再把这页的图一张张解成显示大小；PSRAM 不够的那张不解（画框）。
-// Before drawing this page: release pictures not on it, then decode this page's pictures one by one at display size;
-// one that PSRAM cannot hold is skipped (drawn as a frame).
+// 画这一页之前：放掉不在这页上的图，再把这页的图一张张解成显示大小。要连续的只有放像素的那一块（另加一点余量），
+// 解码器和读进来的文件另外要的 PIC_MARGIN 只看总的空闲；连续的一块不够就按 3/4、1/2 解小一点，画的时候放大填满
+// 原来的位置（糊一点，但看得到图），还不够才画框。
+// Before drawing this page: release pictures not on it, then decode this page's pictures one by one at display
+// size. Only the pixel buffer must be one contiguous block (plus a little slack); the decoder and the file read in,
+// PIC_MARGIN, only need total free memory. When the largest block is too small the picture is decoded at 3/4 or
+// 1/2 size and scaled up into its place when drawn (softer, but visible); only failing that is it drawn as a frame.
 static void prepare_pics(void) {
     blk_t* want[PAGE_PICS];
     const size_t n = book_layout_page_images(R.page, want, PAGE_PICS);
@@ -313,22 +322,36 @@ static void prepare_pics(void) {
         else drop_pic(s_pics[i]);
     }
     s_npics = keep;
+    static const int SCALE[3] = {100, 75, 50};
     for (size_t k = 0; k < n; k++) {
         blk_t* b = want[k];
         if (b->image) continue;
         int w, h;
         book_layout_image_display_size(b, &w, &h);
         if (w <= 0 || h <= 0) continue;
-        const size_t need = (size_t)w * (size_t)h + PIC_MARGIN;
-        const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (largest < need) {
-            ESP_LOGW(TAG, "picture %dx%d skipped: largest PSRAM block %u KB", w, h, (unsigned)(largest / 1024));
-            continue;
-        }
         uint8_t* px = NULL;
         uint16_t pw = 0, ph = 0;
-        if (book_chapter_load_image_fit(R.chapter, b->image_src, (unsigned)w, (unsigned)h, &px, &pw, &ph) != ESP_OK || !px) {
-            ESP_LOGW(TAG, "picture %s: %s", b->image_src, book_image_last_error());
+        for (int i = 0; i < 3 && !px; i++) {
+            const int sw = w * SCALE[i] / 100, sh = h * SCALE[i] / 100;
+            if (sw <= 0 || sh <= 0) break;
+            const size_t need = (size_t)sw * (size_t)sh;
+            const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            const size_t total = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+            if (largest < need + 48 * 1024 || total < need + PIC_MARGIN) continue;
+            if (book_chapter_load_image_fit(R.chapter, b->image_src, (unsigned)sw, (unsigned)sh, &px, &pw, &ph) != ESP_OK
+                || !px) {
+                free(px);
+                px = NULL;
+                ESP_LOGW(TAG, "picture %s: %s", b->image_src, book_image_last_error());
+                break;   // 解不开不是内存的事，缩小也没用 / Not a memory problem; smaller will not help
+            }
+            if (i) ESP_LOGW(TAG, "picture %dx%d decoded at %d%%: largest PSRAM block %u KB", w, h, SCALE[i],
+                            (unsigned)(largest / 1024));
+        }
+        if (!px) {
+            ESP_LOGW(TAG, "picture %dx%d skipped: largest PSRAM block %u KB, free %u KB", w, h,
+                     (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) / 1024),
+                     (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
             continue;
         }
         b->image = px;
@@ -928,7 +951,7 @@ void tread_close(void) {
 
 static void draw_footer(void) {
     if (R.comic) return;
-    const int y = H - footer_h();
+    const int y = 0;
     tui_fill((EpdRect){0, y, W, footer_h()}, TUI_WHITE);
     size_t ch, off;
     int pct, px;
@@ -936,12 +959,19 @@ static void draw_footer(void) {
     char right[48];
     if (book_layout_complete()) snprintf(right, sizeof(right), "%u/%u  %d%%", (unsigned)R.page + 1, (unsigned)book_layout_page_count(), pct);
     else snprintf(right, sizeof(right), "%u  %d%%", (unsigned)R.page + 1, pct);
-    const int fpx = S(22);
+    const int fpx = S(24);
     const int rw = ttf_text_width_px(fpx, right);
-    tui_text(W - 32, y + (footer_h() - fpx) / 2, fpx, right, EPD_DRAW_ALIGN_RIGHT, TUI_GRAY, TUI_WHITE, false);
+    tui_text(W - 32, y + (footer_h() - fpx) / 2, fpx, right, EPD_DRAW_ALIGN_RIGHT, 0x33, TUI_WHITE, false);
     char buf[160];
     tui_text(32, y + (footer_h() - fpx) / 2, fpx, tui_fit(R.title, fpx, W - 64 - rw - S(24), buf, sizeof(buf)),
-             EPD_DRAW_ALIGN_LEFT, TUI_GRAY, TUI_WHITE, false);
+             EPD_DRAW_ALIGN_LEFT, 0x33, TUI_WHITE, false);
+    // 底下的进度线：全书百分比，读过的部分黑色。/ The progress line at the bottom: the whole-book percent, read part
+    // in black.
+    const int ly = H - 14, lw = W - 64;
+    tui_fill((EpdRect){0, H - 24, W, 24}, TUI_WHITE);
+    tui_fill((EpdRect){32, ly, lw, 2}, TUI_LINE);
+    const int done = lw * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
+    if (done > 0) tui_fill((EpdRect){32, ly - 1, done, 4}, TUI_BLACK);
 }
 
 // 工具条：上面是返回和书名，下面是目录和字号。/ The toolbar: back and the title on top; contents and font size below.
@@ -967,7 +997,7 @@ static EpdRect tool_btn(int i) {
 static void draw_bar(void) {
     const EpdRect t = bar_top(), b = bar_bottom();
     tui_fill(t, TUI_WHITE);
-    tui_fill((EpdRect){0, t.y + t.height - 2, W, 2}, TUI_BLACK);
+    tui_fill((EpdRect){0, t.y + t.height - 2, W, 2}, TUI_LINE);
     const EpdRect back = tui_back_rect();
     tui_chevron(back.x + S(24), S(30) + back.height / 2, S(36), -1, S(4), TUI_BLACK);
     char buf[160];
@@ -977,7 +1007,10 @@ static void draw_bar(void) {
              TUI_WHITE, false);
     tui_bold(false);
     tui_fill(b, TUI_WHITE);
-    tui_fill((EpdRect){0, b.y, W, 2}, TUI_BLACK);
+    tui_fill((EpdRect){0, b.y, W, 2}, TUI_LINE);
+    // 两行之间一道细线；按钮不描边，只写字（单色 Material 风格）。/ A hairline between the two rows; buttons are
+    // plain labels without outlines (the monochrome Material style).
+    tui_fill((EpdRect){32, b.y + S(98), W - 64, 1}, TUI_LINE);
     if (R.comic) {
         // 漫画（照 Treader）：第一行“上一话 / 页码条 / 下一话”（应用说有才亮），第二行左边页码、右边“存图”。
         // Comics (after Treader): "上一话 / page track / 下一话" on the first row (lit only when the app has them), the
@@ -986,7 +1019,6 @@ static void draw_bar(void) {
         for (int i = 0; i < 2; i++) {
             const EpdRect r = chap_btn(i ? 1 : -1);
             const bool ok = i ? R.has_next : R.has_prev;
-            tui_stroke_round(r, r.height / 2, S(2), ok ? TUI_BLACK : TUI_LINE, TUI_WHITE);
             tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), EP[i], EPD_DRAW_ALIGN_CENTER,
                      ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
         }
@@ -1011,11 +1043,10 @@ static void draw_bar(void) {
                  R.saved ? TUI_WHITE : TUI_BLACK, R.saved ? TUI_BLACK : TUI_WHITE, true);
         return;
     }
-    static const char* const CHAP[2] = {"上一章", "下一章"};
+    static const char* const CHAP[2] = {"‹ 上一章", "下一章 ›"};
     for (int i = 0; i < 2; i++) {
         const EpdRect r = chap_btn(i ? 1 : -1);
         const bool ok = i ? R.chapter + 1 < R.chapters : R.chapter > 0;
-        tui_stroke_round(r, r.height / 2, S(2), ok ? TUI_BLACK : TUI_LINE, TUI_WHITE);
         tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), CHAP[i], EPD_DRAW_ALIGN_CENTER,
                  ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
     }
@@ -1039,10 +1070,10 @@ static void draw_bar(void) {
         // nothing is visibly expected.
         // 目录还在后台扫时“目录”也变灰。/ "目录" is gray too while the index scans in the background.
         const bool off = (i == 0 && book_index_pending()) || (i == 1 && R.px - 4 < PX_MIN) || (i == 2 && R.px + 4 > PX_MAX);
-        const uint8_t ink = off ? TUI_LINE : TUI_BLACK;
-        tui_stroke_round(r, r.height / 2, S(2), ink, TUI_WHITE);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), LABELS[i], EPD_DRAW_ALIGN_CENTER,
+        tui_bold(!off);
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(32)) / 2, S(30), LABELS[i], EPD_DRAW_ALIGN_CENTER,
                  off ? TUI_GRAY : TUI_BLACK, TUI_WHITE, !off);
+        tui_bold(false);
     }
 }
 

@@ -64,6 +64,8 @@ typedef enum {
     TOS_FRAME,      ///< 远程画面（frame）：frame 指向尺寸和手势，画面数据另由 tos_ui_frame_apply 贴进它的缓冲
                     ///< / Remote frame: frame points at the size and gestures; picture data goes into its buffer
                     ///< separately through tos_ui_frame_apply
+    TOS_TAROT,      ///< 今日塔罗横条（0.0.17 起）：和锁屏同一张牌；没抽过牌时不占地方 / Daily tarot strip (from 0.0.17):
+                    ///< the lock screen's card; takes no room when no card has been drawn
 } tos_kind_t;
 
 #define TOS_F_BACK 0x01      ///< 页面：左上角返回 / Page: back arrow
@@ -405,6 +407,14 @@ bool tos_ui_tarot_today(void);
 /// by the wallpaper brightness beneath it, plain black on white without a wallpaper. Call after tos_ui_tarot_today
 /// returned true.
 void tos_ui_draw_tarot(int bottom_y);
+/// 把今天的牌画成一条横条（桌面用）：白底浅灰细框、左边小牌面、右边牌名和一句讯息、右上角日期。先调
+/// tos_ui_tarot_today 且返回 true。/ Draw today's card as a strip (for the launcher): a white ground in a light gray
+/// frame, a small card face on the left, the name and one line of message on the right, the date at the top right.
+/// Call after tos_ui_tarot_today returned true.
+void tos_ui_draw_tarot_strip(EpdRect r);
+/// 今天的牌的标识（日期和牌号混成的数），没抽过是 0；换了牌就要重画。/ An id for today's card (the date and the
+/// card mixed), 0 when none; a change means a redraw.
+uint32_t tos_ui_tarot_key(void);
 
 /// 调试用：最近一次提交的格子数和页数。/ Debug: boxes and pages of the last commit.
 int tos_ui_box_count(void);

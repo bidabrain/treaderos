@@ -203,11 +203,17 @@ function add(st, list, post) {
   if (!list.includes(post.id)) list.push(post.id);
 }
 
+// 超过上限时按第一次拉到的时间删最旧的，但不删当前热门里的：热门帖子以前拉到过就沿用旧时间，关注多的时候一拉回来就
+// 排在最旧、马上被删，热门只剩全新的几条。/ Over the cap, drop the oldest by first fetch, but never posts on the
+// current hot list: a hot post seen before keeps its old time, so with many follows it sorted as oldest and was dropped
+// right after being fetched, leaving only the brand-new few on the hot list.
 function prune(st) {
-  const ids = Object.keys(st.posts);
-  if (ids.length <= CFG.keep) return;
+  const total = Object.keys(st.posts).length;
+  if (total <= CFG.keep) return;
+  const hot = new Set(st.hot);
+  const ids = Object.keys(st.posts).filter((id) => !hot.has(id));
   ids.sort((a, b) => (st.posts[a].fetched || 0) - (st.posts[b].fetched || 0));
-  for (const id of ids.slice(0, ids.length - CFG.keep)) delete st.posts[id];
+  for (const id of ids.slice(0, Math.max(0, total - CFG.keep))) delete st.posts[id];
   st.follow = st.follow.filter((id) => st.posts[id]);
   st.hot = st.hot.filter((id) => st.posts[id]);
 }

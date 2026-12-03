@@ -6,6 +6,16 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.17
+
+- 界面换成单色 Material 风格，功能不变：桌面图标改成浅灰圆角方块（墨量少、切页残影少），分段选择改成靠左的小胶囊，底栏改成贴底的一整条，翻页条改成两个圆形箭头加页码圆点，设置行的图标去掉圆底，阅读工具条的按钮去掉描边；看书时书名和页码挪到顶上，底下一道细进度线（分页位置不变）。
+- 桌面顶上是按钟点的问候和今日塔罗横条（和锁屏同一张牌），“设置 › 显示 › 桌面今日塔罗”可以关掉。
+- 小红书、微博、X 翻页和缩略图快很多：缓存包查找改用哈希表，检查缓存文件还在不在一秒最多一次。
+- 应用检查卡上文件在不在更快：同一个文件夹两秒内只读一次目录。
+- 虎扑、贴吧、懂球帝帖子里的图片不再常常只显示一个框：内存零碎时先解小一点再放大显示，只有实在放不下才画框。
+- 微博、小红书、X、懂球帝、虎扑、贴吧、Immich 的“刷新”挪到标题栏右边（刷新图标，正在刷新时变灰），Wi-Fi 页换成新样子。
+- 应用开发：标题栏按钮可以写 `icon` 只画图形、`disabled` 变灰；新积木 `tarot`（今日塔罗横条）。老固件不认识会照常显示文字或跳过。
+
 ## 0.0.16
 
 - 应用开发：新的远程画面积木 `frame`（宿主算画面、设备贴图和局部刷新，点按、长按回传）、全屏页 `fullscreen`、`app.onKey` 接屏下左右键；应用运行时版本升到 3。

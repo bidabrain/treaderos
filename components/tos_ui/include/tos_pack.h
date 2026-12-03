@@ -36,6 +36,10 @@ bool tos_pack_stat(const char* path, size_t* len);
 /// 读出一条（PSRAM，调用方 heap_caps_free）；没有返回 NULL。/ Read an entry (PSRAM, freed by the caller with
 /// heap_caps_free); NULL when absent.
 uint8_t* tos_pack_read(const char* path, size_t* len);
+/// 卡上的文件被删了（应用删文件、卸载）：每个缓存下次用时马上重新看段还在不在，不等一秒。/ Files on the card were
+/// deleted (an app removed files, an uninstall): every cache checks its segment again on next use instead of waiting
+/// out the second.
+void tos_pack_recheck(void);
 
 #ifdef __cplusplus
 }

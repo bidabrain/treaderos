@@ -340,7 +340,7 @@ static void draw_field(void) {
     const int h = shown * FIELD_LH + 2 * pad;
     const EpdRect box = {f.x, f.y, f.width, h < S(96) ? S(96) : h};
     s_field_h = box.height;
-    tui_stroke_round(box, S(14), S(2), TUI_BLACK, TUI_WHITE);
+    tui_stroke_round(box, S(22), S(2), 0x44, TUI_WHITE);
     if (!len && K.placeholder[0]) {
         char fitbuf[128];
         tui_text(box.x + pad + S(14), box.y + pad + (FIELD_LH - FIELD_PX) / 2, FIELD_PX,

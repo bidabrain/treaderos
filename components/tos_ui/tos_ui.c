@@ -9,9 +9,14 @@
  * content hash); the current page is drawn into the framebuffer in full; boxes are then compared with the previous
  * frame and only the changed rectangles go back to the caller to present.
  *
- * 冻结：帧缓冲每次整页重画，差异只决定刷哪里；按下态只画在白底上，所以 DU 能画也能擦。
+ * 冻结：帧缓冲每次整页重画，差异只决定刷哪里；按下态用 DU 画，网点落在白底上时也用 DU 擦，落在灰底上（新样式的
+ * 浅灰图标块）时擦掉用灰阶刷，灰底才还原得回来。（以前规定按下态只画在白底上；2026-12 界面改成浅灰图标块，桌面图标
+ * 按下也要有反馈，所以改成按底色选擦掉的刷法。）
  * Frozen: the framebuffer is redrawn in full every time and the diff only decides what to present; the pressed state
- * is drawn on white only, so DU can both draw and clear it.
+ * is drawn with DU and cleared with DU when its dots sit on white, but with a gray refresh when they sit on gray (the
+ * light gray icon tiles of the new style), the only way the gray comes back. (The pressed state used to be allowed on
+ * white only; the 2026-12 redesign made icon tiles light gray and they still need press feedback, so the clearing
+ * refresh now follows the ground.)
  */
 
 #include "tos_ui.h"
@@ -127,6 +132,7 @@ tos_node_t* tos_add(tos_tree_t* t, tos_node_t* parent, tos_kind_t kind, const ch
 
 static uint8_t* s_fb;
 static uint8_t* s_dot_save;   // 按下态网点前存下的那块 / The area saved before the pressed dots
+static bool s_dot_gray;       // 网点有落在灰底上的：擦掉要用灰阶刷 / Some dots sit on gray: clearing needs a gray refresh
 static EpdRect s_dot_r;
 static EpdRect s_frame_dirty;   // 要用灰阶刷的 frame 区域（挡着时贴的、按下反馈擦掉的）/ Frame areas to present in
                                 // gray (applied while covered, press feedback cleared)
@@ -142,8 +148,8 @@ static int S(int v) { return (v * s_scale + 50) / 100; }
 // Pages with a dock keep it at the bottom with the pager above it; a page with no title, back or actions (the
 // launcher) keeps only the status bar's height for its header.
 static bool s_dock, s_bare, s_full;
-static int dock_h(void) { return S(124); }
-static EpdRect dock_rect(void) { return (EpdRect){MARGIN, s_h - S(20) - dock_h(), s_w - 2 * MARGIN, dock_h()}; }
+static int dock_h(void) { return S(120); }
+static EpdRect dock_rect(void) { return (EpdRect){0, s_h - dock_h(), s_w, dock_h()}; }
 static int header_h(void) { return s_full ? 0 : s_bare ? S(56) : S(132); }
 static int pager_h(void) { return S(88); }
 static int body_top(void) { return s_full ? 0 : header_h() + S(8); }
@@ -480,9 +486,9 @@ static void layout_grid(cursor_t* c, const tos_node_t* n) {
 
 // 桌面图标网格：一行 4 个，图标在上、名字在下，排不下翻到下一页。/ Launcher icon grid: four per row, icon above
 // and name below, continuing on the next page.
-static int app_icon(void) { return S(120); }
+static int app_icon(void) { return S(104); }
 static void layout_apps(cursor_t* c, const tos_node_t* n) {
-    const int cols = 4, w = content_w() / cols, cell_h = app_icon() + S(72);
+    const int cols = 4, w = content_w() / cols, cell_h = app_icon() + S(64);
     int col = 0;
     for (const tos_node_t* k = n->child; k; k = k->next) {
         if (col == 0) need(c, cell_h);
@@ -614,11 +620,10 @@ static void layout_post(cursor_t* c, const tos_node_t* n) {
 
 /* ---- 胶囊标签 / Chips ---- */
 
-// 标签多到一行等分放不下时（像 WEBTOON 的类型），照 Treader 的二级选项排：按文字宽度的胶囊，最多两行，放不下的分批，
+// 分段选择都这样排（照 Treader 的二级选项）：按文字宽度的胶囊，最多两行，放不下的分批，
 // 第二行最后一格是“更多 ›”，点了在这里换下一批（不经过应用，下面的内容不动）。每组标签显示到第几批记在这里，应用重画
 // 也不会跳回去；第一次出现时显示选中项所在的那一批。
-// When labels cannot share one row evenly (like WEBTOON genres), they are laid out like Treader's second-level choices:
-// chips as wide as their text, at most two rows, the rest in batches, with "更多 ›" as the last cell of the second row;
+// All tabs are laid out like Treader's second-level choices: chips as wide as their text, at most two rows, the rest in batches, with "更多 ›" as the last cell of the second row;
 // tapping it shows the next batch right here (not through the app; the content below stays put). The batch shown for
 // each label set is kept here, so an app redraw does not jump back; the first time it shows the selection's batch.
 #define CHIP_MORE (-2)
@@ -773,44 +778,21 @@ static void layout_block(cursor_t* c, const tos_node_t* n) {
     case TOS_APPS: layout_apps(c, n); return;
     case TOS_DOCK: return;
     case TOS_TEXT: layout_text(c, n); return;
+    case TOS_TAROT:
+        // 今日塔罗横条：今天没有牌（从没对过时）就不占地方。/ The daily tarot strip: no room at all when there is no
+        // card today (the clock was never set).
+        if (!tos_ui_tarot_today()) return;
+        need(c, S(124));
+        place(c, n, BX_BLOCK, (EpdRect){MARGIN, c->y, content_w(), S(124)});
+        c->y += S(124) + S(20);
+        return;
     default: break;
     }
     const int h = block_h(n);
+    // 分段选择一律排成按文字宽度、靠左的胶囊（放不下两行就分批，见 layout_chips）。/ Tabs are always chips as wide as
+    // their text, from the left (in batches past two rows, see layout_chips).
     if (n->kind == TOS_TABS) {
-        // 一行排得下最长的标签几个就排几个，排不下换行（标签多时是几行胶囊），每行等分；翻页照常。
-        // As many per row as fit the longest label, wrapping into more rows (many labels make several rows of
-        // capsules), each row split evenly; paging as usual.
-        const int count = n->item_n > 0 ? n->item_n : 1;
-        int widest = 0;
-        for (int i = 0; i < n->item_n; i++) {
-            const int w = ttf_text_width_px(S(28), n->items[i] ? n->items[i] : "") + S(40);
-            if (w > widest) widest = w;
-        }
-        int per = widest > 0 ? content_w() / widest : count;
-        if (per < 1) per = 1;
-        if (per > count) per = count;
-        if (per < count) {
-            layout_chips(c, n);
-            return;
-        }
-        // 行数一定时尽量每行一样多。/ For a given row count, keep rows as even as possible.
-        const int rows = (count + per - 1) / per;
-        per = (count + rows - 1) / rows;
-        const int seg = content_w() / per, gap = rows > 1 ? S(8) : 0;
-        for (int i = 0; i < n->item_n; i++) {
-            if (i % per == 0) {
-                if (i) c->y += h - S(8) + gap;
-                need(c, h);
-            }
-            const int col = i % per;
-            box_t* b = place(c, n, BX_TAB, (EpdRect){MARGIN + col * seg + (rows > 1 ? S(4) : 0), c->y + S(4),
-                                                    seg - (rows > 1 ? S(8) : 0), h - S(8)});
-            if (b) {
-                b->index = i;
-                b->bw = true;
-            }
-        }
-        c->y += h;
+        layout_chips(c, n);
         return;
     }
     need(c, h);
@@ -864,8 +846,8 @@ static void layout_dialog(frame_t* f, const tos_node_t* d) {
     }
 }
 
-// 底栏的按钮在所有页上都有（page = DOCK_PAGE），在胶囊里平分。/ Dock buttons exist on every page (page = DOCK_PAGE)
-// and share the capsule evenly.
+// 底栏的按钮在所有页上都有（page = DOCK_PAGE），在整条底栏里平分。/ Dock buttons exist on every page (page =
+// DOCK_PAGE) and share the bar evenly.
 #define DOCK_PAGE (-2)
 
 static void layout_dock(frame_t* f, const tos_node_t* d) {
@@ -873,7 +855,7 @@ static void layout_dock(frame_t* f, const tos_node_t* d) {
     for (const tos_node_t* k = d->child; k; k = k->next) count += k->kind == TOS_BUTTON;
     if (!count) return;
     const EpdRect r = dock_rect();
-    const int pad = S(16), w = (r.width - 2 * pad) / count;
+    const int pad = MARGIN / 2, w = (r.width - 2 * pad) / count;
     int i = 0;
     for (const tos_node_t* k = d->child; k; k = k->next) {
         if (k->kind != TOS_BUTTON) continue;
@@ -969,6 +951,7 @@ static uint32_t box_hash(const box_t* b) {
             h = mix_int(h, b->line0);
         }
         if (n->kind == TOS_CANVAS) h = mix_int(h, (int)tcanvas_hash(n->canvas, n->value));
+        if (n->kind == TOS_TAROT) h = mix_int(h, (int)tos_ui_tarot_key());
         // frame：画面不在指纹里（数据另贴另刷），忙碌标记只算那一格。/ Frame: the picture is not hashed (its data is
         // applied and presented separately); the busy mark only counts for its own box.
         if (n->kind == TOS_FRAME && n->frame) {
@@ -1223,6 +1206,9 @@ static void draw_box(const frame_t* f, const box_t* b) {
     case BX_TAB: {
         const bool on = b->index >= 0 && n->num == b->index;
         const char* label = b->index == CHIP_MORE ? "更多 ›" : b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "";
+        // 选中的实心黑，其余白底黑细框、黑字：浅灰底上的小字在屏上看不清（真机试过），只用黑白也能 DU 快刷。
+        // The selection is solid black, the rest white with a thin black outline and black text: small type on light
+        // gray was hard to read on the panel (tried on the device), and black and white alone allows a DU refresh.
         const int rad = r.height / 2;
         if (on) fill_round(r, rad, INK_BLACK);
         else stroke_round(r, rad, S(2), INK_BLACK, INK_WHITE);
@@ -1284,13 +1270,13 @@ static void draw_box(const frame_t* f, const box_t* b) {
         const uint8_t ink = (n->flags & TOS_F_DISABLED) ? INK_GRAY : INK_BLACK;   // 变灰不能点 / Grayed out
         ticon_glyph(r.x + r.width / 2, cy, g, n->value, ink);
         text_at(r.x + r.width / 2, cy + g / 2 + S(8), S(22), fit(n->text, S(22), r.width - S(8), buf, sizeof(buf)),
-                EPD_DRAW_ALIGN_CENTER, ink, INK_LIGHT, true);
+                EPD_DRAW_ALIGN_CENTER, ink, INK_WHITE, true);
         return;
     }
     case BX_CELL: {
         const int img_h = r.height - grid_text_h();
         const EpdRect img = {r.x, r.y, r.width, img_h};
-        fill_round(img, S(10), INK_LIGHT);
+        fill_round(img, S(14), INK_LIGHT);
         if (!n->value || !ticon_thumb(img, n->value)) {
             // 没有封面：画一个文字封面（细框、书名折几行居中，照 Treader）。/ No cover: a text cover (a thin frame and
             // the title wrapped and centred, after Treader).
@@ -1339,10 +1325,13 @@ static void draw_box(const frame_t* f, const box_t* b) {
     }
     switch (n->kind) {
     case TOS_SECTION:
+        bold(true);
         text_at(r.x, r.y + S(20), S(26), n->text, EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE, false);
+        bold(false);
         return;
     case TOS_ROW: draw_row(b); return;
     case TOS_POST: draw_post(b); return;
+    case TOS_TAROT: tos_ui_draw_tarot_strip(r); return;
     case TOS_TOGGLE:
         text_at(r.x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)),
                 EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
@@ -1390,7 +1379,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
     }
     case TOS_INPUT: {
         const EpdRect in = {r.x, r.y + S(6), r.width, r.height - S(12)};
-        stroke_round(in, S(14), S(2), INK_BLACK, INK_WHITE);
+        stroke_round(in, S(22), S(2), INK_DARK, INK_WHITE);
         const bool has = n->value && n->value[0];
         text_at(in.x + S(24), in.y + (in.height - S(32)) / 2, S(30),
                 fit(has ? n->value : n->sub, S(30), in.width - S(48), buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
@@ -1432,6 +1421,14 @@ static void header_layout(const tos_node_t* page) {
     int right = s_w - MARGIN;
     for (const tos_node_t* n = page->child; n && s_act_count < MAX_ACTIONS; n = n->next) {
         if (n->kind != TOS_ACTION) continue;
+        // 写了内置图标的按钮只画图形（方形点按区），否则是文字胶囊。/ A button with a built-in icon draws just the
+        // pictogram (a square tap area); otherwise a text capsule.
+        if (n->value && ticon_known(n->value)) {
+            s_act_r[s_act_count] = (EpdRect){right - h, y, h, h};
+            s_act_n[s_act_count++] = n;
+            right -= h + S(8);
+            continue;
+        }
         const int w = ttf_text_width_px(S(26), n->text) + S(40);
         s_act_r[s_act_count] = (EpdRect){right - w, y + S(6), w, h - S(12)};
         s_act_n[s_act_count++] = n;
@@ -1454,18 +1451,27 @@ static void draw_header(const tos_node_t* page) {
     bold(false);
     for (int i = 0; i < s_act_count; i++) {
         const EpdRect r = s_act_r[i];
-        stroke_round(r, r.height / 2, S(2), INK_BLACK, INK_WHITE);
+        // 变灰的按钮（disabled）用浅灰画，点了没反应。/ A disabled button is drawn light gray and ignores taps.
+        const uint8_t ink = (s_act_n[i]->flags & TOS_F_DISABLED) ? INK_LINE : INK_BLACK;
+        if (s_act_n[i]->value && ticon_known(s_act_n[i]->value)) {
+            ticon_glyph(r.x + r.width / 2, r.y + r.height / 2, S(44), s_act_n[i]->value, ink);
+            continue;
+        }
+        stroke_round(r, r.height / 2, S(2), ink, INK_WHITE);
         text_at(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), s_act_n[i]->text, EPD_DRAW_ALIGN_CENTER,
-                INK_BLACK, INK_WHITE, true);
+                ink, INK_WHITE, ink == INK_BLACK);
     }
 }
 
 // 翻页条：“‹  2 / 5  ›”，有底栏时在底栏上方。/ Pager: "‹  2 / 5  ›", above the dock when there is one.
 static int pager_y(void) { return (s_dock ? dock_rect().y - S(8) : s_h) - pager_h(); }
 static EpdRect pager_rect(void) { return (EpdRect){0, pager_y(), s_w, pager_h()}; }
-static EpdRect pager_prev(void) { return (EpdRect){MARGIN, pager_y() + S(12), S(120), S(64)}; }
-static EpdRect pager_next(void) { return (EpdRect){s_w - MARGIN - S(120), pager_y() + S(12), S(120), S(64)}; }
+static EpdRect pager_prev(void) { return (EpdRect){MARGIN, pager_y() + S(12), S(64), S(64)}; }
+static EpdRect pager_next(void) { return (EpdRect){s_w - MARGIN - S(64), pager_y() + S(12), S(64), S(64)}; }
 
+// 两边是圆形箭头，中间是页码；页数不多（7 页以内）时页码前面再画一排点，当前页是一小段横条。/ Round arrows on both
+// sides and the page number between; with few pages (7 or fewer) a row of dots precedes the number, the current page
+// a short bar.
 static void draw_pager(const frame_t* f) {
     if (f->pages <= 1) return;
     char label[32];
@@ -1474,9 +1480,21 @@ static void draw_pager(const frame_t* f) {
     const uint8_t pc = s_page > 0 ? INK_BLACK : INK_LINE, nc = s_page + 1 < f->pages ? INK_BLACK : INK_LINE;
     stroke_round(pv, pv.height / 2, S(2), pc, INK_WHITE);
     stroke_round(nx, nx.height / 2, S(2), nc, INK_WHITE);
-    chevron(pv.x + pv.width / 2, pv.y + pv.height / 2, S(28), -1, S(4), pc);
-    chevron(nx.x + nx.width / 2, nx.y + nx.height / 2, S(28), 1, S(4), nc);
-    text_at(s_w / 2, pv.y + (pv.height - S(30)) / 2, S(28), label, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE, true);
+    chevron(pv.x + pv.width / 2, pv.y + pv.height / 2, S(24), -1, S(4), pc);
+    chevron(nx.x + nx.width / 2, nx.y + nx.height / 2, S(24), 1, S(4), nc);
+    const int px = S(26), lw = ttf_text_width_px(px, label), cy = pv.y + pv.height / 2;
+    const int dot = S(12), bar = S(30), gap = S(10);
+    const int dots_w = f->pages <= 7 ? (f->pages - 1) * (dot + gap) + bar + S(20) : 0;
+    int x = s_w / 2 - (dots_w + lw) / 2;
+    if (dots_w) {
+        for (int i = 0; i < f->pages; i++) {
+            const int w = i == s_page ? bar : dot;
+            fill_round((EpdRect){x, cy - dot / 2, w, dot}, dot / 2, i == s_page ? INK_BLACK : INK_LINE);
+            x += w + gap;
+        }
+        x += S(20) - gap;
+    }
+    text_at(x, cy - px / 2 - S(2), px, label, EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE, false);
 }
 
 /* ---- 状态栏 / Status bar ---- */
@@ -1561,12 +1579,11 @@ static void draw_frame(frame_t* f) {
     for (int i = 0; i < f->boxes.n; i++)
         if (f->boxes.v[i].page == s_page) draw_box(f, &f->boxes.v[i]);
     draw_pager(f);
-    // 底栏：浅灰胶囊加黑描边，按钮是图形加名字。/ Dock: a light gray capsule with a black outline; buttons are a
-    // pictogram and a name.
+    // 底栏：贴底的白色整条，上边一道细线，按钮是图形加名字。/ Dock: a white bar along the bottom under a hairline;
+    // buttons are a pictogram and a name.
     if (s_dock) {
         const EpdRect d = dock_rect();
-        fill_round(d, d.height / 2, INK_LIGHT);
-        stroke_round(d, d.height / 2, S(2), INK_BLACK, INK_LIGHT);
+        fill((EpdRect){0, d.y, s_w, 2}, INK_LINE);
         for (int i = 0; i < f->boxes.n; i++)
             if (f->boxes.v[i].page == DOCK_PAGE) draw_box(f, &f->boxes.v[i]);
     }
@@ -1615,7 +1632,11 @@ static uint32_t header_hash(const frame_t* f) {
     h = mix_str(h, page->text);
     h = mix_int(h, page->flags);
     for (const tos_node_t* n = page->child; n; n = n->next)
-        if (n->kind == TOS_ACTION) h = mix_str(h, n->text);
+        if (n->kind == TOS_ACTION) {
+            h = mix_str(h, n->text);
+            h = mix_str(h, n->value);
+            h = mix_int(h, n->flags);
+        }
     return h;
 }
 
@@ -1932,7 +1953,7 @@ bool tos_ui_find_text(const char* text, int* x, int* y) {
         return true;
     }
     for (int i = 0; !modal && i < s_act_count; i++) {
-        if (strcmp(s_act_n[i]->text, text)) continue;
+        if (!s_act_n[i]->text || strcmp(s_act_n[i]->text, text)) continue;
         *x = s_act_r[i].x + s_act_r[i].width / 2;
         *y = s_act_r[i].y + s_act_r[i].height / 2;
         return true;
@@ -1985,11 +2006,12 @@ static void draw_mark(EpdRect m, bool bar, bool on) {
 static bool s_mark_bar;
 
 // 按下态网点（B 方案）：按下的那块先原样存起来，浅色点按 2×2 铺一个黑点（远看浅灰），深底按钮反过来铺白点；
-// 松手原样贴回。只用黑白两色，按下、松手都只要一次 DU。存取直接按帧缓冲的排布（竖屏倒装），其他排布退回描边。
+// 松手原样贴回。只用黑白两色，按下一次 DU；松手时网点底下是白的用 DU，有灰底（浅灰图标块）用灰阶刷。存取直接按帧缓冲的排布（竖屏倒装），其他排布退回描边。
 // Pressed-state dots (option B): save the pressed area as is, put one black dot per 2x2 on light pixels (light gray
 // from a distance), white dots on dark buttons instead, and paste the area back on release. Black and white only, so
-// press and release each take one DU. Pixels are read straight from the framebuffer layout (inverted portrait);
-// other layouts fall back to the outline.
+// the press takes one DU; the release takes DU over white and a gray refresh where dots sat on gray (light icon
+// tiles). Pixels are read straight from the framebuffer layout (inverted portrait); other layouts fall back to the
+// outline.
 
 static uint8_t* fb_nibble(int x, int y, bool* hi) {
     const int px = y, py = s_w - 1 - x;
@@ -2009,6 +2031,7 @@ static bool dots_on(EpdRect r, int rad, bool dark) {
     if (!s_dot_save) return false;
     if (rad * 2 > r.height) rad = r.height / 2;
     s_dot_r = r;
+    s_dot_gray = false;
     for (int dy = 0; dy < r.height; dy++) {
         const int y = r.y + dy, in = corner_inset(dy, r.height, rad);
         for (int dx = 0; dx < r.width; dx++) {
@@ -2022,6 +2045,7 @@ static bool dots_on(EpdRect r, int rad, bool dark) {
             if (!dark && v >= 0xC) nv = 0x0;
             else if (dark && v <= 0x3) nv = 0xF;
             else continue;
+            if (v != 0x0 && v != 0xF) s_dot_gray = true;
             *b = hi ? (uint8_t)((*b & 0x0F) | (nv << 4)) : (uint8_t)((*b & 0xF0) | nv);
         }
     }
@@ -2116,7 +2140,7 @@ tos_present_t tos_ui_press(int x, int y) {
         target = s_back_r;
     }
     for (int i = 0; !s_pressed_kind && i < s_act_count; i++) {
-        if (hit(s_act_r[i], x, y) && s_act_n[i]->on_tap) {
+        if (hit(s_act_r[i], x, y) && s_act_n[i]->on_tap && !(s_act_n[i]->flags & TOS_F_DISABLED)) {
             s_pressed_kind = 5;
             s_pressed_action = i;
             target = s_act_r[i];
@@ -2182,6 +2206,7 @@ boxes:
     const EpdRect shape = dots_shape(target, &rad, &dark);
     if (dots_on(shape, rad, dark)) {
         s_pressed_mark = s_dot_r;
+        s_mark_gray = s_dot_gray;
         return (tos_present_t){.mode = TOS_REFRESH_DU, .area = s_pressed_mark};
     }
     s_pressed_mark = press_mark(target, bar);

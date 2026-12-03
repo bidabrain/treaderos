@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 虎扑（设备部分），界面照 Treader 的虎扑标签：顶部分段“推荐 | 关注 | 比分”，下面“刷新”和“专区”两个按钮。
+// 虎扑（设备部分），界面照 Treader 的虎扑标签：顶部分段“推荐 | 关注 | 比分”，标题栏右边是刷新图标，下面一个“专区”按钮。
 // - 虎扑是论坛，内容太多，宿主不定时去拉：设备点什么，才请宿主去取什么。
 // - 推荐和关注是帖子卡片（推荐带宿主裁好的灰度封面，存在打包缓存里）；关注的是专区（存在设备上，最多 12 个），刷新时
 //   宿主取这几个专区的第一页混排。
@@ -9,7 +9,7 @@
 //   直接读卡上的，超过了重新向宿主要，取不到就读旧的。
 // - 主帖只有文字（不超过 5000 字）时不做 EPUB：正文直接显示在帖子页“正文”这一栏，回复在“回复”栏。
 // - 比分：NBA、CBA、英超、LOL、网球的赛程，一次一天；已结束的比赛点进去看球员评分。
-// Hupu (device half), laid out after Treader's Hupu tab: "推荐 | 关注 | 比分" on top with "刷新" and "专区" buttons below.
+// Hupu (device half), laid out after Treader's Hupu tab: "推荐 | 关注 | 比分" on top, a refresh icon in the title bar and a "专区" button below.
 // - Hupu is a forum with far too much content, so the host never pulls on a timer: the host fetches only what the
 //   device asks for.
 // - Recommended and followed lists are post cards (recommended ones carry a gray cover cropped by the host, kept in a
@@ -434,15 +434,9 @@ function mainPage() {
       fetchThumbs();
     },
   }];
-  // 刷新、专区是普通按钮（不用底栏，底栏每页都要留出一大块）。/ Refresh and zones are plain buttons (no dock, which
-  // takes a large strip on every page).
-  body.push({
-    type: "stack",
-    items: [
-      { type: "button", text: "刷新", onTap: () => loadList(true) },
-      { type: "button", text: "专区", onTap: openZones },
-    ],
-  });
+  // 专区是普通按钮（不用底栏，底栏每页都要留出一大块）。/ Zones is a plain button (no dock, which takes a large strip
+  // on every page).
+  body.push({ type: "button", text: "专区", onTap: openZones });
   if (seg === "score") {
     body.push({
       type: "tabs",
@@ -481,7 +475,10 @@ function mainPage() {
     }
   }
   // 看完帖子返回停在刚才那页。/ Back from a post lands on the same page.
-  ui.render({ title: "虎扑", back: true, body }, { keepPage: "list-" + seg });
+  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
+  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
+  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => loadList(true) }];
+  ui.render({ title: "虎扑", back: true, body, actions }, { keepPage: "list-" + seg });
 }
 
 function zonesPage() {
@@ -516,13 +513,7 @@ function zonePage(me) {
       moreThreads(me, true);
     },
   }];
-  body.push({
-    type: "stack",
-    items: [
-      { type: "button", text: followed(me.zone.id) ? "取消关注" : "关注这个专区", primary: !followed(me.zone.id), onTap: () => toggleFollow(me.zone) },
-      { type: "button", text: "刷新", onTap: () => moreThreads(me, true) },
-    ],
-  });
+  body.push({ type: "button", text: followed(me.zone.id) ? "取消关注" : "关注这个专区", primary: !followed(me.zone.id), onTap: () => toggleFollow(me.zone) });
   head(body);
   if (me.skipped) body.push({ type: "section", text: "前面 " + me.skipped + " 条已收起，点刷新回到最新" });
   for (const b of me.items) body.push(card({ ...b, zone: me.zone.name }, false));
@@ -530,7 +521,8 @@ function zonePage(me) {
     if (me.end) body.push({ type: "section", text: "没有更多了" });
     else body.push({ type: "button", text: "加载更多", onTap: () => moreThreads(me, false) });
   }
-  ui.render({ title: me.zone.name, back: true, body }, { keepPage: "zone-" + me.zone.name });
+  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => moreThreads(me, true) }];
+  ui.render({ title: me.zone.name, back: true, body, actions }, { keepPage: "zone-" + me.zone.name });
 }
 
 function ratingPage(me) {

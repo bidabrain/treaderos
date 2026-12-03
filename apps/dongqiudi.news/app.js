@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 懂球帝（设备部分），界面照虎扑应用：顶上分类（热门、头条、各联赛……，分类多时两行加“更多”），下面“刷新”，再下面
+// 懂球帝（设备部分），界面照虎扑应用：顶上分类（热门、头条、各联赛……，分类多时两行加“更多”），刷新在标题栏右边，下面
 // 是新闻卡片（左边灰度封面、标题、时间和评论数，视频标出来），翻到最后“加载更多”。
 // - 宿主不定时去拉：设备点什么，才请宿主去取什么。每个分类的列表存在设备上，离线也能看上次的。
 // - 点开一篇：带图的正文由宿主做成一本小 EPUB（图片穿插在文字中间），存进应用缓存（最多 30 篇、48 MB，旧的先删），
 //   直接用系统阅读页看，看完回到文章页的评论；只有文字的正文不做 EPUB，直接显示在文章页“正文”这一栏（照虎扑）。
 //   顶上“正文 | 评论 N”，评论是纯文字。两小时内再打开直接读卡上的。
 // Dongqiudi (device half), laid out like the Hupu app: tabs on top (hot, headlines, each league, ...; two rows plus
-// "更多" when there are many), "刷新" below, then news cards (a gray cover on the left, the title, time and comment
+// "更多" when there are many), refresh in the title bar, then news cards (a gray cover on the left, the title, time and comment
 // count, videos marked) with "加载更多" at the end.
 // - The host never pulls on a timer: it fetches only what the device asks for. Each tab's list is kept on the device
 //   and readable offline.
@@ -304,7 +304,6 @@ function mainPage() {
       },
     });
   }
-  body.push({ type: "button", text: "刷新", onTap: () => loadList(true) });
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   const items = lists[tab] || [];
@@ -315,7 +314,10 @@ function mainPage() {
     else body.push({ type: "section", text: "没有更早的了" });
   }
   // 看完文章回来停在刚才那页。/ Back from an article lands on the same page.
-  ui.render({ title: "懂球帝", back: true, body }, { keepPage: "list-" + tab });
+  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
+  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
+  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => loadList(true) }];
+  ui.render({ title: "懂球帝", back: true, body, actions }, { keepPage: "list-" + tab });
 }
 
 function loadingPage() {

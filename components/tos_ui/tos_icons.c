@@ -2,19 +2,19 @@
  * SPDX-FileCopyrightText: 2026 Treader contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * 中文：图标，风格照 Firefox OS / webOS：桌面应用是圆形图块（上浅下深的灰、下方一圈淡阴影），中间一个白色扁平
- * 图形；底栏按钮只画深色图形。图形是内置的一套（书、漫画、Wi-Fi、齿轮……），由圆、圆弧、粗线段、圆角矩形拼成，
- * 2×2 超采样抗锯齿；微信读书、微博、小红书、X 照各自官方图标的样子和底色深浅。应用包可以带自己的 PNG / JPEG
- * （裁成圆），都没有就是通用的应用图形，图块上不写字。画好的图块按“图标 + 边长”缓存在 PSRAM 里，换页、局部刷新
- * 不用重算。
+ * 中文：图标，单色 Material 风格：桌面应用是浅灰圆角方块，中间一个黑色扁平图形，没有渐变和阴影（墨量少，切页残影
+ * 少）；底栏按钮只画黑色图形。图形是内置的一套（书、漫画、Wi-Fi、齿轮……），由圆、圆弧、粗线段、圆角矩形拼成，
+ * 2×2 超采样抗锯齿；微信读书、小红书、X 照各自官方图标用黑底白图形，微博用浅底。应用包可以带自己的 PNG / JPEG
+ * （裁成圆角方块），都没有就是通用的应用图形，图块上不写字。画好的图块按“图标 + 边长”缓存在 PSRAM 里，换页、局部
+ * 刷新不用重算。
  *
- * English: Icons in the Firefox OS / webOS style: launcher apps are round tiles (gray, lighter at the top, with a
- * faint shadow below) carrying a flat white pictogram; dock buttons draw the pictogram alone in a dark tone. The
- * pictograms are a built-in set (book, comic, Wi-Fi, gear…) composed of discs, arcs, thick segments and rounded
- * rectangles with 2×2 supersampling; WeRead, Weibo, Xiaohongshu and X follow their official icons in shape and
- * tone. A package may bring its own PNG / JPEG (cropped round); with neither the tile shows a generic app pictogram,
- * never text. Drawn tiles are cached in PSRAM by icon and size, so page turns and partial refreshes do not recompute
- * them.
+ * English: Icons in a monochrome Material style: launcher apps are light gray rounded squares carrying a flat black
+ * pictogram, with no gradient or shadow (less ink and less ghosting on page turns); dock buttons draw the pictogram
+ * alone in black. The pictograms are a built-in set (book, comic, Wi-Fi, gear…) composed of discs, arcs, thick
+ * segments and rounded rectangles with 2×2 supersampling; WeRead, Xiaohongshu and X follow their official icons as
+ * white on black, Weibo on a light tile. A package may bring its own PNG / JPEG (cropped to a rounded square); with
+ * neither the tile shows a generic app pictogram, never text. Drawn tiles are cached in PSRAM by icon and size, so
+ * page turns and partial refreshes do not recompute them.
  *
  * 冻结：只画进帧缓冲，不碰文件以外的东西；图标名只认内置表，其它当文件路径或通用图形。
  * Frozen: draws into the framebuffer only; an icon name is looked up in the built-in table, anything else is a file
@@ -216,17 +216,17 @@ static const prim_t G_APP[] = {
 // in bold type rather than as a pictogram.
 static const prim_t G_NONE[] = {DISC(0, 0, 0)};
 
-// 图块底色：上、下两端的灰（深色图块配白图形，浅色图块配深图形），对应各自官方图标的深浅。
-// Tile tone: grays at the top and bottom (dark tiles carry white pictograms, light tiles dark ones), matching the
-// lightness of each official icon.
+// 图块底色：top 是底色（bottom 留着不用，旧的渐变），ink、ink2 是图形的两种颜色；默认浅灰底黑图形，照官方图标的
+// 用黑底白图形。/ Tile tone: top is the fill (bottom is unused, left from the old gradient); ink and ink2 are the two
+// pictogram inks. Light gray with black by default; official icons use white on black.
 typedef struct {
     uint8_t top, bottom, ink, ink2;
     const char* word;   // 用字代替图形（只给官方图标就是字的） / A wordmark instead of a pictogram (only where the
                         // official icon is one)
 } tone_t;
 
-#define DARK {0x60, 0x2C, 0xFF, 0xC0, NULL}
-#define G(name, arr) {name, arr, sizeof(arr) / sizeof(arr[0]), DARK}
+#define LIGHT {0xE4, 0xE4, 0x00, 0x60, NULL}
+#define G(name, arr) {name, arr, sizeof(arr) / sizeof(arr[0]), LIGHT}
 #define GT(name, arr, ...) {name, arr, sizeof(arr) / sizeof(arr[0]), {__VA_ARGS__}}
 static const struct {
     const char* name;
@@ -242,10 +242,10 @@ static const struct {
     G("list", G_LIST),       G("grid", G_GRID),
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
     G("clock", G_CLOCK),
-    GT("x", G_X, 0x30, 0x08, 0xFF, 0xFF, NULL),
-    GT("weread", G_WEREAD, 0x9A, 0x6A, 0xFF, 0xFF, NULL),
-    GT("weibo", G_WEIBO, 0xFA, 0xE4, 0x30, 0x80, NULL),
-    GT("xhs", G_NONE, 0x58, 0x30, 0xFF, 0xFF, "小红书"),
+    GT("x", G_X, 0x00, 0x00, 0xFF, 0xFF, NULL),
+    GT("weread", G_WEREAD, 0x00, 0x00, 0xFF, 0xFF, NULL),
+    GT("weibo", G_WEIBO, 0xE4, 0xE4, 0x00, 0x80, NULL),
+    GT("xhs", G_NONE, 0x00, 0x00, 0xFF, 0xFF, "小红书"),
 };
 
 static int glyph_find(const char* name) {
@@ -379,6 +379,11 @@ static bool disk_key(const tile_t* t, const char* key, int glyph, bool file, cha
         h = fnv(h, GLYPHS[glyph].p, sizeof(prim_t) * (size_t)GLYPHS[glyph].n);
         h = fnv(h, &GLYPHS[glyph].tone, sizeof(GLYPHS[glyph].tone.top) * 4);
     }
+    // 图块的画法换过就重算（2 是圆角方块）。/ Recompute when the tile design changes (2 is the rounded square).
+    {
+        const int design = 2;
+        h = fnv(h, &design, sizeof(design));
+    }
     snprintf(out, cap, ICON_PACK "#t%d-%08lx", t->size, (unsigned long)h);
     return true;
 }
@@ -404,47 +409,34 @@ static void disk_save(const tile_t* t, const char* key, int glyph, bool file) {
 
 /* ---- 画图块 / Drawing tiles ---- */
 
-#define SHADE 0xD8         // 阴影 / Shadow
-#define RIM 0x40           // 浅色图块的描边 / Outline of light tiles
-
-// 在 size×size 里算一个图块：圆的图块、往下错开的阴影、图形或图片。/ Compute one tile in size×size: the round tile,
-// its shadow shifted down, and the pictogram or picture.
+// 在 size×size 里算一个图块：白底上一个圆角方块（边长 0.88，圆角 0.26），里面是图形或图片。/ Compute one tile in
+// size×size: a rounded square (0.88 of the side, corners 0.26) on white, holding the pictogram or picture.
 static void render_tile(uint8_t* out, int size, int glyph, const uint8_t* img, int iw, int ih) {
-    const float c = size / 2.0f, rt = size * 0.45f, sh = size * 0.035f, gs = size * 0.27f;
-    const float cy = c - sh;
+    const float c = size / 2.0f, half = size * 0.44f, rad = size * 0.26f, gs = size * 0.27f;
     const tone_t tone = GLYPHS[glyph].tone;
-    const bool light = tone.top > 0xC0;
-    const float rim = size * 0.025f;
     for (int y = 0; y < size; y++) {
-        const int grad = tone.top + (tone.bottom - tone.top) * y / size;
         for (int x = 0; x < size; x++) {
             int sum = 0;
             for (int s = 0; s < 4; s++) {
                 const float px = x + 0.25f + 0.5f * (s & 1), py = y + 0.25f + 0.5f * (s >> 1);
-                const float dx = px - c, dy = py - cy, dsy = py - (cy + 2 * sh);
+                const float dx = px - c, dy = py - c;
+                // 到圆角方块边的距离：四个角按圆算。/ Inside the rounded square: the corners are circles.
+                const float ax = fabsf(dx) - (half - rad), ay = fabsf(dy) - (half - rad);
+                const bool inside = fabsf(dx) <= half && fabsf(dy) <= half &&
+                                    (ax <= 0 || ay <= 0 || ax * ax + ay * ay <= rad * rad);
                 int v = 0xFF;
-                const float d2 = dx * dx + dy * dy;
-                if (d2 <= rt * rt) {
+                if (inside) {
                     if (img) {
-                        const int ix = (int)((px - (c - rt)) * iw / (2 * rt)), iy = (int)((py - (cy - rt)) * ih / (2 * rt));
+                        const int ix = (int)((px - (c - half)) * iw / (2 * half)), iy = (int)((py - (c - half)) * ih / (2 * half));
                         v = img[(iy < 0 ? 0 : iy >= ih ? ih - 1 : iy) * iw + (ix < 0 ? 0 : ix >= iw ? iw - 1 : ix)];
                     } else {
                         const int ink = glyph_ink(glyph, dx / gs, dy / gs);
-                        v = ink == 1 ? tone.ink : ink == 2 ? tone.ink2 : grad;
-                        // 边上一圈：浅色图块描深边，深色图块上半圈提亮（Firefox OS 的高光）。/ The edge: light tiles get
-                        // a dark outline, dark tiles a lighter upper rim (the Firefox OS highlight).
-                        if (!ink && d2 >= (rt - rim) * (rt - rim)) v = light ? RIM : dy < 0 ? grad + 0x28 : grad;
+                        v = ink == 1 ? tone.ink : ink == 2 ? tone.ink2 : tone.top;
                     }
-                } else if (dx * dx + dsy * dsy <= rt * rt) {
-                    v = SHADE;
                 }
                 sum += v;
             }
-            // 4×4 有序抖动，16 级灰下渐变不出条纹。/ 4×4 ordered dither so the gradient shows no bands in 16 grays.
-            static const int8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-            int v = sum / 4;
-            if (v > 0x10 && v < 0xF0) v += BAYER[y & 3][x & 3] - 8;
-            out[y * size + x] = (uint8_t)(v < 0 ? 0 : v > 0xFF ? 0xFF : v);
+            out[y * size + x] = (uint8_t)(sum / 4);
         }
     }
 }
@@ -503,7 +495,7 @@ void ticon_tile(int x0, int y0, int size, const char* icon, const char* name) {
     if (word) {
         const int px = size * 25 / 100;
         tui_bold(true);
-        tui_text(x0 + size / 2, y0 + size / 2 - (int)(size * 0.035f) - px * 6 / 10, px, word, EPD_DRAW_ALIGN_CENTER,
+        tui_text(x0 + size / 2, y0 + size / 2 - px * 6 / 10, px, word, EPD_DRAW_ALIGN_CENTER,
                  GLYPHS[glyph].tone.ink, 0x00, true);
         tui_bold(false);
     }
@@ -672,20 +664,13 @@ bool ticon_thumb(EpdRect r, const char* path) {
 
 void ticon_badge(int x0, int y0, int size, const char* icon) {
     const int g = icon && icon[0] != '/' ? glyph_find(icon) : -1;
-    // 照官方做的配色、字标、图片：用它的图块；通用的深色图块图形才画成浅灰圆底黑图形。/ Official colours, wordmarks
-    // and pictures use their tile; only the plain dark-tile pictograms become a black glyph on a light gray circle.
-    if (g < 0 || GLYPHS[g].tone.word || GLYPHS[g].tone.top != 0x60) {
+    // 照官方做的配色、字标、图片：用它的图块；默认浅灰的图形只画黑色图形，不要底。/ Official colours, wordmarks and
+    // pictures use their tile; plain light pictograms draw just the black glyph with no backing.
+    if (g < 0 || GLYPHS[g].tone.word || GLYPHS[g].tone.top != 0xE4 || GLYPHS[g].tone.ink2 != 0x60) {
         ticon_tile(x0, y0, size, icon, NULL);
         return;
     }
-    const int r = size / 2;
-    uint8_t* fb = tui_fb();
-    for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++) {
-            const int dx = 2 * x + 1 - size, dy = 2 * y + 1 - size;
-            if (dx * dx + dy * dy <= 4 * r * r) epd_draw_pixel(x0 + x, y0 + y, 0xDD, fb);
-        }
-    ticon_glyph(x0 + r, y0 + r, size * 52 / 100, icon, 0x00);
+    ticon_glyph(x0 + size / 2, y0 + size / 2, size * 60 / 100, icon, 0x00);
 }
 
 void ticon_glyph(int cx, int cy, int size, const char* icon, uint8_t ink) {

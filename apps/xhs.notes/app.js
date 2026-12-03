@@ -400,9 +400,6 @@ function listPage() {
       draw();
     },
   });
-  // 刷新是一个普通按钮（不占底栏，底栏每页都要留出一大块）。/ Refresh is a plain button (not a dock, which takes a
-  // large strip on every page).
-  body.push({ type: "button", text: "刷新", onTap: refresh });
   if (status && status.paused) {
     body.push({ type: "text", text: "已暂停：" + status.paused + "。在宿主面板“远程画面”里处理好，再点继续。" });
     body.push({ type: "button", text: "继续", primary: true, onTap: resume });
@@ -424,7 +421,10 @@ function listPage() {
     else body.push({ type: "button", text: "加载更早的", onTap: loadOlder });
   }
   // 点进帖子再返回停在刚才那页。/ Back from a post lands on the same page.
-  ui.render({ title: APP.title, back: true, body }, { keepPage: "list-" + seg });
+  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
+  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
+  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: refresh }];
+  ui.render({ title: APP.title, back: true, body, actions }, { keepPage: "list-" + seg });
 }
 
 function postPage() {

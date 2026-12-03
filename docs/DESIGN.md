@@ -299,11 +299,11 @@ ui.render({
 | `page` | `title`、`back`、`actions`、`body`、`footer` |
 | `tabs` / `choice` | 分段选择，`items`、`value`、`onChange` |
 | `list` | `rows`，按页显示，左右滑和翻页条翻页 |
-| `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold`；有 `icon` 时照 Treader 设置页画（浅灰圆底图标、粗体名字、灰字摘要），`pill` 是右边小胶囊 |
+| `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold`；有 `icon` 时画成设置页那种大行（黑色图形、粗体名字、灰字摘要），`pill` 是右边小胶囊 |
 | `grid` | 封面网格，`cells`（`image` 卡上图片路径、`text`、`badge`），缩略图缓存最近 12 张 |
 | `post` | 帖子卡片（照 Treader 的小红书、微博、X 列表）：`author`、`meta`、`text`（`lines` 行）、`image`（`imageLeft` 放左边，否则在正文下面）、`foot`、`dot`、`avatar: false`（评论），一张卡不跨页 |
 | `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |
-| 页面的 `dock` | 底栏胶囊，`[{text, icon, onTap}]` 最多 5 个，每页都在；有底栏时翻页条在底栏上方。应用的常用操作（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传）都放底栏，右上角不放按钮。图标除了应用图标还有 search、refresh、trash、store、list、grid |
+| 页面的 `dock` | 贴底的底栏（白底、上边一道细线），`[{text, icon, onTap}]` 最多 5 个，每页都在；有底栏时翻页条在底栏上方。应用的常用操作（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传）都放底栏，右上角不放按钮。图标除了应用图标还有 search、refresh、trash、store、list、grid |
 | `text` | 正文，支持段落、粗体、灰字；长文按页显示 |
 | `image` | `src`（包内资源 / 远程资源 / 缓存键）、`fit` |
 | `button` / `toggle` / `progress` | 常规控件 |
@@ -479,15 +479,15 @@ Any app can call `ui.transfer`: the system shows a full-screen page with QR code
 
 ### 7.11 桌面和图标 / Launcher and icons
 
-桌面照 Firefox OS 的大图标样式：应用排成一行 4 个的圆形图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑）翻页。底栏是一条胶囊横栏，三个带图标的按钮：左边 Wi-Fi（保存和搜索网络，已经从设置里分出来）、中间应用管理（卸载、重新检查收件箱；卸载时选“卸载”只删应用、数据留着，选“删除数据”再确认一次后连 `Apps/<id>/` 整个删掉）、右边设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。
+桌面（0.0.17 起照单色 Material 风格）：标题是按钟点的问候（早上好、下午好……），下面一条今日塔罗横条（和锁屏同一张牌，“设置 › 显示 › 桌面今日塔罗”可以关，开关存在桌面自己的数据里），再下面应用排成一行 4 个的圆角方块图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑）翻页。底栏是贴底的一整条，三个带图标的按钮：左边 Wi-Fi（保存和搜索网络，已经从设置里分出来）、中间应用管理（卸载、重新检查收件箱；卸载时选“卸载”只删应用、数据留着，选“删除数据”再确认一次后连 `Apps/<id>/` 整个删掉）、右边设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。
 
-图标风格照 Firefox OS / webOS：圆形图块（上浅下深的灰，抖动成 16 级灰，下方一圈淡阴影），中间一个白色扁平图形。manifest 的 `icon` 可以是内置图形名（`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`），或照官方图标做的 `weread`（摊开的书，中灰底）、`weibo`（眼睛和信号弧，浅底深图）、`xhs`（“小红书”字标，官方图标本身就是字）、`x`（黑底）；也可以是包里的图片路径（如 `assets/icon.png`，裁成圆）；都没有就是通用的 `app` 图形，图块上不写字。画好的图块按图标和边长缓存在 PSRAM。底栏按钮只画深色图形。
+图标风格（0.0.17 起）：浅灰圆角方块，中间一个黑色扁平图形，没有渐变和阴影，墨量少、切页残影少；以前是 Firefox OS 式的深灰圆形图块。manifest 的 `icon` 可以是内置图形名（`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`），或照官方图标做的 `weread`（摊开的书，黑底）、`weibo`（眼睛和信号弧，浅底深图）、`xhs`（“小红书”字标，黑底，官方图标本身就是字）、`x`（黑底）；也可以是包里的图片路径（如 `assets/icon.png`，裁成圆角方块）；都没有就是通用的 `app` 图形，图块上不写字。画好的图块按图标和边长缓存在 PSRAM。底栏按钮只画深色图形。
 
 **屏下三键照安卓**：左键返回（键盘开着时是取消）、中键 Home（回桌面首页，按住 0.5 秒是整屏 GC16 刷新）、右键“最近”（最近打开过的应用，新的在前，点一下接着用，可以清空）。阅读页（看书、漫画、大图）也一样：翻页靠点屏幕左右，左键返回时先收起工具条、目录、菜单，在正文就退出阅读页回到原来的应用。按 Home 或右键离开阅读页时，系统先关掉阅读页、把位置交给应用（和点返回一样），再回桌面。“最近”只存在内存里、只记打开成功的应用、不含桌面；每次重读应用列表（装、卸、换卡）都去掉已经不在的，所以卸掉的应用不会出现；重新装回来的也要打开一次才回到“最近”。桌面排列里卸掉的应用一起去掉。
 
 Keys follow Android: left is Back, middle is Home (hold 0.5 s for a full refresh), right is Recents; in the reading page left and right still turn pages, and leaving it with Home or Recents first hands the position to the app. Recents lives in memory, records only successful launches, never the launcher, and drops apps that are no longer installed on every reread of the app list.
 
-The launcher follows Firefox OS: round icons four per row with names below, paged with the pager above the dock (or swipes and keys). The dock is a capsule with three icon buttons: Wi-Fi (moved out of Settings), app management and Settings. The order is changed in Settings › desktop order and kept in the launcher's data; new apps follow by name. Icons follow Firefox OS / webOS: a round shaded tile with a flat white pictogram; a manifest `icon` is a built-in pictogram name (WeRead, Weibo, Xiaohongshu and X follow their official icons) or a package picture, falling back to a generic app pictogram, never text.
+The launcher (monochrome Material style from 0.0.17): an hourly greeting as the title, a daily tarot strip (the lock screen's card, switchable in Settings › Display and kept in the launcher's data), then rounded-square icons four per row with names below, paged with the pager above the dock (or swipes and keys). The dock is a full-width bar with three icon buttons: Wi-Fi (moved out of Settings), app management and Settings. The order is changed in Settings › desktop order and kept in the launcher's data; new apps follow by name. Icons are light gray rounded squares with a flat black pictogram (no gradient or shadow, less ink and ghosting); a manifest `icon` is a built-in pictogram name (WeRead, Weibo, Xiaohongshu and X follow their official icons) or a package picture, falling back to a generic app pictogram, never text.
 
 ## 8. 原生组件 / Native components
 

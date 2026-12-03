@@ -52,9 +52,21 @@ function go(p) {
 // 应用管理、设置。刚装的应用用确认框报一下。/ Launcher: a Firefox OS style large-icon grid paged when it does not fit
 // (the pager above the dock, swipes or the keys); the dock capsule has three buttons: Wi-Fi, app management and
 // Settings. Fresh installs are reported in a dialog.
+// 顶上的问候按钟点换；没对过时就只写“你好”。/ The greeting at the top follows the hour; "你好" when the clock was
+// never set.
+function greeting() {
+  const d = new Date();
+  if (d.getFullYear() < 2025) return "你好";
+  const h = d.getHours();
+  return h >= 5 && h < 11 ? "早上好" : h >= 11 && h < 13 ? "中午好" : h >= 13 && h < 18 ? "下午好" : "晚上好";
+}
+
 function homePage() {
   const apps = orderedApps();
   const body = [];
+  // 今日塔罗横条（设置 › 显示里可以关）；没抽过牌时系统不画。/ The daily tarot strip (switchable in Settings ›
+  // Display); the system draws nothing when there is no card.
+  if (storage.get("homeTarot", true)) body.push({ type: "tarot" });
   if (!apps.length) {
     body.push({ type: "text", text: "还没有应用。在“设置”里配对宿主后从宿主同步，或者把 .tpk 包放进 TF 卡的 Apps/.inbox 文件夹，再回到桌面就会自动安装。" });
   }
@@ -72,7 +84,7 @@ function homePage() {
     text: results.map((r) => (r.ok ? r.id + " " + r.version + " 装好了" : r.file + " 没装上：" + r.error)).join("\n"),
     buttons: [{ text: "知道了", primary: true, onTap() { results = []; draw(); } }],
   };
-  ui.render({ title: "", body, dock: DOCK, dialog });
+  ui.render({ title: greeting(), body, dock: DOCK, dialog });
 }
 
 const DOCK = [
@@ -426,6 +438,16 @@ function displayPage() {
     check: tarot,
     onTap() { os.display.setTarot(!tarot); draw(); },
   });
+  // 桌面顶上的今日塔罗横条，和锁屏同一张牌，开关存在桌面自己的数据里。/ The daily tarot strip at the top of the
+  // launcher, the same card as the lock screen; the switch lives in the launcher's own data.
+  const homeTarot = storage.get("homeTarot", true);
+  body.push({
+    type: "row",
+    text: "桌面今日塔罗",
+    sub: "桌面顶上显示今天的牌，和锁屏同一张",
+    check: homeTarot,
+    onTap() { storage.set("homeTarot", !homeTarot); draw(); },
+  });
   body.push({ type: "row", text: "桌面排列", value: orderedApps().length + " 个应用", chevron: true, onTap() { go("order"); } });
   ui.render({ title: "显示", back: true, body });
 }
@@ -690,30 +712,39 @@ async function addNetwork(n) {
 function wifiPage() {
   const known = os.wifi.known();
   const st = os.host.status();
-  const body = [{ type: "section", text: "保存的网络（联网时按这个顺序试）" }];
-  if (!known.length) body.push({ type: "text", text: "还没有保存的 Wi-Fi。在下面搜索附近的网络，点一下输入密码。" });
+  const body = [];
   // 点一个网络：优先使用（排到最前，下次联网先用它）或忘记（只有自己保存的能忘记）。/ Tapping a network: prefer it
   // (to the front, used first next time) or forget it (only our own can be forgotten).
-  known.forEach((k, i) => {
-    const own = k.source === "own";
+  const pick = (k, i) => () => { netPick = { ssid: k.ssid, own: k.source === "own", first: i === 0 }; draw(); };
+  // 连着的网络单独放最上面。/ The connected network goes on top by itself.
+  const on = st.online ? known.findIndex((k) => k.ssid === st.ssid) : -1;
+  if (on >= 0) {
+    const k = known[on];
+    body.push({ type: "section", text: "已连接" });
     body.push({
-      type: "row",
-      text: k.ssid,
-      sub: SOURCE_NAMES[k.source] + (st.online && st.ssid === k.ssid ? " · 已连接" : ""),
-      value: i === 0 ? "最先试" : "",
-      chevron: true,
-      onTap() { netPick = { ssid: k.ssid, own, first: i === 0 }; draw(); },
+      type: "row", icon: "wifi", text: k.ssid, sub: SOURCE_NAMES[k.source] + (on === 0 ? " · 最先试" : ""),
+      chevron: true, onTap: pick(k, on),
+    });
+  }
+  body.push({ type: "section", text: "保存的网络（联网时按这个顺序试）" });
+  if (!known.length) body.push({ type: "text", text: "还没有保存的 Wi-Fi。点右上角的刷新图标搜索附近的网络，点一下输入密码。" });
+  known.forEach((k, i) => {
+    if (i === on) return;
+    body.push({
+      type: "row", icon: "wifi", text: k.ssid, sub: SOURCE_NAMES[k.source], value: i === 0 ? "最先试" : "",
+      chevron: true, onTap: pick(k, i),
     });
   });
   if (note) body.push({ type: "text", text: note });
-  body.push({ type: "section", text: "附近的网络" });
-  body.push({ type: "button", text: scanning ? "正在搜索…" : "搜索附近的网络", disabled: scanning, onTap: scanNearby });
+  body.push({ type: "section", text: scanning ? "附近的网络 · 正在搜索…" : "附近的网络" });
+  if (!nearby && !scanning) body.push({ type: "text", text: "点右上角的刷新图标搜索附近的网络。" });
   if (nearby) {
     if (!nearby.length) body.push({ type: "text", text: "附近没有找到 Wi-Fi。" });
     for (const n of nearby) {
       const saved = known.some((k) => k.ssid === n.ssid);
       body.push({
         type: "row",
+        icon: n.secure ? "lock" : "wifi",
         text: n.ssid,
         sub: signal(n.rssi) + " · " + (n.secure ? "有密码" : "开放"),
         value: saved ? "已保存" : "添加",
@@ -750,7 +781,10 @@ function wifiPage() {
       },
     ],
   };
-  ui.render({ title: "Wi-Fi", back: true, body, dialog });
+  // 搜索在标题栏右边的刷新图标；正在搜时不放，避免连点。/ Scanning is the refresh icon at the right of the title
+  // bar, left out while a scan runs so it cannot be tapped twice.
+  const actions = scanning ? [] : [{ text: "搜索", icon: "refresh", onTap: scanNearby }];
+  ui.render({ title: "Wi-Fi", back: true, body, dialog, actions });
 }
 
 /* ---- 锁屏壁纸 / Lock wallpaper ---- */

@@ -33,20 +33,21 @@ Every block and API an app can use, in one table; details follow in the sections
 | --- | --- | --- | --- |
 | 设备页面 | `title`、`back` | 标题、左上角返回箭头 | 3.1 |
 | 设备页面 | `fullscreen` | 全屏：不画状态栏和标题栏、不留翻页条，底栏照留（固件 0.0.16 起，配 `frame` 用） | 3.1 |
-| 设备页面 | `dock` | 底部胶囊栏，最多 5 个 `{text, icon, onTap, disabled}`（`disabled` 变灰不能点，固件 0.0.15 起）；**应用的操作按钮都放这里** | 3.1 |
+| 设备页面 | `dock` | 贴底的底栏，最多 5 个 `{text, icon, onTap, disabled}`（`disabled` 变灰不能点，固件 0.0.15 起）；**应用的操作按钮都放这里** | 3.1 |
 | 设备页面 | `dialog` | 确认框，最多 3 个按钮 | 3.1 |
-| 设备页面 | `actions` | 右上角文字按钮（旧写法，新应用用 `dock`） | 3.1 |
+| 设备页面 | `actions` | 右上角按钮：文字，或写 `icon` 只画图形、`disabled` 变灰（固件 0.0.17 起），刷新这类放这里；常用操作还是放 `dock` | 3.1 |
 | 设备积木 | `section` | 小标题 | 3.2 |
 | 设备积木 | `text` | 正文段落，自动折行、跨页 | 3.2 |
 | 设备积木 | `row` | 列表行（标题、小字、右边的值、箭头、勾选） | 3.2 |
 | 设备积木 | `button` | 按钮（`primary` 实心、`disabled`） | 3.2 |
 | 设备积木 | `toggle` | 开关行 | 3.2 |
-| 设备积木 | `tabs` | 胶囊选择，多了自动换行、翻页；`value: -1` 当一排可点的标签用 | 3.2 |
+| 设备积木 | `tabs` | 胶囊选择（按文字宽度靠左排），多了自动换行、翻页；`value: -1` 当一排可点的标签用 | 3.2 |
 | 设备积木 | `progress` | 进度条 | 3.2 |
 | 设备积木 | `input` | 点了打开系统键盘 | 3.2 |
 | 设备积木 | `grid` | 三列封面网格（图片或文字封面、角标） | 3.2 |
 | 设备积木 | `post` | 帖子卡片：头像、作者、时间、几行正文、缩略图（左边或正文下面）、赞和评论；也当评论用 | 3.2 |
-| 设备积木 | `apps` | 四列圆形图标 | 3.2 |
+| 设备积木 | `apps` | 四列圆角方块图标 | 3.2 |
+| 设备积木 | `tarot` | 今日塔罗横条，和锁屏同一张牌（固件 0.0.17 起，桌面用） | 3.2 |
 | 设备积木 | `stack` | 一行并排几个积木 | 3.2 |
 | 设备积木 | `qr` | 二维码 | 3.2 |
 | 设备积木 | `canvas` | 画布：按坐标贴图块、画矩形、图案和文字，点按给画布坐标；小游戏、棋盘用（runtime 2，固件 0.0.12 起） | 3.2.1 |
@@ -142,7 +143,7 @@ check fails without it); `author` is optional. Icons show as on the device: buil
 
 ### 2.3 内置图标名
 
-`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格）；设置类分组用的 `server`（服务器）、`display`（显示器）、`lock`（锁）、`info`（信息）、`clock`（时钟）（固件 0.0.15 起），也可以用上面任意一个。图标是 Firefox OS 风格的圆形灰色图块加白色扁平图形；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
+`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格）；设置类分组用的 `server`（服务器）、`display`（显示器）、`lock`（锁）、`info`（信息）、`clock`（时钟）（固件 0.0.15 起），也可以用上面任意一个。图标是单色 Material 风格的浅灰圆角方块加黑色扁平图形（`x`、`xhs`、`weread` 是黑底白图形，固件 0.0.17 起；以前是圆形深灰图块）；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
 
 ### 2.4 最小的 app.js（官方样板）
 
@@ -239,10 +240,10 @@ docker run --rm -v "$PWD:/w" -w /w -v "$PWD/sdcard/ime:/sdcard/ime:ro" gcc:14 ba
 ui.render({
   title: "标题",            // 空字符串且没有 back / actions 的页面（比如桌面）只留状态栏
   back: true,               // 左上角返回箭头（触发 app.onBack）
-  actions: [{ text: "搜索", onTap }],   // 右上角文字按钮，最多 3 个（旧写法，新应用把按钮放 dock）
+  actions: [{ text: "刷新", icon: "refresh", disabled, onTap }],   // 右上角按钮，最多 3 个；写了内置图标名只画图形，disabled 变灰不能点（都是 0.0.17 起，老固件照样画文字、能点）
   body: [ /* 积木 */ ],
   dialog: { title, text, buttons: [{ text, primary, onTap }] },   // 确认框，最多 3 个按钮；出现时只有它能点
-  dock: [{ text, icon, onTap, disabled }], // 底部胶囊栏，最多 5 个（桌面那种），应用的常用操作都放这里；disabled 变灰不能点（0.0.15 起）
+  dock: [{ text, icon, onTap, disabled }], // 贴底的底栏，最多 5 个（桌面那种），应用的常用操作都放这里；disabled 变灰不能点（0.0.15 起）
 });
 ```
 
@@ -258,14 +259,15 @@ ui.render({
 | --- | --- | --- |
 | `section` | `text` | 灰色小标题 |
 | `text` | `text` | 正文段落，自动折行、跨页 |
-| `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边浅灰圆底黑图形（照官方配色的图标画成它的小圆图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
+| `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边黑色图形（照官方配色的图标画成它的小图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
 | `button` | `text`、`primary`、`disabled`、`onTap` | 按钮，`primary` 是实心 |
 | `toggle` | `text`、`value`、`onChange(v)` | 开关行 |
-| `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择。一行等分放得下就等分一行；放不下（比如几十个分类）就照 Treader 排成按文字宽度的两行胶囊，第二行最后一格是“更多 ›”，点了换下一批（系统自己换、不调 `onChange`，下面的内容不动），最多 64 个；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |
+| `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择：按文字宽度从左排（选中的黑底，其余白底细框，固件 0.0.17 起；以前一行放得下时等分一行）；放不下（比如几十个分类）就排成两行，第二行最后一格是“更多 ›”，点了换下一批（系统自己换、不调 `onChange`，下面的内容不动），最多 64 个；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |
 | `progress` | `text`、`value` | 进度条（0～100） |
 | `input` | `text`、`value`、`placeholder`、`chinese`、`onSubmit(v)` | 点了打开系统键盘（含拼音）；`chinese: false` 只开英文键盘（网址、密码） |
 | `grid` | `cells: [{text, badge, image, onTap}]` | 三列封面网格；`image` 是卡上图片路径（见 3.6，JPEG / PNG 或 `fs.makeCover` 做的 `.cov`），没有就画文字封面；缩略图系统缓存最近 12 张 |
-| `apps` | `items: [{text, icon, badge, onTap}]` | 桌面那种四列圆形图标 |
+| `apps` | `items: [{text, icon, badge, onTap}]` | 桌面那种四列圆角方块图标 |
+| `tarot` | （无） | 今日塔罗横条：小牌面、牌名、一句讯息和日期，和锁屏是同一张牌（按日期和设备算，不联网）；时钟从没对过时不占地方。固件 0.0.17 起，老固件不认识会跳过 |
 | `stack` | `items: [积木…]` | 一行里并排几个（等宽），常放两个按钮 |
 | `post` | `author`、`meta`、`text`、`lines`、`image`、`imageLeft`、`avatar`、`dot`、`foot`、`onTap` | 帖子卡片（小红书、微博、X 这类内容流）：头像（名字第一个字）加粗体 `author`，下面一行灰字 `meta`（时间、图数）；`text` 正文最多 `lines` 行（默认 4，`0` 是一页放得下的全部），多出来的用省略号；`image` 是卡上缩略图路径（见 3.6），`imageLeft: true` 放左边（3:4 封面），不写放在正文下面；还没下好的图画浅灰块；`foot` 底边灰字（赞、评论）；`dot: true` 头像上画黑点（没看过）；`avatar: false` 不画头像，当评论用。一张卡总在一页里，放不下就少画几行正文 |
 | `qr` | `value`、`size` | 二维码 |

@@ -835,7 +835,7 @@ int main(int argc, char** argv) {
     launcher();
     tap_text("Wi-Fi");   // 底栏左边：Wi-Fi / The dock's left button: Wi-Fi
     shot("launcher_wifi");
-    tap_text("搜索附近的网络");
+    tap_text("搜索");   // 标题栏右边的刷新图标 / The refresh icon at the right of the title bar
     settle_net();
     shot("launcher_wifi_scan");
     tap_text("Cafe");
@@ -1563,6 +1563,9 @@ int main(int argc, char** argv) {
                                                     tos_pack_stat("build/render/pack/t.pack#after", NULL));
         remove("build/render/pack/t.pack.0");
         remove("build/render/pack/t.pack.1");
+        // 设备上删文件（fs.remove、removeTree、卸载）都会叫它；否则最多一秒后才发现。/ On the device every deletion
+        // (fs.remove, removeTree, uninstall) calls it; otherwise the change shows within a second.
+        tos_pack_recheck();
         check("pack forgets deleted files", !tos_pack_stat("build/render/pack/t.pack#k39", NULL));
         check("pack starts over", tos_pack_put("build/render/pack/t.pack#new", (const uint8_t*)"x", 1) &&
                                       tos_pack_stat("build/render/pack/t.pack#new", NULL));

@@ -223,7 +223,6 @@ function mainPage() {
       if (seg === "timeline") fetchThumbs(timeline);
     },
   }];
-  body.push({ type: "stack", items: [{ type: "button", text: "刷新", onTap: () => (seg === "albums" ? loadAlbums(true) : more(timeline, true)) }] });
   head(body);
   if (seg === "albums") {
     if (albums && !albums.length) body.push({ type: "text", text: "Immich 里还没有相册。" });
@@ -244,15 +243,19 @@ function mainPage() {
     if (!timeline.items.length && !busy && !timeline.more) body.push({ type: "text", text: "Immich 里还没有照片。" });
     grid(body, timeline);
   }
-  ui.render({ title: "Immich", back: true, body }, { keepPage: "main-" + seg });
+  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
+  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
+  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => (seg === "albums" ? loadAlbums(true) : more(timeline, true)) }];
+  ui.render({ title: "Immich", back: true, body, actions }, { keepPage: "main-" + seg });
 }
 
 function albumPage(me) {
-  const body = [{ type: "stack", items: [{ type: "button", text: "刷新", onTap: () => more(me.list, true) }] }];
+  const body = [];
   head(body);
   if (!me.list.items.length && !busy && !me.list.more) body.push({ type: "text", text: "这个相册是空的。" });
   grid(body, me.list);
-  ui.render({ title: me.album.name, back: true, body }, { keepPage: "album-" + me.album.id });
+  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => more(me.list, true) }];
+  ui.render({ title: me.album.name, back: true, body, actions }, { keepPage: "album-" + me.album.id });
 }
 
 function draw() {

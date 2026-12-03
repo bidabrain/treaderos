@@ -419,13 +419,7 @@ function forumPage(me) {
       moreThreads(me, true);
     },
   }];
-  body.push({
-    type: "stack",
-    items: [
-      { type: "button", text: saved(me.kw) ? "取消收藏" : "收藏这个吧", primary: !saved(me.kw), onTap: () => toggleSave(me.kw) },
-      { type: "button", text: "刷新", onTap: () => moreThreads(me, true) },
-    ],
-  });
+  body.push({ type: "button", text: saved(me.kw) ? "取消收藏" : "收藏这个吧", primary: !saved(me.kw), onTap: () => toggleSave(me.kw) });
   head(body);
   if (me.skipped) body.push({ type: "section", text: "前面 " + me.skipped + " 条已收起，点刷新回到最新" });
   for (const b of me.items) body.push(card(b, me));
@@ -433,7 +427,10 @@ function forumPage(me) {
     if (me.end) body.push({ type: "section", text: "没有更多了" });
     else body.push({ type: "button", text: "加载更多", onTap: () => moreThreads(me, false) });
   }
-  ui.render({ title: me.kw + "吧", back: true, body }, { keepPage: "forum-" + me.kw + "-" + sort });
+  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
+  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
+  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => moreThreads(me, true) }];
+  ui.render({ title: me.kw + "吧", back: true, body, actions }, { keepPage: "forum-" + me.kw + "-" + sort });
 }
 
 function postPage(me) {

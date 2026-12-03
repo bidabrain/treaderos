@@ -386,6 +386,7 @@ static void run_jobs(void) {
 }
 
 static void store_flush(void);
+static void stat_forget(void);
 
 // 结束一次进入：处理异常、超时、Promise。返回 false 表示应用已经被结束。/ Finish one entry: exceptions, timeouts
 // and Promise jobs. False means the app has been ended.
@@ -494,7 +495,7 @@ static tos_kind_t kind_of(const char* t) {
         {"button", TOS_BUTTON},   {"toggle", TOS_TOGGLE},   {"progress", TOS_PROGRESS}, {"input", TOS_INPUT},
         {"grid", TOS_GRID},       {"stack", TOS_STACK},     {"divider", TOS_DIVIDER}, {"spacer", TOS_SPACER},
         {"qr", TOS_QR},           {"apps", TOS_APPS},       {"post", TOS_POST},       {"canvas", TOS_CANVAS},
-        {"frame", TOS_FRAME},
+        {"frame", TOS_FRAME},      {"tarot", TOS_TAROT},
     };
     for (size_t i = 0; t && i < sizeof(K) / sizeof(K[0]); i++)
         if (!strcmp(t, K[i].name)) return K[i].kind;
@@ -1085,6 +1086,7 @@ static void handlers_free(handler_t* h, int* n) {
 // ui.render(page, opts): page is {title, back, actions, body}; opts.nav forces a page change.
 static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueConst* argv) {
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.render needs a page object");
+    const int64_t t_render = now_ms();
     build_t b = {.t = tos_tree_new()};
     if (!b.t) return JS_ThrowOutOfMemory(c);
     handlers_free(s_next_handlers, &s_next_handler_n);
@@ -1104,6 +1106,12 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
             tos_node_t* an = tos_add(b.t, root, TOS_ACTION, NULL);
             if (an) {
                 an->text = prop_str(&b, a, "text");
+                // icon（0.0.17 起）：写了内置图标名就只画图形；老固件不认，照样画 text。/ icon (from 0.0.17): a
+                // built-in icon name draws just the pictogram; older firmware ignores it and draws the text.
+                an->value = prop_str(&b, a, "icon");
+                // disabled（0.0.17 起）：变灰不能点（比如正在刷新）。/ disabled (from 0.0.17): grayed out and not
+                // tappable (while refreshing, say).
+                if (prop_bool(a, "disabled")) an->flags |= TOS_F_DISABLED;
                 an->on_tap = prop_fn(a, "onTap", HK_TAP, 0);
             }
             JS_FreeValue(c, a);
@@ -1181,6 +1189,10 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
     }
     snprintf(s_last_title, sizeof(s_last_title), "%s", title ? title : "");
     s_first_render = false;
+    // 页面很大时记一行：把一次进入的耗时拆成“转成积木”和应用自己的脚本。/ Log large pages: splits an entry's time
+    // into converting the blocks and the app's own script.
+    const int64_t t_built = now_ms() - t_render;
+    if (t_built > 100) ESP_LOGI(TAG, "%s: ui.render built in %lld ms", s_app ? s_app->id : "?", (long long)t_built);
     // 新树和它的回调一起换上；还没取走的旧树作废。/ Swap in the new tree with its callbacks; an untaken old tree is
     // dropped.
     if (s_pending) {
@@ -1281,6 +1293,7 @@ static bool store_save(void) {
     mkdirs(dir);
     snprintf(path, sizeof(path), "%s/store.json", dir);
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    stat_forget();
     JSValue json = JS_JSONStringify(s_ctx, s_store, JS_UNDEFINED, JS_UNDEFINED);
     size_t len = 0;
     const char* s = JS_IsException(json) ? NULL : JS_ToCStringLen(s_ctx, &len, json);
@@ -1412,6 +1425,7 @@ static JSValue js_apps(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
 
 // os.install()：装收件箱里的包，返回每个包的结果。/ os.install(): install the inbox, returning each result.
 static JSValue js_install(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    stat_forget();
     static tos_pkg_result_t res[8];
     // 装包可能要好几秒，不算进应用的执行时间。/ Installing can take seconds; it does not count against the app.
     const int64_t saved = s_deadline;
@@ -1457,6 +1471,8 @@ static JSValue js_uninstall(JSContext* c, JSValueConst t, int argc, JSValueConst
     const bool keep = argc > 1 && JS_ToBool(c, argv[1]) > 0;
     const bool builtin = tos_js_find(id) && !pkg_of(tos_js_find(id));
     const bool ok = !builtin && tos_pkg_uninstall(id, keep);
+    tos_pack_recheck();
+    stat_forget();
     JS_FreeCString(c, id);
     tos_js_refresh_apps();
     return JS_NewBool(c, ok);
@@ -1776,6 +1792,139 @@ static bool fat_list(JSContext* c, const char* path, JSValue arr, uint32_t* n) {
 }
 #endif
 
+/* ---- fs.stat 的目录快照 / Directory snapshots for fs.stat ---- */
+
+// FAT 上每次 stat 都从目录头找起：书架画一百本书、每本查两个封面，就是几百次从头找，界面卡一两秒。fs.stat 第一次问到
+// 一个文件夹时用 FatFs 一遍读完它（名字、大小、是不是文件夹），存成快照，之后同一个文件夹里的都在内存里查。快照两秒
+// 过期；应用写、删、复制、下载文件，装卸应用，传书结束，都马上作废。名字按 FAT 的规矩不分大小写（ASCII）；含非 ASCII
+// 字母或短名（~）在快照里没找到时，照旧问一次卡。只在设备上（FatFs）。
+// On FAT every stat walks the directory from its start: a shelf drawing a hundred books with two cover checks each
+// walks it hundreds of times and holds the screen for a second or two. The first fs.stat into a folder reads it in
+// one FatFs pass (names, sizes, folder flags) into a snapshot; later checks in that folder are answered from memory.
+// Snapshots expire after two seconds and are dropped at once when an app writes, removes, copies or downloads files,
+// on installs and uninstalls, and when a transfer ends. Names compare case-insensitively (ASCII) as FAT does; a name
+// with non-ASCII bytes or a short-name tilde that the snapshot lacks is still asked of the card. Device only (FatFs).
+#define SNAP_N 4
+#define SNAP_MS 2000
+#define SNAP_MAX 2000
+
+typedef struct {
+    uint32_t hash;
+    uint32_t size;
+    uint32_t name;   // 名字在 names 里的偏移 / Offset of the name in names
+    bool dir;
+} snap_ent_t;
+
+typedef struct {
+    char path[400];
+    int64_t at;      // 0 是空 / 0 is empty
+    snap_ent_t* v;
+    int n;
+    char* names;
+} snap_t;
+
+static snap_t s_snaps[SNAP_N];
+
+static void stat_forget(void) {
+    for (int i = 0; i < SNAP_N; i++) {
+        heap_caps_free(s_snaps[i].v);
+        heap_caps_free(s_snaps[i].names);
+        memset(&s_snaps[i], 0, sizeof(s_snaps[i]));
+    }
+}
+
+#ifdef ESP_PLATFORM
+static uint32_t name_hash(const char* k) {
+    uint32_t h = 2166136261u;
+    for (; *k; k++) {
+        uint8_t ch = (uint8_t)*k;
+        if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 32);
+        h = (h ^ ch) * 16777619u;
+    }
+    return h;
+}
+
+static snap_t* snap_take(const char* dirpath) {
+    const int64_t now = now_ms();
+    snap_t* free_s = &s_snaps[0];
+    for (int i = 0; i < SNAP_N; i++) {
+        snap_t* sn = &s_snaps[i];
+        if (sn->at && now - sn->at < SNAP_MS && !strcmp(sn->path, dirpath)) return sn;
+        if (!sn->at || sn->at < free_s->at) free_s = sn;
+    }
+    if (strncmp(dirpath, "/sdcard", 7) != 0 || (dirpath[7] && dirpath[7] != '/')) return NULL;
+    char fp[420];
+    snprintf(fp, sizeof(fp), "0:%s", dirpath[7] ? dirpath + 7 : "/");
+    FF_DIR dir;
+    if (f_opendir(&dir, fp) != FR_OK) return NULL;
+    snap_t* sn = free_s;
+    heap_caps_free(sn->v);
+    heap_caps_free(sn->names);
+    memset(sn, 0, sizeof(*sn));
+    size_t cap = 64, ncap = 4096, nlen = 0;
+    sn->v = heap_caps_malloc(cap * sizeof(snap_ent_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    sn->names = heap_caps_malloc(ncap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    bool ok = sn->v && sn->names;
+    FILINFO fi;
+    while (ok && f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
+        if (sn->n >= SNAP_MAX) {
+            ok = false;   // 太大不缓存，照旧问卡 / Too big to snapshot; ask the card as before
+            break;
+        }
+        const size_t l = strlen(fi.fname) + 1;
+        if ((size_t)sn->n == cap) {
+            snap_ent_t* v = heap_caps_realloc(sn->v, cap * 2 * sizeof(snap_ent_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!v) ok = false;
+            else sn->v = v, cap *= 2;
+        }
+        if (ok && nlen + l > ncap) {
+            while (nlen + l > ncap) ncap *= 2;
+            char* nm = heap_caps_realloc(sn->names, ncap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!nm) ok = false;
+            else sn->names = nm;
+        }
+        if (!ok) break;
+        memcpy(sn->names + nlen, fi.fname, l);
+        sn->v[sn->n++] = (snap_ent_t){.hash = name_hash(fi.fname), .size = (uint32_t)fi.fsize, .name = (uint32_t)nlen,
+                                      .dir = (fi.fattrib & AM_DIR) != 0};
+        nlen += l;
+    }
+    f_closedir(&dir);
+    if (!ok) {
+        heap_caps_free(sn->v);
+        heap_caps_free(sn->names);
+        memset(sn, 0, sizeof(*sn));
+        return NULL;
+    }
+    snprintf(sn->path, sizeof(sn->path), "%s", dirpath);
+    sn->at = now;
+    return sn;
+}
+
+// 用快照回答：1 有、0 没有、-1 说不准（调用方去问卡）。/ Answer from a snapshot: 1 present, 0 absent, -1 unsure (the
+// caller asks the card).
+static int snap_stat(const char* path, uint32_t* size, bool* is_dir) {
+    const char* slash = strrchr(path, '/');
+    if (!slash || slash == path || !slash[1] || (size_t)(slash - path) >= sizeof(s_snaps[0].path)) return -1;
+    char dirpath[400];
+    memcpy(dirpath, path, (size_t)(slash - path));
+    dirpath[slash - path] = 0;
+    const char* name = slash + 1;
+    snap_t* sn = snap_take(dirpath);
+    if (!sn) return -1;
+    const uint32_t h = name_hash(name);
+    for (int i = 0; i < sn->n; i++) {
+        if (sn->v[i].hash != h || strcasecmp(sn->names + sn->v[i].name, name)) continue;
+        *size = sn->v[i].size;
+        *is_dir = sn->v[i].dir;
+        return 1;
+    }
+    for (const char* q = name; *q; q++)
+        if ((uint8_t)*q >= 0x80 || *q == '~') return -1;
+    return 0;
+}
+#endif
+
 // fs.list(dir) → [{name, size, dir}]，没有这个目录给空数组。/ An empty array when the folder does not exist.
 static JSValue js_fs_list(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
@@ -1839,6 +1988,19 @@ static JSValue js_fs_stat(JSContext* c, JSValueConst t, int argc, JSValueConst* 
     }
     struct stat st;
     const io_pause_t io = io_pause();
+#ifdef ESP_PLATFORM
+    uint32_t ssize = 0;
+    bool sdir = false;
+    const int known = snap_stat(path, &ssize, &sdir);
+    if (known >= 0) {
+        io_resume(io);
+        if (!known) return JS_NULL;
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "size", JS_NewFloat64(c, (double)ssize));
+        JS_SetPropertyStr(c, o, "dir", JS_NewBool(c, sdir));
+        return o;
+    }
+#endif
     const int rc = stat(path, &st);
     io_resume(io);
     if (rc != 0) return JS_NULL;
@@ -1888,6 +2050,7 @@ static JSValue js_fs_read_text(JSContext* c, JSValueConst t, int argc, JSValueCo
 }
 
 static JSValue js_fs_write_text(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    stat_forget();
     const char* in = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
     if (!in) return JS_EXCEPTION;
     char path[400];
@@ -1930,9 +2093,13 @@ static JSValue js_fs_remove(JSContext* c, JSValueConst t, int argc, JSValueConst
     char pb[200], pk[64];
     if (tos_pack_split(path, pb, sizeof(pb), pk, sizeof(pk))) return JS_NewBool(c, tos_pack_stat(path, NULL) && tos_pack_put(path, NULL, 0));
     struct stat st;
+    stat_forget();
     const bool removed = stat(path, &st) == 0 && !S_ISDIR(st.st_mode) && remove(path) == 0;
     // 删的是书：它在卡上存的目录一起删。/ A book was removed: its stored index goes too.
-    if (removed) tos_ui_read_index_forget(path);
+    if (removed) {
+        tos_ui_read_index_forget(path);
+        tos_pack_recheck();
+    }
     return JS_NewBool(c, removed);
 }
 
@@ -2613,6 +2780,8 @@ static bool xfer_is_link(int job);
 static void net_tick(void) {
     tos_net_result_t r;
     while (tos_net_take(&r)) {
+        // 请求做完了（下载、存文件可能在卡上添了文件）。/ A request finished (a download or save may have added files).
+        stat_forget();
         if (xfer_is_link(r.job)) {
             xfer_link_done(&r);
             tos_net_free(&r);
@@ -2711,6 +2880,7 @@ static uint8_t* cbz_first_page(const char* path, size_t* len) {
 // to 300x400 gray (filled and cropped) and write it to dst (".cov": 4-byte TRC1, 2-byte width, 2-byte height, then one
 // byte per pixel). A grid's image can use it directly.
 static JSValue js_fs_make_cover(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    stat_forget();
     const char* a = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
     const char* b = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
     char src[400], dst[400];
@@ -2848,6 +3018,7 @@ static bool fj_walk(const char* src, const char* dst) {
 }
 
 static void fj_settle(bool ok, const char* why) {
+    stat_forget();
     JSValue fn = ok ? F.resolve : F.reject;
     JSValue arg;
     if (ok) {
@@ -2863,7 +3034,10 @@ static void fj_settle(bool ok, const char* why) {
     JSValue res = F.resolve, rej = F.reject, prog = F.progress;
     F.resolve = F.reject = F.progress = JS_UNDEFINED;
     // 整个文件夹删掉以后，书不在了的目录缓存清掉。/ After a folder removal, drop the indexes whose books are gone.
-    if (ok && !F.copy) tos_ui_read_index_sweep();
+    if (ok && !F.copy) {
+        tos_ui_read_index_sweep();
+        tos_pack_recheck();
+    }
     fj_free();
     call0(fn, 1, &arg);
     if (s_ctx) {
@@ -2971,6 +3145,7 @@ static JSValue fj_start(JSContext* c, JSValueConst opts) {
 }
 
 static JSValue js_fs_copy(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    stat_forget();
     if (F.on) return JS_ThrowTypeError(c, "a file job is already running");
     const char* a = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
     const char* b = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
@@ -3004,6 +3179,7 @@ static JSValue js_fs_copy(JSContext* c, JSValueConst t, int argc, JSValueConst* 
 }
 
 static JSValue js_fs_remove_tree(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    stat_forget();
     if (F.on) return JS_ThrowTypeError(c, "a file job is already running");
     const char* a = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
     char path[400];
@@ -3374,6 +3550,7 @@ static void install_api(void) {
 /* ---- 生命周期 / Lifecycle ---- */
 
 bool tos_js_start(const tos_js_app_t* app) {
+    stat_forget();
     tos_js_stop();
     const int64_t t0 = now_ms();
     size_t bytes = app->heap ? app->heap : TOS_JS_HEAP_DEFAULT;
@@ -3436,6 +3613,7 @@ bool tos_js_start(const tos_js_app_t* app) {
 }
 
 void tos_js_stop(void) {
+    stat_forget();
     if (!s_rt) return;
     // 后台文件操作跟着应用停（复制到一半的删掉）。/ A file job stops with its app (a half copy is removed).
     if (F.on) {
@@ -3513,6 +3691,7 @@ void tos_js_event(tos_event_t ev) {
     // 阅读页：报进度给 onProgress；退出（或打不开，index 为 1）时兑现 ui.read 的 Promise。/ The reading page: report
     // progress to onProgress; on exit (or a failed open, index 1) settle the ui.read Promise.
     if (ev.handler == TOS_H_XFER_STOP) {
+        stat_forget();   // 传进来的书和文件 / Books and files that came in
         xfer_finish(true);
         return;
     }

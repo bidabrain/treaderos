@@ -178,6 +178,30 @@ test("weibo: visitor cookie from the browser, follow and hot rounds, long text, 
   assert.equal((await wb.status(f.ctx)).paused, "");
 });
 
+// 关注帖子多、超过上限时，当前热门里的帖子不能被删（以前拉到过的热门沿用旧时间，排在最旧，一拉回来就被删）。
+// Over the cap with many follow posts, posts on the current hot list must stay (a hot post seen before kept its old
+// time, sorted as oldest and was dropped right after being fetched).
+test("weibo: pruning keeps the current hot list", async () => {
+  const wb = await import("../../apps/weibo.posts/server.js?prune");
+  wb.__setTimeScale(0);
+  const mblog = (id, text) => ({ id, text, user: { screen_name: "博主" }, created_at: "Mon Jan 01 10:00:00 +0800 2024" });
+  const f = fakeCtx(() => ({}), { uids: "1234567", keep: 2 });
+  f.ctx.browser.use = async (fn) => fn({ goto: async () => {} }, { cookies: async () => [{ name: "SUB", value: "s1" }] });
+  f.ctx.fetch = async (url) => {
+    const cid = new URL(url).searchParams.get("containerid") || "";
+    if (cid.startsWith("2304131234567")) return Response.json({ ok: 1, data: { cards: [{ mblog: mblog("5000000001", "关注一") }, { mblog: mblog("5000000002", "关注二") }] } });
+    if (cid.startsWith("102803")) return Response.json({ ok: 1, data: { cards: [{ mblog: mblog("5000000009", "热门一") }, { mblog: mblog("5000000010", "热门二") }] } });
+    return Response.json({ ok: 0 });
+  };
+  await wb.refresh(f.ctx, { seg: "hot" });
+  await Promise.all(f.tasks);
+  await new Promise((r) => setTimeout(r, 5));
+  await wb.refresh(f.ctx, { seg: "follow" });
+  await Promise.all(f.tasks);
+  const hot = (await wb.feed(f.ctx, { seg: "hot" })).posts;
+  assert.deepEqual(hot.map((p) => p.title), ["热门一", "热门二"], "hot posts survive pruning");
+});
+
 test("x: timeline from captured GraphQL, ads dropped, retweets, replies, pauses and the sleep window", async () => {
   const x = await import("../../apps/x.posts/server.js");
   x.__setTimeScale(0);

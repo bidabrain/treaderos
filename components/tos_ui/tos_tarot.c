@@ -297,6 +297,7 @@ static const tarot_card_t CARDS[CARD_COUNT] = {
 static bool s_have;
 static int s_index;
 static bool s_reversed;
+static uint32_t s_key;   // 记下的那 4 字节（日期和牌）/ The stored 4 bytes (date and card)
 
 // 日期和设备 MAC 混成一个数：同一天同一台设备不变，不同设备不同。电脑上测试用固定的假 MAC。
 // Mix the date and the device MAC: fixed for one device on one day, different across devices. Host tests use a fixed
@@ -355,6 +356,7 @@ bool tos_ui_tarot_today(void) {
         }
     }
     s_have = have;
+    s_key = have ? saved : 0;
     if (!have) return false;
     s_index = (int)((saved & 0xff) / 2);
     s_reversed = saved & 1;
@@ -742,4 +744,69 @@ void tos_ui_draw_tarot(int bottom_y) {
     float_wrap(true, TUI_MARGIN, y, text_w, body_px, body_lh, c->advice[side], 2);
 
     float_line(bottom_y);
+}
+
+/* ---- 桌面横条 / Launcher strip ---- */
+
+uint32_t tos_ui_tarot_key(void) { return s_have ? s_key : 0; }
+
+// 一条约 120 高：小牌面（白底黑框、牌号、图案）在左，右边上一行“今日塔罗”和粗体牌名、正逆位，右上角日期，下一行
+// 今日讯息。白底、浅灰细框、字全是黑的（浅灰底上的小字在屏上看不清），只画不响应点按。/ About 120 tall: a small card
+// face (white with a black frame, number and figure) on the left; on the right "今日塔罗" with the bold name and side
+// on top, the date at the top right, and today's message below. White inside a light gray hairline frame with all
+// text black (small type on light gray was hard to read on the panel); drawn only, it takes no taps.
+void tos_ui_draw_tarot_strip(EpdRect r) {
+    if (!s_have) return;
+    const uint8_t BG = TUI_WHITE;
+    const tarot_card_t* c = &CARDS[s_index];
+    const int side = s_reversed ? 1 : 0;
+    tui_stroke_round(r, tui_S(24), 2, TUI_LINE, BG);
+
+    // 小牌面 / The small card face
+    const int ch = r.height - tui_S(32), cw = ch * 62 / 100;
+    const EpdRect card = {r.x + tui_S(20), r.y + (r.height - ch) / 2, cw, ch};
+    tui_stroke_round(card, tui_S(8), 2, TUI_BLACK, TUI_WHITE);
+    const int in = tui_S(5);
+    tui_stroke_round((EpdRect){card.x + in, card.y + in, cw - 2 * in, ch - 2 * in}, tui_S(5), 1, TUI_BLACK, TUI_WHITE);
+    const int npx = tui_S(14);
+    tui_bold(true);
+    tui_text(card.x + cw / 2, s_reversed ? card.y + ch - tui_S(10) - npx : card.y + tui_S(10), npx,
+             card_number(s_index), EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, false);
+    tui_bold(false);
+    s_flip = s_reversed;
+    s_fx = card.x + cw / 2;
+    s_fy = card.y + ch / 2;
+    const int suit = s_index < 22 ? -1 : (s_index - 22) / 14;
+    card_emblem(s_fx, s_fy + (s_reversed ? -tui_S(6) : tui_S(6)), cw * 3 / 10, suit);
+    s_flip = false;
+
+    // 文字 / Text
+    const int tx = card.x + cw + tui_S(22), right = r.x + r.width - tui_S(22);
+    char line[96], fitted[160];
+    const int lpx = tui_S(24), npx2 = tui_S(30), mpx = tui_S(28);
+    const int y1 = r.y + tui_S(20), y2 = r.y + r.height - tui_S(20) - mpx - tui_S(4);
+    // 右上角日期：没对过时就不写。/ The date at the top right, left out when the clock is not set.
+    int date_w = 0;
+    const time_t now = time(NULL);
+    if (now > TIME_VALID_AFTER) {
+        struct tm tm;
+        localtime_r(&now, &tm);
+        static const char* const WD[7] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+        snprintf(line, sizeof(line), "%d月%d日 %s", tm.tm_mon + 1, tm.tm_mday, WD[tm.tm_wday]);
+        tui_text(right, y1 + (npx2 - lpx) / 2, lpx, line, EPD_DRAW_ALIGN_RIGHT, TUI_BLACK, BG, false);
+        date_w = ttf_text_width_px(lpx, line) + tui_S(16);
+    }
+    tui_bold(true);
+    tui_text(tx, y1 + (npx2 - lpx) / 2, lpx, "今日塔罗", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, BG, false);
+    tui_bold(false);
+    const int nx = tx + ttf_text_width_px(lpx, "今日塔罗") + tui_S(14);
+    const char* pos = s_reversed ? "逆位" : "正位";
+    if (strcasecmp(c->name, c->name_en)) snprintf(line, sizeof(line), "%s · %s", c->name, pos);
+    else snprintf(line, sizeof(line), "%s", pos);
+    tui_bold(true);
+    tui_text(nx, y1, npx2, tui_fit(line, npx2, right - date_w - nx, fitted, sizeof(fitted)), EPD_DRAW_ALIGN_LEFT,
+             TUI_BLACK, BG, false);
+    tui_bold(false);
+    tui_text(tx, y2, mpx, tui_fit(c->message[side], mpx, right - tx, fitted, sizeof(fitted)), EPD_DRAW_ALIGN_LEFT,
+             TUI_BLACK, BG, false);
 }

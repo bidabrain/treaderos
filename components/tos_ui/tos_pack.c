@@ -11,6 +11,12 @@
  * current. The first use of a cache scans both segments' record headers (headers only, skipping data) into an index;
  * each later use checks that the current segment still exists (rebuilt after an uninstall, a data wipe or a card swap).
  *
+ * 看段还在不在要读一次卡（stat），一个缓存最多每秒看一次：列表一口气查一百多条缩略图时，每条都 stat 会把界面占住一秒多。
+ * 应用删文件、卸载时调 tos_pack_recheck，下次马上再看。key 用哈希表找，不逐条比。
+ * Checking the segment reads the card (stat), so a cache checks at most once a second: a list asking about a hundred-odd
+ * thumbnails at once used to stat for every one and held the screen for over a second. Deleting files or uninstalling
+ * calls tos_pack_recheck so the next use checks at once. Keys are found through a hash table, not one by one.
+ *
  * 冻结：只写 TF 卡；不建别的小文件。/ Frozen: writes the TF card only; no other small files.
  */
 #include "tos_pack.h"
@@ -23,6 +29,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char* TAG = "tos_pack";
 
@@ -33,6 +40,7 @@ static const char* TAG = "tos_pack";
 #define KEY_MAX 48
 #define DATA_MAX (2 * 1024 * 1024)
 #define MAX_PACKS 6
+#define CHECK_US 1000000   // 段还在不在最多多久看一次 / How often at most to check the segment is still there
 
 typedef struct {
     char key[KEY_MAX];
@@ -50,6 +58,10 @@ typedef struct {
     entry_t* v;
     int n, cap;
     unsigned use;      // 最近用过的顺序，表满了换掉最久没用的 / Recency, to replace the stalest when the table is full
+    int64_t checked;   // 上次看段还在不在的时间（微秒）/ When the segment was last checked (microseconds)
+    int* ht;           // 哈希表：条目下标 + 1，0 是空 / Hash table: entry index + 1, 0 is empty
+    int hcap;          // 表的大小（2 的幂）/ Table size (a power of two)
+    bool hdirty;       // 条目挪动过，下次找之前重建 / Entries moved; rebuild before the next lookup
 } pack_t;
 
 static pack_t s_packs[MAX_PACKS];
@@ -70,15 +82,62 @@ bool tos_pack_split(const char* path, char* base, size_t base_cap, char* key, si
 
 static void seg_path(const pack_t* p, int seg, char* out, size_t cap) { snprintf(out, cap, "%s.%d", p->base, seg); }
 
+static uint32_t key_hash(const char* k) {
+    uint32_t h = 2166136261u;
+    while (*k) h = (h ^ (uint8_t)*k++) * 16777619u;
+    return h;
+}
+
+static void ht_put(pack_t* p, int i) {
+    const int mask = p->hcap - 1;
+    int s = (int)(key_hash(p->v[i].key) & (uint32_t)mask);
+    while (p->ht[s]) s = (s + 1) & mask;
+    p->ht[s] = i + 1;
+}
+
+// 按条目重建哈希表（表至少是条目数的两倍）；内存不够就不用表，退回逐条比。/ Rebuild the hash table from the entries
+// (at least twice the entry count); without memory there is no table and lookups fall back to comparing one by one.
+static void ht_rebuild(pack_t* p) {
+    p->hdirty = false;
+    int want = 64;
+    while (want < p->cap * 2) want *= 2;
+    if (want != p->hcap) {
+        heap_caps_free(p->ht);
+        p->ht = heap_caps_malloc((size_t)want * sizeof(int), PSRAM);
+        p->hcap = p->ht ? want : 0;
+    }
+    if (!p->ht) return;
+    memset(p->ht, 0, (size_t)p->hcap * sizeof(int));
+    for (int i = 0; i < p->n; i++) ht_put(p, i);
+}
+
 static entry_t* find(pack_t* p, const char* key) {
-    for (int i = 0; i < p->n; i++)
-        if (!strcmp(p->v[i].key, key)) return &p->v[i];
+    if (p->hdirty || p->hcap < p->cap * 2) ht_rebuild(p);
+    if (!p->ht) {
+        for (int i = 0; i < p->n; i++)
+            if (!strcmp(p->v[i].key, key)) return &p->v[i];
+        return NULL;
+    }
+    const int mask = p->hcap - 1;
+    for (int s = (int)(key_hash(key) & (uint32_t)mask); p->ht[s]; s = (s + 1) & mask) {
+        // 表里的下标超出条目数说明表过时了：重建再找（不该发生，防住越界）。/ An index past the entry count means
+        // the table is stale: rebuild and look again (should not happen; guards against overruns).
+        if (p->ht[s] > p->n) {
+            p->hdirty = true;
+            return find(p, key);
+        }
+        entry_t* e = &p->v[p->ht[s] - 1];
+        if (!strcmp(e->key, key)) return e;
+    }
     return NULL;
 }
 
 static void drop(pack_t* p, const char* key) {
     entry_t* e = find(p, key);
-    if (e) *e = p->v[--p->n];
+    if (e) {
+        *e = p->v[--p->n];
+        p->hdirty = true;
+    }
 }
 
 static bool add(pack_t* p, const char* key, int seg, uint32_t off, uint32_t len) {
@@ -96,6 +155,8 @@ static bool add(pack_t* p, const char* key, int seg, uint32_t off, uint32_t len)
     e->seg = (uint8_t)seg;
     e->off = off;
     e->len = len;
+    if (p->ht && !p->hdirty && p->hcap >= p->cap * 2) ht_put(p, p->n - 1);
+    else p->hdirty = true;
     return true;
 }
 
@@ -143,6 +204,8 @@ static void scan(pack_t* p, int seg) {
 
 static void load(pack_t* p) {
     p->n = 0;
+    p->hdirty = true;
+    p->checked = esp_timer_get_time();
     p->gen[0] = p->gen[1] = p->end[0] = p->end[1] = 0;
     // 先读旧段再读新段，同 key 新的盖旧的。/ Older segment first, then the newer, so newer entries win.
     char path[220];
@@ -157,6 +220,7 @@ static void load(pack_t* p) {
         // 两段都在：按代数重扫一遍，旧的先。/ Both present: rescan by generation, the older first.
         const int older = p->gen[0] <= p->gen[1] ? 0 : 1;
         p->n = 0;
+        p->hdirty = true;
         scan(p, older);
         scan(p, 1 - older);
     }
@@ -171,7 +235,10 @@ static pack_t* open_pack(const char* base) {
     pack_t* p = NULL;
     for (int i = 0; i < MAX_PACKS; i++)
         if (s_packs[i].loaded && !strcmp(s_packs[i].base, base)) p = &s_packs[i];
-    if (p) {
+    if (p && esp_timer_get_time() - p->checked < CHECK_US) {
+        // 刚看过：不再读卡。/ Checked a moment ago: no card read.
+    } else if (p) {
+        p->checked = esp_timer_get_time();
         char path[220];
         struct stat st;
         seg_path(p, p->cur, path, sizeof(path));
@@ -189,9 +256,13 @@ static pack_t* open_pack(const char* base) {
         }
         entry_t* keep = p->v;
         const int cap = p->cap;
+        int* ht = p->ht;
+        const int hcap = p->hcap;
         memset(p, 0, sizeof(*p));
         p->v = keep;
         p->cap = cap;
+        p->ht = ht;
+        p->hcap = hcap;
         snprintf(p->base, sizeof(p->base), "%s", base);
         load(p);
     }
@@ -223,6 +294,7 @@ static bool rotate(pack_t* p) {
     for (int i = 0; i < p->n;)
         if (p->v[i].seg == next) p->v[i] = p->v[--p->n];
         else i++;
+    p->hdirty = true;
     p->gen[next] = gen;
     p->end[next] = SEG_HDR;
     p->cur = next;
@@ -290,4 +362,8 @@ uint8_t* tos_pack_read(const char* path, size_t* len) {
     }
     if (len) *len = e->len;
     return data;
+}
+
+void tos_pack_recheck(void) {
+    for (int i = 0; i < MAX_PACKS; i++) s_packs[i].checked = 0;
 }
