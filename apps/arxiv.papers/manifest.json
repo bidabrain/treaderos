@@ -1,0 +1,23 @@
+{
+  "id": "arxiv.papers",
+  "name": { "zh": "arXiv", "en": "arXiv" },
+  "description": { "zh": "arXiv 论文：宿主面板里选要订阅的分类，设备上看每天的新论文、按标题作者摘要搜索、看摘要、收藏；不用登录", "en": "arXiv papers: pick the categories to follow on the host panel, then browse each day's new papers, search titles, authors and abstracts, read abstracts and keep favourites on the device; no sign-in" },
+  "version": "0.2.3",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["list", "abstract", "search", "favs", "fav", "fulltext", "screen"]
+  },
+  "server": {
+    "hosts": ["arxiv.org"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": "缓存" },
+    { "key": "cacheMB", "type": "number", "label": "宿主上全文缓存最多多大（MB，收藏的不算）", "default": 500, "min": 50, "max": 20000 }
+  ],
+  "panel": {
+    "functions": ["pickGroup", "pickArchive", "addSub", "removeSub", "reloadTaxonomy"]
+  }
+}

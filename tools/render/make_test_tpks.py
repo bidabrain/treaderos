@@ -7,6 +7,7 @@ Build packages for the host install test: the sample apps in apps/, plus an upgr
 broken packages, into build/tpk-test/.
 """
 import json
+import struct
 import sys
 import zipfile
 from pathlib import Path
@@ -39,7 +40,7 @@ for d in sorted([*Path("apps").iterdir(), *Path("tools/render/test-apps").iterdi
         pack(d, OUT)
 # 测试用到的官方应用另存一份不带版本号的，测试按名字取，升版本不用改测试。/ Official apps the test uses also get a copy
 # without the version, which the test opens by name, so a version bump needs no test change.
-for app_id in ("xhs.notes", "weibo.posts", "x.posts", "hupu.bbs", "tomato.books", "webtoon.comics", "weread.books", "jjwxc.books", "qidian.books", "dongqiudi.news", "weather.now", "demo.board",
+for app_id in ("xhs.notes", "weibo.posts", "x.posts", "hupu.bbs", "tomato.books", "webtoon.comics", "weread.books", "jjwxc.books", "qidian.books", "dongqiudi.news", "arxiv.papers", "weather.now", "demo.board",
                "library.books", "library.comics", "library.pictures", "library.files", "library.todo"):
     (OUT / f"{app_id}-current.tpk").write_bytes(next(OUT.glob(f"{app_id}-[0-9]*.tpk")).read_bytes())
 
@@ -95,3 +96,18 @@ with zipfile.ZipFile(OUT / "cover-test.epub", "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("OEBPS/images/cover.png", gray_png(240, 320, 24))
     z.writestr("OEBPS/text/1.xhtml", chap)
 print(f"{OUT / 'cover-test.epub'}")
+
+# arXiv 阅读页用的测试帧：684×1136 的关键帧，白底加几条黑横杠（第几屏就几条）。/ Test frames for the arXiv reader:
+# 684x1136 keyframes, white with black bars (as many as the screen number).
+def tfrm(w, h, bars):
+    chunks = []
+    def fill(x, y, cw, ch, g):
+        data = struct.pack("<HHHHB", x, y, cw, ch, g)
+        chunks.append(struct.pack("<BBBBI", 0x05, 0, 0, 0, len(data)) + data)
+    fill(0, 0, w, h, 15)
+    for i in range(bars):
+        fill(40, 60 + i * 90, w - 80, 40, 0)
+    head = b"TFRM" + struct.pack("<BBHHHIIHH", 1, 1, 0, w, h, 1, 0, len(chunks), 0)
+    return head + b"".join(chunks)
+for i in range(3):
+    (OUT / f"arxiv-screen-{i}.tfrm").write_bytes(tfrm(684, 1136, i + 1))

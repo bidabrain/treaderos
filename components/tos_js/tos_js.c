@@ -853,13 +853,23 @@ static void frame_tick(void) {
         snprintf(path, sizeof(path), "%s", e->file);
         e->file[0] = 0;
         const int64_t t0 = now_ms();
+        // 按文件大小要内存（一帧一般几十 KB），不再固定要 512 KB：读书时 PSRAM 零碎，要不到那么大一块，每屏都会失败。
+        // Allocate the file's size (a frame is usually tens of KB) rather than a fixed 512 KB: while reading, PSRAM is
+        // fragmented and a block that large is often unavailable, which failed every screen.
         FILE* f = fopen(path, "rb");
-        uint8_t* buf = f ? heap_caps_malloc(FRAME_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
-        const size_t n = buf ? fread(buf, 1, FRAME_MAX_BYTES, f) : 0;
+        long size = -1;
+        if (f && fseek(f, 0, SEEK_END) == 0) {
+            size = ftell(f);
+            fseek(f, 0, SEEK_SET);
+        }
+        const bool fits = size > 0 && size <= FRAME_MAX_BYTES;
+        uint8_t* buf = fits ? heap_caps_malloc((size_t)size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+        const size_t n = buf ? fread(buf, 1, (size_t)size, f) : 0;
         if (f) fclose(f);
         if (!n) {
-            const tos_frame_result_t r = {.err = TOS_FRAME_BAD_FORMAT};
-            frame_report(e, &r, 0, t0, f ? "empty or too large" : "file not found");
+            const tos_frame_result_t r = {.err = fits && !buf ? TOS_FRAME_NO_MEMORY : TOS_FRAME_BAD_FORMAT};
+            frame_report(e, &r, 0, t0, !f ? "file not found" : size <= 0 ? "empty file" : !fits ? "file too large" :
+                                       !buf ? "no memory for the file" : "read failed");
         } else {
             frame_feed(e, buf, n, t0);
         }

@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.18
+
+- 应用从卡上读远程画面的帧文件时按文件大小要内存，不再固定要 512 KB：内存零碎时（比如 arXiv 看全文）每屏都打不开的问题修好了。
+
 ## 0.0.17
 
 - 界面换成单色 Material 风格，功能不变：桌面图标改成浅灰圆角方块（墨量少、切页残影少），分段选择改成靠左的小胶囊，底栏改成贴底的一整条，翻页条改成两个圆形箭头加页码圆点，设置行的图标去掉圆底，阅读工具条的按钮去掉描边；看书时书名和页码挪到顶上，底下一道细进度线（分页位置不变）。

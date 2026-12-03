@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "tos_net.h"
 
@@ -18,6 +19,7 @@ static tos_net_status_t s_st = {.lock_idle = 2, .time_auto = true};
 
 static int s_seq, s_ready[16], s_n, s_scan_job, s_link_job[16], s_link_mode[16], s_link_n;
 static char s_path[16][160];   // 排着的请求的路径 / Paths of the queued requests
+static char s_save[16][400];   // 要写进的文件（remote.save），空是不写 / File to write the body to (remote.save), empty for none
 // 测试用：给了就按路径回答宿主请求（返回 NULL 仍是离线）。/ For tests: when set, answers host requests by path (NULL
 // stays offline).
 const char* (*g_net_answer)(const char* path);
@@ -78,12 +80,14 @@ int tos_net_submit_link(int mode) {
 int tos_net_submit_release(void) {
     if (s_n >= 16) return 0;
     snprintf(s_path[s_n], sizeof(s_path[0]), "github:release");
+    s_save[s_n][0] = 0;
     s_ready[s_n++] = ++s_seq;
     return s_seq;
 }
 
 int tos_net_submit_scan(void) {
     if (s_n >= 16) return 0;
+    s_path[s_n][0] = s_save[s_n][0] = 0;
     s_ready[s_n++] = ++s_seq;
     s_scan_job = s_seq;
     return s_seq;
@@ -121,6 +125,7 @@ esp_err_t tos_net_set_token(const char* token) { return ESP_OK; }
 int tos_net_submit(const tos_net_req_t* req) {
     if (s_n >= 16) return 0;
     snprintf(s_path[s_n], sizeof(s_path[0]), "%s", req->path ? req->path : "");
+    snprintf(s_save[s_n], sizeof(s_save[0]), "%s", req->save_to ? req->save_to : "");
     s_ready[s_n++] = ++s_seq;
     return s_seq;
 }
@@ -136,7 +141,10 @@ bool tos_net_take(tos_net_result_t* out) {
     out->job = s_ready[0];
     char path[160];
     memcpy(path, s_path[0], sizeof(path));
+    char save[400];
+    memcpy(save, s_save[0], sizeof(save));
     memmove(s_path, s_path + 1, sizeof(s_path[0]) * (size_t)(s_n - 1));
+    memmove(s_save, s_save + 1, sizeof(s_save[0]) * (size_t)(s_n - 1));
     memmove(s_ready, s_ready + 1, sizeof(int) * --s_n);
     for (int i = 0; i < s_link_n; i++) {
         if (s_link_job[i] != out->job) continue;
@@ -168,6 +176,37 @@ bool tos_net_take(tos_net_result_t* out) {
         return true;
     }
     const char* answer = g_net_answer && path[0] ? g_net_answer(path) : NULL;
+    // “@file:路径”：把这个文件当响应体（二进制，如 TFRM 帧）；要存文件时照样写进 save_to。/ "@file:path": that file
+    // is the body (binary, a TFRM frame say); with save_to it is written there as well.
+    if (answer && !strncmp(answer, "@file:", 6)) {
+        FILE* f = fopen(answer + 6, "rb");
+        if (!f) return out->err = ESP_FAIL, strcpy(out->error, "test file missing"), true;
+        fseek(f, 0, SEEK_END);
+        const long n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        out->body = malloc((size_t)n + 1);
+        out->len = fread(out->body, 1, (size_t)n, f);
+        out->body[out->len] = 0;
+        fclose(f);
+        out->status = 200;
+        if (save[0]) {
+            // 和设备一样先建好上级文件夹。/ Make the parent folders first, as the device does.
+            char dir[400];
+            snprintf(dir, sizeof(dir), "%s", save);
+            for (char* q = dir + 1; *q; q++)
+                if (*q == '/') {
+                    *q = 0;
+                    mkdir(dir, 0755);
+                    *q = '/';
+                }
+            FILE* w = fopen(save, "wb");
+            if (w) {
+                fwrite(out->body, 1, out->len, w);
+                fclose(w);
+            }
+        }
+        return true;
+    }
     if (answer) {
         out->status = 200;
         out->body = strdup(answer);

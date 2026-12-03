@@ -114,6 +114,45 @@ static const char* release_same(const char* path) {
     if (strcmp(path, "github:release")) return NULL;
     return "{\"name\":\"TreaderOS 0.0.10 · 最新构建 / latest build\",\"body\":\"\"}";
 }
+// arXiv 用的宿主回答：订阅了两个分类的列表、一篇的摘要、搜索结果和收藏。/ Host answers for arXiv: the list of two
+// subscribed categories, one abstract, search results and favourites.
+static int s_ax_fav;
+static const char* ax_host(const char* path) {
+    static const char* ITEM1 = "{\"id\":\"2612.00001\",\"t\":\"Sparse Mixture-of-Experts Scaling Laws for Long-Context Language Models\","
+                               "\"a\":\"A. Chen, M. Rossi, K. Tanaka 等 7 人\",\"c\":\"cs.CL\",\"d\":\"12月3日\"}";
+    static char buf[2048];
+    if (strstr(path, "/call/list"))
+        return "{\"result\":{\"items\":[{\"id\":\"2612.00001\",\"t\":\"Sparse Mixture-of-Experts Scaling Laws for Long-Context Language Models\","
+               "\"a\":\"A. Chen, M. Rossi, K. Tanaka 等 7 人\",\"c\":\"cs.CL\",\"d\":\"12月3日\"},"
+               "{\"id\":\"2612.00002\",\"t\":\"Astrophysics of Small Galaxies in the Local Group\",\"a\":\"L. Okafor, J. Weber\","
+               "\"c\":\"astro-ph.GA\",\"d\":\"12月3日\",\"x\":true}],\"subs\":[\"cs.CL\",\"astro-ph.GA\"],\"at\":1}}";
+    if (strstr(path, "/call/abstract"))
+        return "{\"result\":{\"id\":\"2612.00001\",\"t\":\"Sparse Mixture-of-Experts Scaling Laws for Long-Context Language Models\","
+               "\"au\":[\"A. Chen\",\"M. Rossi\",\"K. Tanaka\"],\"c\":[\"cs.CL\",\"cs.LG\"],\"d\":\"12月3日\","
+               "\"abs\":\"We study how sparse mixture-of-experts language models scale when trained on very long contexts.\"}}";
+    if (strstr(path, "/call/search"))
+        return "{\"result\":{\"total\":1284,\"start\":0,\"items\":[{\"id\":\"2107.06724\",\"t\":\"Federated Mixture of Experts\","
+               "\"a\":\"M. Reisser, C. Louizos 等 4 人\",\"c\":\"cs.LG\",\"d\":\"2021年7月14日\"}]}}";
+    // 全文：排好三屏；每取一屏给一个 blob，下载时按顺序给三张测试帧。/ Full text: three screens laid out; each screen
+    // gives a blob, and the downloads hand out the three test frames in turn.
+    if (strstr(path, "/call/fulltext"))
+        return "{\"result\":{\"state\":\"done\",\"n\":3,\"toc\":[{\"t\":\"1 Introduction\",\"l\":1,\"i\":0},"
+               "{\"t\":\"2 Methods\",\"l\":1,\"i\":2}]}}";
+    if (strstr(path, "/call/screen"))
+        return "{\"result\":{\"blob\":{\"$blob\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}}";
+    if (strstr(path, "/blob/")) {
+        static int k;
+        static char f[64];
+        snprintf(f, sizeof(f), "@file:build/tpk-test/arxiv-screen-%d.tfrm", k++ % 3);
+        return f;
+    }
+    if (strstr(path, "/call/fav")) {
+        if (strstr(path, "/call/favs") == NULL) s_ax_fav = !s_ax_fav;
+        snprintf(buf, sizeof(buf), "{\"result\":{\"items\":[%s]}}", s_ax_fav ? ITEM1 : "");
+        return buf;
+    }
+    return NULL;
+}
 // 懂球帝用的宿主回答：两个分类、一页新闻（一条视频）。/ Host answers for Dongqiudi: two tabs and one page of news
 // (one a video).
 static const char* dqd_host(const char* path) {
@@ -1315,6 +1354,170 @@ int main(int argc, char** argv) {
         }
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
+        g_net_answer = NULL;
+    }
+
+    // arXiv：订阅分类的新论文列表、摘要页、收藏、搜索。/ arXiv: the subscribed categories' new papers, the abstract
+    // page, favourites and search.
+    {
+        int x, y;
+        put_inbox("arxiv.papers-current.tpk");
+        tos_js_set_info("0.0.18", "");   // 读全文要 0.0.18 / Full text needs 0.0.18
+        launcher();
+        g_net_answer = ax_host;
+        open_app("arxiv.papers");
+        settle_net();
+        check("arxiv opens", on("arxiv.papers"));
+        shot("arxiv_list");
+        check("the list shows both categories", tos_ui_has_text("cs.CL · 12月3日") && tos_ui_has_text("astro-ph.GA · 12月3日 · 跨分类"));
+        tap_text("cs.CL · 12月3日");
+        settle_net();
+        shot("arxiv_paper");
+        check("the abstract page shows the abstract", tos_ui_has_text("A. Chen, M. Rossi, K. Tanaka") && find_any("收藏"));
+        tap_text("收藏");
+        settle_net();
+        check("favouriting flips the button", find_any("取消收藏"));
+        // 读全文：下三屏、翻页、屏下键、工具条、从目录跳、返回后“接着读”。/ Full text: three screens downloaded,
+        // page turns, the keys, the toolbar, a jump from the contents, and "接着读" after leaving.
+        tap_text("读全文");
+        for (int k = 0; k < 8; k++) {
+            settle_net();
+            tos_js_tick();
+            pump();
+        }
+        check("the reader opens on the first screen", tos_ui_has_text("1 / 3"));
+        tos_js_tick();
+        pump();
+        {
+            // 第一屏的测试帧有一条黑杠。/ The first test frame has one black bar.
+            static uint8_t px[684 * 1136];
+            int fw = 0, fh = 0, dark = 0;
+            if (tos_ui_frame_pixels("paper", px, sizeof(px), &fw, &fh))
+                for (int k = 0; k < fw * fh; k++) dark += px[k] == 0;
+            printf("      frame %dx%d, %d dark\n", fw, fh, dark);
+            check("the first screen is drawn from the card", fw == 684 && fh == 1136 && dark == 604 * 40);
+        }
+        shot("arxiv_read");
+        tos_ui_press(600, 500);
+        {
+            tos_present_t o;
+            tos_js_event(tos_ui_release(true, &o));
+        }
+        pump();
+        tos_js_tick();
+        pump();
+        check("a tap on the right turns forward", tos_ui_has_text("2 / 3"));
+        check("the key below the screen turns too", tos_js_key("key3") && (pump(), tos_ui_has_text("3 / 3")));
+        tos_ui_press(60, 500);
+        {
+            tos_present_t o;
+            tos_js_event(tos_ui_release(true, &o));
+        }
+        pump();
+        tos_js_tick();
+        pump();
+        check("a tap on the left turns back", tos_ui_has_text("2 / 3"));
+        tos_ui_press(342, 500);
+        {
+            tos_present_t o;
+            tos_js_event(tos_ui_release(true, &o));
+        }
+        pump();
+        shot("arxiv_bar");
+        check("the middle opens the toolbar with the contents", find_any("2 Methods") && find_any("退出阅读"));
+        tap_find("2 Methods");
+        tos_js_tick();
+        pump();
+        check("a contents entry jumps to its screen", tos_ui_has_text("3 / 3"));
+        check("key1 leaves the reader", tos_js_key("key1") && (pump(), find_any("取消收藏")));
+        check("leaving the reader offers to carry on", find_any("接着读（3 / 3）"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        // 读另一篇：收藏的第一篇留在卡上；取消收藏后再打开别的，它被删掉。/ Reading another paper: the favourited first
+        // one stays on the card; once unfavourited, opening another drops it.
+        tap_text("astro-ph.GA · 12月3日 · 跨分类");
+        settle_net();
+        tap_text("读全文");
+        for (int k = 0; k < 8; k++) {
+            settle_net();
+            tos_js_tick();
+            pump();
+        }
+        check("a second paper opens", tos_ui_has_text("1 / 3"));
+        tos_js_key("key1");
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("the read favourite stays on the card", tos_ui_has_text("cs.CL · 12月3日 · 已收藏 · 已下载") &&
+                                                        tos_ui_has_text("astro-ph.GA · 12月3日 · 跨分类 · 已下载"));
+        tap_text("cs.CL · 12月3日 · 已收藏 · 已下载");
+        settle_net();
+        tap_text("取消收藏");
+        settle_net();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("unfavouriting keeps it until another paper opens", tos_ui_has_text("cs.CL · 12月3日 · 已下载"));
+        tap_text("astro-ph.GA · 12月3日 · 跨分类 · 已下载");
+        settle_net();
+        tap_text("接着读（1 / 3）");
+        for (int k = 0; k < 4; k++) {
+            settle_net();
+            tos_js_tick();
+            pump();
+        }
+        tos_js_key("key1");
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("opening another drops the unfavourited one", tos_ui_has_text("cs.CL · 12月3日") &&
+                                                              !tos_ui_has_text("cs.CL · 12月3日 · 已下载"));
+        // 再收藏回来，下面的测试要用。/ Favourite it again for the tests below.
+        tap_text("cs.CL · 12月3日");
+        settle_net();
+        tap_text("收藏");
+        settle_net();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("收藏");   // 分段 / The segment
+        settle_net();
+        shot("arxiv_favs");
+        check("the favourite is listed", tos_ui_has_text("cs.CL · 12月3日 · 已收藏"));
+        tap_text("今日新论文");
+        tap_text("搜索");
+        check("search opens with the field choices", tos_ui_find_text("标题", &x, &y) && tos_ui_find_text("最新提交", &x, &y));
+        tap_text("搜索");   // 输入框 / The input
+        check("the query opens the keyboard", tos_ui_kbd_active());
+        type_keys("experts\n");
+        settle_net();
+        shot("arxiv_search");
+        check("search results show", tos_ui_has_text("找到 1284 篇") && tos_ui_has_text("2021年7月14日"));
+        static const int ax_scales[] = {115, 130, 100};
+        for (int k = 0; k < 3; k++) {
+            tos_ui_set_scale(ax_scales[k]);
+            if (ax_scales[k] == 100) break;
+            char what[96];
+            snprintf(what, sizeof(what), "arxiv search at %d%%: fields and results reachable", ax_scales[k]);
+            check(what, find_any("摘要") && find_any("Federated Mixture of Experts"));
+        }
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from search returns to the list", find_any("今日新论文"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        // 0.0.17 的固件读帧文件会失败：“读全文”变灰并说要哪个版本。/ On 0.0.17 frame files fail to load: "读全文" is
+        // grayed and names the version it needs.
+        tos_js_set_info("0.0.17", "");
+        launcher();
+        open_app("arxiv.papers");
+        settle_net();
+        tap_text("cs.CL · 12月3日 · 已收藏");   // 前面收藏过 / Favourited earlier
+        settle_net();
+        check("older firmware grays the full text", tos_ui_has_text("读全文（要固件 0.0.18）"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_set_info("0.0.10", "");
         g_net_answer = NULL;
     }
 
