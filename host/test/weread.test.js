@@ -210,3 +210,44 @@ test("weread server: QR sign-in, shelf, background TXT download and release", as
   await wr.logout(ctx);
   assert.deepEqual(kv.session, {});
 });
+
+// 续期的三种结果：连不上留着登录信息、被拒和续上了还过期才删。每种用一份新的模块（续期结果在模块里缓存 5 秒）。
+// The three renewal outcomes: no connection keeps the sign-in; refused, or still expired after renewing, wipes it. A
+// fresh module copy per case (the renewal result is cached in the module for 5 s).
+test("weread server: a renewal that cannot connect keeps the sign-in", async () => {
+  const cases = [
+    { renewal: "offline", shelfAfter: "expired", want: /连不上/, kept: true },
+    { renewal: "refused", shelfAfter: "expired", want: /重新扫码/, kept: false },
+    { renewal: "ok", shelfAfter: "expired", want: /重新扫码/, kept: false },
+    { renewal: "ok", shelfAfter: "ok", want: null, kept: true },
+  ];
+  let n = 0;
+  for (const c of cases) {
+    const wr = await import("../../apps/weread.books/server.js?case=" + n++);
+    const kv = { session: { wr_vid: "42", wr_skey: "old", wr_rt: "rt1" } };
+    let renewed = false;
+    const json = (o, headers = {}) => new Response(JSON.stringify(o), { status: 200, headers });
+    const ctx = {
+      settings: () => ({}),
+      async fetch(url) {
+        const u = new URL(url);
+        if (u.pathname === "/web/login/renewal") {
+          if (c.renewal === "offline") throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNRESET" } });
+          if (c.renewal === "refused") return json({ succeed: false, errCode: -2013 });
+          renewed = true;
+          return json({ succeed: true }, { "set-cookie": "wr_skey=new; Path=/" });
+        }
+        if (u.pathname === "/web/shelf/sync") {
+          if (!renewed || c.shelfAfter === "expired") return json({ errCode: -2012, errMsg: "登录超时" });
+          return json({ books: [{ bookId: "1", title: "书" }] });
+        }
+        return new Response("{}", { status: 404 });
+      },
+      kv: { get: async (k) => kv[k], set: async (k, v) => { kv[k] = v; } },
+    };
+    if (c.want) await assert.rejects(wr.shelf(ctx), c.want, c.renewal);
+    else assert.equal((await wr.shelf(ctx)).books.length, 1);
+    assert.equal(!!kv.session.wr_vid, c.kept, c.renewal + " / " + c.shelfAfter);
+    if (c.renewal === "ok" && c.kept) assert.equal(kv.session.wr_skey, "new", "the renewed key is kept");
+  }
+});

@@ -22,7 +22,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-RUNTIME = 2
+RUNTIME = 3
 ID_RE = re.compile(r"^[a-z0-9_.-]{3,64}$")
 
 

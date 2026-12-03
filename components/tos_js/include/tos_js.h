@@ -105,6 +105,12 @@ void tos_js_set_start_page(const char* page);
 /// 传文件页要画的内容（ui.transfer 开着、有变化时返回 true）；主循环拿去 tos_ui_xfer_show。/ What the transfer page
 /// should show (true while ui.transfer is open and something changed); the loop passes it to tos_ui_xfer_show.
 bool tos_js_take_xfer(tos_xfer_view_t* out);
+/// frame 贴完数据要刷的区域（有就返回 true，主循环拿去刷）。/ An area to present after a frame applied data (true
+/// when there is one; the loop presents it).
+bool tos_js_take_present(tos_present_t* out);
+/// 屏下左右键交给应用（app.onKey 设了才收，返回 true 表示应用接了）。name 是 "key1" 或 "key3"。/ Hand the left or
+/// right key below the panel to the app (only with app.onKey set; true when the app took it). name is "key1" or "key3".
+bool tos_js_key(const char* name);
 /// 应用在等东西（联网请求没回来、后台复制删除、传文件开着）：这时不自动锁屏。/ The app is waiting on something (a
 /// network request, a background copy or delete, an open transfer): no automatic lock then.
 bool tos_js_busy(void);

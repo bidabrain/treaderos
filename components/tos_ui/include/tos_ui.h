@@ -61,6 +61,9 @@ typedef enum {
     TOS_CANVAS,     ///< 画布（runtime 2）：canvas 指向尺寸、图集和绘制指令，value 是图集的卡上路径，点按带画布坐标
                     ///< / Canvas (runtime 2): canvas points at the size, tile sheet and draw ops, value is the sheet's
                     ///< card path, and taps carry canvas coordinates
+    TOS_FRAME,      ///< 远程画面（frame）：frame 指向尺寸和手势，画面数据另由 tos_ui_frame_apply 贴进它的缓冲
+                    ///< / Remote frame: frame points at the size and gestures; picture data goes into its buffer
+                    ///< separately through tos_ui_frame_apply
 } tos_kind_t;
 
 #define TOS_F_BACK 0x01      ///< 页面：左上角返回 / Page: back arrow
@@ -73,6 +76,8 @@ typedef enum {
 #define TOS_F_SIDE 0x80      ///< 帖子：图片在左边（小红书），不写在正文下面 / Post: picture on the left (Xiaohongshu),
                              ///< else below the text
 #define TOS_F_NOAVATAR 0x100 ///< 帖子：不画头像（评论）/ Post: no avatar (comments)
+#define TOS_F_FULL 0x200     ///< 页面：全屏，不画标题栏和状态栏，不留翻页条 / Page: full screen, no header, status bar or
+                             ///< pager space
 
 /// 画布的一条绘制指令。/ One canvas draw op.
 typedef enum {
@@ -107,6 +112,44 @@ typedef struct {
     const tos_canvas_op_t* ops;
 } tos_canvas_t;
 
+/// frame 的手势。/ Frame gestures.
+#define TOS_FRAME_TAP 0x01
+#define TOS_FRAME_LONG 0x02
+
+/// frame 积木的设置。尺寸是屏幕像素，逻辑尺寸是它除以 scale。/ A frame block's settings. Sizes are screen pixels; the
+/// logical size is that divided by scale.
+typedef struct {
+    const char* id;             ///< 跨多次 render 认同一个 frame / Identifies the frame across renders
+    int width, height;          ///< 屏幕上的大小 / Size on screen
+    int scale;                  ///< 整数放大 1～4 / Integer enlargement 1-4
+    int bg;                     ///< 初始底色 0～15 / Initial background gray 0-15
+    int gestures;               ///< TOS_FRAME_* 的组合 / TOS_FRAME_* bits
+    int feedback;               ///< 按下时本地反馈：0 无，1 反色，2 框 / Local press feedback: 0 none, 1 invert, 2 box
+    int ghost_every;            ///< 局部刷多少次后整块 GC16，0 是不做 / Partial refreshes before a GC16 of the frame;
+                                ///< 0 never
+    bool busy;                  ///< 角上画忙碌标记 / Busy mark in the corner
+} tos_frame_t;
+
+/// TFRM 的错误码（见 docs/APP_GUIDE.md 的 frame 一节）。/ TFRM error codes (see the frame section of
+/// docs/APP_GUIDE.md).
+typedef enum {
+    TOS_FRAME_OK = 0,
+    TOS_FRAME_SEQ_MISMATCH,
+    TOS_FRAME_BAD_FORMAT,
+    TOS_FRAME_SIZE_MISMATCH,
+    TOS_FRAME_UNSUPPORTED,
+    TOS_FRAME_NO_MEMORY,
+    TOS_FRAME_NETWORK,
+} tos_frame_err_t;
+
+/// 一帧数据贴完的结果。/ The outcome of applying one frame of data.
+typedef struct {
+    tos_frame_err_t err;
+    uint32_t seq;               ///< 贴完以后的序号 / Sequence number after applying
+    int chunks;                 ///< 处理了几块 / Chunks applied
+    bool keyframe, idle;        ///< 帧头的标记 / Header flags
+} tos_frame_result_t;
+
 typedef struct tos_node tos_node_t;
 struct tos_node {
     tos_kind_t kind;
@@ -121,6 +164,7 @@ struct tos_node {
     int flags;
     int on_tap;                 ///< 点按的处理编号，0 表示不响应 / Tap handler id, 0 for none
     const tos_canvas_t* canvas; ///< 画布的内容（只有 CANVAS 用）/ Canvas content (CANVAS only)
+    const tos_frame_t* frame;   ///< frame 的设置（只有 FRAME 用）/ Frame settings (FRAME only)
     tos_node_t* child;
     tos_node_t* last;
     tos_node_t* next;
@@ -225,7 +269,8 @@ tos_present_t tos_ui_turn(int dir);
 typedef struct {
     int handler;   ///< on_tap 编号或 TOS_H_* / on_tap id or TOS_H_*
     int index;     ///< TABS 的分段、其他为 0 / TABS segment, otherwise 0
-    int x, y;      ///< 画布上点的位置（画布坐标），其他为 0 / Where a canvas was tapped (canvas coordinates), else 0
+    int x, y;      ///< 画布上点的位置（画布坐标；frame 是逻辑坐标），其他为 0 / Where a canvas was tapped (canvas
+                   ///< coordinates; logical ones for a frame), else 0
 } tos_event_t;
 
 /// 手指按下：命中可点的东西就画按下态，返回要立刻刷的区域（DU）。/ Finger down: on a hit, draw the pressed state
@@ -289,6 +334,15 @@ tos_present_t tos_ui_read_back(bool* done);
 /// 直接关掉阅读页（按 Home）；位置用 tos_ui_read_position 取，调用方再发 TOS_H_READ_DONE。/ Close the reading page
 /// directly (Home); the position stays readable with tos_ui_read_position and the caller sends TOS_H_READ_DONE.
 void tos_ui_read_close(void);
+/// 在当前画面下方画一个黑底白字的小提示（比如“正在打开…”），返回要刷的区域（DU）。/ Draw a small white-on-black
+/// note near the bottom of the current screen (such as "正在打开…") and return the area to present (DU).
+tos_present_t tos_ui_note(const char* text);
+/// 删书时把它存在卡上的 TXT 目录一起删（book 是卡上路径）。/ When a book is deleted, remove its stored TXT index
+/// (book is the card path).
+void tos_ui_read_index_forget(const char* book);
+/// 清掉原书已经不在的 TXT 目录（删了整个文件夹之后）。/ Remove TXT indexes whose books are gone (after a folder is
+/// removed).
+void tos_ui_read_index_sweep(void);
 /// 看图时按住不动够久了调一次：pictures/ 里的图片弹出菜单（删除 / 设为壁纸），这一按松手不再翻页。
 /// / Call once a press on a picture has been held long enough: a picture in pictures/ raises the menu (delete / set as
 /// wallpaper) and the release turns no page.
@@ -366,6 +420,26 @@ bool tos_ui_has_text(const char* needle);
 /// 当前页上画布的位置（测试用）；没有画布给 false。/ Where the canvas sits on the current page (for tests); false
 /// without one.
 bool tos_ui_canvas_rect(int* x, int* y, int* w, int* h);
+
+/// 把一帧 TFRM 数据贴进 id 那个 frame 的缓冲；frame 在屏上就画进帧缓冲区，返回要刷的区域和方式（关键帧、攒够次数是
+/// GC16）。没有这个 frame、数据不对都不动旧画面，原因在 out->err。
+/// Apply one TFRM frame of data to the buffer of frame id; when the frame is on screen it is drawn into the
+/// framebuffer and the area and mode to present come back (GC16 for keyframes and every ghost_every). An unknown frame
+/// or bad data leaves the old picture, with the reason in out->err.
+tos_present_t tos_ui_frame_apply(const tos_frame_t* f, const uint8_t* data, size_t len, tos_frame_result_t* out);
+/// 现在按着的是不是 frame（系统滑动翻页让路）。/ Whether a frame is being pressed (system swipes yield).
+bool tos_ui_frame_pressed(void);
+/// 按住不动够久：按着 frame 且开了长按就把按下反馈擦掉、给出 long 事件（松手不再给 tap）。/ Held long enough: on a
+/// frame with long press enabled, clear the press feedback and give the long event (the release then gives no tap).
+bool tos_ui_frame_hold(tos_event_t* ev, tos_present_t* out);
+/// 放掉所有 frame 的缓冲（换应用时）。/ Free every frame buffer (when the app changes).
+void tos_ui_frame_flush(void);
+/// 屏幕大小（像素）。/ The screen size in pixels.
+/// 测试用：把 frame 的缓冲按逻辑尺寸、每点一字节（0～15）拷出来。/ For tests: copy a frame's buffer out at the
+/// logical size, one byte per dot (0-15).
+bool tos_ui_frame_pixels(const char* id, uint8_t* out, size_t cap, int* w, int* h);
+int tos_ui_screen_w(void);
+int tos_ui_screen_h(void);
 
 #ifdef __cplusplus
 }

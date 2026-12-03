@@ -12,6 +12,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
+import { blobStore } from "./blob-store.js";
+import { frameApi } from "./frame.js";
 import { comicPages, grayJpeg, imageSize, StripPager } from "./image.js";
 import { ZipFile, zipStored } from "./zip.js";
 
@@ -148,6 +150,13 @@ function acquireBrowser() {
   });
 }
 const blobsDir = join(dataDir, "blobs");
+const blobs = blobStore(blobsDir);
+// 短期 blob 没人再存东西时也定时清。/ Sweep short-lived blobs on a timer too, for when nothing new is stored.
+setInterval(() => {
+  try {
+    blobs.sweep(true);
+  } catch {}
+}, 5 * 60e3).unref();
 
 const ctx = {
   settings: () => settings,
@@ -193,26 +202,16 @@ const ctx = {
     remove: async (name) => rmSync(inside(filesDir, name), { force: true }),
   },
   blob: {
-    // 存二进制，按内容哈希去重；返回给设备的引用。/ Store binary data deduplicated by hash; returns the reference
-    // handed to devices.
-    async put(data, type = "application/octet-stream") {
-      const buf = Buffer.from(data);
-      const sha = createHash("sha256").update(buf).digest("hex");
-      mkdirSync(blobsDir, { recursive: true });
-      const file = join(blobsDir, sha);
-      if (!existsSync(file)) writeAtomic(file, buf);
-      writeFileSync(file + ".type", String(type));
-      return { $blob: sha, size: buf.length, type: String(type) };
-    },
+    // 存二进制，按内容哈希去重；返回给设备的引用。opts.ttl（秒）给了就是短期 blob，到期自动删（见 blob-store.js）。
+    // Store binary data deduplicated by hash; returns the reference handed to devices. With opts.ttl (seconds) it is
+    // short-lived and removed once expired (see blob-store.js).
+    put: (data, type, opts) => blobs.put(data, type, opts),
     // 删掉不再用的 blob（比如书更新后旧的那一版）。/ Remove a blob no longer used (say the old copy after a book update).
-    async remove(ref) {
-      const sha = typeof ref === "string" ? ref : ref?.$blob;
-      if (!/^[0-9a-f]{64}$/.test(String(sha))) return false;
-      rmSync(join(blobsDir, sha), { force: true });
-      rmSync(join(blobsDir, sha + ".type"), { force: true });
-      return true;
-    },
+    remove: (ref) => blobs.remove(ref),
   },
+  // 远程画面：按设备保存上一帧，commit 时转灰度、diff、编码成 TFRM 存成短期 blob（见 frame.js）。/ Remote frame:
+  // keeps the last frame per device; commit grays, diffs and encodes TFRM into a short-lived blob (see frame.js).
+  frame: frameApi((data, type, opts) => blobs.put(data, type, opts)),
   // 图片处理（sharp）：转灰度 JPEG；竖长条按分镜空白切成一屏一页。/ Image processing (sharp): gray JPEGs; tall
   // strips cut into one page per screen in the panel gutters.
   image: {

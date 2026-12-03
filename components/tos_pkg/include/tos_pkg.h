@@ -33,7 +33,7 @@ extern "C" {
 
 /// 设备支持的运行时接口版本；manifest 的 runtime 大于它就不装。/ Runtime API version the device supports; packages
 /// asking for more are refused.
-#define TOS_RUNTIME_VERSION 2
+#define TOS_RUNTIME_VERSION 3
 #define TOS_PKG_MAX_APPS 32
 
 typedef struct {

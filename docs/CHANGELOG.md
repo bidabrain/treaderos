@@ -6,6 +6,11 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.16
+
+- 应用开发：新的远程画面积木 `frame`（宿主算画面、设备贴图和局部刷新，点按、长按回传）、全屏页 `fullscreen`、`app.onKey` 接屏下左右键；应用运行时版本升到 3。
+- 大 TXT 打开快很多：目录识别规则不变，扫描只细看可能是标题的行；目录存在 TF 卡的 TreaderOS/txtidx/，再打开直接用，书在后面追加了只扫新加的部分，删书时一起删；1 MB 以上的书第一次从头打开时先显示正文、目录在后台扫，扫完前“目录”和上下章按钮是灰的；点开书时先显示“正在打开…”。
+
 ## 0.0.15
 
 - 拼音词库内置在固件里：打中文不用 TF 卡上的 ime 文件夹，也不再占应用的内存，大应用能用的内存多了约 1 MB。

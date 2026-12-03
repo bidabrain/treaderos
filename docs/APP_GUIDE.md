@@ -32,6 +32,7 @@ Every block and API an app can use, in one table; details follow in the sections
 | 在哪 / Where | 名字 / Name | 做什么 / What | 见 / See |
 | --- | --- | --- | --- |
 | 设备页面 | `title`、`back` | 标题、左上角返回箭头 | 3.1 |
+| 设备页面 | `fullscreen` | 全屏：不画状态栏和标题栏、不留翻页条，底栏照留（固件 0.0.16 起，配 `frame` 用） | 3.1 |
 | 设备页面 | `dock` | 底部胶囊栏，最多 5 个 `{text, icon, onTap, disabled}`（`disabled` 变灰不能点，固件 0.0.15 起）；**应用的操作按钮都放这里** | 3.1 |
 | 设备页面 | `dialog` | 确认框，最多 3 个按钮 | 3.1 |
 | 设备页面 | `actions` | 右上角文字按钮（旧写法，新应用用 `dock`） | 3.1 |
@@ -49,6 +50,7 @@ Every block and API an app can use, in one table; details follow in the sections
 | 设备积木 | `stack` | 一行并排几个积木 | 3.2 |
 | 设备积木 | `qr` | 二维码 | 3.2 |
 | 设备积木 | `canvas` | 画布：按坐标贴图块、画矩形、图案和文字，点按给画布坐标；小游戏、棋盘用（runtime 2，固件 0.0.12 起） | 3.2.1 |
+| 设备积木 | `frame` | 远程画面：宿主算好画面（TFRM 帧），设备贴图、局部刷新、回传点按和长按；游戏、远程浏览器、看板用（runtime 3，固件 0.0.16 起） | 3.2.2 |
 | 设备积木 | `divider`、`spacer` | 分隔线、空白 | 3.2 |
 | 系统页面 | `ui.keyboard` | 系统键盘（含拼音） | 3.3 |
 | 系统页面 | `ui.read` | 看书、看漫画、看图 | 3.3 |
@@ -56,9 +58,10 @@ Every block and API an app can use, in one table; details follow in the sections
 | 设备数据 | `storage` | 应用自己的小 JSON | 3.4 |
 | 设备文件 | `fs.list / stat / remove / copy / removeTree / makeCover` | 卡上文件 | 3.5 |
 | 设备联网 | `remote.call / save` | 调自己的 `server.js`、下载它给的文件 | 3.7 |
-| 设备其它 | `app.onBack / exit / id`、定时器、`os.now / info / open` | | 3.8 |
+| 设备其它 | `app.onBack / onKey / exit / id`、`ui.frameCaps`、定时器、`os.now / info / open` | `onKey` 接屏下左右键（固件 0.0.16 起） | 3.8 |
 | 宿主 `ctx` | `fetch`、`settings / secret`、`kv`、`files`、`blob` | 联网、设置、存储 | 5 |
 | 宿主 `ctx` | `image.gray / size / stripPager`、`zip` | 转灰度图、切长图、打包 CBZ | 5 |
+| 宿主 `ctx` | `frame.session / commit / mapInput / reset`、`blob.put(…, {ttl})` | 给 `frame` 做画面：转灰度、和上一帧比、编码 TFRM；短期 blob 到期自动删 | 5.4 |
 | 宿主 `ctx` | `background / isRunning` | 后台任务 | 5 |
 | 宿主 `ctx` | `browser.use / needHuman / done` | 共享浏览器、请人登录 | 5 |
 | 宿主 `ctx` | `python.run / json`、`log / warn`、`via` | Python、日志、谁在调用 | 5 |
@@ -108,7 +111,7 @@ apps/my.hello/
 | `author` | 可选。作者名（40 字以内），应用商店里显示；社区应用建议写上 |
 | `version` | 版本号。同一个 id 内容变了就要升版本（宿主和设备按内容哈希识别，但人看版本号） |
 | `icon` | 内置图形名（见 2.3）或包里的图片路径（如 `assets/icon.png`，会裁成圆）；不写就是通用图标 |
-| `runtime` | 应用要的运行时版本：`1` 是普通积木；用了 `canvas` 写 `2`（固件 0.0.12 起支持）。设备支持不了更高的版本就不装 |
+| `runtime` | 应用要的运行时版本：`1` 是普通积木；用了 `canvas` 写 `2`（固件 0.0.12 起支持）；用了 `frame`、`fullscreen`、`app.onKey` 写 `3`（固件 0.0.16 起支持）。设备支持不了更高的版本就不装 |
 | `permissions` | 见第 4 节 |
 | `memory` | JS 堆大小，如 `"1M"`、`"1.5M"`、`"768K"`；不写是 1.5 MB。一般 1M 够用 |
 | `remote.functions` | `server.js` 里允许设备调用的函数名（不在列表里的调不到） |
@@ -243,6 +246,8 @@ ui.render({
 });
 ```
 
+`fullscreen: true`（固件 0.0.16 起）：整页给内容用，不画状态栏和标题栏，不留翻页条（这种页面要一页放得下），也没有左上角返回，退出靠屏下返回键（`app.onBack`）；底栏照常可以放。配 `frame` 做游戏、远程画面。
+
 标题变了系统当作“换页”（整屏刷新）；标题不变只刷变了的地方。`opts.nav: true` 强制当换页。正文太长会自动分页，用户左右滑或点翻页条翻。
 
 `opts.keepPage` 让系统记住这个页面停在第几页：离开（点进详情、打开阅读页）再回来时翻回那一页，不跳回第一页。写 `true` 按标题记，写字符串按这个名字记（同一个标题下有几个分段时用，比如 `"list-" + seg`）。记下的页码在应用重新打开时清空。
@@ -320,6 +325,85 @@ ui.render({
 - **绘制不占 JS 的 2 秒**：`ui.render` 只交出指令，解码和画都在系统里做；但几千条指令的对象也是在 JS 里建的，别每次都重建一份很大的数组再改一点，能复用就复用。
 - **要在清单里写 `"runtime": 2`**。老固件（0.0.11 及以前）不认 `canvas`，会拒绝安装（宿主同步也会先跳过、提示要更新固件），不会装上以后白屏。
 - 同一页面只放一个 `canvas`。完整示例见 `apps/demo.board`（8×8 棋盘：点格子放子，底栏撤销、清空）。
+
+#### 3.2.2 远程画面 `frame`（runtime 3，固件 0.0.16 起）
+
+宿主负责算画面，设备只负责贴图、局部刷新和回传点按：画面数据是 TFRM 帧（一个帧头加若干块），在 C 里下载、解码、贴进这个 frame 自己的缓冲，**像素不进 JS**。宿主端用 `ctx.frame`（见 5.4）把一张图变成 TFRM，应用不用管灰度、比较和编码。
+
+```js
+let blob = null, seq = 0, busy = false;
+const caps = ui.frameCaps();
+
+function draw() {
+  ui.render({
+    fullscreen: true,
+    body: [{
+      type: "frame", id: "main", width: 684, height: 1100,
+      src: blob ? { blob } : null,          // 宿主 ctx.frame.commit 给的 blob
+      busy,                                  // 右上角忙碌标记
+      gestures: ["tap", "long"], feedback: "invert",
+      onInput: (ev) => send(ev),             // {type: "tap" | "long", x, y, t}，逻辑坐标
+      onApplied: (i) => { seq = i.seq; },    // {seq, chunks, bytes, ms, keyframe, idle}
+      onError: () => send({ type: "refresh" }),   // {code, message}
+    }],
+  }, { keepPage: true });
+}
+
+async function send(ev) {
+  busy = true; draw();
+  const r = await remote.call("input", { ev, seq, caps });
+  if (r.blob) blob = r.blob;
+  busy = !!r.busy; draw();
+}
+
+app.onKey((k) => send({ type: "key", key: k }));   // "key1" / "key3"
+send({ type: "refresh" });
+```
+
+| 属性 | 说明 |
+| --- | --- |
+| `id` | 必填。同一个 `id` 跨多次 `render` 是同一个 frame，缓冲留着；一页最多 4 个 frame |
+| `width`、`height` | 屏幕上的大小（像素），最大到整屏宽、页面剩下的高度（不受 `canvas` 那种 620×850 的限制）；页面放不下时超出的部分裁掉 |
+| `scale` | 整数放大 1～4。逻辑尺寸是 `width/scale × height/scale`，TFRM 帧按逻辑尺寸画；像素风内容用 2，数据量约少四分之三 |
+| `bg` | 还没数据时的底色 0～15，默认 15 |
+| `src` | 数据来源，变了才去拿（和上次一样什么都不做）：`{blob: "<sha>"}` 是 `server.js` 存的 blob（`ctx.frame.commit` 返回的 `blob`，`{$blob}` 那种引用也行），设备在 C 里直接下载；字符串是卡上或包里的 `.tfrm`（`data:`、`app:` 等，见 3.6），离线内容、启动画面、调试回放用 |
+| `gestures` | 要哪些手势：`"tap"`、`"long"`（按住 0.5 秒），默认只有 `tap`。开了 `long` 以后长按不再给 `tap` |
+| `feedback` | 手指按下时设备自己马上画的反馈（不等宿主）：`"invert"`（默认，按下点周围一小块反成黑白）、`"box"`（一圈框）、`"none"`；松手恢复 |
+| `busy` | `true` 时右上角画忙碌标记（只刷那一小块） |
+| `ghostEvery` | 局部刷新这么多次以后整个 frame 做一次全刷清残影，默认 20，`0` 不做 |
+| `onInput(ev)` | 手势：`{type, x, y, t}`，`x`、`y` 是逻辑坐标（已经除过 `scale`），`t` 是设备毫秒时间 |
+| `onApplied(info)` | 一帧贴完：`{seq, chunks, bytes, ms, keyframe, idle}` |
+| `onError(err)` | `{code, message}`，`code` 是 `SEQ_MISMATCH`（差分帧接不上，让宿主发关键帧）、`BAD_FORMAT`、`SIZE_MISMATCH`（帧尺寸和逻辑尺寸不一样）、`UNSUPPORTED`（有设备不认识的必需块）、`NETWORK`、`NO_MEMORY`。出错时旧画面留着 |
+
+行为：
+
+- **只刷变了的地方**：一帧里所有块贴完才刷，刷的是它们合起来的那块；纯黑纯白的填色用 DU，其他用灰阶局部刷新；关键帧整个 frame 全刷（GC16）；累计 `ghostEvery` 次局部刷新后整个 frame 全刷一次。
+- **确认框、键盘、阅读页盖着时**收到的帧只贴进缓冲，盖着的东西关掉时整页重画就带上了，不重新拉数据；中键长按的整屏刷新也一样。
+- **在 frame 上滑不翻页**，触摸都给 frame。
+- 帧数据一次最多 512 KB（`ui.frameCaps().maxBytes`）。换应用时缓冲全部放掉。
+- **要在清单里写 `"runtime": 3`**，老固件不认 `frame`，会拒绝安装。
+
+`ui.frameCaps()` 同步返回设备能力，原样交给宿主（`ctx.frame.commit` 的 `caps`），宿主按它选编码：
+
+```js
+{ version: 1, gray: 16, color: false, maxWidth: 684, maxHeight: 1216,
+  encodings: ["g4", "g4z", "fill", "copy"], maxBytes: 524288 }
+```
+
+**TFRM 帧格式 v1**（小端序；宿主的 `ctx.frame` 会帮你生成，自己写编码器时才要看）：
+
+| 部分 | 内容 |
+| --- | --- |
+| 帧头（24 字节） | `"TFRM"`、版本 `1`（u8）、标记（u8：bit0 关键帧，bit1 idle）、保留 u16、逻辑宽 u16、逻辑高 u16、`seq` u32、`base_seq` u32、块数 u16、保留 u16 |
+| 块头（8 字节） | 类型 u8、标记 u8（bit0 必需：设备不认识就整帧报 `UNSUPPORTED`；不带的未知块跳过）、刷新提示 u8（0 自动，1 DU，2 GL16，3 GC16）、保留 u8、数据长度 u32 |
+| `0x01 g4` | 矩形 `x, y, w, h`（u16，逻辑坐标）加 4 位灰度像素，每行 `ceil(w/2)` 字节，高四位是左边的点，0 黑 15 白 |
+| `0x02 g4z` | 矩形加 zlib 压缩（带 zlib 头）的 `g4` 像素 |
+| `0x05 fill` | 矩形加灰度 u8，整块填色 |
+| `0x06 copy` | 矩形加源坐标 `sx, sy`（u16）：把缓冲里那块搬过来，源和目标可以重叠（滚动、平移用） |
+
+序号：关键帧总是贴，贴完设备的序号变成 `seq`；差分帧只在 `base_seq` 等于设备当前序号时贴，否则丢掉并报 `SEQ_MISMATCH`。设备先整帧检查（尺寸、序号、每块的长度和矩形、未知的必需块），全对才动画面。
+
+调试：`node tools/frame/tfrm.js gen` 生成一组示例帧（`tools/frame/samples`，关键帧、差分、滚动、填色、放大 2 倍、序号对不上、未知块），`dump` 看一个 `.tfrm` 里有什么，`apply` 把几帧按顺序贴成一张 PGM 图。电脑上的渲染测试用这些示例帧逐像素核对设备解码（`tools/render/test-apps/demo.frame`）。
 
 ### 3.3 系统页面
 
@@ -424,6 +508,8 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | 接口 | 说明 |
 | --- | --- |
 | `app.onBack(fn)` | 返回键、左上角返回箭头时调；自己处理就不退出，`return app.exit()` 退出 |
+| `app.onKey(fn)` | 设了以后屏下左键、右键交给应用：`fn("key1")`（左，原来是返回）、`fn("key3")`（右，原来是最近用过）；中键（Home、长按整屏刷新）还归系统。阅读页、键盘、传文件页开着时照旧。固件 0.0.16 起 |
+| `ui.frameCaps()` | `frame` 的设备能力，见 3.2.2（固件 0.0.16 起） |
 | `app.exit()` | 回桌面 |
 | `app.id` | 自己的 id |
 | `setTimeout` / `setInterval` / `clear…` | 最多 16 个；应用退出全部取消 |
@@ -505,7 +591,8 @@ export async function search(ctx, { q }) {
 | `ctx.settings()` / `ctx.secret(key)` | 面板里填的应用设置 |
 | `ctx.kv.get / set / delete / keys` | 应用自己的小 JSON 存储（`Apps/<id>/data/kv.json`） |
 | `ctx.files.read / write / list / remove` | 应用自己的文件夹 `Apps/<id>/data/files/` |
-| `ctx.blob.put(data, type)` → `{$blob}` / `ctx.blob.remove(ref)` | 存一个给设备下载的文件（按内容去重）；设备用 `remote.save` 取。**设备取走以后要删**（典型做法：设备存好再调一个 `release` 函数），没取走的也要有过期清理 |
+| `ctx.blob.put(data, type, {ttl})` → `{$blob}` / `ctx.blob.remove(ref)` | 存一个给设备下载的文件（按内容去重）；设备用 `remote.save` 取。**设备取走以后要删**（典型做法：设备存好再调一个 `release` 函数），没取走的也要有过期清理。给了 `ttl`（秒）就是短期 blob，到期宿主自动删（引用上多一个 `expires`），`frame` 的帧数据就是这样存的；同一份内容不带 `ttl` 存过的一直留着 |
+| `ctx.frame.session(key, opts)` | 给 `frame` 做画面的会话，见 5.4 |
 | `ctx.image.gray(data, {width, height, fit, quality})` | 任意图片转灰度**基准 JPEG**；`fit` 是 `inside`（装进去）或 `cover`（铺满裁边） |
 | `ctx.image.size(data)` / `ctx.image.stripPager(opts)` | 图片尺寸；长条图按屏切开（漫画、长截图） |
 | `ctx.image.comicPages(data, {width, height, split, trim})` | 一张漫画图变成设备页：灰度、切白边（`trim`）、横的双页图拆成两页（`split`：`ltr` 先左后右、`rtl` 先右后左、`none` 不拆）、缩进屏幕；返回 JPEG 数组 |
@@ -617,6 +704,29 @@ export async function addFollow(ctx, { values }) { /* values.uid */ return { mes
 最多 8 个任务。同一个任务不会重叠；函数要很快返回（把活交给 `ctx.background`，返回 `{started, message}`），一次调用最多 60 秒。面板页上方自动列出每个任务的间隔、下次时间、上次结果，带“立即运行”（不看睡眠时段）。结果和下次时间存在宿主 `Apps/<id>/schedule.json`。
 
 ---
+
+### 5.4 远程画面：`ctx.frame` / Remote frames
+
+`frame` 积木（3.2.2）的宿主那一半：应用交一张图，`ctx.frame` 转灰度、抖动、和上一帧按块比较、挑编码、写 TFRM、存成短期 blob。
+
+```js
+// server.js
+export async function input(ctx, { ev, seq, caps }) {
+  const s = ctx.frame.session(ctx.device.id, { width: 684, height: 1100, scale: 1 });
+  const local = s.mapInput(ev);               // 旋转过的话换回内容源的坐标
+  await source.handle(local);                 // 交给游戏、浏览器等
+  const rgba = await source.capture();        // RGBA 或灰度（每点一字节）的 Buffer，逻辑尺寸
+  return s.commit(rgba, { seq, caps });       // → { blob, seq, keyframe, bytes, busy?, idle? }
+}
+```
+
+| 接口 | 说明 |
+| --- | --- |
+| `ctx.frame.session(key, {width, height, scale, gray, rotate, tile})` | 按 `key`（一般是 `ctx.device.id`）留着上一帧和序号；选项变了就重建（下一帧是关键帧），最多留 32 个、最久没用的先丢。`width`、`height` 是 frame 积木在屏上的大小，要能被 `scale` 整除；`gray: {gamma, contrast, dither}`，`dither` 是 `"none"`、`"ordered"`（4×4）或 `"fs"`；`rotate` 是 0、90、180、270（横屏内容在宿主转）；`tile` 是比较的粒度，默认 32 |
+| `s.commit(image, {seq, caps, hint, keyframe, idle, busy, ttl})` | 交一帧，返回 `{blob, seq, keyframe, bytes}`（没变化时 `blob` 是 `null`）。`image` 是逻辑尺寸（`rotate` 90、270 时宽高对调）的 RGBA 或灰度 Buffer。传了设备的 `seq` 而且和会话记的对不上就发关键帧；`hint.scrolled: [dx, dy]` 是内容挪了多少，用 `copy` 块代替重传；`caps` 是设备的 `ui.frameCaps()`，超过 `maxBytes` 的差分帧改发关键帧，还超就抛 `TOO_LARGE`；blob 默认 `ttl` 600 秒 |
+| `s.encode(image, opts)` | 同上但只编码、不存 blob，返回 `{tfrm, seq, …}` |
+| `s.mapInput(ev)` | 把设备的输入事件换回内容源的坐标（反着转 `rotate`） |
+| `s.reset()` | 下一帧发关键帧 |
 
 ## 6. 文件放在哪 / Where files live
 

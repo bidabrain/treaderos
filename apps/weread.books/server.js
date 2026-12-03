@@ -89,17 +89,24 @@ function renew(ctx) {
   return renewing;
 }
 
+// 续期结果：ok 续上了；rejected 微信读书不认（只能重新扫码）；offline 这次没问成（连不上、回复看不懂），登录信息
+// 留着下次再续。以前连不上也当成续不了，把登录信息删了，网络一抖就得重新扫码。
+// Renewal outcome: ok renewed; rejected WeRead refused (scan again); offline the question never got answered (no
+// connection, unreadable reply) and the sign-in stays for the next try. A failed connection used to count as a refusal
+// and wiped the sign-in, so one network hiccup meant scanning again.
 async function renewOnce(ctx) {
   const s = await session(ctx);
-  if (!s.wr_rt) return false;
+  if (!s.wr_rt) return "rejected";
   try {
     const d = await request(ctx, "POST", "/web/login/renewal", { body: '{"rq":"%2Fweb%2Fbook%2Fread","ql":false}' });
-    return !!d.succeed;
-  } catch {
-    return false;
+    return d.succeed ? "ok" : "rejected";
+  } catch (e) {
+    return e.expired ? "rejected" : "offline";
   }
 }
 
+// 只有微信读书明确不认这次登录（续期被拒，或续上了还说过期）才删登录信息、让设备重新扫码。/ Only when WeRead
+// clearly refuses the sign-in (renewal refused, or still expired after renewing) is it wiped and a new scan asked for.
 async function authed(ctx, fn) {
   const s = await session(ctx);
   if (!s.wr_vid || !s.wr_skey) throw fail("还没登录微信读书", 401);
@@ -107,7 +114,15 @@ async function authed(ctx, fn) {
     return await fn();
   } catch (e) {
     if (!e.expired) throw e;
-    if (await renew(ctx)) return fn();
+    const r = await renew(ctx);
+    if (r === "offline") throw fail("微信读书续期时连不上，稍后再试");
+    if (r === "ok") {
+      try {
+        return await fn();
+      } catch (e2) {
+        if (!e2.expired) throw e2;
+      }
+    }
     await ctx.kv.set("session", {});
     throw fail("微信读书登录过期了，请重新扫码登录", 401);
   }

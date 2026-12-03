@@ -1,0 +1,155 @@
+{
+  "format": "TFRM v1",
+  "samples": [
+    {
+      "file": "01-key.tfrm",
+      "chain": "a",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "keyframe, one g4z chunk covering the frame",
+      "expect": "applied",
+      "seqBefore": 0,
+      "seqAfter": 1,
+      "bytes": 4375,
+      "pixSha256": "e6bc6ceabb13ba71313353bba791443e95ea6a0154c9c5f7705e1253d376af6d"
+    },
+    {
+      "file": "02-diff-g4.tfrm",
+      "chain": "a",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "diff, one small g4 rect (48x32 at 100,120)",
+      "expect": "applied",
+      "seqBefore": 1,
+      "seqAfter": 2,
+      "bytes": 808,
+      "pixSha256": "71f7403845e60bad7c8ddef6584eab5bd8fbdcdc48b81955eedb049874e8d991"
+    },
+    {
+      "file": "03-scroll.tfrm",
+      "chain": "a",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "copy (overlapping, content up 120 px) followed by g4z for the uncovered parts",
+      "expect": "applied",
+      "seqBefore": 2,
+      "seqAfter": 3,
+      "bytes": 1262,
+      "pixSha256": "f2f0d86da4706fa051131bed1eda1b774d6ea4541e909ad3ee1b18d37fbb7837"
+    },
+    {
+      "file": "04-fill.tfrm",
+      "chain": "a",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "diff, one fill chunk (black 200x100 at 200,400)",
+      "expect": "applied",
+      "seqBefore": 3,
+      "seqAfter": 4,
+      "bytes": 41,
+      "pixSha256": "c66d92e6e017ede5d3b67324ac6926cf57436d4431ba1729c87374a67a2a6895"
+    },
+    {
+      "file": "05-unknown-optional.tfrm",
+      "chain": "a",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "diff with an unknown optional chunk 0x90 first; device skips it and applies the rest",
+      "expect": "applied",
+      "seqBefore": 4,
+      "seqAfter": 5,
+      "bytes": 125,
+      "pixSha256": "1a7d7f451bcf078c727e51a641590a6adde366750717aa195650faa3270fe996"
+    },
+    {
+      "file": "06-seq-mismatch.tfrm",
+      "chain": "a",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "diff with base_seq 999; device keeps the picture and reports SEQ_MISMATCH",
+      "expect": "SEQ_MISMATCH",
+      "seqBefore": 5,
+      "seqAfter": 5,
+      "bytes": 87,
+      "pixSha256": "1a7d7f451bcf078c727e51a641590a6adde366750717aa195650faa3270fe996"
+    },
+    {
+      "file": "07-unknown-required.tfrm",
+      "chain": "a",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "diff with an unknown required chunk 0x91; device rejects the whole frame with UNSUPPORTED",
+      "expect": "UNSUPPORTED",
+      "seqBefore": 5,
+      "seqAfter": 5,
+      "bytes": 115,
+      "pixSha256": "1a7d7f451bcf078c727e51a641590a6adde366750717aa195650faa3270fe996"
+    },
+    {
+      "file": "08-scale2-key.tfrm",
+      "chain": "b",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 2
+      },
+      "note": "scale 2 keyframe, logical 342x550",
+      "expect": "applied",
+      "seqBefore": 0,
+      "seqAfter": 1,
+      "bytes": 1416,
+      "pixSha256": "fbd1ac6f5660f05a9d8a765867527f162a283c7b17a337ca8f0423232cb1eb1a"
+    },
+    {
+      "file": "09-scale2-diff.tfrm",
+      "chain": "b",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 2
+      },
+      "note": "scale 2 diff",
+      "expect": "applied",
+      "seqBefore": 1,
+      "seqAfter": 2,
+      "bytes": 63,
+      "pixSha256": "a4813e1212236718fb740a4b62aa474fe549ace8e72f0723f7e0dcbd57fb5445"
+    },
+    {
+      "file": "10-photo-key.tfrm",
+      "chain": "c",
+      "frame": {
+        "width": 684,
+        "height": 1100,
+        "scale": 1
+      },
+      "note": "photo-like keyframe, fs dither, g4z",
+      "expect": "applied",
+      "seqBefore": 0,
+      "seqAfter": 1,
+      "bytes": 110478,
+      "pixSha256": "30c68b7b6f7ff8fbb386b5cd9d396d5df4f2cd3696aa00ab461b402e0bba7184"
+    }
+  ]
+}

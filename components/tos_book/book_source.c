@@ -12,17 +12,38 @@
 #include <strings.h>
 static book_txt_t s_book;
 static book_epub_t *s_epub;
-esp_err_t book_open(const char *path) {
+esp_err_t book_open_ex(const char *path, bool background) {
     book_close();
     if (!path || !*path) return ESP_ERR_INVALID_ARG;
     const char *ext = strrchr(path, '.');
     if (ext && !strcasecmp(ext, ".epub")) return book_epub_open(path, &s_epub);
     if (!ext || strcasecmp(ext, ".txt")) return ESP_ERR_NOT_SUPPORTED;
-    esp_err_t err = book_txt_open(&s_book, path);
+    esp_err_t err = book_txt_open_ex(&s_book, path, background);
     if (err != ESP_OK) book_close();
     return err;
 }
+esp_err_t book_open(const char *path) { return book_open_ex(path, false); }
+bool book_index_pending(void) { return !s_epub && s_book.provisional; }
+int book_index_poll(void) { return s_epub ? 0 : book_txt_poll(&s_book); }
+bool book_index_wait(int ms) { return !s_epub && book_txt_wait(&s_book, ms); }
+uint32_t book_source_at(size_t chapter, size_t utf8) {
+    return s_epub || chapter >= s_book.count ? 0 : book_txt_src_at(&s_book, chapter, utf8);
+}
+bool book_locate(uint32_t src, size_t *chapter, size_t *utf8) {
+    if (s_epub || !s_book.count) return false;
+    // 最后一个起点不超过 src 的章。/ The last chapter whose start is at or before src.
+    size_t lo = 0, hi = s_book.count;
+    while (hi - lo > 1) {
+        const size_t mid = (lo + hi) / 2;
+        if (s_book.entries[mid].offset <= src) lo = mid;
+        else hi = mid;
+    }
+    *chapter = lo;
+    *utf8 = book_txt_utf8_at(&s_book, lo, src);
+    return true;
+}
 void book_close(void) {
+    book_txt_stop(&s_book);
     book_epub_close(s_epub); s_epub = NULL;
     if (s_book.file) fclose(s_book.file);
     free(s_book.entries); memset(&s_book, 0, sizeof(s_book));

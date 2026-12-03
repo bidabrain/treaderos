@@ -43,6 +43,7 @@
 #include <strings.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "book_image.h"
 #include "book_jpegdec.h"
@@ -75,6 +76,116 @@ typedef enum { V_PAGE, V_BAR, V_TOC, V_MENU, V_DELETE, V_TYPESET } view_t;
 // blank lines one of two; shared by every book and kept on the card in TreaderOS/reader.cfg.
 #define TYPESET_ROWS 6
 #define STYLE_FILE "/sdcard/TreaderOS/reader.cfg"
+
+/* ---- TXT 目录缓存 / TXT index cache ---- */
+
+// 大 TXT 的目录存在 TF 卡 TreaderOS/txtidx/ 里，一本书一个文件（文件名是路径的哈希，文件里记着书的路径），同一本书再打开
+// 就不用整本扫。最多留 IDX_KEEP 本，存新的时把最久没用的、原书已经不在的删掉；系统删书时也一起删。
+// Big TXT indexes live in TreaderOS/txtidx/ on the TF card, one file per book (named by a hash of the path, with the
+// book's path inside), so reopening a book skips the full scan. At most IDX_KEEP books are kept: saving a new one
+// removes the longest unused and those whose book is gone, and deleting a book through the system removes its file
+// too.
+#define IDX_DIR "/sdcard/TreaderOS/txtidx"
+#define IDX_KEEP 64
+#define IDX_MAGIC "TXC1"
+
+static void idx_name(const char* book, char* out, size_t cap) {
+    uint64_t h = 1469598103934665603ull;
+    for (const char* p = book; *p; p++) h = (h ^ (uint8_t)*p) * 1099511628211ull;
+    snprintf(out, cap, IDX_DIR "/%016llx.idx", (unsigned long long)h);
+}
+
+// 读文件头里的书路径。/ Read the book path from a file's header.
+static bool idx_book_of(FILE* f, char* book, size_t cap) {
+    char magic[4];
+    uint16_t n = 0;
+    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, IDX_MAGIC, 4) || fread(&n, 1, 2, f) != 2 || n >= cap) return false;
+    if (fread(book, 1, n, f) != n) return false;
+    book[n] = 0;
+    return true;
+}
+
+static bool idx_load(const char* book, void* buf, size_t cap, size_t* len) {
+    char name[96], path[300];
+    idx_name(book, name, sizeof(name));
+    FILE* f = fopen(name, "rb");
+    if (!f) return false;
+    bool ok = idx_book_of(f, path, sizeof(path)) && !strcmp(path, book);
+    size_t n = 0;
+    if (ok) {
+        n = fread(buf, 1, cap, f);
+        ok = n > 0 && n < cap;
+    }
+    fclose(f);
+    if (ok) *len = n;
+    return ok;
+}
+
+// 超过上限、原书不在了的删掉：先删原书不在的，还多就按修改时间删最旧的。/ Remove files over the limit and those whose
+// book is gone: the gone ones first, then the oldest by modification time while still too many.
+static void idx_prune(void) {
+    DIR* d = opendir(IDX_DIR);
+    if (!d) return;
+    char oldest[300] = "";
+    time_t oldest_t = 0;
+    int count = 0;
+    struct dirent* e;
+    while ((e = readdir(d))) {
+        const size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".idx")) continue;
+        char name[300], path[300];
+        snprintf(name, sizeof(name), IDX_DIR "/%s", e->d_name);
+        FILE* f = fopen(name, "rb");
+        const bool ok = f && idx_book_of(f, path, sizeof(path));
+        if (f) fclose(f);
+        struct stat st;
+        if (!ok || stat(path, &st) != 0) {
+            remove(name);
+            continue;
+        }
+        count++;
+        if (stat(name, &st) == 0 && (!oldest[0] || st.st_mtime < oldest_t)) {
+            oldest_t = st.st_mtime;
+            snprintf(oldest, sizeof(oldest), "%s", name);
+        }
+    }
+    closedir(d);
+    if (count > IDX_KEEP && oldest[0]) remove(oldest);
+}
+
+static void idx_save(const char* book, const void* buf, size_t len) {
+    mkdir("/sdcard/TreaderOS", 0755);
+    mkdir(IDX_DIR, 0755);
+    char name[96], tmp[100];
+    idx_name(book, name, sizeof(name));
+    snprintf(tmp, sizeof(tmp), "%s.tmp", name);
+    FILE* f = fopen(tmp, "wb");
+    if (!f) return;
+    const uint16_t n = (uint16_t)strlen(book);
+    bool ok = fwrite(IDX_MAGIC, 1, 4, f) == 4 && fwrite(&n, 1, 2, f) == 2 && fwrite(book, 1, n, f) == n &&
+              fwrite(buf, 1, len, f) == len;
+    ok = fclose(f) == 0 && ok;
+    remove(name);
+    if (!ok || rename(tmp, name) != 0) {
+        remove(tmp);
+        return;
+    }
+    idx_prune();
+}
+
+void tos_ui_read_index_forget(const char* book) {
+    if (!book) return;
+    char name[96];
+    idx_name(book, name, sizeof(name));
+    remove(name);
+}
+
+void tos_ui_read_index_sweep(void) { idx_prune(); }
+
+static void idx_store_on(void) {
+    static const book_index_store_t store = {.load = idx_load, .save = idx_save};
+    book_set_index_store(&store);
+}
 static const int LINE_PCT[3] = {130, 150, 180};
 static const int MARGIN_PX[3] = {24, 40, 64};
 static int s_style[TYPESET_ROWS] = {1, 1, 1, 1, 0, 0};   // 行距 段距 边距 缩进 下划线 空行 / line para margin indent underline blank
@@ -297,6 +408,27 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
     R.moved = true;
     return true;
 }
+
+/* ---- 后台目录 / Background index ---- */
+
+// 大 TXT 第一次打开：先只有开头一段（目录在后台扫）。扫完就换上真目录，按原文件位置把当前页换算过去；wait 为真时等它
+// 扫完（翻到开头那段的末尾、退出要存进度时）。返回是否换了。
+// A big TXT opened for the first time starts with only its opening stretch (the index scans in the background). Once
+// done the real index is swapped in and the current page is carried over by its source offset; with wait set it waits
+// for the scan (turning past the stretch, or exiting with the progress to save). Returns whether it swapped.
+static bool index_check(bool wait) {
+    if (!R.on || R.comic || !book_index_pending()) return false;
+    if (!book_index_wait(wait ? 10 * 60 * 1000 : 0)) return false;
+    const uint32_t src = book_source_at(R.chapter, book_layout_page_start_offset(R.page));
+    if (book_index_poll() != 1) return false;
+    R.chapters = book_chapter_count();
+    size_t ch = 0, u8 = 0;
+    if (!book_locate(src, &ch, &u8) || !load_chapter(ch, u8, false)) load_chapter(0, 0, false);
+    ESP_LOGI(TAG, "index ready: %u chapters, now chapter %u", (unsigned)R.chapters, (unsigned)R.chapter);
+    return true;
+}
+
+bool tread_settle_index(void) { return index_check(true); }
 
 /* ---- 漫画 / Comic ---- */
 
@@ -732,7 +864,12 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
     // small paragraph gap, first-line indent, blank lines skipped.
     style_load();
     style_apply();
-    esp_err_t err = book_open(path);
+    idx_store_on();
+    const int64_t t_open = esp_timer_get_time();
+    // 从头开始读的大 TXT 不等目录：先开开头一段，目录在后台扫（目录按钮变灰）。/ A big TXT read from the start does not
+    // wait for its index: the opening stretch opens first and the index scans in the background (contents grayed).
+    esp_err_t err = book_open_ex(path, chapter == 0 && offset == 0);
+    const int64_t t_index = esp_timer_get_time();
     if (err != ESP_OK) {
         snprintf(R.error, sizeof(R.error), "打不开这本书（%s）", esp_err_to_name(err));
         return false;
@@ -749,8 +886,9 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
         return false;
     }
     R.on = true;
-    ESP_LOGI(TAG, "open %s: %u chapters, chapter %u page %u", path, (unsigned)R.chapters, (unsigned)R.chapter,
-             (unsigned)R.page);
+    ESP_LOGI(TAG, "open %s: %u chapters, chapter %u page %u (index %lld ms, first page %lld ms)", path,
+             (unsigned)R.chapters, (unsigned)R.chapter, (unsigned)R.page, (long long)((t_index - t_open) / 1000),
+             (long long)((esp_timer_get_time() - t_index) / 1000));
     return true;
 }
 
@@ -899,7 +1037,8 @@ static void draw_bar(void) {
         const EpdRect r = tool_btn(i);
         // 字号到头的那一边变灰，点了不动也看得出来。/ The size button at its limit turns gray, so a tap that does
         // nothing is visibly expected.
-        const bool off = (i == 1 && R.px - 4 < PX_MIN) || (i == 2 && R.px + 4 > PX_MAX);
+        // 目录还在后台扫时“目录”也变灰。/ "目录" is gray too while the index scans in the background.
+        const bool off = (i == 0 && book_index_pending()) || (i == 1 && R.px - 4 < PX_MIN) || (i == 2 && R.px + 4 > PX_MAX);
         const uint8_t ink = off ? TUI_LINE : TUI_BLACK;
         tui_stroke_round(r, r.height / 2, S(2), ink, TUI_WHITE);
         tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), LABELS[i], EPD_DRAW_ALIGN_CENTER,
@@ -1068,6 +1207,7 @@ void tread_draw(void) {
 }
 
 bool tread_prefetch(void) {
+    index_check(false);
     if (!R.on || R.view != V_PAGE || s_pre_off) return false;
     const size_t next = R.page + 1;
     if (s_pre && s_pre_ok && s_pre_gen == s_gen && s_pre_page == next && s_pre_chapter == R.chapter) return false;
@@ -1188,6 +1328,10 @@ static bool turn(int dir) {
             R.page++;
         } else if (R.chapter + 1 < R.chapters) {
             if (!load_chapter(R.chapter + 1, 0, false)) return false;
+        } else if (book_index_pending()) {
+            // 开头那一段翻完了：等目录扫完再接着翻。/ The opening stretch is done: wait for the index, then go on.
+            if (!index_check(true)) return false;
+            return turn(dir);
         } else {
             return false;
         }
@@ -1375,6 +1519,7 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
                 return TREAD_REDRAW;
             }
             if (in_rect(tool_btn(0), x, y)) {
+                if (book_index_pending() && !index_check(false)) return TREAD_NONE;
                 R.view = V_TOC;
                 R.toc_first = (int)(R.chapter / TOC_ROWS) * TOC_ROWS;
                 draw_toc();
@@ -1404,7 +1549,9 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
 
 bool tread_take_report(void) {
     // 换章或每翻 5 页报一次进度，退出时另报。/ Report on a chapter change or every five turns; exit reports separately.
-    if (!R.moved) return false;
+    // 目录还在后台扫时先不报：这时的位置是按开头那一段算的。/ Not while the index scans: positions then count from the
+    // opening stretch.
+    if (!R.moved || book_index_pending()) return false;
     if (++R.since_report < 5) return false;
     R.since_report = 0;
     R.moved = false;

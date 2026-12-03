@@ -128,6 +128,10 @@ tos_node_t* tos_add(tos_tree_t* t, tos_node_t* parent, tos_kind_t kind, const ch
 static uint8_t* s_fb;
 static uint8_t* s_dot_save;   // 按下态网点前存下的那块 / The area saved before the pressed dots
 static EpdRect s_dot_r;
+static EpdRect s_frame_dirty;   // 要用灰阶刷的 frame 区域（挡着时贴的、按下反馈擦掉的）/ Frame areas to present in
+                                // gray (applied while covered, press feedback cleared)
+static bool s_mark_gray;        // 按下反馈在 frame 上：擦掉要用灰阶刷 / The press feedback is on a frame: clearing needs gray
+static bool s_frame_long;       // 这一按已经给过 long / This press already gave a long
 static int s_w, s_h, s_scale = 100;
 
 void tos_ui_set_scale(int pct) { s_scale = pct < 100 ? 100 : pct > 150 ? 150 : pct; }
@@ -137,18 +141,22 @@ static int S(int v) { return (v * s_scale + 50) / 100; }
 // 有底栏的页面：底栏贴底，翻页条在底栏上方；没有标题、返回和按钮的页面（桌面）标题栏只留状态栏的高度。
 // Pages with a dock keep it at the bottom with the pager above it; a page with no title, back or actions (the
 // launcher) keeps only the status bar's height for its header.
-static bool s_dock, s_bare;
+static bool s_dock, s_bare, s_full;
 static int dock_h(void) { return S(124); }
 static EpdRect dock_rect(void) { return (EpdRect){MARGIN, s_h - S(20) - dock_h(), s_w - 2 * MARGIN, dock_h()}; }
-static int header_h(void) { return s_bare ? S(56) : S(132); }
+static int header_h(void) { return s_full ? 0 : s_bare ? S(56) : S(132); }
 static int pager_h(void) { return S(88); }
-static int body_top(void) { return header_h() + S(8); }
-static int body_bottom(void) { return (s_dock ? dock_rect().y : s_h) - pager_h() - S(8); }
+static int body_top(void) { return s_full ? 0 : header_h() + S(8); }
+// 全屏页不留翻页条（frame 这类一页放得下的）。/ Full-screen pages leave no pager space (frames and the like fit on one
+// page).
+static int body_bottom(void) { return s_full ? (s_dock ? dock_rect().y - S(8) : s_h) : (s_dock ? dock_rect().y : s_h) - pager_h() - S(8); }
 static int content_w(void) { return s_w - 2 * MARGIN; }
 
 /* ---- 格子 / Boxes ---- */
 
-typedef enum { BX_HEADER, BX_BLOCK, BX_SWITCH, BX_TAB, BX_CELL, BX_PAGER, BX_DIALOG, BX_APP, BX_DOCK, BX_CANVAS } box_role_t;
+typedef enum {
+    BX_HEADER, BX_BLOCK, BX_SWITCH, BX_TAB, BX_CELL, BX_PAGER, BX_DIALOG, BX_APP, BX_DOCK, BX_CANVAS, BX_FRAME, BX_FBUSY
+} box_role_t;
 
 typedef struct {
     const tos_node_t* node;
@@ -731,8 +739,31 @@ static void layout_canvas(cursor_t* c, const tos_node_t* n) {
     c->y += h + S(12);
 }
 
+// frame：可以占满整个宽度（不留页边距）和正文剩下的高度，横向居中；右上角另放一格忙碌标记。不跟显示大小缩放。
+// Frame: may take the full width (no side margins) and the rest of the body height, centred; a busy-mark box sits
+// at its top right. Not scaled with the display size.
+static void layout_frame(cursor_t* c, const tos_node_t* n) {
+    const tos_frame_t* f = n->frame;
+    if (!f) return;
+    int w = f->width > 0 && f->width < s_w ? f->width : s_w;
+    int h = f->height > 0 ? f->height : body_bottom() - c->y;
+    const int max_h = body_bottom() - body_top();
+    if (h > max_h) h = max_h;
+    // 宽高对齐到放大倍数，逻辑尺寸是整数。/ Align the size to the enlargement so the logical size is whole.
+    const int sc = f->scale >= 1 && f->scale <= 4 ? f->scale : 1;
+    w -= w % sc;
+    h -= h % sc;
+    need(c, h);
+    const EpdRect r = {(s_w - w) / 2, c->y, w, h};
+    place(c, n, BX_FRAME, r);
+    const int m = S(36);
+    place(c, n, BX_FBUSY, (EpdRect){r.x + r.width - m - S(8), r.y + S(8), m, m});
+    c->y += h + (s_full ? 0 : S(12));
+}
+
 static void layout_block(cursor_t* c, const tos_node_t* n) {
     switch (n->kind) {
+    case TOS_FRAME: layout_frame(c, n); return;
     case TOS_CANVAS: layout_canvas(c, n); return;
     case TOS_POST: layout_post(c, n); return;
     case TOS_ACTION:
@@ -871,8 +902,9 @@ static bool tappable(const box_t* b, bool modal) {
 
 static void layout(frame_t* f) {
     const tos_node_t* page = f->tree ? f->tree->root : NULL;
-    s_dock = s_bare = false;
+    s_dock = s_bare = s_full = false;
     if (page) {
+        s_full = (page->flags & TOS_F_FULL) != 0;
         int actions = 0;
         for (const tos_node_t* n = page->child; n; n = n->next) {
             s_dock |= n->kind == TOS_DOCK;
@@ -937,6 +969,14 @@ static uint32_t box_hash(const box_t* b) {
             h = mix_int(h, b->line0);
         }
         if (n->kind == TOS_CANVAS) h = mix_int(h, (int)tcanvas_hash(n->canvas, n->value));
+        // frame：画面不在指纹里（数据另贴另刷），忙碌标记只算那一格。/ Frame: the picture is not hashed (its data is
+        // applied and presented separately); the busy mark only counts for its own box.
+        if (n->kind == TOS_FRAME && n->frame) {
+            h = mix_str(h, n->frame->id);
+            h = mix_int(h, n->frame->scale);
+            if (b->role == BX_FBUSY) h = mix_int(h, n->frame->busy);
+            return h;
+        }
         if (b->role == BX_TAB) {
             h = mix_int(h, b->index);
             h = mix_str(h, b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "更多 ›");
@@ -1157,6 +1197,26 @@ static void draw_box(const frame_t* f, const box_t* b) {
     char buf[256];
     if (b->role == BX_CANVAS) {
         tcanvas_draw(n->canvas, n->value, r);
+        return;
+    }
+    if (b->role == BX_FRAME) {
+        tframe_t* t = tframe_ensure(n->frame);
+        if (t) {
+            tframe_blit(t, r, (EpdRect){0, 0, t->lw, t->lh});
+            t->stale = false;
+        } else {
+            fill(r, (uint8_t)((n->frame ? n->frame->bg : 15) * 17));
+        }
+        return;
+    }
+    if (b->role == BX_FBUSY) {
+        // 忙碌：黑圆里一个白点，白边隔开底下的画面。/ Busy: a white dot in a black disc, with a white rim against the
+        // picture beneath.
+        if (n->frame && n->frame->busy) {
+            fill_round(r, r.width / 2, INK_WHITE);
+            fill_round((EpdRect){r.x + S(3), r.y + S(3), r.width - S(6), r.height - S(6)}, (r.width - S(6)) / 2, INK_BLACK);
+            fill_round((EpdRect){r.x + r.width / 2 - S(5), r.y + r.height / 2 - S(5), S(10), S(10)}, S(5), INK_WHITE);
+        }
         return;
     }
     switch (b->role) {
@@ -1453,7 +1513,7 @@ static void draw_status(void) {
 tos_present_t tos_ui_set_status(const tos_status_t* st) {
     if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_status = *st;
-    if (!s_fb || tread_active() || txfer_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (!s_fb || tread_active() || txfer_active() || s_full) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     fill(status_rect(), INK_WHITE);
     draw_status();
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = status_rect()};
@@ -1477,12 +1537,27 @@ static void note_shown(frame_t* f) {
     }
 }
 
+static uint8_t* fb_nibble(int x, int y, bool* hi);
+
+static void px_set(int x, int y, uint8_t v) {
+    bool hi;
+    uint8_t* b = fb_nibble(x, y, &hi);
+    *b = hi ? (uint8_t)((*b & 0x0F) | (v << 4)) : (uint8_t)((*b & 0xF0) | v);
+}
+
 static void draw_frame(frame_t* f) {
     fill((EpdRect){0, 0, s_w, s_h}, INK_WHITE);
-    draw_status();
     const tos_node_t* page = f->tree ? f->tree->root : NULL;
     header_layout(page);
-    draw_header(page);
+    if (s_full) {
+        // 全屏页：没有状态栏、标题栏，返回和标题按钮也不响应。/ Full-screen page: no status bar or header, and the
+        // back arrow and header buttons take no taps.
+        s_back_r = (EpdRect){0};
+        s_act_count = 0;
+    } else {
+        draw_status();
+        draw_header(page);
+    }
     for (int i = 0; i < f->boxes.n; i++)
         if (f->boxes.v[i].page == s_page) draw_box(f, &f->boxes.v[i]);
     draw_pager(f);
@@ -1642,6 +1717,7 @@ static tos_present_t diff(void) {
     }
     if (s_cur.pages != s_prev.pages) dirty_add(&d, pager_rect(), false);
     if (s_pending.width > 0) dirty_add(&d, s_pending, true);
+    if (s_frame_dirty.width > 0) dirty_add(&d, s_frame_dirty, false);
     // 只有画布里几处变化：合起来比各自加起来大一倍以上就分开刷。/ Only a few canvas spots changed: present them
     // separately when their union is over twice their total.
     if (!d.count && area_n > 1) {
@@ -1692,8 +1768,10 @@ static uint32_t s_keep_tick;
 
 void tos_ui_forget_pages(void) {
     memset(s_keep, 0, sizeof(s_keep));
-    // 换了应用：上一个应用的画布图集放掉。/ Another app: free the previous app's canvas sheet.
+    // 换了应用：上一个应用的画布图集、frame 缓冲放掉。/ Another app: free the previous app's canvas sheet and frame
+    // buffers.
     tcanvas_flush();
+    tframe_flush();
 }
 
 static void keep_save(const char* key, int page) {
@@ -1754,6 +1832,13 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
         s_pending = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
+    // 挡着时贴过数据的 frame：这次画上，那块算变了。/ A frame that got data while covered: drawn now, so its area
+    // counts as changed.
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        const box_t* b = &s_cur.boxes.v[i];
+        const tframe_t* t = b->role == BX_FRAME && b->node->frame ? tframe_find(b->node->frame->id) : NULL;
+        if (t && t->stale && on_screen(b)) s_frame_dirty = union_rect(s_frame_dirty, b->r);
+    }
     draw_frame(&s_cur);
     tos_present_t p;
     if (how == TOS_COMMIT_ENTER) p = full(TOS_REFRESH_GC16);
@@ -1761,6 +1846,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     else if (how == TOS_COMMIT_NAV) p = full(TOS_REFRESH_GL16);
     else p = diff();
     s_pending = (EpdRect){0};
+    s_frame_dirty = (EpdRect){0};
     s_force_full = false;
     const int64_t t2 = ui_ms();
     ESP_LOGI(TAG, "commit %s: %d boxes, page %d/%d -> %s %dx%d+%d+%d (layout %d ms, draw %d ms)",
@@ -1956,6 +2042,27 @@ static void dots_off(void) {
     s_dot_save = NULL;
 }
 
+// frame 的按下反馈：存下这块，1 反色成黑白、2 画一圈黑框；松手照样贴回。/ Frame press feedback: save the area, then
+// 1 inverts it to black and white, 2 draws a black outline; the release pastes it back.
+static bool frame_mark_on(EpdRect r, int mode) {
+    if (!dots_on(r, 0, false)) return false;
+    // dots_on 已经铺了网点：先贴回原样再按 frame 的方式改。/ dots_on has laid its dots: paste the original back first,
+    // then change it the frame's way.
+    const EpdRect d = s_dot_r;
+    for (int dy = 0; dy < d.height; dy++)
+        for (int dx = 0; dx < d.width; dx++) {
+            const uint8_t v = s_dot_save[(size_t)dy * (size_t)d.width + (size_t)dx];
+            const bool edge = dx < S(3) || dy < S(3) || dx >= d.width - S(3) || dy >= d.height - S(3);
+            uint8_t nv = v;
+            if (mode == 1) nv = v >= 8 ? 0 : 15;
+            else if (edge) nv = 0;
+            bool hi;
+            uint8_t* b = fb_nibble(d.x + dx, d.y + dy, &hi);
+            *b = hi ? (uint8_t)((*b & 0x0F) | (nv << 4)) : (uint8_t)((*b & 0xF0) | nv);
+        }
+    return true;
+}
+
 // 按下的那块和它的圆角：行整行（让开分隔线）、按钮是胶囊、底栏在胶囊里面，其余圆角方块。/ The pressed shape and
 // its corners: a whole row (clear of the divider), a pill for buttons, inside the capsule on the dock, a rounded
 // box otherwise.
@@ -2039,6 +2146,29 @@ boxes:
         }
     }
     if (!s_pressed_kind) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    s_mark_gray = false;
+    s_frame_long = false;
+    if (s_pressed && s_pressed->role == BX_FRAME) {
+        // frame：记下逻辑坐标；按下点周围一小块按设置反色或画框（只用黑白，DU 刷）。/ Frame: note the logical
+        // position; a small square around the touch is inverted or outlined as set (black and white only, DU).
+        const tos_frame_t* f = s_pressed->node->frame;
+        const EpdRect r = s_pressed->r;
+        const int sc = f && f->scale >= 1 ? f->scale : 1;
+        s_read_x = (x - r.x) / sc;
+        s_read_y = (y - r.y) / sc;
+        s_pressed_mark = (EpdRect){0};
+        if (!f || !f->feedback) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+        const int half = S(32);
+        EpdRect m = {x - half, y - half, 2 * half, 2 * half};
+        if (m.x < r.x) m.x = r.x;
+        if (m.y < r.y) m.y = r.y;
+        if (m.x + m.width > r.x + r.width) m.x = r.x + r.width - m.width;
+        if (m.y + m.height > r.y + r.height) m.y = r.y + r.height - m.height;
+        if (!frame_mark_on(m, f->feedback)) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+        s_mark_gray = true;
+        s_pressed_mark = s_dot_r;
+        return (tos_present_t){.mode = TOS_REFRESH_DU, .area = s_pressed_mark};
+    }
     // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新。/ Switches, segments and check rows change
     // look right away, so skip the separate pressed-state refresh.
     if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB || s_pressed->role == BX_CANVAS
@@ -2069,6 +2199,14 @@ static void read_remember(void) {
     int pct, px;
     tread_position(&ch, &off, &pct, &px);
     s_read_pos = (tos_read_pos_t){.chapter = (int)ch, .offset = (int)off, .pct = pct, .px = px, .action = tread_action()};
+}
+
+// 关阅读页前记位置：目录还在后台扫就等它换上，存下的位置才对得上真目录。/ Note the position before closing the
+// reader: with the index still scanning, wait for it so the saved position matches the real index.
+static void read_remember_final(void) {
+    if (!tread_active()) return;
+    tread_settle_index();
+    read_remember();
 }
 
 void tos_ui_read_comic(bool rtl, bool has_prev, bool has_next) { tread_set_comic(rtl, has_prev, has_next); }
@@ -2123,7 +2261,7 @@ tos_present_t tos_ui_read_back(bool* done) {
     *done = false;
     if (!tread_active()) return (tos_present_t){0};
     if (tread_back() == TREAD_REDRAW) return full(TOS_REFRESH_GL16);
-    read_remember();
+    read_remember_final();
     tread_close();
     draw_frame(&s_cur);
     s_pending = (EpdRect){0};
@@ -2134,7 +2272,7 @@ tos_present_t tos_ui_read_back(bool* done) {
 
 void tos_ui_read_close(void) {
     if (!tread_active()) return;
-    read_remember();
+    read_remember_final();
     tread_close();
 }
 bool tos_ui_draw_picture(const char* path) { return path && path[0] && tread_draw_picture(path); }
@@ -2165,7 +2303,7 @@ static tos_event_t read_release(bool inside, tos_present_t* out) {
             p = full(TOS_REFRESH_GL16);
             ev.handler = TOS_H_READ_DELETED;
         } else if (r == TREAD_EXIT) {
-            read_remember();
+            read_remember_final();
             tread_close();
             draw_frame(&s_cur);
             s_pending = (EpdRect){0};
@@ -2250,9 +2388,15 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     if (marked) {
         if (s_dot_save) dots_off();
         else draw_mark(s_pressed_mark, s_mark_bar, false);
-        s_pending = union_rect(s_pending, s_pressed_mark);
+        // frame 上的反馈底下是灰度画面，擦掉要用灰阶刷。/ Feedback on a frame sits over a gray picture, so clearing it
+        // needs a gray refresh.
+        if (s_mark_gray) s_frame_dirty = union_rect(s_frame_dirty, s_pressed_mark);
+        else s_pending = union_rect(s_pending, s_pressed_mark);
     }
-    const tos_present_t clear = {.mode = marked ? TOS_REFRESH_DU : TOS_REFRESH_NONE, .area = s_pressed_mark};
+    const tos_present_t clear = {.mode = !marked ? TOS_REFRESH_NONE : s_mark_gray ? TOS_REFRESH_GL16 : TOS_REFRESH_DU,
+                                 .area = s_pressed_mark};
+    s_mark_gray = false;
+    s_pressed_mark = (EpdRect){0};
     const int kind = s_pressed_kind;
     const box_t* b = s_pressed;
     s_pressed_kind = 0;
@@ -2282,6 +2426,16 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
         if (b->role == BX_CANVAS) {
             ev.x = s_read_x;
             ev.y = s_read_y;
+        }
+        // frame：tap 带逻辑坐标；这一按已经给过 long、或者没开 tap 就不给。/ Frame: a tap carries logical
+        // coordinates; none when this press already gave a long or tap is off.
+        if (b->role == BX_FRAME) {
+            const tos_frame_t* f = b->node->frame;
+            ev.x = s_read_x;
+            ev.y = s_read_y;
+            ev.index = 0;
+            if (s_frame_long || !f || !(f->gestures & TOS_FRAME_TAP)) ev.handler = TOS_H_NONE;
+            s_frame_long = false;
         }
         if (out) *out = clear;
         // 输入框：直接打开键盘，并告诉应用一声好记下 onSubmit。/ Input: open the keyboard right away and tell the app
@@ -2313,4 +2467,111 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
     default: break;
     }
     return ev;
+}
+
+/* ---- frame 积木 / Frame block ---- */
+
+void tui_px_set(int x, int y, uint8_t v) {
+    if (x < 0 || y < 0 || x >= s_w || y >= s_h) return;
+    if (epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT && epd_height() == s_w && epd_width() == s_h) {
+        px_set(x, y, v);
+        return;
+    }
+    epd_draw_pixel(x, y, (uint8_t)(v * 17), s_fb);
+}
+
+EpdRect tui_union(EpdRect a, EpdRect b) { return union_rect(a, b); }
+
+static const box_t* frame_box(const char* id, int role) {
+    for (int i = 0; id && i < s_cur.boxes.n; i++) {
+        const box_t* b = &s_cur.boxes.v[i];
+        if (b->role == role && b->node->frame && !strcmp(b->node->frame->id, id) && on_screen(b)) return b;
+    }
+    return NULL;
+}
+
+tos_present_t tos_ui_frame_apply(const tos_frame_t* f, const uint8_t* data, size_t len, tos_frame_result_t* out) {
+    const tos_present_t none = {.mode = TOS_REFRESH_NONE, .area = {0}};
+    memset(out, 0, sizeof(*out));
+    tframe_t* t = tframe_ensure(f);
+    if (!t) {
+        out->err = TOS_FRAME_NO_MEMORY;
+        return none;
+    }
+    tframe_apply_t a;
+    out->err = tframe_apply(t, data, len, &a);
+    out->seq = a.seq;
+    out->chunks = a.chunks;
+    out->keyframe = a.keyframe;
+    out->idle = a.idle;
+    if (out->err != TOS_FRAME_OK || !a.dirty.width) return none;
+    const box_t* b = frame_box(f->id, BX_FRAME);
+    // 被确认框、键盘、阅读页挡着，或者还没画上：只更新缓冲，下次整页画时补上。/ Covered by a dialog, the keyboard
+    // or the reader, or not drawn yet: only the buffer changes; the next full draw brings it on screen.
+    if (!s_fb || !b || has_dialog(&s_cur) || tkbd_active() || tread_active() || txfer_active()) {
+        t->stale = true;
+        return none;
+    }
+    // 关键帧整块 GC16；局部刷够 ghost_every 次也整块 GC16 一次清残影。/ A keyframe is a GC16 of the whole frame; so
+    // is every ghost_every-th partial refresh, to clear ghosting.
+    bool whole = a.mode == 3;
+    if (!whole && f->ghost_every > 0 && ++t->partial >= f->ghost_every) whole = true;
+    if (whole) t->partial = 0;
+    const EpdRect lr = whole ? (EpdRect){0, 0, t->lw, t->lh} : a.dirty;
+    tframe_blit(t, b->r, lr);
+    const EpdRect area = {b->r.x + lr.x * t->scale, b->r.y + lr.y * t->scale, lr.width * t->scale, lr.height * t->scale};
+    // 新画面盖掉了按下反馈：存的旧样子作废，松手不再贴回。/ The new picture covered the press feedback: the saved
+    // original is void and the release pastes nothing back.
+    if (s_mark_gray && s_dot_save) {
+        heap_caps_free(s_dot_save);
+        s_dot_save = NULL;
+        s_pressed_mark = (EpdRect){0};
+        s_mark_gray = false;
+    }
+    const box_t* m = frame_box(f->id, BX_FBUSY);
+    if (m) draw_box(&s_cur, m);
+    return (tos_present_t){.mode = whole ? TOS_REFRESH_GC16 : a.mode == 1 ? TOS_REFRESH_DU : TOS_REFRESH_GL16,
+                           .area = area};
+}
+
+bool tos_ui_frame_pressed(void) { return s_pressed_kind == 1 && s_pressed && s_pressed->role == BX_FRAME; }
+
+bool tos_ui_frame_hold(tos_event_t* ev, tos_present_t* out) {
+    *out = (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (!tos_ui_frame_pressed() || s_frame_long) return false;
+    const tos_frame_t* f = s_pressed->node->frame;
+    if (!f || !(f->gestures & TOS_FRAME_LONG)) return false;
+    s_frame_long = true;
+    if (s_pressed_mark.width > 0) {
+        if (s_dot_save) dots_off();
+        *out = (tos_present_t){.mode = TOS_REFRESH_GL16, .area = s_pressed_mark};
+        s_pressed_mark = (EpdRect){0};
+        s_mark_gray = false;
+    }
+    *ev = (tos_event_t){.handler = s_pressed->node->on_tap, .index = 1, .x = s_read_x, .y = s_read_y};
+    return ev->handler != TOS_H_NONE;
+}
+
+void tos_ui_frame_flush(void) { tframe_flush(); }
+
+int tos_ui_screen_w(void) { return s_w; }
+int tos_ui_screen_h(void) { return s_h; }
+
+bool tos_ui_frame_pixels(const char* id, uint8_t* out, size_t cap, int* w, int* h) {
+    const tframe_t* t = tframe_find(id);
+    if (!t || (size_t)t->lw * (size_t)t->lh > cap) return false;
+    for (int y = 0; y < t->lh; y++)
+        for (int x = 0; x < t->lw; x++) out[(size_t)y * t->lw + x] = tframe_get(t, x, y);
+    *w = t->lw;
+    *h = t->lh;
+    return true;
+}
+
+tos_present_t tos_ui_note(const char* text) {
+    if (!s_fb || !text) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    const int px = S(28), w = ttf_text_width_px(px, text) + S(64), h = S(68);
+    const EpdRect r = {(s_w - w) / 2, s_h - S(260), w, h};
+    fill_round(r, h / 2, INK_BLACK);
+    text_at(s_w / 2, r.y + (h - px) / 2 - S(2), px, text, EPD_DRAW_ALIGN_CENTER, INK_WHITE, INK_BLACK, true);
+    return (tos_present_t){.mode = TOS_REFRESH_DU, .area = r};
 }

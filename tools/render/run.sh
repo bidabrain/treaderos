@@ -20,7 +20,7 @@ CFLAGS="-std=gnu11 -O1 -g -w -fno-pie -no-pie"
 # 拼音词库和设备一样编进程序（内置词库）。/ The pinyin lexicon is built in, as on the device.
 (cd sdcard/ime && ld -r -b binary -o "../../$OBJ/pinyin_lexicon.o" pinyin-v1.bin)
 CFLAGS="$CFLAGS -DPINYIN_IME_BUILTIN=1"
-gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_kbd.c components/tos_pkg/zip_reader.c \
+gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_frame.c components/tos_ui/tos_kbd.c components/tos_pkg/zip_reader.c \
     components/pinyin_ime/pinyin_ime.c components/tos_font/ttf_font.c \
     components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
@@ -29,11 +29,16 @@ gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos
     main/demo/tos_demo.c "$OBJ/builtin_ttf.o" "$OBJ/pinyin_lexicon.o" -lz -lm -o "$OBJ/render"
 "$OBJ/render" "$OUT"
 
+# TXT 目录快路扫描和逐字扫描逐条对照（含存下的目录、追加后接着扫）。/ The fast TXT index scan checked entry for entry
+# against the character scan (with the stored index and continuing after an append).
+gcc $CFLAGS $INC tools/render/txt_index_test.c components/tos_book/book_source.c components/tos_book/book_txt.c     components/tos_book/book_epub.c components/tos_book/book_cover_epub.c components/tos_book/book_image.c     tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c components/tos_book/html_text.c     components/tos_book/gbk.c components/tos_pkg/zip_reader.c -lz -lm -o "$OBJ/txt_index"
+"$OBJ/txt_index"
+
 # 应用：设备同一份包管理、QuickJS 和 tos_js。/ Apps with the device's own package manager, QuickJS and tos_js.
 gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -Icomponents/quickjs/include \
     -Icomponents/tos_pkg/include -Icomponents/tos_pkg -Icomponents/tos_json/include -Icomponents/tos_net/include -Icomponents/tos_transfer/include \
     tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
-    components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_kbd.c \
+    components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_frame.c components/tos_ui/tos_kbd.c \
     components/pinyin_ime/pinyin_ime.c \
     components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \

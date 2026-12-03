@@ -83,7 +83,9 @@ async function syncShelf() {
     note = "书架上有 " + books.length + " 本";
   } catch (e) {
     note = "同步失败：" + e.message;
-    if (/登录/.test(e.message)) {
+    // 只有宿主说要重新扫码（或者宿主上根本没登录）才回到没登录；续期时连不上之类的只报错。/ Back to signed out
+    // only when the host asks for a new scan (or holds no sign-in at all); a failed renewal connection only reports.
+    if (/重新扫码|还没登录/.test(e.message)) {
       signedIn = false;
       save();
     }
@@ -152,6 +154,10 @@ async function work() {
     } catch (e) {
       failed++;
       last = e.message;
+      if (/重新扫码|还没登录/.test(e.message)) {
+        signedIn = false;
+        save();
+      }
     }
   }
   working = false;

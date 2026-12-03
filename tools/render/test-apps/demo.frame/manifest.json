@@ -1,0 +1,9 @@
+{
+  "id": "demo.frame",
+  "name": "Frame Test",
+  "description": "Steps through the sample TFRM frames for the host render test.",
+  "version": "1.0.0",
+  "runtime": 3,
+  "permissions": ["storage"],
+  "memory": "512K"
+}

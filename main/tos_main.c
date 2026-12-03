@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "display.h"
 #include "epd_highlevel.h"
@@ -138,6 +139,11 @@ static void pump(int force) {
     if (tos_js_take_kbd(&kr)) present(tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese));
     static tos_js_read_req_t rr;
     if (tos_js_take_read(&rr)) {
+        // 书（TXT、EPUB）打开要读卡、排版：先在屏幕下面亮一个“正在打开…”，不让人以为没点到。/ A book (TXT, EPUB)
+        // reads the card and paginates before it shows: flash "正在打开…" at the bottom first so the tap does not look
+        // lost.
+        const char* dot = strrchr(rr.path, '.');
+        if (dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".epub"))) present(tos_ui_note("正在打开…"));
         tos_ui_read_comic(rr.rtl, rr.prev, rr.next);
         const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir);
         if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){.handler = TOS_H_READ_DONE, .index = 1});
@@ -147,6 +153,9 @@ static void pump(int force) {
     // transfer page.
     tos_xfer_view_t xv;
     if (tos_js_take_xfer(&xv)) present(tos_ui_xfer_show(&xv));
+    // frame 贴完数据：刷变了的那块。/ A frame applied data: present the changed area.
+    tos_present_t fp;
+    while (tos_js_take_present(&fp)) present(fp);
     const tos_js_app_t* next = tos_js_take_switch();
     if (next) launch(next, false);
 }
@@ -212,6 +221,14 @@ static void to_launcher(const char* page) {
 // right is the recent apps. The reading page (books, comics, pictures) too: pages turn by tapping the screen's sides;
 // Back closes the toolbar first and from the text returns to the app.
 static void on_key(int k) {
+    // 应用用 app.onKey 接了左右键（比如 frame 游戏）：先交给它。阅读页、键盘、传文件开着时照旧。/ An app that took the
+    // left and right keys with app.onKey (a frame game, say) gets them first; not while the reader, keyboard or
+    // transfer is open.
+    if (!tos_ui_read_active() && !tos_ui_kbd_active() && !tos_ui_xfer_active() &&
+        (k == TOS_KEY_BACK || k == TOS_KEY_RECENT) && tos_js_key(k == TOS_KEY_BACK ? "key1" : "key3")) {
+        pump(-1);
+        return;
+    }
     if (k == TOS_KEY_BACK && tos_ui_xfer_active()) {
         xfer_stop();
         return;
@@ -671,7 +688,9 @@ static void ui_run(void) {
                 if (!on_key_strip) {
                     const int dx = lx - x0, dy = ly - y0;
                     tos_present_t out;
-                    if (abs(dx) > SWIPE_PX && abs(dx) > abs(dy) * 2) {
+                    // 在 frame 上滑不翻页（frame 自己处理触摸）。/ A swipe on a frame turns no page (the frame
+                    // handles its own touches).
+                    if (abs(dx) > SWIPE_PX && abs(dx) > abs(dy) * 2 && !tos_ui_frame_pressed()) {
                         tos_ui_release(false, &out);
                         present(out);
                         present(tos_ui_turn(dx < 0 ? 1 : -1));
@@ -698,6 +717,20 @@ static void ui_run(void) {
             abs(lx - x0) <= TAP_SLOP && abs(ly - y0) <= TAP_SLOP) {
             key_held = true;
             present(tos_ui_read_hold());
+        }
+        // frame 上按住不动 0.5 秒：开了 long 就给应用一个 long（松手不再给 tap）。/ Holding still on a frame for 0.5 s:
+        // with long enabled the app gets a long (the release then gives no tap).
+        if (down && !on_key_strip && !key_held && tos_ui_frame_pressed() && now - key_down_ms >= 500 &&
+            abs(lx - x0) <= TAP_SLOP && abs(ly - y0) <= TAP_SLOP) {
+            key_held = true;
+            tos_event_t fev;
+            tos_present_t fo;
+            const bool held = tos_ui_frame_hold(&fev, &fo);
+            present(fo);
+            if (held) {
+                tos_js_event(fev);
+                pump(-1);
+            }
         }
         if (down && on_key_strip && key_down == TOS_KEY_HOME && !key_held && now - key_down_ms >= HOME_HOLD_MS) {
             key_held = true;

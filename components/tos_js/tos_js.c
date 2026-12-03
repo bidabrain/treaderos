@@ -225,6 +225,7 @@ static bool s_first_render;
 static JSValue s_store;      // storage 的内容 / storage contents
 static tos_sys_t s_system;   // 等主循环执行的系统动作 / System action waiting for the main loop
 static JSValue s_on_back;    // app.onBack
+static JSValue s_on_key;     // app.onKey
 static JSValue s_kbd_fn = JS_UNDEFINED;
 // ui.keyboard 的 Promise：resolve 函数，和等主循环打开的键盘参数。/ ui.keyboard's Promise: its resolve function and the
 // keyboard options waiting for the main loop to open it.
@@ -240,7 +241,7 @@ static bool s_read_req_on;   // 键盘确定后要调的 onSubmit / onSubmit to 
 
 // 点按回调：一次 render 里的函数，按编号存。/ Tap callbacks: the functions of one render, stored by id.
 #define MAX_HANDLERS 160
-typedef enum { HK_TAP, HK_INDEX, HK_TOGGLE, HK_INPUT, HK_POINT } hkind_t;
+typedef enum { HK_TAP, HK_INDEX, HK_TOGGLE, HK_INPUT, HK_POINT, HK_FRAME } hkind_t;
 typedef struct {
     JSValue fn;
     hkind_t kind;
@@ -493,6 +494,7 @@ static tos_kind_t kind_of(const char* t) {
         {"button", TOS_BUTTON},   {"toggle", TOS_TOGGLE},   {"progress", TOS_PROGRESS}, {"input", TOS_INPUT},
         {"grid", TOS_GRID},       {"stack", TOS_STACK},     {"divider", TOS_DIVIDER}, {"spacer", TOS_SPACER},
         {"qr", TOS_QR},           {"apps", TOS_APPS},       {"post", TOS_POST},       {"canvas", TOS_CANVAS},
+        {"frame", TOS_FRAME},
     };
     for (size_t i = 0; t && i < sizeof(K) / sizeof(K[0]); i++)
         if (!strcmp(t, K[i].name)) return K[i].kind;
@@ -645,6 +647,269 @@ static void build_canvas(build_t* b, tos_node_t* n, JSValueConst o) {
     n->on_tap = prop_fn(o, "onTap", HK_POINT, 0);
 }
 
+/* ---- frame 积木 / Frame block ---- */
+
+// 每个 frame（按 id）在 JS 这边记着：最新的设置、onApplied / onError、要的数据来源和正在下的任务。像素不进 JS：数据
+// 在 C 里下载、交给 tos_ui_frame_apply 贴进缓冲。/ Each frame (by id) keeps on the JS side: the latest settings,
+// onApplied / onError, the wanted source and the download under way. Pixels never enter JS: data is fetched in C and
+// handed to tos_ui_frame_apply.
+#define FRAME_JS_MAX 4
+#define FRAME_MAX_BYTES (512 * 1024)
+typedef struct {
+    bool used;
+    char id[32];
+    tos_frame_t cfg;          // id 指向上面的 id / id points at the id above
+    JSValue on_applied, on_error;
+    char src[320];            // 最近要的来源："blob:<sha>" 或 "file:<卡上路径>" / Latest source wanted
+    int job;                  // 正在下的 blob / The blob being fetched
+    int64_t job_ms;
+    char file[400];           // 等着读的卡上文件 / A card file waiting to be read
+} frame_js_t;
+static frame_js_t s_fjs[FRAME_JS_MAX];
+static tos_present_t s_fpresent[4];   // 贴完要刷的，主循环来取 / Presents for the main loop to take
+static int s_fpresent_n;
+
+static frame_js_t* fjs_get(const char* id) {
+    frame_js_t* free_slot = NULL;
+    for (int i = 0; i < FRAME_JS_MAX; i++) {
+        if (s_fjs[i].used && !strcmp(s_fjs[i].id, id)) return &s_fjs[i];
+        if (!s_fjs[i].used && !free_slot) free_slot = &s_fjs[i];
+    }
+    if (!free_slot) return NULL;
+    memset(free_slot, 0, sizeof(*free_slot));
+    free_slot->used = true;
+    free_slot->on_applied = free_slot->on_error = JS_UNDEFINED;
+    snprintf(free_slot->id, sizeof(free_slot->id), "%s", id);
+    return free_slot;
+}
+
+static void fjs_clear(void) {
+    for (int i = 0; i < FRAME_JS_MAX; i++) {
+        if (!s_fjs[i].used) continue;
+        if (s_ctx) {
+            JS_FreeValue(s_ctx, s_fjs[i].on_applied);
+            JS_FreeValue(s_ctx, s_fjs[i].on_error);
+        }
+        memset(&s_fjs[i], 0, sizeof(s_fjs[i]));
+    }
+    s_fpresent_n = 0;
+}
+
+static JSValue fn_or_undef(JSValueConst o, const char* name) {
+    JSValue v = JS_GetPropertyStr(s_ctx, o, name);
+    if (JS_IsFunction(s_ctx, v)) return v;
+    JS_FreeValue(s_ctx, v);
+    return JS_UNDEFINED;
+}
+
+static bool is_sha(const char* s) {
+    if (!s || strlen(s) != 64) return false;
+    for (int i = 0; s[i]; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return false;
+    return true;
+}
+
+static const tos_pkg_app_t* pkg_of(const tos_js_app_t* a);
+
+// src 换了才动：blob 交给联网任务下到内存，卡上文件留到下一轮读。/ Act only when src changed: a blob goes to the
+// network task into memory, a card file waits for the next tick.
+static void frame_src(build_t* b, frame_js_t* e, JSValueConst o) {
+    JSValue sv = JS_GetPropertyStr(s_ctx, o, "src");
+    char key[320] = "";
+    char sha[72] = "";
+    const char* file = NULL;
+    if (JS_IsObject(sv)) {
+        JSValue bv = JS_GetPropertyStr(s_ctx, sv, "blob");
+        if (!JS_IsString(bv)) {
+            JS_FreeValue(s_ctx, bv);
+            bv = JS_GetPropertyStr(s_ctx, sv, "$blob");
+        }
+        const char* h = JS_IsString(bv) ? JS_ToCString(s_ctx, bv) : NULL;
+        if (h) {
+            snprintf(sha, sizeof(sha), "%s", h);
+            JS_FreeCString(s_ctx, h);
+        }
+        JS_FreeValue(s_ctx, bv);
+        if (is_sha(sha)) snprintf(key, sizeof(key), "blob:%s", sha);
+    } else if (JS_IsString(sv)) {
+        file = prop_card_path(b, o, "src");
+        if (file) snprintf(key, sizeof(key), "file:%s", file);
+    }
+    JS_FreeValue(s_ctx, sv);
+    if (!key[0] || !strcmp(key, e->src)) return;
+    snprintf(e->src, sizeof(e->src), "%s", key);
+    e->file[0] = 0;
+    e->job = 0;
+    if (file) {
+        snprintf(e->file, sizeof(e->file), "%s", file);
+        return;
+    }
+    const tos_pkg_app_t* pkg = pkg_of(s_app);
+    if (!pkg) return;
+    char path[200];
+    snprintf(path, sizeof(path), "/v1/apps/%s/blob/%s", pkg->id, sha);
+    const tos_net_req_t req = {.path = path, .app_hash = pkg->hash, .max_body = FRAME_MAX_BYTES};
+    e->job = tos_net_submit(&req);
+    e->job_ms = now_ms();
+}
+
+static void build_frame(build_t* b, tos_node_t* n, JSValueConst o) {
+    const char* id = prop_str(b, o, "id");
+    frame_js_t* e = id && id[0] ? fjs_get(id) : NULL;
+    if (!e) {
+        ESP_LOGW(TAG, "%s: frame needs an id (at most %d frames)", s_app ? s_app->id : "?", FRAME_JS_MAX);
+        return;
+    }
+    tos_frame_t* f = tos_alloc(b->t, sizeof(*f));
+    if (!f) {
+        b->failed = true;
+        return;
+    }
+    f->id = tos_str(b->t, e->id);
+    f->width = clamp_int(prop_int(o, "width", 0), 0, 2000);
+    f->height = clamp_int(prop_int(o, "height", 0), 0, 2000);
+    f->scale = clamp_int(prop_int(o, "scale", 1), 1, 4);
+    f->bg = clamp_int(prop_int(o, "bg", 15), 0, 15);
+    f->ghost_every = clamp_int(prop_int(o, "ghostEvery", 20), 0, 1000);
+    f->busy = prop_bool(o, "busy");
+    const char* fb = prop_str(b, o, "feedback");
+    f->feedback = !fb || !strcmp(fb, "invert") ? 1 : !strcmp(fb, "box") ? 2 : 0;
+    // gestures 默认只有 tap。/ gestures default to tap only.
+    f->gestures = TOS_FRAME_TAP;
+    JSValue g = JS_GetPropertyStr(s_ctx, o, "gestures");
+    if (JS_IsArray(g)) {
+        f->gestures = 0;
+        int64_t gn = 0;
+        JS_GetLength(s_ctx, g, &gn);
+        for (int64_t i = 0; i < gn && i < 8; i++) {
+            JSValue it = JS_GetPropertyUint32(s_ctx, g, (uint32_t)i);
+            const char* name = JS_IsString(it) ? JS_ToCString(s_ctx, it) : NULL;
+            if (name) {
+                if (!strcmp(name, "tap")) f->gestures |= TOS_FRAME_TAP;
+                if (!strcmp(name, "long")) f->gestures |= TOS_FRAME_LONG;
+                JS_FreeCString(s_ctx, name);
+            }
+            JS_FreeValue(s_ctx, it);
+        }
+    }
+    JS_FreeValue(s_ctx, g);
+    n->frame = f;
+    n->on_tap = prop_fn(o, "onInput", HK_FRAME, 0);
+    // 宽高不写就占满：先按屏幕算逻辑尺寸，排版时再按实际大小对齐。/ Unset size fills: the logical size follows the
+    // screen here and the layout aligns the real one.
+    e->cfg = *f;
+    e->cfg.id = e->id;
+    JS_FreeValue(s_ctx, e->on_applied);
+    JS_FreeValue(s_ctx, e->on_error);
+    e->on_applied = fn_or_undef(o, "onApplied");
+    e->on_error = fn_or_undef(o, "onError");
+    frame_src(b, e, o);
+}
+
+static const char* const FRAME_ERR[] = {"", "SEQ_MISMATCH", "BAD_FORMAT", "SIZE_MISMATCH", "UNSUPPORTED", "NO_MEMORY",
+                                        "NETWORK"};
+
+static void frame_report(frame_js_t* e, const tos_frame_result_t* r, size_t bytes, int64_t t0, const char* msg) {
+    if (!s_ctx) return;
+    JSValue o = JS_NewObject(s_ctx);
+    JSValue fn;
+    if (r->err == TOS_FRAME_OK) {
+        JS_SetPropertyStr(s_ctx, o, "seq", JS_NewInt64(s_ctx, r->seq));
+        JS_SetPropertyStr(s_ctx, o, "chunks", JS_NewInt32(s_ctx, r->chunks));
+        JS_SetPropertyStr(s_ctx, o, "bytes", JS_NewInt64(s_ctx, (int64_t)bytes));
+        JS_SetPropertyStr(s_ctx, o, "ms", JS_NewInt64(s_ctx, now_ms() - t0));
+        JS_SetPropertyStr(s_ctx, o, "keyframe", JS_NewBool(s_ctx, r->keyframe));
+        JS_SetPropertyStr(s_ctx, o, "idle", JS_NewBool(s_ctx, r->idle));
+        fn = JS_DupValue(s_ctx, e->on_applied);
+    } else {
+        JS_SetPropertyStr(s_ctx, o, "code", JS_NewString(s_ctx, FRAME_ERR[r->err]));
+        JS_SetPropertyStr(s_ctx, o, "message", JS_NewString(s_ctx, msg ? msg : FRAME_ERR[r->err]));
+        fn = JS_DupValue(s_ctx, e->on_error);
+        ESP_LOGW(TAG, "frame %s: %s", e->id, msg ? msg : FRAME_ERR[r->err]);
+    }
+    if (JS_IsFunction(s_ctx, fn)) call0(fn, 1, &o);
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, fn);
+        JS_FreeValue(s_ctx, o);
+    }
+}
+
+static void frame_feed(frame_js_t* e, const uint8_t* data, size_t len, int64_t t0) {
+    tos_frame_result_t r;
+    const tos_present_t p = tos_ui_frame_apply(&e->cfg, data, len, &r);
+    if (p.mode != TOS_REFRESH_NONE && s_fpresent_n < (int)(sizeof(s_fpresent) / sizeof(s_fpresent[0])))
+        s_fpresent[s_fpresent_n++] = p;
+    frame_report(e, &r, len, t0, NULL);
+}
+
+// 卡上的 .tfrm：下一轮读进来贴上（在 render 之外，免得回调里再 render）。/ A .tfrm on the card: read and applied on
+// the next tick (outside render, so callbacks may render again).
+static void frame_tick(void) {
+    for (int i = 0; i < FRAME_JS_MAX && s_ctx; i++) {
+        frame_js_t* e = &s_fjs[i];
+        if (!e->used || !e->file[0]) continue;
+        char path[400];
+        snprintf(path, sizeof(path), "%s", e->file);
+        e->file[0] = 0;
+        const int64_t t0 = now_ms();
+        FILE* f = fopen(path, "rb");
+        uint8_t* buf = f ? heap_caps_malloc(FRAME_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+        const size_t n = buf ? fread(buf, 1, FRAME_MAX_BYTES, f) : 0;
+        if (f) fclose(f);
+        if (!n) {
+            const tos_frame_result_t r = {.err = TOS_FRAME_BAD_FORMAT};
+            frame_report(e, &r, 0, t0, f ? "empty or too large" : "file not found");
+        } else {
+            frame_feed(e, buf, n, t0);
+        }
+        heap_caps_free(buf);
+    }
+}
+
+// 联网结果是不是哪个 frame 的 blob；是就贴上、报回去。/ Whether a network result is a frame's blob; if so, apply and
+// report it.
+static bool frame_net(tos_net_result_t* r) {
+    for (int i = 0; i < FRAME_JS_MAX; i++) {
+        frame_js_t* e = &s_fjs[i];
+        if (!e->used || !e->job || e->job != r->job) continue;
+        e->job = 0;
+        if (r->err != ESP_OK || r->status != 200 || !r->body) {
+            const tos_frame_result_t res = {.err = TOS_FRAME_NETWORK};
+            char msg[120];
+            snprintf(msg, sizeof(msg), "%s", r->error[0] ? r->error : r->status ? "HTTP error" : "network");
+            frame_report(e, &res, 0, e->job_ms, msg);
+        } else {
+            frame_feed(e, (const uint8_t*)r->body, r->len, e->job_ms);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool tos_js_take_present(tos_present_t* out) {
+    if (!s_fpresent_n) return false;
+    *out = s_fpresent[0];
+    memmove(&s_fpresent[0], &s_fpresent[1], sizeof(s_fpresent[0]) * (size_t)(s_fpresent_n - 1));
+    s_fpresent_n--;
+    return true;
+}
+
+// ui.frameCaps()：设备能做什么，app 转给宿主。/ ui.frameCaps(): what the device can do, handed to the host by the app.
+static JSValue js_frame_caps(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "version", JS_NewInt32(c, 1));
+    JS_SetPropertyStr(c, o, "gray", JS_NewInt32(c, 16));
+    JS_SetPropertyStr(c, o, "color", JS_FALSE);
+    JS_SetPropertyStr(c, o, "maxWidth", JS_NewInt32(c, tos_ui_screen_w()));
+    JS_SetPropertyStr(c, o, "maxHeight", JS_NewInt32(c, tos_ui_screen_h()));
+    static const char* const ENC[] = {"g4", "g4z", "fill", "copy"};
+    JSValue e = JS_NewArray(c);
+    for (uint32_t i = 0; i < sizeof(ENC) / sizeof(ENC[0]); i++) JS_SetPropertyUint32(c, e, i, JS_NewString(c, ENC[i]));
+    JS_SetPropertyStr(c, o, "encodings", e);
+    JS_SetPropertyStr(c, o, "maxBytes", JS_NewInt32(c, FRAME_MAX_BYTES));
+    return o;
+}
+
 static void build_list(build_t* b, tos_node_t* parent, JSValueConst arr) {
     if (!JS_IsArray(arr)) return;
     int64_t n = 0;
@@ -673,6 +938,9 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
     switch (kind) {
     // 画布（runtime 2）：{type:"canvas", width, height, sheet, cell, scale, bg, ops, onTap(x, y)}。/ Canvas.
     case TOS_CANVAS: build_canvas(b, n, o); break;
+    // frame：{type:"frame", id, width, height, scale, bg, src, gestures, feedback, busy, ghostEvery, onInput,
+    // onApplied, onError}。/ Frame.
+    case TOS_FRAME: build_frame(b, n, o); break;
     case TOS_ROW:
         n->value = prop_str(b, o, "value");
         // icon：左边的图标（照 Treader 设置页）；图片路径只认 os.apps() 给的、只有桌面能用。pill：右边小胶囊。
@@ -824,6 +1092,9 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
     const char* title = prop_str(&b, page, "title");
     tos_node_t* root = tos_add(b.t, NULL, TOS_PAGE, title);
     if (prop_bool(page, "back")) root->flags |= TOS_F_BACK;
+    // fullscreen：不要标题栏和状态栏（frame 这类整屏内容），底栏照留。/ fullscreen: no header or status bar (for
+    // full-screen content such as a frame); the dock stays.
+    if (prop_bool(page, "fullscreen")) root->flags |= TOS_F_FULL;
     JSValue actions = JS_GetPropertyStr(c, page, "actions");
     if (JS_IsArray(actions)) {
         int64_t n = 0;
@@ -1214,6 +1485,27 @@ static JSValue js_exit(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     confirm_now();
     if (s_catalog_n > 0) s_switch = &s_catalog[0];
     return JS_UNDEFINED;
+}
+
+// app.onKey(fn)：设了以后屏下左右两键交给应用，fn("key1") / fn("key3")；中键（Home、按住整屏刷新）还归系统。
+// app.onKey(fn): once set, the left and right keys below the panel go to the app as fn("key1") / fn("key3"); the
+// middle key (Home, hold for a full refresh) stays with the system.
+static JSValue js_on_key(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    JS_FreeValue(c, s_on_key);
+    s_on_key = argc > 0 && JS_IsFunction(c, argv[0]) ? JS_DupValue(c, argv[0]) : JS_UNDEFINED;
+    return JS_UNDEFINED;
+}
+
+bool tos_js_key(const char* name) {
+    if (!s_ctx || !JS_IsFunction(s_ctx, s_on_key)) return false;
+    JSValue fn = JS_DupValue(s_ctx, s_on_key);
+    JSValue arg = JS_NewString(s_ctx, name);
+    call0(fn, 1, &arg);
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, arg);
+        JS_FreeValue(s_ctx, fn);
+    }
+    return true;
 }
 
 static JSValue js_on_back(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
@@ -1638,7 +1930,10 @@ static JSValue js_fs_remove(JSContext* c, JSValueConst t, int argc, JSValueConst
     char pb[200], pk[64];
     if (tos_pack_split(path, pb, sizeof(pb), pk, sizeof(pk))) return JS_NewBool(c, tos_pack_stat(path, NULL) && tos_pack_put(path, NULL, 0));
     struct stat st;
-    return JS_NewBool(c, stat(path, &st) == 0 && !S_ISDIR(st.st_mode) && remove(path) == 0);
+    const bool removed = stat(path, &st) == 0 && !S_ISDIR(st.st_mode) && remove(path) == 0;
+    // 删的是书：它在卡上存的目录一起删。/ A book was removed: its stored index goes too.
+    if (removed) tos_ui_read_index_forget(path);
+    return JS_NewBool(c, removed);
 }
 
 // remote.save(ref, dest) → Promise<true>：把 server.js 存的 blob 下载到卡上（先写 .part 再改名）。
@@ -2323,6 +2618,10 @@ static void net_tick(void) {
             tos_net_free(&r);
             continue;
         }
+        if (s_ctx && frame_net(&r)) {
+            tos_net_free(&r);
+            continue;
+        }
         pending_t* q = NULL;
         for (int i = 0; i < MAX_PENDING; i++)
             if (s_pending_calls[i].job == r.job) q = &s_pending_calls[i];
@@ -2563,6 +2862,8 @@ static void fj_settle(bool ok, const char* why) {
     }
     JSValue res = F.resolve, rej = F.reject, prog = F.progress;
     F.resolve = F.reject = F.progress = JS_UNDEFINED;
+    // 整个文件夹删掉以后，书不在了的目录缓存清掉。/ After a folder removal, drop the indexes whose books are gone.
+    if (ok && !F.copy) tos_ui_read_index_sweep();
     fj_free();
     call0(fn, 1, &arg);
     if (s_ctx) {
@@ -2978,6 +3279,7 @@ static void install_api(void) {
     JSValue g = JS_GetGlobalObject(s_ctx);
     JSValue ui = JS_NewObject(s_ctx);
     put_fn(ui, "render", js_render, 2);
+    put_fn(ui, "frameCaps", js_frame_caps, 0);
     put_fn(ui, "keyboard", js_keyboard, 1);
     put_fn(ui, "read", js_read, 1);
     put_fn(ui, "transfer", js_transfer, 1);
@@ -3061,6 +3363,7 @@ static void install_api(void) {
     JS_SetPropertyStr(s_ctx, app, "id", JS_NewString(s_ctx, s_app->id));
     put_fn(app, "exit", js_exit, 0);
     put_fn(app, "onBack", js_on_back, 1);
+    put_fn(app, "onKey", js_on_key, 1);
     JS_SetPropertyStr(s_ctx, g, "app", app);
     JSValue con = JS_NewObject(s_ctx);
     put_fn(con, "log", js_log, 1);
@@ -3098,7 +3401,7 @@ bool tos_js_start(const tos_js_app_t* app) {
     s_first_render = true;
     s_last_title[0] = 0;
     tos_ui_forget_pages();
-    s_on_back = JS_UNDEFINED;
+    s_on_back = s_on_key = JS_UNDEFINED;
     memset(s_timers, 0, sizeof(s_timers));
     install_api();
     store_load();
@@ -3167,6 +3470,9 @@ void tos_js_stop(void) {
     s_store_dirty = false;
     JS_FreeValue(s_ctx, s_store);
     JS_FreeValue(s_ctx, s_on_back);
+    JS_FreeValue(s_ctx, s_on_key);
+    s_on_key = JS_UNDEFINED;
+    fjs_clear();
     JS_FreeValue(s_ctx, s_kbd_fn);
     JS_FreeValue(s_ctx, s_kbd_resolve);
     JS_FreeValue(s_ctx, s_read_resolve);
@@ -3304,6 +3610,20 @@ void tos_js_event(tos_event_t ev) {
         return;
     }
     JSValue fn = JS_DupValue(s_ctx, h.fn);
+    // frame：onInput({type, x, y, t})，逻辑坐标。/ Frame: onInput({type, x, y, t}) in logical coordinates.
+    if (h.kind == HK_FRAME) {
+        JSValue o = JS_NewObject(s_ctx);
+        JS_SetPropertyStr(s_ctx, o, "type", JS_NewString(s_ctx, ev.index == 1 ? "long" : "tap"));
+        JS_SetPropertyStr(s_ctx, o, "x", JS_NewInt32(s_ctx, ev.x));
+        JS_SetPropertyStr(s_ctx, o, "y", JS_NewInt32(s_ctx, ev.y));
+        JS_SetPropertyStr(s_ctx, o, "t", JS_NewInt64(s_ctx, now_ms()));
+        call0(fn, 1, &o);
+        if (s_ctx) {
+            JS_FreeValue(s_ctx, o);
+            JS_FreeValue(s_ctx, fn);
+        }
+        return;
+    }
     // 画布：onTap(x, y)，画布坐标。/ Canvas: onTap(x, y) in canvas coordinates.
     if (h.kind == HK_POINT) {
         JSValue xy[2] = {JS_NewInt32(s_ctx, ev.x), JS_NewInt32(s_ctx, ev.y)};
@@ -3338,6 +3658,7 @@ void tos_js_tick(void) {
     net_tick();
     xfer_poll();
     fj_tick();
+    frame_tick();
     if (!s_ctx) return;
     const int64_t now = now_ms();
     // 新版本稳定跑过 10 秒就算通过试用。/ A new version that runs 10 seconds passes its trial.

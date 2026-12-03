@@ -31,6 +31,8 @@
 
 #include "tos_transfer.h"
 #include "book_image.h"
+#include "book_source.h"
+#include "sha256.h"
 
 extern tos_transfer_folder_t g_xfer_folders[];
 extern int g_xfer_n;
@@ -198,6 +200,7 @@ static void put_inbox(const char* name) {
 // 最近一次提交的刷新方式和区域（看画布是不是只刷了变的那一格）。/ The last commit's refresh (to see that a canvas
 // refreshed only the square that changed).
 static tos_present_t s_last_commit;
+static tos_present_t s_last_frame;   // frame 贴完最后一次要刷的 / The last present after a frame applied data
 
 static void pump(void) {
     for (int guard = 0; guard < 6; guard++) {
@@ -211,6 +214,8 @@ static void pump(void) {
             tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         tos_xfer_view_t xv;
         if (tos_js_take_xfer(&xv)) tos_ui_xfer_show(&xv);
+        tos_present_t fp;
+        while (tos_js_take_present(&fp)) s_last_frame = fp;
         const tos_js_app_t* next = tos_js_take_switch();
         if (!next) return;
         tos_js_start(next);
@@ -991,6 +996,53 @@ int main(int argc, char** argv) {
         remove(txt);
     }
 
+    // 大 TXT（超过 1 MB）第一次从头打开：先只开开头一段，目录在后台扫，“目录”变灰；扫完换上真目录、存到卡上，翻过开头
+    // 那段位置接得上；再打开同一本直接用卡上的目录；删书时目录跟着删。/ A big TXT (over 1 MB) opened from the start for
+    // the first time opens just its opening stretch while the index scans in the background, with "目录" grayed; the
+    // real index then swaps in and is stored on the card, turning past the stretch keeps the place; reopening uses the
+    // stored index; deleting the book removes it.
+    {
+        const char* big = "/sdcard/books/大书测试.txt";
+        mkdir("/sdcard", 0755);
+        mkdir("/sdcard/books", 0755);
+        FILE* f = fopen(big, "wb");
+        for (int c = 1; c <= 120 && f; c++) {
+            fprintf(f, "第%d章 测试\n", c);
+            for (int p = 0; p < 130; p++) fprintf(f, "这是第%d章的第%d段，用来把书撑到一兆多，看后台扫目录。\n", c, p);
+        }
+        if (f) fclose(f);
+        char idx[160];
+        {
+            uint64_t h = 1469598103934665603ull;
+            for (const char* q = big; *q; q++) h = (h ^ (uint8_t)*q) * 1099511628211ull;
+            snprintf(idx, sizeof(idx), "/sdcard/TreaderOS/txtidx/%016llx.idx", (unsigned long long)h);
+        }
+        remove(idx);
+        book_test_hold_index(true);
+        tos_ui_read_open(big, 0, 0, 40, NULL);
+        check("a big TXT opens before its index is ready", tos_ui_read_active() && book_index_pending() && book_chapter_count() == 1);
+        tap_xy(W / 2, H / 2);
+        shot("read_big_scanning");
+        tap_xy(W / 2, H / 2);
+        // 翻过开头那段：等目录、换上，接着翻。/ Turn past the opening stretch: wait for the index, swap, go on.
+        for (int i = 0; i < 1000 && book_index_pending(); i++) tos_ui_turn(1);
+        book_test_hold_index(false);
+        check("turning past the stretch swaps in the real index", !book_index_pending() && book_chapter_count() == 120);
+        const tos_read_pos_t at = tos_ui_read_position();
+        check("the place carries over to the real chapters", at.chapter >= 3 && at.chapter <= 6);
+        check("the index is stored on the card", access(idx, F_OK) == 0);
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        tos_ui_read_open(big, 40, 0, 40, NULL);
+        check("reopening uses the stored index", tos_ui_read_active() && !book_index_pending() && book_chapter_count() == 120 &&
+                                                  tos_ui_read_position().chapter == 40);
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        tos_ui_read_index_forget(big);
+        check("deleting the book removes its index", access(idx, F_OK) != 0);
+        remove(big);
+    }
+
     // 看漫画：CBZ 一屏一张，按名字自然顺序（1、2、10），翻到最后一页再往后不动，工具条显示页码。
     // Comics: one CBZ image per screen in natural name order (1, 2, 10); turning past the last page does nothing; the
     // toolbar shows the page number.
@@ -1310,6 +1362,108 @@ int main(int argc, char** argv) {
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         g_net_answer = NULL;
+    }
+
+    // frame（runtime 3）：示例帧（tools/frame/samples）一张张贴进去，每一步的缓冲和 index.json 里的 sha256 逐点相同；
+    // 不认识的可选块跳过，序号对不上、不认识的必需块报错并留着旧画面；放大 2 倍；按下反色、长按、app.onKey。
+    // Frame (runtime 3): the sample frames (tools/frame/samples) go in one by one and every step's buffer matches the
+    // sha256 in index.json dot for dot; unknown optional chunks are skipped, a sequence mismatch and an unknown
+    // required chunk report errors and keep the old picture; 2x enlargement; press inversion, long press, app.onKey.
+    {
+        static const char* const FILES[] = {"01-key", "02-diff-g4", "03-scroll", "04-fill", "05-unknown-optional",
+                                            "06-seq-mismatch", "07-unknown-required", "08-scale2-key", "09-scale2-diff",
+                                            "10-photo-key"};
+        static const char* const IDS[] = {"a", "a", "a", "a", "a", "a", "a", "b", "b", "c"};
+        static const char* const WANT[] = {"applied", "applied", "applied", "applied", "applied", "error 06-seq-mismatch SEQ_MISMATCH",
+                                           "error 07-unknown-required UNSUPPORTED", "applied", "applied", "applied"};
+        mkdir(ROOT "/demo.frame", 0755);
+        mkdir(ROOT "/demo.frame/data", 0755);
+        for (int i = 0; i < 10; i++) {
+            char from[160], to[160];
+            snprintf(from, sizeof(from), "tools/frame/samples/%s.tfrm", FILES[i]);
+            snprintf(to, sizeof(to), ROOT "/demo.frame/data/%s.tfrm", FILES[i]);
+            FILE* a = fopen(from, "rb");
+            FILE* b = fopen(to, "wb");
+            char buf[8192];
+            size_t n;
+            while (a && b && (n = fread(buf, 1, sizeof(buf), a)) > 0) fwrite(buf, 1, n, b);
+            if (a) fclose(a);
+            if (b) fclose(b);
+        }
+        char* index = slurp("tools/frame/samples/index.json");
+        check("the sample index is there", index != NULL);
+        put_inbox("demo.frame-1.0.0.tpk");
+        launcher();
+        open_app("demo.frame");
+        check("the frame app opens", on("demo.frame"));
+        static uint8_t pix[684 * 1100];
+        for (int i = 0; i < 10 && index; i++) {
+            for (int k = 0; k < 3; k++) {
+                tos_js_tick();
+                pump();
+            }
+            // 期望的 sha256：index.json 里这个文件后面第一个 pixSha256。/ The expected sha256: the first pixSha256
+            // after this file in index.json.
+            char want[72] = "";
+            const char* at = strstr(index, FILES[i]);
+            const char* ps = at ? strstr(at, "\"pixSha256\": \"") : NULL;
+            if (ps) snprintf(want, 65, "%s", ps + 14);
+            int w = 0, h = 0;
+            char got[72] = "";
+            if (tos_ui_frame_pixels(IDS[i], pix, sizeof(pix), &w, &h)) {
+                sha256_t sh;
+                uint8_t d[32];
+                sha256_init(&sh);
+                sha256_update(&sh, pix, (size_t)w * h);
+                sha256_final(&sh, d);
+                for (int k = 0; k < 32; k++) sprintf(got + 2 * k, "%02x", d[k]);
+            }
+            char what[96];
+            snprintf(what, sizeof(what), "frame %s matches the reference decoder", FILES[i]);
+            check(what, want[0] && !strcmp(want, got));
+            snprintf(what, sizeof(what), "frame %s reports %s", FILES[i], WANT[i]);
+            char text[96];
+            if (!strcmp(WANT[i], "applied")) snprintf(text, sizeof(text), "applied %s", FILES[i]);
+            else snprintf(text, sizeof(text), "%s", WANT[i]);
+            check(what, tos_ui_has_text(text));
+            if (i == 0) {
+                check("a keyframe refreshes the whole frame with GC16", s_last_frame.mode == TOS_REFRESH_GC16 &&
+                                                                         s_last_frame.area.width == 684 && s_last_frame.area.height == 1100);
+                shot("frame_key");
+            }
+            if (i == 1) check("a small diff refreshes only its rectangle", s_last_frame.mode == TOS_REFRESH_GL16 &&
+                                                                          s_last_frame.area.width == 48 && s_last_frame.area.height == 32);
+            if (i == 2) shot("frame_scroll");
+            if (i == 8) shot("frame_scale2");
+            if (i == 9) shot("frame_photo");
+            if (i == 0) {
+                // 按下：小块反色马上刷（DU），长按给 long、松手不再给 tap。/ Press: a small inverted square presented
+                // at once (DU); a long press gives long and the release no tap.
+                const uint64_t before = screen_sum();
+                const tos_present_t pp = tos_ui_press(300, 500);
+                check("pressing a frame inverts a small square", pp.mode == TOS_REFRESH_DU && pp.area.width <= 64 && screen_sum() != before);
+                tos_event_t lev;
+                tos_present_t lo;
+                check("holding a frame gives a long", tos_ui_frame_hold(&lev, &lo) && lev.index == 1 && lev.x == 300 && lev.y == 500);
+                check("the long clears the inversion", screen_sum() == before);
+                tos_js_event(lev);
+                pump();
+                check("the app sees the long", tos_ui_has_text("long 300,500"));
+                tos_present_t ro;
+                const tos_event_t rev = tos_ui_release(true, &ro);
+                check("no tap after a long", rev.handler == TOS_H_NONE);
+                check("app.onKey takes the keys", tos_js_key("key3") && (pump(), tos_ui_has_text("key key3")));
+            }
+            if (i < 9) {
+                tos_ui_press(342, 600);
+                tos_present_t o;
+                tos_js_event(tos_ui_release(true, &o));
+                pump();
+            }
+        }
+        free(index);
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
     }
 
     // 画布棋盘（runtime 2）：图集从应用包里读，点格子放子只局部刷那一格，撤销、清空。/ Canvas board (runtime 2):
@@ -1706,7 +1860,7 @@ int main(int argc, char** argv) {
         // 显示页上壁纸名再长，“锁屏壁纸”几个字也看得见。/ However long the wallpaper name, the display page still
         // shows "锁屏壁纸".
         {
-            const tos_net_config_t c = {.wallpaper = "测试/一张名字特别特别长的壁纸图片用来检查显示页这一行会不会把名字挤掉.png"};
+            const tos_net_config_t c = {.wallpaper = "测试/一张名字特别特别长的壁纸图片用来检查显示页这一行会不会把名字挤掉.png", .lock_idle = -1, .lock_mode = -1};
             tos_net_configure(&c);
         }
         tap_xy(40, 50);
@@ -1717,7 +1871,7 @@ int main(int argc, char** argv) {
         }
         tap_find("锁屏壁纸");
         {
-            const tos_net_config_t c = {.wallpaper = "测试/comic-test-1.png"};
+            const tos_net_config_t c = {.wallpaper = "测试/comic-test-1.png", .lock_idle = -1, .lock_mode = -1};
             tos_net_configure(&c);
         }
         tap_text("当前壁纸");   // 这一行的“不用壁纸”胶囊 / The row's "不用壁纸" pill

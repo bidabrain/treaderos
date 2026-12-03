@@ -29,6 +29,45 @@ int tui_h(void);
 int tui_header_h(void);
 uint8_t* tui_fb(void);
 uint8_t* tui_swap_fb(uint8_t* fb);
+
+/* ---- frame 积木（tos_frame.c）/ Frame block (tos_frame.c) ---- */
+
+#define TFRAME_MAX 4
+
+/// 一个 frame 的缓冲：逻辑尺寸的 4 位灰度，每行 (lw+1)/2 字节，高四位是左边的点。/ One frame's buffer: 4-bit gray at
+/// the logical size, (lw+1)/2 bytes a row, the high nibble being the left dot.
+typedef struct {
+    char id[32];
+    int lw, lh, scale;
+    uint8_t* buf;
+    uint32_t seq;
+    bool has_seq;
+    int partial;    ///< 上次 GC16 以后局部刷了几次 / Partial refreshes since the last GC16
+    bool stale;     ///< 贴了但还没画上屏（被确认框、键盘挡着）/ Applied but not yet on screen (under a dialog or keyboard)
+} tframe_t;
+
+/// 一帧贴完：变了的逻辑矩形、刷新方式（1 DU，2 GL16，3 GC16）。/ One frame applied: the changed logical rectangle and
+/// the refresh (1 DU, 2 GL16, 3 GC16).
+typedef struct {
+    EpdRect dirty;
+    uint8_t mode;
+    uint32_t seq;
+    int chunks;
+    bool keyframe, idle;
+} tframe_apply_t;
+
+tframe_t* tframe_find(const char* id);
+tframe_t* tframe_ensure(const tos_frame_t* f);
+void tframe_flush(void);
+tos_frame_err_t tframe_apply(tframe_t* t, const uint8_t* data, size_t len, tframe_apply_t* out);
+void tframe_blit(const tframe_t* t, EpdRect screen, EpdRect lr);
+uint8_t tframe_get(const tframe_t* t, int x, int y);
+/// 阅读页：后台目录扫完前等它、换上（存进度前用）。/ Reader: wait for the background index and swap it in (before
+/// saving progress).
+bool tread_settle_index(void);
+/// 帧缓冲区里画一个点（屏幕坐标，出界不画）。/ Set one dot in the framebuffer (screen coordinates, clipped).
+void tui_px_set(int x, int y, uint8_t v);
+EpdRect tui_union(EpdRect a, EpdRect b);
 void tui_fill(EpdRect r, uint8_t c);
 void tui_fill_round(EpdRect r, int rad, uint8_t c);
 void tui_stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside);

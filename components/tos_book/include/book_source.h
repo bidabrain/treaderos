@@ -18,6 +18,29 @@ typedef enum {
 } book_kind_t;
 /// 打开并替换当前书源。/ Open and replace the current source.
 esp_err_t book_open(const char *path);
+/// 同上；background 为真时大 TXT 先只切出开头一段打开，目录在后台扫（book_index_pending 为真，章数暂时是 1），
+/// 扫完用 book_index_poll 换上。/ The same; with background set, a big TXT opens with just its opening stretch and
+/// the index scans in the background (book_index_pending is true and the chapter count is 1 meanwhile); book_index_poll
+/// swaps it in when done.
+esp_err_t book_open_ex(const char *path, bool background);
+/// 目录还在后台扫。/ The index is still scanning in the background.
+bool book_index_pending(void);
+/// 后台目录扫完就换上：1 换了，0 还在扫或不用换，-1 扫失败。/ Swap in the finished background index: 1 swapped, 0 still
+/// scanning or nothing to do, -1 failed.
+int book_index_poll(void);
+/// 等后台目录最多 ms 毫秒（0 是只看一眼）；扫完了返回 true，再用 book_index_poll 换上。/ Wait up to ms milliseconds
+/// for the index (0 just looks); true once finished, then book_index_poll swaps it in.
+bool book_index_wait(int ms);
+/// TXT：第 chapter 章 UTF-8 偏移对应的原文件偏移；book_locate 反过来，从原文件偏移找章和章内 UTF-8 偏移。
+/// TXT: the source offset of a UTF-8 offset in chapter; book_locate goes back from a source offset to the chapter and
+/// its UTF-8 offset.
+uint32_t book_source_at(size_t chapter, size_t utf8);
+bool book_locate(uint32_t src, size_t *chapter, size_t *utf8);
+#ifndef ESP_PLATFORM
+/// 电脑上的测试用：压着后台目录，等真的有人等它时才扫。/ For host tests: hold the background index until someone
+/// really waits for it.
+void book_test_hold_index(bool hold);
+#endif
 /// 关闭书源并释放目录。/ Close the source and free its index.
 void book_close(void);
 /// 返回章节数。/ Return the chapter count.
@@ -48,5 +71,14 @@ uint32_t book_chapter_byte_offset(size_t i);
 /// Without touching the open book, open path on its own and check it can hold chapter / offset (checked before WebDAV
 /// writes progress back).
 bool book_position_fits(const char *path, size_t chapter, uint32_t off);
+/// TXT 目录的存取：书源层自己不写文件，由调用方按书的路径存一块数据（比如存到 TF 卡）。load 读到 buf（最多 cap
+/// 字节）返回 true；save 存下 len 字节。不设就每次都扫。/ Storage for TXT indexes: the source layer writes no files
+/// itself; the caller keeps a block of data per book path (on the TF card, say). load fills buf (up to cap bytes) and
+/// returns true; save keeps len bytes. Unset, every open scans.
+typedef struct {
+    bool (*load)(const char *book_path, void *buf, size_t cap, size_t *len);
+    void (*save)(const char *book_path, const void *buf, size_t len);
+} book_index_store_t;
+void book_set_index_store(const book_index_store_t *store);
 /// 当前类型；关闭时默认 TXT。/ Current kind, defaulting to TXT when closed.
 book_kind_t book_kind(void);
