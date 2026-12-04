@@ -38,7 +38,10 @@ export class BrowserService {
     this.procs = [];
     this.starting = null;
     this.holder = null;       // 正在用的应用 / The app using it now
-    this.queue = [];          // [{app, resolve}]
+    this.queue = [];          // [{app, resolve, pri}]，高优先级在前 / Higher priority first
+    // 应用的排队优先级（0 最低，宿主面板里设）；main.js 接到应用记录上。/ An app's queue priority (0 lowest, set on
+    // the host panel); main.js wires it to the app records.
+    this.priorityOf = () => 0;
     this.viewers = 0;         // 在看远程画面的人数 / People watching the remote screen
     this.last = 0;
     this.human = new Map();   // app → 要人来做的事 / What an app needs a person for
@@ -198,7 +201,7 @@ export class BrowserService {
 
   // 排队拿锁，拿到时浏览器已经在跑。/ Queue for the lock; when granted the browser is running.
   async acquire(app) {
-    if (this.holder) await new Promise((resolve) => this.queue.push({ app, resolve }));
+    if (this.holder) await new Promise((resolve) => this.enqueue({ app, resolve, pri: this.priorityOf(app) || 0 }));
     this.holder = app;
     try {
       await this.ensure(app);
@@ -208,6 +211,14 @@ export class BrowserService {
     }
     this.last = Date.now();
     return this.endpoint;
+  }
+
+  // 排到所有优先级不低于它的后面：高的插队，同级先来先拿；正在用的不打断。/ Queue after everyone with the same or a
+  // higher priority: higher ones jump ahead, equal ones keep arrival order, and the current holder is never cut off.
+  enqueue(entry) {
+    let i = this.queue.length;
+    while (i > 0 && (this.queue[i - 1].pri ?? Infinity) < entry.pri) i--;
+    this.queue.splice(i, 0, entry);
   }
 
   release(app) {
@@ -238,6 +249,7 @@ export class BrowserService {
       running: this.running,
       holder: this.holder,
       queued: this.queue.length,
+      waiting: this.queue.map((q) => ({ app: q.app, priority: q.pri ?? 0 })),
       viewers: this.viewers,
       login: this.login ? { app: this.login.app, url: this.login.url, since: this.login.t } : null,
       profile: this.profileApp,

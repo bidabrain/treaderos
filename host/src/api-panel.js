@@ -149,6 +149,16 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
       if (p.what === "disable") runner.stop(p.id);
       json(res, 200, { ok: true });
     }],
+    // 共享浏览器排队优先级：{priority: 0|1|2}，下次排队起生效。/ Shared-browser queue priority: {priority: 0|1|2},
+    // used from the next time the app queues.
+    ["PUT", new RegExp(`^/panel/api/apps/${ID}/priority$`), async (req, res, p) => {
+      auth(req);
+      const { priority } = await readJson(req);
+      if (![0, 1, 2].includes(priority)) throw new HttpError(400, "优先级只能是 0、1、2 / priority must be 0, 1 or 2");
+      if (!store.setPriority(p.id, priority)) throw new HttpError(404, "没有这个应用 / no such app");
+      logs.add(p.id, "info", "browser priority " + priority);
+      json(res, 200, { priority });
+    }],
     ["DELETE", new RegExp(`^/panel/api/apps/${ID}$`), async (req, res, p) => {
       auth(req);
       const keep = new URL(req.url, "http://x").searchParams.get("keepData") !== "0";

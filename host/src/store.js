@@ -88,6 +88,7 @@ export class Store {
         hash: cur?.hash || "",
         short: st.current,
         disabled: !!st.disabled,
+        priority: st.priority || 0,
         runtime: cur?.manifest.runtime || 1,
         size: cur?.size || 0,
         hasServer: !!cur?.hasServer,
@@ -155,6 +156,22 @@ export class Store {
     st.disabled = !!disabled;
     this.saveState(id, st);
     return true;
+  }
+
+  // 排队用共享浏览器的优先级：0 低（默认）、1 中、2 高。/ Priority in the shared-browser queue: 0 low (default),
+  // 1 medium, 2 high.
+  setPriority(id, priority) {
+    const st = this.state(id);
+    if (!st) return false;
+    const p = Math.max(0, Math.min(2, Math.trunc(Number(priority)) || 0));
+    if (p) st.priority = p;
+    else delete st.priority;
+    this.saveState(id, st);
+    return true;
+  }
+
+  priority(id) {
+    return this.state(id)?.priority || 0;
   }
 
   // 卸载：保留数据时只删代码和 Python 环境（能重建的），数据、设置、日志、浏览器资料都留着；不保留就整个文件夹删掉。

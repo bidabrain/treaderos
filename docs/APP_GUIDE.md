@@ -602,7 +602,7 @@ export async function search(ctx, { q }) {
 | `ctx.unzipFile(name)` | 按需读 `files/` 下的大 zip：`{entries: [{name, size}], read(条目), close()}`，不整个读进内存 |
 | `ctx.upload.create({fn, minutes, maxMB, exts, title})` | 手机上传链接：一次性口令（默认 30 分钟、1 GB、`.cbz`），返回 `{token, path, expires}`；设备把 `ctx.device.base + path` 做成二维码。手机传完文件在 `files/uploads/<口令><扩展名>`，宿主调 `fn(ctx, {file, name, size})`（`ctx.via` 是 `"upload"`），`fn` 要列在 `manifest.upload.functions`。从 Cloudflare 隧道传一次最多 100 MB |
 | `ctx.background(key, fn)` / `ctx.isRunning(key)` | 后台任务（同一个 key 只跑一个），配合“开始 / 查进度 / 取结果”三步 |
-| `ctx.browser.use(async (page, context) => …)` | 用宿主共享的 Chromium（Playwright 的 page），登录状态一直留着；排队使用 |
+| `ctx.browser.use(async (page, context) => …)` | 用宿主共享的 Chromium（Playwright 的 page），登录状态一直留着；排队使用，队里按宿主面板上给应用设的优先级（低 / 中 / 高，默认低）先后，同级先来先用，正在用的不打断 |
 | `ctx.browser.needHuman(reason, {loginUrl})` / `done()` | 要人登录、过验证码时在面板“远程画面”上提示 |
 | `ctx.python.run(script, args, {input})` / `ctx.python.json(script, value)` | 跑包里的 Python 脚本；有 `requirements.txt` 就自动建这个应用自己的虚拟环境 |
 | `ctx.log` / `ctx.warn` | 写到面板“日志”里这个应用那一栏 |

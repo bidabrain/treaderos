@@ -24,7 +24,7 @@ import { Settings } from "./settings.js";
 import { Store } from "./store.js";
 import { Tunnel, viaTunnel } from "./tunnel.js";
 
-export const VERSION = "0.4.2";
+export const VERSION = "0.4.3";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
@@ -48,6 +48,7 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
   const browser = process.env.TOS_WEBVIEW === "1"
     ? new WebViewBrowser(layout, logs, { nameOf: (id) => appName(store.current(id)?.manifest, id) })
     : new BrowserService(layout, logs);
+  browser.priorityOf = (id) => store.priority(id);
   const runner = new Runner(store, settings, logs, browser);
   const tunnel = new Tunnel(layout.host, port, logs, { envToken: process.env.TUNNEL_TOKEN || "" });
   const scheduler = new Scheduler({ store, settings, runner, logs, layout, tickMs: Number(process.env.SCHEDULE_TICK_MS || 30000) });

@@ -90,7 +90,7 @@ export class WebViewBrowser extends BrowserService {
         this.queue = this.queue.filter((q) => q !== entry);
         reject(Object.assign(new Error(this.holder + " 一直在用浏览器，过一会儿再试"), { code: 409 }));
       }, this.lockWaitMs);
-      this.queue.unshift(entry);
+      this.queue.unshift(entry); // 不带优先级，排在所有应用前面。/ No priority: ahead of every app.
     });
   }
 
@@ -117,7 +117,7 @@ export class WebViewBrowser extends BrowserService {
 
   status() {
     const st = super.status();
-    return { ...st, holder: st.holder === LOGIN ? null : st.holder, mode: "phone" };
+    return { ...st, holder: st.holder === LOGIN ? null : st.holder, waiting: st.waiting.filter((q) => q.app !== LOGIN), mode: "phone" };
   }
 
   // WebView 一直在，不用按空闲关。/ The WebView stays; nothing to stop when idle.

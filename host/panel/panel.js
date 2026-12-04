@@ -264,9 +264,30 @@ async function loadApps() {
           a.hasServer && el("span", { class: "tag" }, "有服务器部分"),
           ...a.permissions.map((p) => el("span", { class: "tag" }, "权限 " + p)),
           ...a.hosts.map((h) => el("span", { class: "tag" }, "访问 " + h))),
+        a.hasServer && priorityRow(a),
         a.functions.length ? el("p", { class: "muted" }, "设备可调用：" + a.functions.join("、")) : null,
         el("p", { class: "muted" }, "保留的版本：" + a.versions.map((v) => `${v.version || "?"}（${v.short}）`).join("，")))),
   );
+}
+
+// 共享浏览器排队优先级：高的先轮到，正在用的不打断。/ Shared-browser queue priority: higher goes first; the app using
+// it now is not cut off.
+function priorityRow(a) {
+  const sel = el("select", {},
+    el("option", { value: "0" }, "低（默认）"), el("option", { value: "1" }, "中"), el("option", { value: "2" }, "高"));
+  sel.value = String(a.priority || 0);
+  const msg = el("span", { class: "muted" });
+  sel.addEventListener("change", async () => {
+    try {
+      await api("PUT", `/apps/${a.id}/priority`, { priority: Number(sel.value) });
+      a.priority = Number(sel.value);
+      msg.textContent = "已保存，下次排队起生效";
+    } catch (e) {
+      sel.value = String(a.priority || 0);
+      msg.textContent = "没存上：" + e.message;
+    }
+  });
+  return el("p", { class: "muted" }, "用浏览器排队的优先级 ", sel, " ", msg);
 }
 
 async function editSettings(a) {

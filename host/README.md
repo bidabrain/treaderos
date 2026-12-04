@@ -159,7 +159,7 @@ Put `server.js` in the package; exported functions listed in `manifest.remote.fu
 | `ctx.image.stripPager({width, height, quality})` | 竖长条漫画按分镜空白切成一屏一页：`feed(图)`、`finish()` 得到每页 JPEG / cut tall comic strips into one page per screen in the gutters: `feed(image)`, `finish()` gives each page as a JPEG |
 | `ctx.zip(files)` | 打不压缩的 ZIP（CBZ）/ pack an uncompressed ZIP (CBZ) |
 | `ctx.background(key, fn)` / `ctx.isRunning(key)` | 调用返回后接着跑的后台任务（同一个 key 同时一个），跑的时候 worker 不会因为空闲被关掉 / a background task that keeps running after the call returns (one per key); the worker is not closed for idleness meanwhile |
-| `ctx.browser.use(async (page, context) => …)` | 共享浏览器（Playwright 页面）：一次只有一个应用在用，排队；用完自动关标签页 / the shared browser (a Playwright page): one app at a time, queued; the tab closes afterwards |
+| `ctx.browser.use(async (page, context) => …)` | 共享浏览器（Playwright 页面）：一次只有一个应用在用，排队（面板应用卡片上的“用浏览器排队的优先级”：高的插到低的前面，同级先来先用，正在用的不打断，默认低）；用完自动关标签页 / the shared browser (a Playwright page): one app at a time, queued (the app card's browser queue priority: higher goes ahead of lower, equal ones keep arrival order, the current user is never cut off; low by default); the tab closes afterwards |
 | `ctx.browser.needHuman(原因, {loginUrl})` / `ctx.browser.done()` | 在面板“远程画面”上提示要人来做事，给了 loginUrl 就有“去登录” / ask for a person on the panel's remote screen; with loginUrl it offers a sign-in |
 | `ctx.python.run(脚本, 参数, {input})` / `ctx.python.json(脚本, 数据)` | 跑包里的 Python 脚本，工作目录是应用的 `data/files`；包里有 `requirements.txt` 就在 `Apps/<id>/python/` 建虚拟环境装依赖（内容变了才重装）/ run a Python script from the package in the app's `data/files`; a `requirements.txt` gets its own venv under `Apps/<id>/python/` (reinstalled only when it changes) |
 | `ctx.device` | 调用的设备：id、名字、语言、显示大小 / calling device |
