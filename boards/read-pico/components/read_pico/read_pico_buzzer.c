@@ -827,6 +827,12 @@ static esp_err_t ledc_tone_init(void) {
 }
 
 esp_err_t read_pico_buzzer_tone(uint32_t frequency_hz, uint32_t duration_ms) {
+    return read_pico_buzzer_tone_duty(frequency_hz, duration_ms, 512);
+}
+
+// 占空比越小越轻（音色也薄一点）；512 是 50%，最响。/ A smaller duty is quieter (and a little thinner); 512 is
+// 50%, the loudest.
+esp_err_t read_pico_buzzer_tone_duty(uint32_t frequency_hz, uint32_t duration_ms, uint32_t duty) {
     if (frequency_hz == 0 || duration_ms == 0) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -852,7 +858,9 @@ esp_err_t read_pico_buzzer_tone(uint32_t frequency_hz, uint32_t duration_ms) {
         frequency_hz = 6000;
     }
     ledc_set_freq(LEDC_LOW_SPEED_MODE, BUZZER_TIMER, frequency_hz);
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_CHANNEL, 512);
+    if (duty < 1) duty = 1;
+    if (duty > 512) duty = 512;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_CHANNEL, duty);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, BUZZER_CHANNEL);
     vTaskDelay(pdMS_TO_TICKS(duration_ms));
     ledc_set_duty(LEDC_LOW_SPEED_MODE, BUZZER_CHANNEL, 0);

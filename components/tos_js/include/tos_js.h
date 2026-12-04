@@ -57,6 +57,13 @@ size_t tos_js_area_size(void);
 /// firmware version and the font in use.
 void tos_js_set_info(const char* version, const char* font);
 
+/// os.sound 用的发声：ready 板子能不能响；play 在后台放 count 个音（hz_ms 是成对的频率和毫秒，调用后可以放掉），
+/// 成功返回 true；stop 停下。不设就是没有声音。/ Sound for os.sound: ready says whether the board can sound; play
+/// starts count notes in the background (hz_ms holds frequency and ms pairs, free once it returns), true on success;
+/// stop silences it; volume sets the level (1..3) at once when Settings change it. Unset means no sound.
+void tos_js_set_sound(bool (*ready)(void), bool (*play)(const uint16_t* hz_ms, int count), void (*stop)(void),
+                      void (*volume)(int level));
+
 /// ui.keyboard 请求打开键盘时的参数；主循环取走后用 tos_ui_kbd_open 打开。/ Options of a ui.keyboard request; the
 /// main loop takes them and opens the keyboard with tos_ui_kbd_open.
 typedef struct {

@@ -207,6 +207,13 @@ static const prim_t G_CLOCK[] = {
 static const prim_t G_INFO[] = {
     ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), DISC(0.00f, -0.36f, 0.11f), SEG(0.00f, -0.08f, 0.00f, 0.42f, 0.17f),
 };
+// 喇叭（声音）：小方块加喇叭口，右边两道声波。/ Speaker (sound): a small box and a cone with two waves on the right.
+static const prim_t G_SOUND[] = {
+    RECT(-0.78f, -0.24f, -0.42f, 0.24f, 0.04f),
+    QUAD(1, -0.48f, -0.24f, 0.00f, -0.64f, 0.00f, 0.64f, -0.48f, 0.24f),
+    ARC(0.00f, 0.00f, 0.36f, 0.14f, 315, 360), ARC(0.00f, 0.00f, 0.36f, 0.14f, 0, 45),
+    ARC(0.00f, 0.00f, 0.66f, 0.14f, 315, 360), ARC(0.00f, 0.00f, 0.66f, 0.14f, 0, 45),
+};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -242,6 +249,7 @@ static const struct {
     G("list", G_LIST),       G("grid", G_GRID),
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
     G("clock", G_CLOCK),
+    G("sound", G_SOUND),
     GT("x", G_X, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xE4, 0xE4, 0x00, 0x80, NULL),

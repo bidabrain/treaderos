@@ -15,7 +15,7 @@
 
 #include "tos_net.h"
 
-static tos_net_status_t s_st = {.lock_idle = 2, .time_auto = true};
+static tos_net_status_t s_st = {.lock_idle = 2, .time_auto = true, .sound = true, .volume = 2};
 
 static int s_seq, s_ready[16], s_n, s_scan_job, s_link_job[16], s_link_mode[16], s_link_n;
 static char s_path[16][160];   // 排着的请求的路径 / Paths of the queued requests
@@ -110,6 +110,9 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->time_auto > 0) s_st.time_auto = c->time_auto == 2;
     if (c->tz > 0) s_st.tz = c->tz - 1;
     if (c->tarot > 0) s_st.tarot = c->tarot == 2;
+    if (c->sound > 0) s_st.sound = c->sound == 2;
+    if (c->touch_sound > 0) s_st.touch_sound = c->touch_sound == 2;
+    if (c->volume >= 1 && c->volume <= 3) s_st.volume = c->volume;
     if (c->clear_wifi) {
         s_st.has_wifi = false;
         s_st.ssid[0] = 0;

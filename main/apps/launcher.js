@@ -318,6 +318,7 @@ async function syncApps() {
 /* ---- 设置 / Settings ---- */
 
 const DEPTH_NAMES = ["标准", "深", "更深"];
+const VOLUME_NAMES = ["低", "中", "高"];
 
 // 设置首页：照 Treader 分成几大类，每类一行（左边图标，名字下面一行灰字是现在的状态），点进去才是具体设置。
 // Settings home: grouped into a few categories as in Treader, one row each (an icon on the left and the current state
@@ -373,6 +374,22 @@ function settingsPage() {
       onTap() { go("set_about"); },
     },
   ];
+  // 声音：板子能发声才显示，点进去是应用提示音、触摸音和音量。/ Sound: shown only when the board can make a sound;
+  // inside are app sounds, the touch click and the volume.
+  if (os.sound && os.sound.supported()) {
+    const parts = [];
+    parts.push("应用提示音" + (os.sound.enabled() ? "开" : "关"));
+    parts.push("触摸音" + (os.sound.touch() ? "开" : "关"));
+    parts.push("音量" + VOLUME_NAMES[os.sound.volume() - 1]);
+    body.splice(body.length - 1, 0, {
+      type: "row",
+      icon: "sound",
+      text: "声音",
+      sub: parts.join(" · "),
+      chevron: true,
+      onTap() { go("set_sound"); },
+    });
+  }
   ui.render({ title: "设置", back: true, body });
 }
 
@@ -450,6 +467,44 @@ function displayPage() {
   });
   body.push({ type: "row", text: "桌面排列", value: orderedApps().length + " 个应用", chevron: true, onTap() { go("order"); } });
   ui.render({ title: "显示", back: true, body });
+}
+
+// 声音：应用提示音（os.sound 的总开关）、触摸音（全局，系统放）、音量三档。打开开关或换音量时响一声试听。
+// Sound: app sounds (the os.sound master switch), the touch click (global, played by the system) and three volume
+// levels. Switching on or changing the volume gives a short preview beep.
+function soundPage() {
+  const apps = os.sound.enabled();
+  const touch = os.sound.touch();
+  const body = [];
+  body.push({
+    type: "row",
+    text: "应用提示音",
+    sub: "闹钟、计时、游戏等应用发出的声音",
+    check: apps,
+    onTap() {
+      os.sound.setEnabled(!apps);
+      if (!apps) os.sound.beep(2000, 80);
+      draw();
+    },
+  });
+  body.push({
+    type: "row",
+    text: "触摸音",
+    sub: "每次点屏幕或屏下按键都轻响一声，在应用里也响",
+    check: touch,
+    onTap() { os.sound.setTouch(!touch); draw(); },
+  });
+  body.push({ type: "row", text: "音量" });
+  body.push({
+    type: "tabs",
+    items: VOLUME_NAMES,
+    value: os.sound.volume() - 1,
+    onChange(i) {
+      os.sound.setVolume(i + 1);   // 系统按新音量响一声试听 / The system previews the new volume
+      draw();
+    },
+  });
+  ui.render({ title: "声音", back: true, body });
 }
 
 // 睡眠与锁屏（照 Treader）：多久不碰自动锁屏；按电源键（和自动锁屏）是浅睡、深睡还是关机；抬起唤醒。/ Sleep and
@@ -883,6 +938,7 @@ function draw() {
   else if (page === "set_host") hostPage();
   else if (page === "set_display") displayPage();
   else if (page === "set_sleep") sleepPage();
+  else if (page === "set_sound") soundPage();
   else if (page === "set_about") aboutPage();
   else if (page === "set_time") timePage();
   else if (page === "set_tz") zonePage();

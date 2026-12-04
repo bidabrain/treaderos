@@ -519,6 +519,20 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `os.now()` | 现在的毫秒时间戳（对过时之前不准） |
 | `os.info()` | `{version, font, ime, runtime}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1） |
 | `os.open(id)` | 打开另一个应用 |
+| `os.sound.available()` | 能不能发声：板子有发声硬件、设置里“声音”开着。为假时其它发声调用什么也不做、返回 `false`。固件 0.0.20 起（老固件没有 `os.sound`，先判断 `os.sound &&`） |
+| `os.sound.beep(hz, ms)` | 响一声，默认 2000 Hz、120 ms，马上返回 |
+| `os.sound.play([[hz, ms], ...])` | 在后台按顺序放，`hz` 为 0 是休止；最多 64 个音，每个最长 2000 ms；新的会顶掉正在放的 |
+| `os.sound.stop()` | 停下。应用退出、锁屏时系统也会停 |
+
+`os.sound` 示例（闹钟到点）/ Example:
+
+```js
+if (os.sound && os.sound.available()) {
+  os.sound.play([[1760, 150], [0, 80], [1760, 150], [0, 80], [2093, 300]]);
+}
+```
+
+`os.sound.supported()`、`enabled()` / `setEnabled(bool)`（应用提示音）、`touch()` / `setTouch(bool)`（触摸音）、`volume()` / `setVolume(1..3)`（音量，触摸音和应用提示音共用）给设置页用，改设置只有桌面能做。触摸音由系统自己放，应用不用管；应用正在放声音时触摸音不打断它。
 
 `os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。
 

@@ -2,12 +2,12 @@
  * SPDX-FileCopyrightText: 2026 Treader contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * 中文：板级接口。系统（main/）只经这里碰硬件：开机、墨水屏的板级时序、触摸、屏外按键、电源键、电量、睡眠和关机、TF 卡。
+ * 中文：板级接口。系统（main/）只经这里碰硬件：开机、墨水屏的板级时序、触摸、屏外按键、电源键、电量、睡眠和关机、声音、TF 卡。
  * 每块板在 boards/<板型>/components/board/ 里实现一份；芯片驱动在 drivers/，由板子自己挑。墨水屏统一用 EPDiy，所以
  * 屏幕尺寸、旋转和帧缓冲都经 EPDiy 拿。
  *
  * English: The board interface. The system (main/) touches hardware only through here: bring-up, the panel's board
- * timing, touch, keys outside the panel, the power key, battery, sleep and power-off, and the TF card. Each board
+ * timing, touch, keys outside the panel, the power key, battery, sleep and power-off, sound, and the TF card. Each board
  * implements it once in boards/<board>/components/board/, picking its chip drivers from drivers/. Every panel goes
  * through EPDiy, so the screen size, rotation and framebuffer come from EPDiy.
  *
@@ -136,6 +136,34 @@ bool tos_board_rtc_get(int64_t* unix_sec);
 /// the current time to that clock (after a network sync or a manual set). ESP_ERR_NOT_SUPPORTED without one. Call
 /// from the main loop only.
 esp_err_t tos_board_rtc_set(int64_t unix_sec);
+
+/* ---- 声音 / Sound ---- */
+
+/// 一个音：频率（Hz，0 是休止）和时长（毫秒）。/ One note: frequency (Hz, 0 for a rest) and length (ms).
+typedef struct {
+    uint16_t hz;
+    uint16_t ms;
+} tos_note_t;
+
+/// 这块板能不能发声。/ Whether this board can make a sound.
+bool tos_board_sound_ready(void);
+
+/// 在后台按顺序放这些音，马上返回；正在放的先停掉。板子拷走音符，调用方的数组可以马上放掉。没有发声硬件返回
+/// ESP_ERR_NOT_SUPPORTED。/ Play these notes in order in the background and return at once, stopping whatever was
+/// playing. The board copies the notes, so the caller's array may go right away. ESP_ERR_NOT_SUPPORTED without sound
+/// hardware.
+esp_err_t tos_board_sound_play(const tos_note_t* notes, int count);
+
+/// 停掉正在放的声音，返回时已经不响了。没在放或没有发声硬件就什么也不做。/ Stop whatever is playing; silent by the
+/// time it returns. Does nothing when idle or without sound hardware.
+void tos_board_sound_stop(void);
+
+/// 现在是不是在响。/ Whether something is sounding right now.
+bool tos_board_sound_busy(void);
+
+/// 音量档：1 低、2 中、3 高，之后放的音都用它。每档多响由板子定。/ Volume level: 1 low, 2 medium, 3 high, used by
+/// every note played afterwards. How loud each level is is up to the board.
+void tos_board_sound_set_volume(int level);
 
 /* ---- TF 卡 / TF card ---- */
 

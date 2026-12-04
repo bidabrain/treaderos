@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.20
+
+- 应用可以发声了（小纸 Pico 的蜂鸣器）：`os.sound.beep` 响一声，`os.sound.play` 在后台放一串音，给闹钟、计时、小游戏用；应用退出、锁屏时自动停。新的“设置 › 声音”页：应用提示音开关、触摸音开关（每次点屏幕或屏下按键轻响一声，全局，默认关）、音量低 / 中 / 高三档（选的时候试听）。没有发声硬件的板子不显示这一项。
+
 ## 0.0.19
 
 - 看图时长按设壁纸后锁屏是空白的问题修好了：做壁纸缓存改成边解边收像素，不再要一整块连续内存，PSRAM 不够时借应用区的空闲内存（开着 Immich 之类的大应用以后也能设）。

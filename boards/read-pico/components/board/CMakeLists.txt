@@ -3,6 +3,7 @@ idf_component_register(
     SRCS
         "board.c"
         "power.c"
+        "sound.c"
     REQUIRES
         tos_board
     PRIV_REQUIRES

@@ -647,6 +647,23 @@ esp_err_t tos_board_rtc_set(int64_t unix_sec) {
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+/* ---- 声音 / Sound ---- */
+
+// 还没接这块板的发声硬件：先报没有。/ The board's sound hardware is not wired up yet: report none.
+bool tos_board_sound_ready(void) { return false; }
+
+esp_err_t tos_board_sound_play(const tos_note_t* notes, int count) {
+    (void)notes;
+    (void)count;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+void tos_board_sound_stop(void) {}
+
+bool tos_board_sound_busy(void) { return false; }
+
+void tos_board_sound_set_volume(int level) { (void)level; }
+
 /* ---- TF 卡 / TF card ---- */
 
 // 没有卡检测脚：挂不上就隔 2 秒再试，免得每次问都卡一下。/ No card-detect pin: after a failed mount wait 2 s before

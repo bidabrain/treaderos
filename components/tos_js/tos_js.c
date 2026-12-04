@@ -2383,6 +2383,123 @@ static JSValue js_display_set_tarot(JSContext* c, JSValueConst t, int argc, JSVa
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
 }
 
+// 声音（固件 0.0.20 起）：板子有发声硬件、设置里开着时 os.sound.available() 为真；os.sound.beep(hz, ms) 响一声，
+// os.sound.play([[hz, ms], ...]) 在后台按顺序放（hz 为 0 是休止，最多 64 个音、每个最长 2 秒），os.sound.stop() 停。
+// 应用退出、锁屏时系统会停掉。os.sound.enabled() / setEnabled(bool) 是设置里的总开关，只有桌面能改。
+// Sound (firmware 0.0.20+): os.sound.available() is true when the board has sound hardware and Settings allow it;
+// os.sound.beep(hz, ms) sounds once, os.sound.play([[hz, ms], ...]) plays in order in the background (hz 0 is a rest,
+// at most 64 notes of up to 2 s each), os.sound.stop() stops. The system stops it when the app exits or the device
+// locks. os.sound.enabled() / setEnabled(bool) is the master switch in Settings, launcher only for changes.
+#define SOUND_MAX_NOTES 64
+#define SOUND_MAX_MS 2000
+static bool (*s_snd_ready)(void);
+static bool (*s_snd_play)(const uint16_t* hz_ms, int count);
+static void (*s_snd_stop)(void);
+static void (*s_snd_volume)(int level);
+
+void tos_js_set_sound(bool (*ready)(void), bool (*play)(const uint16_t* hz_ms, int count), void (*stop)(void),
+                      void (*volume)(int level)) {
+    s_snd_ready = ready;
+    s_snd_play = play;
+    s_snd_stop = stop;
+    s_snd_volume = volume;
+}
+
+static bool sound_on(void) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    return s_snd_ready && s_snd_play && s_snd_ready() && st.sound;
+}
+
+static uint16_t clamp_u16(JSContext* c, JSValueConst v, int max, int def) {
+    int32_t n = def;
+    if (!JS_IsUndefined(v) && JS_ToInt32(c, &n, v) != 0) n = def;
+    return (uint16_t)(n < 0 ? 0 : n > max ? max : n);
+}
+
+// os.sound.supported()：板子有没有发声硬件（不管设置开没开），设置页用来决定显不显示开关。/ Whether the board has
+// sound hardware at all (regardless of the setting); Settings uses it to show the switch.
+static JSValue js_sound_supported(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewBool(c, s_snd_ready && s_snd_ready());
+}
+static JSValue js_sound_available(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewBool(c, sound_on());
+}
+static JSValue js_sound_beep(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!sound_on()) return JS_FALSE;
+    const uint16_t n[2] = {clamp_u16(c, argc > 0 ? argv[0] : JS_UNDEFINED, 20000, 2000),
+                           clamp_u16(c, argc > 1 ? argv[1] : JS_UNDEFINED, SOUND_MAX_MS, 120)};
+    return JS_NewBool(c, n[1] > 0 && s_snd_play(n, 1));
+}
+static JSValue js_sound_play(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsArray(argv[0])) return JS_ThrowTypeError(c, "notes must be an array of [hz, ms]");
+    if (!sound_on()) return JS_FALSE;
+    int64_t len = 0;
+    if (JS_GetLength(c, argv[0], &len) != 0) return JS_EXCEPTION;
+    if (len > SOUND_MAX_NOTES) len = SOUND_MAX_NOTES;
+    uint16_t notes[SOUND_MAX_NOTES * 2];
+    int n = 0;
+    for (int64_t i = 0; i < len; i++) {
+        JSValue e = JS_GetPropertyInt64(c, argv[0], i);
+        JSValue hz = JS_GetPropertyUint32(c, e, 0), ms = JS_GetPropertyUint32(c, e, 1);
+        notes[2 * n] = clamp_u16(c, hz, 20000, 0);
+        notes[2 * n + 1] = clamp_u16(c, ms, SOUND_MAX_MS, 0);
+        JS_FreeValue(c, hz);
+        JS_FreeValue(c, ms);
+        JS_FreeValue(c, e);
+        if (JS_HasException(c)) return JS_EXCEPTION;
+        if (notes[2 * n + 1]) n++;
+    }
+    return JS_NewBool(c, n > 0 && s_snd_play(notes, n));
+}
+static JSValue js_sound_stop(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (s_snd_stop) s_snd_stop();
+    return JS_UNDEFINED;
+}
+static JSValue js_sound_enabled(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    return JS_NewBool(c, st.sound);
+}
+static JSValue js_sound_set_enabled(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const bool on = argc > 0 && JS_ToBool(c, argv[0]);
+    if (!on && s_snd_stop) s_snd_stop();
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .sound = on ? 2 : 1};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+// os.sound.touch() / setTouch(bool)：触摸音（全局，系统自己放，不经应用）；os.sound.volume() / setVolume(1..3)：
+// 音量档，改了马上生效。只有桌面能改。/ os.sound.touch() / setTouch(bool): the touch click (global, played by the
+// system, not apps); os.sound.volume() / setVolume(1..3): the volume level, applied at once. Launcher only for changes.
+static JSValue js_sound_touch(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    return JS_NewBool(c, st.touch_sound);
+}
+static JSValue js_sound_set_touch(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .touch_sound = argc > 0 && JS_ToBool(c, argv[0]) ? 2 : 1};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+static JSValue js_sound_volume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    return JS_NewInt32(c, st.volume);
+}
+static JSValue js_sound_set_volume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t v = 2;
+    if (argc < 1 || JS_ToInt32(c, &v, argv[0]) != 0) return JS_EXCEPTION;
+    if (v < 1 || v > 3) return JS_ThrowRangeError(c, "volume is 1, 2 or 3");
+    if (s_snd_volume) s_snd_volume(v);
+    // 按新音量响一声试听，应用提示音关着也响（触摸音也用这个音量）。/ Preview the new volume, even with app sounds
+    // off (the touch click uses this volume too).
+    static const uint16_t preview[2] = {2000, 120};
+    if (s_snd_ready && s_snd_ready() && s_snd_play) s_snd_play(preview, 1);
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .volume = v};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
 // os.time.get() → {auto, zone, valid, now, zones}：自动校时、时区序号、时间有没有设过、现在（毫秒）、时区表
 // [{name, offset}]；os.time.set({auto, zone}) 改并存进 config.json；os.time.setLocal(年, 月, 日, 时, 分) 按当前时区
 // 手动设时间。只有桌面能改。/ os.time.get() → {auto, zone, valid, now, zones}: auto time, the zone index, whether the
@@ -3503,6 +3620,19 @@ static void install_api(void) {
     put_fn(display, "tarot", js_display_tarot, 0);
     put_fn(display, "setTarot", js_display_set_tarot, 1);
     JS_SetPropertyStr(s_ctx, os, "display", display);
+    JSValue sound = JS_NewObject(s_ctx);
+    put_fn(sound, "supported", js_sound_supported, 0);
+    put_fn(sound, "available", js_sound_available, 0);
+    put_fn(sound, "beep", js_sound_beep, 2);
+    put_fn(sound, "play", js_sound_play, 1);
+    put_fn(sound, "stop", js_sound_stop, 0);
+    put_fn(sound, "enabled", js_sound_enabled, 0);
+    put_fn(sound, "setEnabled", js_sound_set_enabled, 1);
+    put_fn(sound, "touch", js_sound_touch, 0);
+    put_fn(sound, "setTouch", js_sound_set_touch, 1);
+    put_fn(sound, "volume", js_sound_volume, 0);
+    put_fn(sound, "setVolume", js_sound_set_volume, 1);
+    JS_SetPropertyStr(s_ctx, os, "sound", sound);
     JSValue tm = JS_NewObject(s_ctx);
     put_fn(tm, "get", js_time_get, 0);
     put_fn(tm, "set", js_time_set, 1);
@@ -3638,6 +3768,8 @@ void tos_js_stop(void) {
         xfer_finish(false);
         tos_ui_xfer_close();
     }
+    // 应用放的声音跟着停。/ The app's sound stops with it.
+    if (s_snd_stop) s_snd_stop();
     // 键盘和词库在应用区里，先关掉。/ The keyboard and lexicon live in the app area; close them first.
     tos_ui_kbd_reset();
     // 墓碑：这个应用排的请求一起作废，正在下的停下、删掉临时文件，网络马上让给下一个应用。/ Tombstone: this app's

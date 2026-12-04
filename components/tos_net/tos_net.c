@@ -64,6 +64,12 @@ static bool s_pickup;
 // 时间与时区、今日塔罗（照 Treader）：自动校时默认开，时区默认第 0 个（北京、上海），塔罗默认关。/ Time and zone and the
 // daily tarot (after Treader): auto time on by default, zone 0 (Beijing, Shanghai) by default, tarot off by default.
 static bool s_time_auto = true, s_tarot;
+// 声音默认开（应用要发声才会响）。/ Sound on by default (only sounds when an app asks).
+static bool s_sound = true;
+// 触摸音默认关，音量默认中（1 低、2 中、3 高）。/ Touch sound off by default; volume medium by default (1 low,
+// 2 medium, 3 high).
+static bool s_touch_sound;
+static int s_volume = 2;
 static int s_tz;
 static volatile bool s_hold;      // 传文件时一直开着，不按空闲关 / Kept on for a transfer, no idle shutdown
 static volatile bool s_ap;        // 开着设备热点 / The device hotspot is on
@@ -133,7 +139,8 @@ void tos_net_reload(void) {
     int scale = 0;
     char wallpaper[200] = "";
     int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0;
-    bool pickup = false, time_auto = true, tarot = false;
+    bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false;
+    int volume = 2;
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
         const char* ta = tos_json_find(cfg, "time_auto");
@@ -142,6 +149,12 @@ void tos_net_reload(void) {
         if (zn) tz = atoi(zn) >= 0 && atoi(zn) < tos_time_zone_count() ? atoi(zn) : 0;
         const char* tr = tos_json_find(cfg, "tarot");
         tarot = tr && atoi(tr) == 1;
+        const char* sd = tos_json_find(cfg, "sound");
+        sound = !sd || atoi(sd) != 0;
+        const char* ts = tos_json_find(cfg, "touch_sound");
+        touch_sound = ts && atoi(ts) == 1;
+        const char* vo = tos_json_find(cfg, "volume");
+        if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* sc = tos_json_find(cfg, "scale");
@@ -187,6 +200,9 @@ void tos_net_reload(void) {
     s_time_auto = time_auto;
     s_tz = tz;
     s_tarot = tarot;
+    s_sound = sound;
+    s_touch_sound = touch_sound;
+    s_volume = volume;
     xSemaphoreGive(s_lock);
     tos_time_apply(tz, time_auto);
     memset(token, 0, sizeof(token));
@@ -214,7 +230,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     bool wifi = false;
     int scale = 0;
     char wallpaper[200] = "";
-    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1;
+    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0;
     char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
     if (cfg) {
         const char* ta = tos_json_find(cfg, "time_auto");
@@ -223,6 +239,12 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (zn) tz = atoi(zn);
         const char* tr = tos_json_find(cfg, "tarot");
         if (tr) tarot = atoi(tr) == 1;
+        const char* sd = tos_json_find(cfg, "sound");
+        if (sd) sound = atoi(sd) != 0;
+        const char* ts = tos_json_find(cfg, "touch_sound");
+        if (ts) touch_sound = atoi(ts) == 1;
+        const char* vo = tos_json_find(cfg, "volume");
+        if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         const char* td = tos_json_find(cfg, "text_depth");
@@ -254,6 +276,9 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->time_auto > 0) time_auto = c->time_auto == 2;
     if (c->tz > 0 && c->tz <= tos_time_zone_count()) tz = c->tz - 1;
     if (c->tarot > 0) tarot = c->tarot == 2;
+    if (c->sound > 0) sound = c->sound == 2;
+    if (c->touch_sound > 0) touch_sound = c->touch_sound == 2;
+    if (c->volume >= 1 && c->volume <= 3) volume = c->volume;
     if (c->clear_wifi) {
         wifi_changed = wifi;
         wifi = false;
@@ -286,6 +311,9 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (time_auto >= 0) fprintf(f, ",\n  \"time_auto\": %d", time_auto);
         if (tz >= 0) fprintf(f, ",\n  \"tz\": %d", tz);
         if (tarot >= 0) fprintf(f, ",\n  \"tarot\": %d", tarot);
+        if (sound >= 0) fprintf(f, ",\n  \"sound\": %d", sound);
+        if (touch_sound >= 0) fprintf(f, ",\n  \"touch_sound\": %d", touch_sound);
+        if (volume > 0) fprintf(f, ",\n  \"volume\": %d", volume);
         if (wallpaper[0]) {
             fputs(",\n  \"wallpaper\": ", f);
             put_json_str(f, wallpaper);
@@ -337,6 +365,9 @@ void tos_net_status(tos_net_status_t* out) {
     out->time_auto = s_time_auto;
     out->tz = s_tz;
     out->tarot = s_tarot;
+    out->sound = s_sound;
+    out->touch_sound = s_touch_sound;
+    out->volume = s_volume;
     xSemaphoreGive(s_lock);
 }
 

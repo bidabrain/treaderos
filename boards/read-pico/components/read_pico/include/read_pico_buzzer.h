@@ -62,6 +62,9 @@ typedef struct {
 } read_pico_buzzer_out_stats_t;
 
 esp_err_t read_pico_buzzer_tone(uint32_t frequency_hz, uint32_t duration_ms);
+/// 同 tone，占空比 duty（10 位，1..512，512 是 50% 最响）控制轻重。/ As tone, with duty (10-bit, 1..512, 512 is
+/// 50%, the loudest) setting how loud.
+esp_err_t read_pico_buzzer_tone_duty(uint32_t frequency_hz, uint32_t duration_ms, uint32_t duty);
 
 esp_err_t read_pico_buzzer_score_play(void);
 esp_err_t read_pico_buzzer_score_stop(void);

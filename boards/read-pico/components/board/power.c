@@ -54,6 +54,7 @@ void board_power_bind(cst836u_handle_t tp, sc7a20h_handle_t acc) {
 
 // 触摸、加速度计在常开 3V3 上，必须主动送进最低功耗态。/ Touch and accelerometer are on the always-on 3V3; park them.
 static void periph_suspend(bool host_off) {
+    tos_board_sound_stop();
     if (read_pico_buzzer_score_busy()) (void)read_pico_buzzer_score_stop();
     esp_err_t ioe = read_pico_ioe_sleep(host_off);
     if (ioe != ESP_OK) ESP_LOGW(TAG, "ioe sleep %s", esp_err_to_name(ioe));

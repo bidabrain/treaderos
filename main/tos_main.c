@@ -378,6 +378,23 @@ static bool wake_face_take(uint8_t* dst) {
     return ok;
 }
 
+// os.sound.play 的音（成对的频率、毫秒）转成板级的音符。/ Turn os.sound.play's notes (frequency and ms pairs) into
+// board notes.
+static bool js_sound_play(const uint16_t* hz_ms, int count) {
+    tos_note_t notes[64];
+    if (count > 64) count = 64;
+    for (int i = 0; i < count; i++) notes[i] = (tos_note_t){.hz = hz_ms[2 * i], .ms = hz_ms[2 * i + 1]};
+    return tos_board_sound_play(notes, count) == ESP_OK;
+}
+
+// 触摸音：手指一按下就“嗒”一声，全局（应用里也响）。应用正在放声音时不打断它。/ Touch click: a tick as soon as a
+// finger lands, everywhere (inside apps too). An app's sound that is playing is not cut off.
+static void touch_click(bool on) {
+    if (!on || !tos_board_sound_ready() || tos_board_sound_busy()) return;
+    const tos_note_t click = {.hz = 4000, .ms = 8};
+    (void)tos_board_sound_play(&click, 1);
+}
+
 static void boot_splash(void) {
     epd_hl_set_all_white(&s_hl);
     if (!tos_ui_draw_picture_mem(splash_png_start, (size_t)(splash_png_end - splash_png_start))) {
@@ -599,6 +616,13 @@ static void ui_run(void) {
     // 整张解的大图（渐进式 JPEG 等）公共 PSRAM 不够时，借应用区里空着的那段，解完就还。/ Whole-image decodes
     // (progressive JPEG and the like) borrow the app area's idle part when common PSRAM runs short, and give it back.
     book_image_set_borrow(tos_js_native_calloc, tos_js_native_free, tos_js_native_free_bytes);
+    // 应用的 os.sound 经板级接口发声。/ Apps' os.sound goes through the board interface.
+    tos_js_set_sound(tos_board_sound_ready, js_sound_play, tos_board_sound_stop, tos_board_sound_set_volume);
+    {
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        tos_board_sound_set_volume(ns.volume);
+    }
     tos_js_set_catalog(APPS, sizeof(APPS) / sizeof(APPS[0]));
     tos_js_set_data_root("/sdcard/Apps");
     tos_pkg_set_root("/sdcard/Apps");
@@ -668,6 +692,7 @@ static void ui_run(void) {
         if (hw.touch_ready && app_touch_read(&t, &t_ms) == ESP_OK) {
             if (t.touched && !down) {
                 down = true;
+                touch_click(power.touch_sound);
                 x0 = lx = t.x;
                 y0 = ly = t.y;
                 const int k = tos_board_key_hit(t.x, t.y);

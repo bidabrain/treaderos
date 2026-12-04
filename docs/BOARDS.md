@@ -48,12 +48,24 @@ See the header for details. It covers:
   power-off.
 - 实体翻页键：有的板子拿音量键翻页，只在阅读和看图时用。/ Physical page keys (volume keys on some boards), used only
   while reading or viewing pictures.
+- 声音：能不能发声、在后台按顺序放一串音（频率、毫秒）、停下、是不是在响、音量三档（每档多响由板子定）。睡眠前板子
+  自己停掉。应用经 `os.sound` 用，系统的触摸音也走这里。/ Sound: whether the board can sound, playing a list of notes
+  (frequency, ms) in the background, stopping, whether it is sounding, three volume levels (how loud each is is up to
+  the board). The board stops it before sleeping. Apps reach it through `os.sound`; the system's touch click uses it
+  too.
 - TF 卡：能不能用，必要时重新挂载。/ Whether the TF card is usable, remounting when needed.
 
-板子没有的能力不报错：没有屏外按键区就总是 -1，没有电量计就返回 false，不能拿起唤醒就只等电源键。
+板子没有的能力不报错：没有屏外按键区就总是 -1，没有电量计就返回 false，不能拿起唤醒就只等电源键，没有发声硬件就
+`tos_board_sound_ready()` 返回 false、放音返回 `ESP_ERR_NOT_SUPPORTED`（设置页不显示声音开关，应用的
+`os.sound.available()` 为假）。
 
-A missing capability is never an error: no key area always answers -1, no gauge answers false, and without pickup
-sensing light sleep waits for the power key only.
+| 能力 / Capability | 小纸 Pico / Read Pico | Metalio E-Ink4-Plus |
+| --- | --- | --- |
+| 声音 / Sound | 蜂鸣器（GPIO2），音量靠占空比 / Buzzer (GPIO2), volume by PWM duty | 还没接 / Not wired up yet |
+
+A missing capability is never an error: no key area always answers -1, no gauge answers false, without pickup
+sensing light sleep waits for the power key only, and without sound hardware `tos_board_sound_ready()` is false and
+playing returns `ESP_ERR_NOT_SUPPORTED` (Settings hides the sound switch and apps see `os.sound.available()` false).
 
 ## 加一块板 / Adding a board
 
