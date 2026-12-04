@@ -12,7 +12,7 @@
 // device and the host panel see progress and can pause or cancel. The sign-in stays on the host. Read only: the cloud
 // shelf is never changed.
 
-import { captureBatch, moveTo } from "./capture.js";
+import { addToShelf, captureBatch, moveTo } from "./capture.js";
 
 const HOST = "https://weread.qq.com";
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -233,6 +233,63 @@ export async function search(ctx, { keyword = "" } = {}) {
   return { books: books.map(({ bookId, title, author, paid }) => ({ bookId, title, author, paid })) };
 }
 
+/* ---- 书城：榜单、分类、推荐 / The store: rankings, categories, recommendations ---- */
+
+// 网页版排行榜（不用登录）：主榜和分类榜都是 /web/bookListInCategory/<id>。/ The web rankings (no sign-in): both
+// the main lists and the category lists are /web/bookListInCategory/<id>.
+export const RANKS = [
+  ["rising", "飙升"], ["newbook", "新书"], ["general_novel_rising", "小说"], ["hot_search", "热搜"], ["all", "总榜"],
+  ["newrating_publish", "神作"], ["newrating_potential_publish", "神作潜力"],
+];
+export const CATEGORIES = [
+  ["100000", "精品小说"], ["1900001", "男生小说"], ["2000001", "女生小说"], ["200000", "历史"], ["300000", "文学"],
+  ["400000", "艺术"], ["500000", "人物传记"], ["600000", "哲学宗教"], ["700000", "计算机"], ["800000", "心理"],
+  ["900000", "社会文化"], ["1000000", "个人成长"], ["1100000", "经济理财"], ["1200000", "政治军事"], ["1300000", "童书"],
+  ["1400000", "教育学习"], ["1500000", "科学技术"], ["1600000", "生活百科"], ["2100000", "医学健康"],
+  ["1700000", "期刊杂志"], ["1800000", "原版书"],
+];
+const LISTS = new Set([...RANKS, ...CATEGORIES].map(([id]) => id));
+const short = ({ bookId, title, author, paid }) => ({ bookId, title, author, paid });
+
+export async function rank(ctx, { id = "rising", from = 0 } = {}) {
+  id = String(id);
+  if (!LISTS.has(id)) throw fail("没有这个榜单", 400);
+  const start = Math.max(0, Math.trunc(Number(from)) || 0);
+  // 主榜要带 rank=1 才有书，分类榜带了反而是空的。/ The main lists need rank=1 to return books; category lists come
+  // back empty with it.
+  const isRank = RANKS.some(([r]) => r === id);
+  const d = await request(ctx, "GET", `/web/bookListInCategory/${encodeURIComponent(id)}?maxIndex=${start}${isRank ? "&rank=1" : ""}`, { auth: false });
+  const books = (d.books || []).map((x) => bookOf(x.bookInfo || {})).filter((b) => BOOK_ID.test(b.bookId) && b.link);
+  await remember(ctx, books);
+  return { books: books.map(short), next: start + (d.books || []).length, more: !!d.hasMore && books.length > 0 };
+}
+
+const CONTEXT = "设备上微读书城的推荐";
+
+// 为你推荐（官方接口，要 API Key），按 searchIdx 翻页。/ Recommended for you (official interface, needs an API Key),
+// paged by searchIdx.
+export async function recommend(ctx, { from = 0 } = {}) {
+  if (!apiKey(ctx)) return { books: [], needKey: true };
+  const d = await api(ctx, "/book/recommend", { context: CONTEXT, count: 12, maxIdx: Math.max(0, Math.trunc(Number(from)) || 0) });
+  const raw = d.books || [];
+  const books = raw.map((b) => ({ ...bookOf(b), reason: str(b.reason, 60) })).filter((b) => BOOK_ID.test(b.bookId));
+  await remember(ctx, books.map(({ reason, ...b }) => b));
+  const last = raw.length ? Number(raw[raw.length - 1].searchIdx) : NaN;
+  return { books: books.map((b) => ({ ...short(b), reason: b.reason })), next: Number.isFinite(last) ? last : 0, more: raw.length >= 12 && Number.isFinite(last) };
+}
+
+// 相似的书（官方接口，要 API Key）。/ Similar books (official interface, needs an API Key).
+export async function similar(ctx, { bookId } = {}) {
+  if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
+  if (!apiKey(ctx)) return { books: [], needKey: true };
+  const d = await api(ctx, "/book/similar", { bookId: String(bookId), context: CONTEXT + "：相似的书", count: 12, maxIdx: 0 });
+  const books = ((d.booksimilar && d.booksimilar.books) || [])
+    .map((x) => bookOf((x.book && x.book.bookInfo) || {}))
+    .filter((b) => BOOK_ID.test(b.bookId) && b.bookId !== String(bookId));
+  await remember(ctx, books);
+  return { books: books.map(short) };
+}
+
 // 书架上的书不带阅读页网址：按书名搜一次，找书号一样的那本。/ Shelf books carry no reader address: search the title
 // once and take the result with the same book id.
 async function linkOf(ctx, bookId) {
@@ -277,6 +334,8 @@ export async function book(ctx, { bookId } = {}) {
     owned: null,
     progress: null,
     upload: (await uploads(ctx))[bookId] || null,
+    inShelf: ((await ctx.kv.get("shelf")) || []).includes(bookId),
+    shelfAdd: (await ctx.kv.get("shelfAdds"))?.[bookId] || null,
     job: job ? view(job) : null,
   };
   if (out.api) {
@@ -362,6 +421,51 @@ export function chooseBack({ pending, held, origin, now, captured = [], from }) 
   if (!base) return null;
   if (now && !new Set([...captured, from, base.index]).has(now.index)) return null;
   return base;
+}
+
+/* ---- 加入微信读书书架 / Adding to the WeRead shelf ---- */
+
+// 官方接口只能读书架；加书用网页版：宿主在浏览器里打开这本书点“加入书架”，和你在网页上点一样。要扫码登录。
+// The official interface only reads the shelf; adding goes through the web: the host opens the book in the browser
+// and clicks "加入书架", as you would on the web. Needs the QR sign-in.
+async function setShelfAdd(ctx, bookId, v) {
+  const all = (await ctx.kv.get("shelfAdds")) || {};
+  all[bookId] = v;
+  await ctx.kv.set("shelfAdds", all);
+}
+
+export async function shelfAdd(ctx, { bookId } = {}) {
+  if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
+  bookId = String(bookId);
+  if (!(await signedIn(ctx))) throw fail("加入书架要先扫码登录微信读书（在线书架底下）", 401);
+  const meta = await linkOf(ctx, bookId);
+  const v = { state: "pending", t: Date.now(), error: "" };
+  await setShelfAdd(ctx, bookId, v);
+  ctx.background("shelf:" + bookId, async () => {
+    try {
+      const cookies = await browserCookies(ctx);
+      if (!cookies.length) throw fail("扫码登录已经退出了");
+      const how = await ctx.browser.use(async (page, context) => {
+        try {
+          return await addToShelf(page, { link: meta.link, cookies });
+        } finally {
+          await keepCookies(ctx, context);
+        }
+      }, { timeoutMs: 120e3 });
+      const ids = (await ctx.kv.get("shelf")) || [];
+      if (!ids.includes(bookId)) await ctx.kv.set("shelf", [bookId, ...ids]);
+      await setShelfAdd(ctx, bookId, { state: "done", t: Date.now(), error: "" });
+      ctx.log?.(`《${meta.title}》${how === "already" ? "本来就在" : "加进了"}微信读书书架`);
+    } catch (e) {
+      await setShelfAdd(ctx, bookId, { state: "failed", t: Date.now(), error: e.message });
+      ctx.log?.(`《${meta.title}》加入书架失败：${e.message}`);
+    }
+  });
+  return { add: v };
+}
+
+export async function shelfAddStatus(ctx, { bookId } = {}) {
+  return { add: (await ctx.kv.get("shelfAdds"))?.[String(bookId)] || null };
 }
 
 /* ---- 上传小纸的进度 / Uploading Read Pico's progress ---- */

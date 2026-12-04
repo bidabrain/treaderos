@@ -244,6 +244,24 @@ export async function moveTo(page, { link, chapters, index, frac = 0, cookies = 
   return { origin: book.at };
 }
 
+// 把书加进微信读书书架：打开阅读页，用真的鼠标点顶栏的“加入书架”，看它变了没有。已经在书架上（没有这个按钮或
+// 不是“加入书架”）返回 already。/ Add the book to the WeRead shelf: open the reader, click "加入书架" in the top bar with a
+// real mouse click and check it changed. Already on the shelf (no such button, or not "加入书架") returns already.
+export async function addToShelf(page, { link, cookies = [] }) {
+  if (cookies.length) await page.context().addCookies(cookies).catch(() => {});
+  await page.setViewportSize({ width: 1000, height: 2200 }).catch(() => {});
+  await page.goto(link, { waitUntil: "domcontentloaded", timeout: 45000 });
+  await page.waitForSelector(".readerCatalog_list_item", { state: "attached", timeout: 30000 }).catch(() => {});
+  await sleep(1500);
+  const btn = page.locator(".readerTopBar_addToShelf");
+  const text = async () => ((await btn.count()) ? (await btn.first().innerText()).trim() : "");
+  if (!(await text()).includes("加入书架")) return "already";
+  await btn.first().click();
+  await sleep(2500);
+  if ((await text()).includes("加入书架")) throw new Error("点了“加入书架”没有反应，可能扫码登录过期了");
+  return "added";
+}
+
 async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace, t0 }) {
   const out = [];
   let i = from;

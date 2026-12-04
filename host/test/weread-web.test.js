@@ -269,3 +269,60 @@ test("weread.web: progress while a batch runs, and uploading Read Pico's progres
   await ctx.idle();
   assert.equal((await srv.book(ctx, { bookId: "42" })).upload.state, "pending");
 });
+
+test("weread.web: rankings without signing in, picks and similar books with an API Key", async () => {
+  const plain = fakeCtx({ batches: [] });
+  const r = await srv.rank(plain, { id: "rising" });
+  assert.deepEqual(r.books, [{ bookId: "42", title: "测试书", author: "某人", paid: false }]);
+  assert.equal(r.next, 1);
+  await assert.rejects(srv.rank(plain, { id: "../x" }), /榜单/);
+  // 没有 Key：推荐和相似书不调官方接口，告诉设备要 Key。/ No key: picks and similar books skip the official interface and
+  // tell the device a key is needed.
+  assert.deepEqual(await srv.recommend(plain), { books: [], needKey: true });
+  assert.deepEqual(await srv.similar(plain, { bookId: "42" }), { books: [], needKey: true });
+  const gateway = (req) => {
+    if (req.api_name === "/book/recommend") {
+      assert.equal(req.count, 12);
+      assert.ok(req.context);
+      return { books: [{ bookId: "7", title: "推荐书", author: "甲", reason: "你读过相似的书", searchIdx: 12, readerLink: "https://weread.qq.com/web/reader/r7" }] };
+    }
+    if (req.api_name === "/book/similar") {
+      assert.equal(req.maxIdx, 0);
+      return { booksimilar: { books: [{ idx: 1, book: { bookInfo: { bookId: "8", title: "相似书", author: "乙" } } }, { idx: 2, book: { bookInfo: { bookId: "42", title: "自己" } } }] } };
+    }
+    return {};
+  };
+  const ctx = fakeCtx({ batches: [], key: "wrk-test0000", gateway });
+  const rec = await srv.recommend(ctx, { from: 0 });
+  assert.deepEqual(rec.books, [{ bookId: "7", title: "推荐书", author: "甲", paid: false, reason: "你读过相似的书" }]);
+  assert.equal(rec.next, 12);
+  const sim = await srv.similar(ctx, { bookId: "42" });
+  assert.deepEqual(sim.books.map((b) => b.bookId), ["8"]);
+  // 榜单、推荐里的书能直接打开详情。/ Books from rankings and picks open their details directly.
+  assert.equal((await ctx.kv.get("meta"))["7"].link, "https://weread.qq.com/web/reader/r7");
+});
+
+test("weread.web: adding a book to the WeRead shelf through the web page", async () => {
+  const ctx = fakeCtx({ batches: [] });
+  await srv.search(ctx, { keyword: "测试" });
+  await assert.rejects(srv.shelfAdd(ctx, { bookId: "42" }), /扫码登录/);
+  assert.equal((await srv.book(ctx, { bookId: "42" })).inShelf, false);
+  await ctx.kv.set("session", { wr_vid: "1", wr_skey: "k" });
+  let used = 0;
+  ctx.browser.use = async () => (used++, "added");
+  const r = await srv.shelfAdd(ctx, { bookId: "42" });
+  assert.equal(r.add.state, "pending");
+  await ctx.idle();
+  assert.equal(used, 1);
+  assert.equal((await srv.shelfAddStatus(ctx, { bookId: "42" })).add.state, "done");
+  const b = await srv.book(ctx, { bookId: "42" });
+  assert.equal(b.inShelf, true);
+  assert.equal(b.shelfAdd.state, "done");
+  // 浏览器里出错：记下原因。/ A browser error is recorded.
+  ctx.browser.use = async () => {
+    throw new Error("点了“加入书架”没有反应，可能扫码登录过期了");
+  };
+  await srv.shelfAdd(ctx, { bookId: "42" });
+  await ctx.idle();
+  assert.match((await srv.shelfAddStatus(ctx, { bookId: "42" })).add.error, /没有反应/);
+});

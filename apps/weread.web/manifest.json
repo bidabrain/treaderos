@@ -5,10 +5,10 @@
     "en": "WeRead Web"
   },
   "description": {
-    "zh": "微信读书网页版：搜书看简介，宿主用网页版阅读页把正文下成 TXT。不登录下免费章节；扫码登录后下已购章节；填官方 API Key 后同步书架、看已购章节和阅读进度",
-    "en": "WeRead web: search and intros; the host saves text through the web reader as TXT. Free chapters signed out, purchased ones after a QR sign-in; an official API Key adds the shelf and reading progress"
+    "zh": "微信读书网页版：书城榜单、搜书，宿主把正文下成 TXT；不登录下免费章节，扫码登录下已购章节。要开启全部功能（为你推荐、相似书、书架、已购章节、阅读进度同步），请到微信读书领取 AI 用的 API Key，填到宿主面板里微读的设置",
+    "en": "WeRead web: rankings and search; the host saves text as TXT. For all features (picks, similar books, shelf, purchases, progress) get a WeRead AI API Key and enter it in the host panel settings"
   },
-  "version": "2.0.4",
+  "version": "2.1.1",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [
@@ -34,7 +34,12 @@
       "cancel",
       "taken",
       "progress",
-      "uploadProgress"
+      "uploadProgress",
+      "rank",
+      "recommend",
+      "similar",
+      "shelfAdd",
+      "shelfAddStatus"
     ]
   },
   "server": {

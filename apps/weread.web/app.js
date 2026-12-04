@@ -20,7 +20,19 @@ let manage = false;
 // Covers: those in books/.covers/ (brought when collecting, also used by the Books app) are noted in saved; the online
 // shelf's small covers live in the pack cache.
 let packed = storage.get("packed", {});    // bookId → true：data:covers.pack 里有 / in data:covers.pack
-let find = { q: "", items: [] };
+// 书城：搜索框，下面“推荐 / 榜单 / 分类”。/ The store: a search box above "推荐 / 榜单 / 分类".
+const RANKS = [
+  ["rising", "飙升"], ["newbook", "新书"], ["general_novel_rising", "小说"], ["hot_search", "热搜"], ["all", "总榜"],
+  ["newrating_publish", "神作"], ["newrating_potential_publish", "神作潜力"],
+];
+const CATEGORIES = [
+  ["100000", "精品小说"], ["1900001", "男生小说"], ["2000001", "女生小说"], ["200000", "历史"], ["300000", "文学"],
+  ["400000", "艺术"], ["500000", "人物传记"], ["600000", "哲学宗教"], ["700000", "计算机"], ["800000", "心理"],
+  ["900000", "社会文化"], ["1000000", "个人成长"], ["1100000", "经济理财"], ["1200000", "政治军事"], ["1300000", "童书"],
+  ["1400000", "教育学习"], ["1500000", "科学技术"], ["1600000", "生活百科"], ["2100000", "医学健康"],
+  ["1700000", "期刊杂志"], ["1800000", "原版书"],
+];
+let store = { q: "", tab: storage.get("storeTab", 1), rank: storage.get("storeRank", 0), cat: -1, items: [], next: 0, more: false, needKey: false, loaded: "" };
 let current = null;
 let detail = null;
 let login = null;
@@ -159,19 +171,45 @@ async function takeAll(list) {
 
 /* ---- 搜书、书 / Search and books ---- */
 
-async function runSearch(q) {
-  find.q = q;
-  busy = "正在搜…";
+// 书城现在要显示的是哪个列表：搜索、推荐、某个榜单或分类；分类还没选时没有列表。/ Which list the store shows
+// now: a search, the picks, a ranking or a category; none while no category is picked.
+function storeKey() {
+  if (store.q) return "q:" + store.q;
+  if (store.tab === 0) return "rec";
+  if (store.tab === 1) return "rank:" + RANKS[store.rank][0];
+  return store.cat >= 0 ? "rank:" + CATEGORIES[store.cat][0] : "";
+}
+
+async function loadStore(more) {
+  const key = storeKey();
+  if (!key) return draw();
+  if (!more) {
+    store.items = [];
+    store.next = 0;
+    store.more = false;
+    store.needKey = false;
+  }
+  store.loaded = key;
+  busy = store.q ? "正在搜…" : "正在取书单…";
   note = "";
   draw();
   try {
-    find.items = (await remote.call("search", { keyword: q })).books;
-    if (!find.items.length) note = "没搜到";
+    let r;
+    if (key.startsWith("q:")) r = { ...(await remote.call("search", { keyword: store.q })), more: false };
+    else if (key === "rec") r = await remote.call("recommend", { from: store.next });
+    else r = await remote.call("rank", { id: key.slice(5), from: store.next });
+    if (storeKey() !== key) return;
+    store.items = store.items.concat(r.books.filter((b) => !store.items.some((x) => x.bookId === b.bookId)));
+    store.next = r.next || 0;
+    store.more = !!r.more;
+    store.needKey = !!r.needKey;
+    if (!store.items.length && !store.needKey) note = store.q ? "没搜到" : "这个书单是空的";
   } catch (e) {
-    note = "搜索失败：" + e.message;
+    note = "没取到：" + e.message;
   }
   busy = "";
   draw();
+  fetchCovers(store.items, "store");
 }
 
 async function openBook(b) {
@@ -189,6 +227,17 @@ async function openBook(b) {
   }
   busy = "";
   draw();
+  // 有 API Key 时再取相似的书，放在详情最下面；取不到就不显示。/ With an API Key, fetch similar books for the bottom of
+  // the details; none shown when it fails.
+  if (detail && detail.api) {
+    try {
+      const r = await remote.call("similar", { bookId: b.bookId });
+      if (detail && detail.bookId === b.bookId && page === "book") {
+        detail.similar = r.books;
+        draw();
+      }
+    } catch (e) { /* 相似的书可有可无 / similar books are optional */ }
+  }
 }
 
 function ago(t) {
@@ -277,6 +326,55 @@ async function uploadProgress(b) {
   draw();
 }
 
+// 加入微信读书书架：宿主排到浏览器后在网页版点“加入书架”；这里每 4 秒问一次，好了同步一次在线书架。/ Add to the
+// WeRead shelf: once the host has the browser it clicks "加入书架" on the web; this side asks every 4 s and syncs the
+// online shelf when done.
+async function addShelf(b) {
+  busy = "正在交给宿主…";
+  note = "";
+  draw();
+  try {
+    const r = await remote.call("shelfAdd", { bookId: b.bookId });
+    if (detail && detail.bookId === b.bookId) detail.shelfAdd = r.add;
+    note = "已交给宿主，排到浏览器后加进书架。";
+  } catch (e) {
+    note = "没加进去：" + e.message;
+    busy = "";
+    return draw();
+  }
+  busy = "";
+  draw();
+  for (let k = 0; k < 45; k++) {
+    await sleep(4000);
+    let a = null;
+    try {
+      a = (await remote.call("shelfAddStatus", { bookId: b.bookId })).add;
+    } catch (e) {
+      return;
+    }
+    if (detail && detail.bookId === b.bookId) detail.shelfAdd = a;
+    if (!a || a.state !== "pending") {
+      if (a && a.state === "done") {
+        if (page === "book" && current && current.bookId === b.bookId) note = "《" + b.title + "》加进了微信读书书架";
+        if (!shelfBooks.some((x) => x.bookId === b.bookId)) shelfBooks = [{ bookId: b.bookId, title: b.title, author: b.author || "" }].concat(shelfBooks);
+        save();
+        syncShelfQuiet();
+      }
+      if (!busy && !confirm && !jump) draw();
+      return;
+    }
+  }
+}
+
+// 不打扰地同步一次在线书架（加完书以后）。/ Sync the online shelf quietly (after adding a book).
+async function syncShelfQuiet() {
+  try {
+    shelfBooks = (await remote.call("shelf", {})).books;
+    save();
+    if (page === "online" && !busy && !confirm) draw();
+  } catch (e) { /* 下次刷新再同步 / synced next refresh */ }
+}
+
 function jumpDialog() {
   if (!jump) return null;
   const { b, prog } = jump;
@@ -349,12 +447,13 @@ async function syncShelf() {
 // 在线书架的封面：宿主裁成小图，后台一张张取进打包缓存，每取到 6 张重画一次。/ Online shelf covers: the host makes
 // small ones, fetched one by one in the background into the pack cache, redrawing every six.
 let fetchingCovers = false;
-async function onlineCovers() {
+const onlineCovers = () => fetchCovers(shelfBooks, "online");
+async function fetchCovers(list, where) {
   if (fetchingCovers || !grid) return;
   fetchingCovers = true;
   let got = 0;
-  for (const b of shelfBooks.slice()) {
-    if (page !== "online") break;
+  for (const b of list.slice()) {
+    if (page !== where) break;
     if (imageOf(b) || packed[b.bookId] === false) continue;
     try {
       const c = await remote.call("cover", { bookId: b.bookId, small: true });
@@ -369,7 +468,7 @@ async function onlineCovers() {
   }
   fetchingCovers = false;
   save();
-  if (got && page === "online" && !busy && !confirm) draw();
+  if (got && page === where && !busy && !confirm) draw();
 }
 
 /* ---- 页面 / Pages ---- */
@@ -384,10 +483,10 @@ function head(body) {
 function dock() {
   const d = [
     { text: "本地书架", icon: "book", onTap() { go("local"); } },
-    { text: "在线书架", icon: "store", onTap() { go("online"); } },
-    { text: "搜书", icon: "search", onTap() { go("search"); } },
+    { text: "在线书架", icon: "server", onTap() { go("online"); } },
+    { text: "书城", icon: "store", onTap() { go("store"); } },
   ];
-  if (page === "local" || page === "online") {
+  if (page === "local" || page === "online" || page === "store") {
     d.push({ text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; storage.set("grid", grid); draw(); } });
   }
   if (page === "local") d.push({ text: manage ? "管理完了" : "管理", icon: manage ? "check" : "gear", onTap() { manage = !manage; draw(); } });
@@ -399,6 +498,8 @@ function go(p) {
   note = "";
   manage = false;
   if (p === "online") onlineCovers();
+  if (p === "store" && store.loaded !== storeKey()) return loadStore(false);
+  if (p === "store") fetchCovers(store.items, "store");
   draw();
 }
 
@@ -455,7 +556,7 @@ function onlinePage() {
   }
   const state = (b) => (onCard(b) ? "卡上有" : jobOf(b.bookId) ? "下载中" : "");
   if (grid) {
-    body.push({ type: "grid", cells: shelfBooks.map((b) => ({ text: b.title, badge: state(b), image: imageOf(b), onTap() { openBook(b); } })) });
+    body.push({ type: "grid", cells: shelfBooks.map((b) => ({ text: b.title, badge: state(b) || undefined, image: imageOf(b), onTap() { openBook(b); } })) });
   } else {
     for (const b of shelfBooks) body.push({ type: "row", text: b.title, sub: b.author, value: state(b), chevron: true, onTap() { openBook(b); } });
   }
@@ -491,29 +592,58 @@ function onlinePage() {
   }, { keepPage: "online" });
 }
 
-function searchPage() {
-  const body = [{
-    type: "input",
-    text: "书名或作者",
-    value: find.q,
-    placeholder: "比如 三体、刘慈欣",
-    onSubmit(v) {
-      if (v.trim()) runSearch(v.trim());
-    },
-  }];
-  head(body);
-  for (const b of find.items) {
-    const j = jobOf(b.bookId);
+// 一组书：封面网格或列表；角标、右边写卡上有没有、宿主在不在下。/ A set of books as a cover grid or a list, marked when
+// on the card or downloading on the host.
+function bookCells(body, list) {
+  const state = (b) => (onCard(b) ? "卡上有" : jobOf(b.bookId) ? "下载中" : "");
+  if (grid) {
+    body.push({ type: "grid", cells: list.map((b) => ({ text: b.title, badge: state(b) || undefined, image: imageOf(b), onTap() { openBook(b); } })) });
+    return;
+  }
+  for (const b of list) {
     body.push({
       type: "row",
       text: b.title,
-      sub: b.author + (b.paid ? " · 付费书" : ""),
-      value: onCard(b) ? "卡上有" : j ? "下载中" : "",
+      sub: b.author + (b.reason ? " · " + b.reason : b.paid ? " · 付费书" : ""),
+      value: state(b),
       chevron: true,
       onTap() { openBook(b); },
     });
   }
-  ui.render({ title: "搜书", back: true, body, dock: dock() }, { keepPage: "search" });
+}
+
+function storePage() {
+  const body = [{
+    type: "input",
+    text: "书名或作者",
+    value: store.q,
+    placeholder: "比如 三体、刘慈欣",
+    onSubmit(v) {
+      store.q = v.trim();
+      loadStore(false);
+    },
+  }];
+  if (store.q) {
+    body.push({ type: "row", text: "搜索：" + store.q, value: "清除", onTap() { store.q = ""; loadStore(false); } });
+  } else {
+    body.push({ type: "tabs", items: ["推荐", "榜单", "分类"], value: store.tab, onChange(i) { store.tab = i; storage.set("storeTab", i); loadStore(false); } });
+    if (store.tab === 1) {
+      body.push({ type: "tabs", items: RANKS.map((r) => r[1]), value: store.rank, onChange(i) { store.rank = i; storage.set("storeRank", i); loadStore(false); } });
+    }
+    if (store.tab === 2 && store.cat < 0) {
+      body.push({ type: "grid", cells: CATEGORIES.map((c, i) => ({ text: c[1], onTap() { store.cat = i; loadStore(false); } })) });
+    }
+    if (store.tab === 2 && store.cat >= 0) {
+      body.push({ type: "row", text: "分类：" + CATEGORIES[store.cat][1], value: "换分类", onTap() { store.cat = -1; note = ""; draw(); } });
+    }
+  }
+  head(body);
+  if (store.tab === 0 && !store.q && store.needKey) {
+    body.push({ type: "text", text: "“为你推荐”要微信读书的 AI API Key：到 weread.qq.com/r/weread-skills 登录领取，填到宿主面板里微读的设置。榜单和分类不用。" });
+  }
+  if (storeKey()) bookCells(body, store.items);
+  if (store.more && !busy) body.push({ type: "button", text: "加载更多", onTap() { loadStore(true); } });
+  ui.render({ title: "书城", back: true, body, dock: dock() }, { keepPage: "store" });
 }
 
 function bookPage() {
@@ -534,6 +664,7 @@ function bookPage() {
     if (d.upload) body.push({ type: "row", text: "上传的进度", value: uploadText(d.upload) });
     if (d.intro) body.push({ type: "text", text: d.intro });
   }
+  const similarBooks = d && d.similar ? d.similar : [];
   if (j) body.push({ type: "row", text: "宿主", value: jobText(j) });
   const have = onCard(b);
   if (have) body.push({ type: "button", text: "阅读", primary: true, onTap() { read(b); } });
@@ -548,6 +679,18 @@ function bookPage() {
       onTap() { uploadProgress(b); },
     });
     if (d && !d.signedIn) body.push({ type: "text", text: "上传进度要先扫码登录（在线书架底下）。" });
+  }
+  if (d) {
+    const inShelf = d.inShelf || shelfBooks.some((x) => x.bookId === b.bookId) || (d.shelfAdd && d.shelfAdd.state === "done");
+    const adding = d.shelfAdd && d.shelfAdd.state === "pending";
+    body.push({
+      type: "button",
+      text: inShelf ? "已在书架" : adding ? "正在加入书架…" : "加入微信读书书架",
+      disabled: inShelf || adding || !d.signedIn || !!busy,
+      onTap() { addShelf(b); },
+    });
+    if (!inShelf && !d.signedIn) body.push({ type: "text", text: "加入书架要先扫码登录（在线书架底下）。" });
+    if (d.shelfAdd && d.shelfAdd.state === "failed") body.push({ type: "text", text: "没加进去：" + d.shelfAdd.error });
   }
   if (j && j.blob) body.push({ type: "button", text: "取回到卡上", primary: !have, disabled: taking, onTap() { takeAll([j]); } });
   if (j && (j.state === "queued" || j.state === "running")) body.push({ type: "button", text: "暂停", onTap() { act("pause", b); } });
@@ -571,6 +714,10 @@ function bookPage() {
       },
     });
   }
+  if (similarBooks.length) {
+    body.push({ type: "section", text: "相似的书" });
+    for (const x of similarBooks) body.push({ type: "row", text: x.title, sub: x.author, chevron: true, onTap() { openBook(x); } });
+  }
   ui.render({ title: b.title, back: true, body, dialog: jumpDialog() || undefined }, { keepPage: "book" });
 }
 
@@ -589,7 +736,7 @@ function loginPage() {
 function draw() {
   if (page === "login") loginPage();
   else if (page === "book" && current) bookPage();
-  else if (page === "search") searchPage();
+  else if (page === "store") storePage();
   else if (page === "online") onlinePage();
   else localPage();
 }
@@ -598,7 +745,12 @@ app.onBack(() => {
   note = "";
   if (jump) jump = null;
   else if (confirm) confirm = null;
-  else if (page === "book") page = ["search", "online"].includes(current.from) ? current.from : "local";
+  else if (page === "book") page = ["store", "online"].includes(current.from) ? current.from : "local";
+  else if (page === "store" && store.q) {
+    store.q = "";
+    loadStore(false);
+    return;
+  } else if (page === "store" && store.tab === 2 && store.cat >= 0) store.cat = -1;
   else if (manage) manage = false;
   else if (page === "login") {
     page = "online";

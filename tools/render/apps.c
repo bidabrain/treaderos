@@ -175,6 +175,12 @@ static const char* wr_host(const char* path) {
     // 微信读书上读到第二章，比小纸上新。/ WeRead says chapter two, newer than here.
     if (strstr(path, "/call/progress"))
         return "{\"result\":{\"progress\":{\"index\":1,\"title\":\"【002】第二章\",\"pct\":40,\"within\":0,\"offset\":0,\"t\":1765000000000}}}";
+    if (strstr(path, "/call/rank"))
+        return "{\"result\":{\"books\":[{\"bookId\":\"4004\",\"title\":\"长夜余火\",\"author\":\"爱潜水的乌贼\",\"paid\":true},"
+               "{\"bookId\":\"4005\",\"title\":\"明朝那些事儿\",\"author\":\"当年明月\",\"paid\":true}],\"next\":2,\"more\":true}}";
+    if (strstr(path, "/call/recommend")) return "{\"result\":{\"books\":[],\"needKey\":true}}";
+    if (strstr(path, "/call/similar"))
+        return "{\"result\":{\"books\":[{\"bookId\":\"5005\",\"title\":\"球状闪电\",\"author\":\"刘慈欣\",\"paid\":true}]}}";
     if (strstr(path, "/call/search"))
         return "{\"result\":{\"books\":[{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"paid\":true},"
                "{\"bookId\":\"813082\",\"title\":\"魔修求生指南\",\"author\":\"桑莘\",\"paid\":false}]}}";
@@ -1433,7 +1439,7 @@ int main(int argc, char** argv) {
         shot("wrweb_home");
         check("the host's downloads are listed", tos_ui_has_text("宿主上的下载") && tos_ui_has_text("宿主下载中 12/300 章"));
         check("a partial book says where it stopped", tos_ui_has_text("下好前 113 章，可以取回（“【114】秘境？”起没有购买）"));
-        check("the dock has the three sections", find_any("本地书架") && find_any("在线书架") && find_any("搜书"));
+        check("the dock has the three sections", find_any("本地书架") && find_any("在线书架") && find_any("书城"));
         tap_text("取回 1 本到卡上");
         for (int k = 0; k < 4; k++) settle_net();
         check("the book reaches the card", access("/sdcard/books/魔修求生指南-813082.txt", 0) == 0);
@@ -1477,7 +1483,23 @@ int main(int argc, char** argv) {
         shot("wrweb_online");
         check("the online shelf lists the WeRead shelf", tos_ui_has_text("书架上有 2 本") && find_any("北境长歌") && tos_ui_has_text("卡上有"));
         check("signing in is offered as optional", tos_ui_has_text("扫码登录微信读书"));
-        tap_text("搜书");
+        // 书城：默认榜单，推荐要 API Key，分类是一格格的，搜索在最上面。/ The store: rankings by default, picks need an
+        // API Key, categories as a grid, search on top.
+        tap_text("书城");
+        settle_net();
+        shot("wrweb_store");
+        check("the store opens on the rankings", find_any("飙升") && find_any("神作潜力") && find_any("长夜余火") && find_any("加载更多"));
+        tap_text("推荐");
+        settle_net();
+        check("picks ask for the AI API Key", tos_ui_has_text("“为你推荐”要微信读书的 AI API Key：到 weread.qq.com/r/weread-skills 登录领取，填到宿主面板里微读的设置。榜单和分类不用。"));
+        tap_text("分类");
+        settle_net();
+        check("categories show as a grid", find_any("精品小说") && find_any("原版书"));
+        tap_find("精品小说");
+        settle_net();
+        shot("wrweb_category");
+        check("a category lists its books", tos_ui_has_text("分类：精品小说") && find_any("明朝那些事儿"));
+        tap_text("列表");
         tap_text("书名或作者");   // 输入框 / The input
         check("the search field opens the keyboard", tos_ui_kbd_active());
         type_keys("santi\n");
@@ -1489,6 +1511,8 @@ int main(int argc, char** argv) {
         shot("wrweb_book");
         check("the book page shows the free part", tos_ui_has_text("前 3 章") && tos_ui_has_text("没有登录只能下前 3 章。下已购买的章节要先扫码登录。"));
         check("with an API Key it shows purchases and WeRead's progress", tos_ui_has_text("到第 12 章") && tos_ui_has_text("读到：第八章 叶文洁"));
+        check("similar books show under the details", tos_ui_has_text("相似的书") && find_any("球状闪电"));
+        check("adding to the WeRead shelf needs the QR sign-in", find_any("加入微信读书书架") && tos_ui_has_text("加入书架要先扫码登录（在线书架底下）。"));
         tap_text("下载（宿主下好后取回）");
         settle_net();
         check("downloading shows the host's queue", tos_ui_has_text("宿主排队中") && find_any("暂停") && find_any("取消下载"));
