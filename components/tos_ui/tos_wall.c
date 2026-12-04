@@ -101,6 +101,29 @@ static void dither_row(const uint8_t* row, int w, int16_t* cur, int16_t* next, u
     }
 }
 
+// 边解边收像素：第一次拿到输出大小时要缓冲区，要不到就记下、后面的点都丢掉。/ Collect pixels while decoding: the
+// buffer is allocated once the output size is first known; without it, note that and drop the rest.
+typedef struct {
+    uint8_t* px;
+    unsigned w, h;
+    bool oom;
+} sink_t;
+
+static void sink_put(void* user, unsigned x, unsigned y, uint8_t v, unsigned w, unsigned h) {
+    sink_t* s = user;
+    if (!s->px && !s->oom) {
+        s->px = book_image_big_alloc((size_t)w * h);
+        if (!s->px) {
+            s->oom = true;
+            return;
+        }
+        memset(s->px, 255, (size_t)w * h);
+        s->w = w;
+        s->h = h;
+    }
+    if (s->px && x < s->w && y < s->h) s->px[(size_t)y * s->w + x] = v;
+}
+
 static uint8_t* read_all(const char* path, size_t* len) {
     FILE* f = fopen(path, "rb");
     if (!f) return NULL;
@@ -149,25 +172,30 @@ bool tos_ui_wallpaper_build(const char* path) {
     uint8_t* data = read_all(path, &len);
     uint8_t* gray = NULL;
     uint16_t w = 0, h = 0;
-    // 直接解成铺满整屏的大小（小图按原大小回来，下面再放大）。/ Decode straight to the screen-filling size (a small
-    // picture comes back at its own size and is enlarged below).
-    bool ok = data && book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
-    if (!ok && data) {
-        // 设壁纸多半是在看图时（缩略图缓存、下一页预画都还占着 PSRAM），整屏灰度要一大块连续内存：照看图的做法放掉
-        // 缩略图缓存再试，还不行就只解到装进整屏的大小（下面 fill_row 再放大铺满）。/ Setting a wallpaper usually
-        // happens while viewing (thumbnail cache and the pre-drawn next page still hold PSRAM), and the full-screen
-        // gray needs one large block: free the thumbnail cache and retry as the viewer does, then fall back to
-        // decoding only to fit the screen (fill_row enlarges it to fill below).
-        ESP_LOGW(TAG, "wallpaper %s: decode failed (%s), retrying after freeing thumbnails", path,
-                 book_image_last_error());
-        free(gray);
-        gray = NULL;
-        ticon_flush_thumbs();
-        ok = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
-        if (!ok) {
+    // 设壁纸多半是在看图时（缩略图缓存、下一页预画都还占着 PSRAM），整屏灰度要的一大块连续内存常常要不到
+    // （684×1140 要 780 KB，最大空块只有 768 KB）。普通 JPEG 先边解边写进自己要的缓冲区：公共 PSRAM 不够就借应用区。
+    // PNG、渐进 JPEG 再走整张解码，失败就放掉缩略图缓存再试一次。/ Setting a wallpaper usually happens while viewing
+    // (thumbnail cache and the pre-drawn next page still hold PSRAM), so the one large block for the full-screen gray
+    // is often unavailable (684x1140 needs 780 KB with the largest free block at 768 KB). Baseline JPEG first decodes
+    // into a buffer of our own, borrowed from the app area when common PSRAM falls short; PNG and progressive JPEG
+    // then decode whole, retrying once after freeing the thumbnail cache.
+    bool borrowed = false;
+    sink_t sk = {0};
+    bool ok = data && book_image_draw_cover(data, len, (unsigned)W, (unsigned)H, sink_put, &sk, &w, &h) && w && h &&
+              sk.px && sk.w == w && sk.h == h;
+    if (ok) {
+        gray = sk.px;
+        borrowed = true;
+    } else {
+        book_image_big_free(sk.px);
+        if (data) ESP_LOGI(TAG, "wallpaper %s: no streamed decode (%s), decoding whole", path,
+                           sk.oom ? "no memory" : book_image_last_error());
+        ok = data && book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
+        if (!ok && data) {
             free(gray);
             gray = NULL;
-            ok = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &gray, &w, &h) && w && h;
+            ticon_flush_thumbs();
+            ok = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
         }
     }
     heap_caps_free(data);
@@ -198,7 +226,8 @@ bool tos_ui_wallpaper_build(const char* path) {
         next = t;
     }
     if (out) ok = fclose(out) == 0 && ok;
-    free(gray);
+    if (borrowed) book_image_big_free(gray);
+    else free(gray);
     heap_caps_free(row);
     heap_caps_free(packed);
     heap_caps_free(err);

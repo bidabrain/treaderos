@@ -41,6 +41,16 @@ bool book_image_probe(const uint8_t* data, size_t len, uint16_t* width, uint16_t
 bool book_image_draw_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h,
                          void (*put)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h), void* user,
                          uint16_t* width, uint16_t* height);
+/// 同 book_image_draw_fit，但输出大小照 book_image_decode_fit 的 cover（等比铺满框，不超预算）。/ As
+/// book_image_draw_fit, but sized like book_image_decode_fit with cover (fill the box keeping proportions, within budget).
+bool book_image_draw_cover(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h,
+                           void (*put)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h), void* user,
+                           uint16_t* width, uint16_t* height);
+/// 要一大块内存：公共 PSRAM 不够时借应用区的空闲段（同解码器）；用 book_image_big_free 放掉。/ Allocate a large
+/// block: from the app area's idle part when common PSRAM falls short (as the decoder does); free with
+/// book_image_big_free.
+void* book_image_big_alloc(size_t n);
+void book_image_big_free(void* p);
 /// 最近一次边解边画用的解码器（jpegdec / tjpgd），看耗时用。/ The decoder the last draw-while-decoding used
 /// (jpegdec / tjpgd), for timing.
 const char* book_image_last_path(void);

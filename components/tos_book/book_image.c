@@ -522,6 +522,41 @@ bool book_image_draw_fit(const uint8_t* data, size_t len, unsigned box_w, unsign
     return ok;
 }
 
+bool book_image_draw_cover(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h,
+                           void (*put)(void* user, unsigned x, unsigned y, uint8_t gray, unsigned w, unsigned h), void* user,
+                           uint16_t* width, uint16_t* height) {
+    if (!put || !box_w || !box_h || box_w > 16384 || box_h > 16384) return false;
+    uint8_t* none = NULL;
+    const size_t area = (size_t)box_w * box_h;
+    s_pending_sink = put;
+    s_pending_user = user;
+    const bool ok = decode_boxed(data, len, area > 648u * 1000u ? area : 648u * 1000u, box_w, box_h, true, &none, width, height);
+    free(none);
+    return ok;
+}
+
+// 大块内存：先要公共 PSRAM，不够再借应用区的空闲段；前面记一下是哪来的。/ A large block: common PSRAM first, else
+// the app area's idle part; a header records where it came from.
+void* book_image_big_alloc(size_t n) {
+    if (n > SIZE_MAX - sizeof(allocation_t)) return NULL;
+    bool borrowed = false;
+    allocation_t* p = heap_caps_malloc(sizeof(*p) + n, PSRAM_CAPS);
+    if (!p && s_borrow_alloc) {
+        p = s_borrow_alloc(sizeof(*p) + n);
+        borrowed = p != NULL;
+    }
+    if (!p) return NULL;
+    p->h.size = n;
+    p->h.borrowed = borrowed;
+    return p + 1;
+}
+void book_image_big_free(void* ptr) {
+    if (!ptr) return;
+    allocation_t* p = (allocation_t*)ptr - 1;
+    if (p->h.borrowed) s_borrow_free(p);
+    else free(p);
+}
+
 bool book_image_decode_fit(const uint8_t* data, size_t len, unsigned box_w, unsigned box_h, bool cover,
                            uint8_t** pixels, uint16_t* width, uint16_t* height) {
     if (!box_w || !box_h || box_w > 16384 || box_h > 16384) {
