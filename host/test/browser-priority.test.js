@@ -29,7 +29,7 @@ function setup(B, opts) {
 test("browser queue: priority order, arrival order within a level, no preemption", async () => {
   const { b } = setup(BrowserService);
   b.ensure = async () => {};
-  const pri = { "weread.books": 2, "arxiv.papers": 1 };
+  const pri = { "weread.web": 2, "arxiv.papers": 1 };
   b.priorityOf = (id) => pri[id] || 0;
   try {
     const order = [];
@@ -38,25 +38,25 @@ test("browser queue: priority order, arrival order within a level, no preemption
     wait("weibo.posts");
     wait("x.posts");
     wait("arxiv.papers");
-    wait("weread.books");
+    wait("weread.web");
     await tick();
     // 正在用的不打断。/ The holder keeps it.
     assert.equal(b.status().holder, "xhs.notes");
-    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.books", "arxiv.papers", "weibo.posts", "x.posts"]);
-    for (const id of ["xhs.notes", "weread.books", "arxiv.papers", "weibo.posts"]) {
+    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.web", "arxiv.papers", "weibo.posts", "x.posts"]);
+    for (const id of ["xhs.notes", "weread.web", "arxiv.papers", "weibo.posts"]) {
       b.release(id);
       await tick();
     }
-    assert.deepEqual(order, ["weread.books", "arxiv.papers", "weibo.posts", "x.posts"]);
+    assert.deepEqual(order, ["weread.web", "arxiv.papers", "weibo.posts", "x.posts"]);
     // 高优先级用完一次再来要，要排到已经在等的同级后面、低级前面。/ A high-priority app asking again goes behind waiting
     // equals and ahead of lower ones.
     wait("xhs.notes");
-    wait("weread.books");
+    wait("weread.web");
     await tick();
-    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.books", "xhs.notes"]);
+    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.web", "xhs.notes"]);
     // 还在排队就走了：从队里拿掉。/ Leaving while queued drops it.
     b.release("xhs.notes");
-    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.books"]);
+    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.web"]);
   } finally {
     b.close();
   }
@@ -71,14 +71,14 @@ test("browser queue: sign-in on the phone stays ahead of high-priority apps", as
   });
   await new Promise((r) => cdp.listen(0, "127.0.0.1", r));
   const { b } = setup(WebViewBrowser, { port: cdp.address().port });
-  b.priorityOf = (id) => (id === "weread.books" ? 2 : 0);
+  b.priorityOf = (id) => (id === "weread.web" ? 2 : 0);
   try {
     await b.acquire("xhs.notes");
     const login = b.startLogin("x.posts", "https://x.com/");
     const order = [];
-    b.acquire("weread.books").then(() => order.push("weread.books"));
+    b.acquire("weread.web").then(() => order.push("weread.web"));
     await tick();
-    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.books"]);
+    assert.deepEqual(b.status().waiting.map((q) => q.app), ["weread.web"]);
     b.release("xhs.notes");
     await login;
     await tick();
@@ -86,7 +86,7 @@ test("browser queue: sign-in on the phone stays ahead of high-priority apps", as
     assert.deepEqual(order, []);
     await b.endLogin();
     await new Promise((r) => setTimeout(r, 200));
-    assert.deepEqual(order, ["weread.books"]);
+    assert.deepEqual(order, ["weread.web"]);
   } finally {
     b.close();
     cdp.close();

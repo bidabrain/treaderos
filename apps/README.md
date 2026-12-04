@@ -30,7 +30,6 @@ No host needed. The five `library.*` apps also ship with the [TF card template](
 | 应用 / App | 做什么 / What it does | 可以参考 / Good reference for |
 | --- | --- | --- |
 | [tomato.books](tomato.books) 番茄书库 | 书城、榜单、搜索、下载和追更 / Store, ranks, search, downloads, updates | `server.settingHosts`（调用户自己的下载器）、`remote.save` 下载大文件、封面打包缓存 / A user-supplied server, big downloads |
-| [weread.books](weread.books) 微信读书 | 扫码登录、书架、整本下载成 TXT / QR sign-in, shelf, whole-book TXT | 二维码积木、宿主后台任务拼文件、登录信息只留在宿主 / QR, background jobs |
 | [weread.web](weread.web) 微读 | 微信读书网页版：搜书、简介目录，宿主用网页版阅读页把正文下成 TXT；不登录下免费章节，扫码登录（可选）后能下已购章节、同步书架 / WeRead web: search, intros and contents; the host saves text through the web reader as TXT; free chapters signed out, purchased ones and the shelf after an optional QR sign-in | 在共享浏览器里记网页画的字（`capture.js`）、宿主排队分批占浏览器、面板页管下载 / Recording what the page draws in the shared browser, batched browser use from a host queue, downloads managed on the panel |
 | [jjwxc.books](jjwxc.books) 晋江文学 | 书城、TOP100、搜索、整本下载和追更，扫码登录 / Store, TOP100, search, whole-book downloads and updates, QR sign-in | 照番茄书库的界面、纯 JS DES（`des.js`）、面板页账号密码登录、分章留在宿主只取新章、官方图标 / Tomato-style layout, plain-JS DES, password sign-in on the panel, incremental chapter downloads, the official icon |
 | [qidian.books](qidian.books) 起点中文网 | 榜单（按分类）、搜索、整本下载免费章节、免费章节更新 / Rankings by category, search, whole-book downloads and updates of free chapters | 只用网页里带的数据（普通请求，不登录、不用浏览器）、VIP 章不请求只在书末说明 / Only the data the pages embed (plain requests, no sign-in or browser); VIP chapters are never requested |

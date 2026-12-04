@@ -11,7 +11,7 @@ import { test } from "node:test";
 import sharp from "sharp";
 import { grayJpeg } from "../src/image.js";
 import * as tomato from "../../apps/tomato.books/server.js";
-import * as weread from "../../apps/weread.books/server.js";
+import * as weread from "../../apps/weread.web/server.js";
 
 function fakeCtx(pages) {
   const kv = new Map(), blobs = new Map(), asked = [];
@@ -65,12 +65,14 @@ test("tomato: the unsigned 300x400 JPEG first, then the web page, then nothing",
   assert.equal(none.blob, null);
 });
 
-test("weread: the shelf cover address, large first", async () => {
+test("weread.web: the cover from the book info, large first, and a small one for the online shelf", async () => {
   const f = fakeCtx({ "https://cdn.weread.qq.com/weread/cover/1/t7_abc.jpg": colour });
-  await f.ctx.kv.set("shelf", [{ bookId: "b1", title: "书", cover: "https://cdn.weread.qq.com/weread/cover/1/s_abc.jpg" }]);
+  await f.ctx.kv.set("meta", { b1: { bookId: "b1", title: "书", cover: "https://cdn.weread.qq.com/weread/cover/1/s_abc.jpg" } });
   const r = await weread.cover(f.ctx, { bookId: "b1" });
   assert.ok(r.blob);
   await check(f.blobs.get(r.blob.$blob));
+  const small = await weread.cover(f.ctx, { bookId: "b1", small: true });
+  assert.equal((await sharp(f.blobs.get(small.blob.$blob)).metadata()).width, 180);
   assert.equal((await weread.cover(f.ctx, { bookId: "nope" })).blob, null);
 });
 

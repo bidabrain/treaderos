@@ -817,4 +817,4 @@ data/                        ← compose 里挂进容器的 /data
 2. 有 `server.js` 的：在宿主面板上传；设备同步。只有设备端的：也可以直接发 `.tpk`，用户 Wi-Fi 安装或拷进 `Apps/.inbox/`。
 3. 想让它出现在全新安装的卡里：把包打进仓库的 `sdcard/Apps/.inbox/`，并更新 `sdcard/README.md`。
 
-仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books` / `apps/weread.books`（宿主下载 + blob + 封面）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）。
+仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books`（宿主下载 + blob + 封面）、`apps/weread.web`（共享浏览器里记网页画的字、宿主下载队列分批用浏览器、面板页管下载）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）。
