@@ -41,6 +41,7 @@
 #include "nvs_flash.h"
 #include "tos_json.h"
 #include "tos_wifi_priv.h"
+#include "tos_config_file.h"
 
 static const char* TAG = "tos_net";
 
@@ -83,16 +84,6 @@ static void set_error(const char* e) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     snprintf(s_error, sizeof(s_error), "%s", e ? e : "");
     xSemaphoreGive(s_lock);
-}
-
-static char* load_file(const char* path, size_t max) {
-    FILE* f = fopen(path, "rb");
-    if (!f) return NULL;
-    char* buf = heap_caps_malloc(max + 1, PSRAM);
-    size_t n = buf ? fread(buf, 1, max, f) : 0;
-    fclose(f);
-    if (buf) buf[n] = 0;
-    return buf;
 }
 
 typedef struct {
@@ -143,7 +134,9 @@ void tos_net_reload(void) {
     int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0;
     bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false;
     int volume = 2;
-    char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
+    char* cfg = NULL;
+    if (tos_config_file_read(TOS_NET_CONFIG_PATH,&cfg)!=ESP_OK)
+        ESP_LOGW(TAG,"settings unreadable; using safe defaults without overwriting the file");
     tos_frontlight_config_t frontlight;
     tos_frontlight_config_read(cfg,&frontlight);
     if (cfg) {
@@ -236,7 +229,10 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     int scale = 0;
     char wallpaper[200] = "";
     int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0;
-    char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
+    char* cfg = NULL;
+    // 已有文件损坏/超长/读失败时拒绝修改，避免把默认前光写回去。/ Reject edits to invalid, oversized or unreadable settings.
+    const esp_err_t read=tos_config_file_read(TOS_NET_CONFIG_PATH,&cfg);
+    if (read!=ESP_OK) return read;
     tos_frontlight_config_t frontlight;
     tos_frontlight_config_read(cfg,&frontlight);
     if (cfg) {

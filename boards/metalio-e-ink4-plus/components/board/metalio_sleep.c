@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "metalio_sleep.h"
+#include "metalio_keys.h"
+void metalio_sleep_poll_key(const metalio_lock_io_t* io) {
+    metalio_keys_t keys;
+    metalio_keys_reset_unknown(&keys,io->now_ms(io->context));
+    for (;;) {
+        uint16_t input;
+        const int64_t now=io->now_ms(io->context);
+        if (io->read(io->context,&input)) {
+            metalio_keys_sample(&keys,input,now);
+            if (metalio_keys_take_power(&keys)) return;
+        } else {
+            // 读失败取消当前手势，不能把未知电平当作松键。/ A failed read cancels the gesture, never simulating release.
+            metalio_keys_reset_unknown(&keys,now);
+        }
+        io->delay(io->context,20);
+    }
+}
+
 metalio_wake_t metalio_sleep_wait(const metalio_sleep_io_t* io, bool pickup) {
     bool slept=false;
     for (;;) {

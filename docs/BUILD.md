@@ -65,6 +65,8 @@ release the first time a `PROJECT_VER` appears. See [INSTALL.md](INSTALL.md) for
 
 ```
 python3 tools/board_tests/run.py
+python3 tools/font_tests/run.py
+python3 tools/wifi_tests/run.py
 node tools/board_tests/test_launcher.js
 ```
 

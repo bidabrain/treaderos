@@ -849,7 +849,7 @@ static void ui_run(void) {
 // QuickJS and image decoding need a 48 KB stack, and in internal memory it crowds out the little Wi-Fi and TF-card DMA
 // need (card reads failed allocate_dma_buf with Wi-Fi on). Anything that suspends the flash cache (NVS, light sleep,
 // the OTA mark) goes through tos_internal_call to the helper on an internal stack.
-#define UI_STACK (48 * 1024)
+#include "tos_startup.h"
 
 static void ui_task(void* unused) {
     ui_run();
@@ -857,15 +857,5 @@ static void ui_task(void* unused) {
 }
 
 void app_main(void) {
-    if (tos_internal_start() != ESP_OK) {
-        ESP_LOGE(TAG, "internal helper did not start, running UI on main's internal stack");
-        ui_run();
-        return;
-    }
-    if (xTaskCreatePinnedToCoreWithCaps(ui_task, "tos_ui", UI_STACK, NULL, 1, NULL, 0,
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
-        // PSRAM 不够就照旧在主任务上跑。/ Without PSRAM, run on the main task as before.
-        ESP_LOGE(TAG, "ui task in PSRAM did not start, running on main");
-        ui_run();
-    }
+    tos_start_ui(ui_task);
 }

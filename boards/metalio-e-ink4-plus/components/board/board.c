@@ -90,7 +90,7 @@ static const gpio_num_t PIN_DATA[8] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_10, GPIO
 #define X_POWER_KEY FCA9555_P17  // 输入，低有效 / Input, active low
 // 输入脚：P0.6 P0.7 / P1.0 P1.1 P1.5 P1.6 P1.7，其余输出。/ Inputs: P0.6 P0.7 / P1.0 P1.1 P1.5 P1.6 P1.7; the rest are
 // outputs.
-#define X_INPUT_MASK 0xE3C0
+#define X_INPUT_MASK METALIO_INPUT_MASK
 
 /* ---- 面板 / Panel ---- */
 
@@ -145,7 +145,7 @@ static pcf8563_handle_t s_rtc;
 static frontlight_pwm_t s_light;
 static tos_board_internal_call_t s_internal_call;
 void tos_board_set_internal_call(tos_board_internal_call_t call) { s_internal_call=call; }
-static bool s_rails_on, s_panel_ready, s_panel_fault;
+static metalio_panel_state_t s_panel;
 static SemaphoreHandle_t s_io_lock, s_key_gate;
 static portMUX_TYPE s_event_lock = portMUX_INITIALIZER_UNLOCKED;
 static uint16_t s_out;  // TCA9555 输出脚当前值 / Current TCA9555 output levels
@@ -155,6 +155,8 @@ static int64_t s_card_retry_ms;
 
 static SemaphoreHandle_t s_key_sem;
 static metalio_keys_t s_keys;
+static bool s_keys_paused=true;
+static bool s_key_irq_ready;
 
 /* ---- TCA9555 ---- */
 
@@ -183,6 +185,16 @@ static bool exp_read(uint16_t* in) {
     xSemaphoreGive(s_io_lock);
     if (!ok) return false;
     *in = (uint16_t)(p0 | (p1 << 8));
+    // 其他读端口的操作也会清掉 INT，必须保留其按键采样。/ Any port read clears INT, so preserve key observations here.
+    bool changed=false;
+    const int64_t now=esp_timer_get_time()/1000;
+    portENTER_CRITICAL(&s_event_lock);
+    if (!s_keys_paused && s_key_sem) {
+        changed=!s_keys.valid || ((s_keys.candidate^*in)&METALIO_KEYS_MASK)!=0;
+        metalio_keys_sample(&s_keys,*in,now);
+    }
+    portEXIT_CRITICAL(&s_event_lock);
+    if (changed) xSemaphoreGive(s_key_sem);
     return true;
 }
 
@@ -248,8 +260,8 @@ static bool wait_rails_good(int timeout_ms) {
     return false;
 }
 
-static void epd_board_poweroff(epd_ctrl_state_t* state) {
-    s_panel_ready = false;
+static bool panel_stop(void* context) {
+    epd_ctrl_state_t* state=context;
     const epd_ctrl_state_t mask = {.ep_output_enable = true, .ep_mode = true, .ep_stv = true};
     state->ep_stv = false;
     state->ep_output_enable = false;
@@ -265,9 +277,14 @@ static void epd_board_poweroff(epd_ctrl_state_t* state) {
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     ok = exp_write(X_WAKEUP, 0) && ok;
-    s_rails_on = false;
-    if (!ok || !down) { s_panel_fault=true; ESP_LOGE(TAG, "panel power-off unconfirmed; reboot required"); }
+    if (!ok || !down) ESP_LOGE(TAG, "panel power-off unconfirmed; next refresh will retry");
     vTaskDelay(pdMS_TO_TICKS(100));
+    return ok && down;
+}
+
+static void epd_board_poweroff(epd_ctrl_state_t* state) {
+    const metalio_panel_io_t io={.context=state,.stop=panel_stop};
+    (void)metalio_panel_poweroff(&s_panel,&io);
 }
 
 // WAKEUP 拉高、PWRUP 低时芯片待机，能走 I2C；PWRUP 的上升沿开升压。/ WAKEUP high with PWRUP low is standby, where I2C
@@ -313,26 +330,16 @@ static void warm_output(void* context) {
     epd_ctrl_state_t* state=context;
     state->ep_output_enable=true;
     gpio_set_level(PIN_XOE,1);
-    s_panel_ready=true;
 }
+static bool panel_resume(void* context) {
+    const metalio_power_io_t io={context,warm_power_good,warm_rails_good,warm_vcom,warm_output};
+    return metalio_power_resume(&io);
+}
+static bool panel_start(void* context) { return epd_power_on_once(context); }
+static void panel_delay(void* context,unsigned ms) { (void)context;vTaskDelay(pdMS_TO_TICKS(ms)); }
 static void epd_board_poweron(epd_ctrl_state_t* state) {
-    if (s_panel_fault) return;
-    if (s_panel_ready) return;
-    if (s_rails_on) {
-        const metalio_power_io_t io={state,warm_power_good,warm_rails_good,warm_vcom,warm_output};
-        if (metalio_power_resume(&io)) return;
-        epd_board_poweroff(state);
-    }
-    // 失败就整个断电重来，最多再试三次（同官方固件）。/ On failure, power-cycle and retry up to three more times (as in
-    // the stock firmware).
-    for (int attempt = 0; attempt <= 3; attempt++) {
-        if (s_panel_fault) return;
-        if (epd_power_on_once(state)) { s_rails_on=s_panel_ready=true; return; }
-        epd_board_poweroff(state);
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-    ESP_LOGE(TAG, "panel power-on failed after retries");
-    s_panel_fault=true;
+    const metalio_panel_io_t io={state,panel_resume,panel_start,panel_stop,panel_delay};
+    if (!metalio_panel_poweron(&s_panel,&io)) ESP_LOGE(TAG,"panel power-on failed; next refresh will retry");
 }
 
 static void epd_board_measure_vcom(epd_ctrl_state_t* state) { (void)state; }
@@ -341,7 +348,7 @@ static void epd_board_measure_vcom(epd_ctrl_state_t* state) { (void)state; }
 static float epd_board_temperature(void) { return 25.0f; }
 
 static void epd_board_set_vcom(int mv) { s_vcom_mv = mv; }
-static bool panel_ready(void) { return s_panel_ready && !s_panel_fault; }
+static bool panel_ready(void) { return s_panel.ready && !s_panel.fault; }
 
 static const EpdBoardDefinition METALIO_EPD_BOARD = {
     .init = epd_board_init,
@@ -372,16 +379,17 @@ static void IRAM_ATTR exp_isr(void* arg) {
 
 static void key_task(void* arg) {
     (void)arg;
+    bool read_ok=true;
     for (;;) {
-        // Periodic sampling also catches edges consumed by a panel PG input read.
-        xSemaphoreTake(s_key_sem, pdMS_TO_TICKS(20));
+        portENTER_CRITICAL(&s_event_lock);
+        const bool irq_idle=s_key_irq_ready && gpio_get_level(PIN_EXP_INT)!=0;
+        const unsigned wait_ms=metalio_keys_wait_ms(&s_keys,read_ok,irq_idle);
+        portEXIT_CRITICAL(&s_event_lock);
+        // 空闲等中断；消抖、按住、读取失败或 IRQ 卡低时轮询。/ Poll while debouncing, held, retrying or IRQ remains low.
+        xSemaphoreTake(s_key_sem,wait_ms ? pdMS_TO_TICKS(wait_ms) : portMAX_DELAY);
         xSemaphoreTake(s_key_gate, portMAX_DELAY);
         uint16_t in = 0;
-        if (!exp_read(&in)) { xSemaphoreGive(s_key_gate); continue; }
-        const int64_t now = esp_timer_get_time() / 1000;
-        portENTER_CRITICAL(&s_event_lock);
-        metalio_keys_sample(&s_keys,in,now);
-        portEXIT_CRITICAL(&s_event_lock);
+        read_ok=exp_read(&in);
         xSemaphoreGive(s_key_gate);
     }
 }
@@ -440,7 +448,7 @@ static void init_keys(void) {
     };
     gpio_config(&io);
     gpio_install_isr_service(0);
-    gpio_isr_handler_add(PIN_EXP_INT, exp_isr, NULL);
+    s_key_irq_ready=gpio_isr_handler_add(PIN_EXP_INT, exp_isr, NULL)==ESP_OK;
     uint16_t initial=0xffff;
     if (exp_read(&initial)) metalio_keys_reset(&s_keys,initial,esp_timer_get_time()/1000);
     else metalio_keys_reset_unknown(&s_keys,esp_timer_get_time()/1000);
@@ -451,6 +459,9 @@ static void init_keys(void) {
         s_key_sem=NULL;
         return;
     }
+    portENTER_CRITICAL(&s_event_lock);
+    s_keys_paused=false;
+    portEXIT_CRITICAL(&s_event_lock);
     xSemaphoreGive(s_key_sem);
 }
 
@@ -545,7 +556,9 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     }
 
     epd_poweron();
-    return panel_ready() ? ESP_OK : ESP_FAIL;
+    // 保留输入/电源处理，屏幕暂时故障由后续刷新重试。/ Keep input and power handling alive; refreshes retry the panel.
+    if (!panel_ready()) ESP_LOGW(TAG,"panel unavailable at boot; UI and power keys remain active");
+    return ESP_OK;
 }
 
 /* ---- 墨水屏 / Panel ---- */
@@ -569,8 +582,8 @@ bool tos_board_epd_release_drive(void) {
     state->ep_mode=false;
     gpio_set_level(PIN_XOE,0);
     gpio_set_level(PIN_MODE,0);
-    s_panel_ready=false;
-    if (!s_rails_on) return !s_panel_fault;
+    s_panel.ready=false;
+    if (!s_panel.rails_on) return !s_panel.fault;
     const bool pin=exp_write(X_VCOM_CTRL,0);
     const bool reg=tps65185_set_enable(s_tps, TPS65185_ENABLE_ALL & ~TPS65185_ENABLE_VCOM) == ESP_OK;
     return pin && reg;
@@ -665,9 +678,16 @@ static void keys_resume(void) {
     portENTER_CRITICAL(&s_event_lock);
     if (sampled) metalio_keys_reset(&s_keys,in,esp_timer_get_time()/1000);
     else metalio_keys_reset_unknown(&s_keys,esp_timer_get_time()/1000);
+    s_keys_paused=false;
     portEXIT_CRITICAL(&s_event_lock);
     gpio_set_intr_type(PIN_EXP_INT,GPIO_INTR_NEGEDGE);
-    if (s_key_sem) gpio_isr_handler_add(PIN_EXP_INT,exp_isr,NULL);
+    if (s_key_sem) {
+        const bool irq_ready=gpio_isr_handler_add(PIN_EXP_INT,exp_isr,NULL)==ESP_OK;
+        portENTER_CRITICAL(&s_event_lock);
+        s_key_irq_ready=irq_ready;
+        portEXIT_CRITICAL(&s_event_lock);
+        xSemaphoreGive(s_key_sem);
+    }
     xSemaphoreGive(s_key_gate);
 }
 static bool sleep_read(void* arg, bool* power, bool* motion, bool* idle) {
@@ -688,21 +708,25 @@ static bool sleep_once(void* arg) {
     return ctx->result==ESP_OK;
 }
 static void sleep_delay(void* arg, unsigned ms) { (void)arg; vTaskDelay(pdMS_TO_TICKS(ms)); }
+static bool locked_read(void* context,uint16_t* input) { (void)context;return exp_read(input); }
+static int64_t locked_now(void* context) { (void)context;return esp_timer_get_time()/1000; }
 
 bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
-    if (!internal_call) return false;
     // Taking the gate is the acknowledgement that no key read is still in flight.
     xSemaphoreTake(s_key_gate,portMAX_DELAY);
+    portENTER_CRITICAL(&s_event_lock);
+    s_keys_paused=true;
+    portEXIT_CRITICAL(&s_event_lock);
     gpio_isr_handler_remove(PIN_EXP_INT);
     const tos_frontlight_t saved={s_light.enabled,s_light.brightness,s_light.warmth};
     sleep_context_t ctx={.call=internal_call};
     metalio_wake_t reason=METALIO_SLEEP_ERROR;
     // Light sleep keeps SD powered; writers own their stream flush/close.
     // S31 picolibc fflush(NULL) dereferences NULL instead of flushing all streams.
-    bool ready=wait_power_key_up(3000);
+    bool ready=internal_call && wait_power_key_up(3000);
     if (s_light.ready && frontlight_pwm_set(&s_light,false,saved.brightness,saved.warmth)!=ESP_OK) ready=false;
     epd_poweroff();
-    if (s_panel_fault) ready=false;
+    if (s_panel.fault) ready=false;
     if (s_acc) {
         if (pickup_wake && sc7a20h_set_interrupt_mode(s_acc,true,true)==ESP_OK &&
             sc7a20h_arm_pickup_wake(s_acc,NULL)==ESP_OK) ctx.motion=true;
@@ -725,21 +749,28 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
         const esp_err_t powered=sc7a20h_power_down(s_acc);
         if (disabled!=ESP_OK || powered!=ESP_OK) ESP_LOGW(TAG,"motion shutdown failed");
     }
+    if (reason==METALIO_SLEEP_ERROR) {
+        ESP_LOGW(TAG,"sleep preparation/IRQ failed; remain locked until a new power-key press");
+        const metalio_lock_io_t io={NULL,locked_read,locked_now,sleep_delay};
+        metalio_sleep_poll_key(&io);
+    }
     (void)wait_power_key_up(3000);
     keys_resume();
     if (s_light.ready && tos_board_frontlight_set(&saved)!=ESP_OK) ESP_LOGW(TAG,"frontlight wake restore failed");
-    if (reason==METALIO_SLEEP_ERROR) ESP_LOGW(TAG,"sleep preparation/IRQ failed; resumed without sleeping");
     return reason==METALIO_WAKE_PICKUP;
 }
 
 static esp_err_t prepare_power_down(void) {
     xSemaphoreTake(s_key_gate,portMAX_DELAY);
+    portENTER_CRITICAL(&s_event_lock);
+    s_keys_paused=true;
+    portEXIT_CRITICAL(&s_event_lock);
     gpio_isr_handler_remove(PIN_EXP_INT);
     if (!wait_power_key_up(3000)) return ESP_FAIL;
     if (s_light.ready && frontlight_pwm_set(&s_light,false,s_light.brightness,s_light.warmth)!=ESP_OK) return ESP_FAIL;
     if (s_acc && (sc7a20h_disable_motion(s_acc)!=ESP_OK || sc7a20h_power_down(s_acc)!=ESP_OK)) return ESP_FAIL;
     epd_poweroff();
-    if (s_panel_fault) return ESP_FAIL;
+    if (s_panel.fault) return ESP_FAIL;
     if (s_card) {
         esp_err_t err=esp_vfs_fat_sdcard_unmount("/sdcard",s_card);
         if (err!=ESP_OK) return err;
@@ -761,20 +792,30 @@ static void deep_sleep_call(void* arg) {
     ESP_LOGI(TAG,"entering deep sleep: GPIO2 EXT1 low");
     esp_deep_sleep_start();
 }
+static bool deep_configure(void* context,unsigned port,uint8_t inputs) {
+    (void)context;
+    xSemaphoreTake(s_io_lock,portMAX_DELAY);
+    const esp_err_t err=fca9555_set_config(s_exp,port,inputs);
+    xSemaphoreGive(s_io_lock);
+    return err==ESP_OK;
+}
+static bool deep_idle(void* context) {
+    (void)context;
+    uint16_t in;
+    // 读两端口清除电源轨/音量键变化的中断。/ Acknowledge both ports after rail and volume transitions.
+    return exp_read(&in) && (in&X_POWER_KEY) && gpio_get_level(PIN_EXP_INT)!=0;
+}
+static bool deep_arm(void* context) {
+    (void)context;
+    return esp_sleep_enable_ext1_wakeup_io(1ull<<PIN_EXP_INT,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
+}
+static bool deep_screen_off(void* context) { (void)context;return exp_write(X_SCREEN_EN|X_TOUCH_RST,0); }
+static bool deep_shared_off(void* context) { (void)context;return exp_write(X_SHARED_EN,0); }
 static esp_err_t enter_deep_sleep(void) {
     if (!s_internal_call) return ESP_ERR_INVALID_STATE;
-    // CrossMux's V1.4 sleep mask: all expander sources quiet, only P17 remains input.
-    // Keep key output latches at their idle levels before changing directions.
-    if (!exp_write(X_VOL_UP|X_VOL_DOWN|X_POWER_KEY, X_VOL_UP|X_VOL_DOWN|X_POWER_KEY)) return ESP_FAIL;
-    if (fca9555_set_config(s_exp,0,0)!=ESP_OK || fca9555_set_config(s_exp,1,0x80)!=ESP_OK) return ESP_FAIL;
+    const metalio_deep_io_t io={NULL,deep_configure,deep_idle,deep_arm,deep_screen_off,deep_shared_off,sleep_delay};
+    if (!metalio_power_prepare_deep(&io)) return ESP_FAIL;
     uint16_t in;
-    if (!exp_read(&in) || !(in & X_POWER_KEY) || gpio_get_level(PIN_EXP_INT)==0) return ESP_FAIL;
-    esp_err_t err=esp_sleep_enable_ext1_wakeup_io(1ull<<PIN_EXP_INT,ESP_EXT1_WAKEUP_ANY_LOW);
-    if (err!=ESP_OK) return err;
-    if (!exp_write(X_SCREEN_EN|X_TOUCH_RST,0)) return ESP_FAIL;
-    vTaskDelay(pdMS_TO_TICKS(80));
-    if (!exp_write(X_SHARED_EN,0)) return ESP_FAIL;
-    vTaskDelay(pdMS_TO_TICKS(80));
     const gpio_num_t pins[]={GPIO_NUM_6,GPIO_NUM_7,PIN_SD_CLK,PIN_SD_CMD,PIN_SD_D0,GPIO_NUM_21,GPIO_NUM_22,GPIO_NUM_23,
         PIN_XCL,PIN_XLE,PIN_XOE,PIN_XSTL,PIN_SPV,PIN_CKV,PIN_MODE,PIN_BORDER};
     for (unsigned i=0;i<sizeof(pins)/sizeof(*pins);i++) park_pin(pins[i]);

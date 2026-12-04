@@ -1,6 +1,7 @@
 // Real sleep coordinator with scripted IRQs: reject unrelated sources and bound a stuck line.
 #include <assert.h>
 #include <stdio.h>
+#include <stdint.h>
 #include "../../boards/metalio-e-ink4-plus/components/board/metalio_sleep.c"
 typedef struct { int scenario,reads,sleeps,delays; bool slept; } fake_t;
 static bool read_irq(void* p, bool* power, bool* motion, bool* idle) {
@@ -17,7 +18,26 @@ static bool read_irq(void* p, bool* power, bool* motion, bool* idle) {
 }
 static bool sleep_now(void* p) { fake_t* f=p; f->sleeps++; f->slept=true; return f->scenario!=5; }
 static void delay(void* p,unsigned ms) { ((fake_t*)p)->delays+=ms; }
+typedef struct { int64_t now; int scenario; } locked_t;
+static bool locked_read(void* p,uint16_t* input) {
+    locked_t* s=p;
+    assert(s->now<7000); // A fresh short press must eventually unlock.
+    if (s->scenario==1 && s->now<3000) return false;
+    const bool initial_hold=s->scenario==0 && s->now<4000;
+    const bool fresh_press=s->now>=5000 && s->now<5120;
+    // Volume held/IRQ stuck never substitutes for a power press.
+    *input=(uint16_t)(0xffff & ~0x0100 & ((initial_hold || fresh_press) ? ~0x8000 : 0xffff));
+    return true;
+}
+static int64_t locked_now(void* p) { return ((locked_t*)p)->now; }
+static void locked_delay(void* p,unsigned ms) { assert(ms>=20);((locked_t*)p)->now+=ms; }
 int main(void) {
+    for (int i=0;i<3;i++) {
+        locked_t s={.scenario=i};
+        const metalio_lock_io_t io={&s,locked_read,locked_now,locked_delay};
+        metalio_sleep_poll_key(&io);
+        assert(s.now>=5140); // No timer, initial hold, I/O error or volume press unlocks.
+    }
     for (int i=0;i<6;i++) {
         fake_t f={.scenario=i}; const metalio_sleep_io_t io={&f,read_irq,sleep_now,delay};
         const metalio_wake_t result=metalio_sleep_wait(&io,i==4);

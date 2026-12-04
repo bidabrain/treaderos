@@ -99,13 +99,14 @@ download mode and write the backup back from 0x0.
   SPV 之后的延时（看顶部几行）、实际像素钟 20 MHz、刷新有没有供数不足、DU / GL16 的残影。
 - VCOM：现在用默认 1200 mV；出厂标定存在蓝牙音频芯片里（UART，`AT+RDATA=470`），读取还没做。
 - 触摸坐标方向、边框虚拟键位置。
-- 电源键短按、音量键翻页、浅睡唤醒（只认电源键）、深睡、关机脉冲。
+- 电源键短按、音量键翻页、浅睡电源键/拿起唤醒、深睡、关机脉冲。
 - 电量曲线和充电标志。
 - TF 卡挂载和读写速度。
 - 应用区：16 MB PSRAM 上应用区上限是 12.5 MB，看开机日志 `app area`。
 - 前光：0/低亮/100%、冷暖两端与混色、关闭及连续浅睡恢复；确认低亮可以正常起亮。
 - RTC：校时后直接读回、断网重启继续走时、无效/VL 时不误校时；完全断电保持与漂移另测。
 - 拿起：开关关闭时不唤醒、静置不误唤醒、拿起唤醒、音量不解锁、电源唤醒不重复锁屏；深睡/关机回归。
+- 深睡始终保留 TPS 状态和音量键为输入；GPIO2 是共享中断，音量或状态输入变化也可能唤醒。
 
 - Panel: dummy byte per line (0, as in stock firmware and the current CrossMux S31 path), bit order inside each 4-pixel group
   (draw 1-pixel vertical lines), the delay after SPV (top rows), the real 20 MHz pixel clock, underruns, DU / GL16
@@ -113,7 +114,8 @@ download mode and write the backup back from 0x0.
 - VCOM: the default 1200 mV for now; reading the factory value from the Bluetooth audio chip (UART,
   `AT+RDATA=470`) is not done yet.
 - Touch orientation and the bezel key positions.
-- Power-key short press, volume-key paging, light-sleep wake (power key only), deep sleep, the power-off pulses.
+- Power-key short press, volume-key paging, light-sleep power/pickup wake, deep sleep, the power-off pulses.
+- Deep sleep keeps TPS status and volume pins as inputs; changes on these shared-IRQ sources may also wake the device.
 - Battery curve and the charging flag.
 - TF card mount and throughput.
 - App area: 12.5 MB cap with 16 MB of PSRAM; see `app area` in the boot log.

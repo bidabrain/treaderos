@@ -519,6 +519,12 @@ function frontlightPage() {
   if (!fl.available) { go("set_display"); return; }
   const levels = [0, 10, 25, 50, 75, 100];
   const warmth = [0, 25, 50, 75, 100];
+  // 自定义百分比选最近档，行文字仍显示实际值。/ Select the closest preset while the row shows the actual percentage.
+  function nearest(values, current) {
+    let best = 0;
+    values.forEach((v, i) => { if (Math.abs(v - current) < Math.abs(values[best] - current)) best = i; });
+    return best;
+  }
   function change(value) {
     note = os.frontlight.set(value) ? "" : "前光未能保存，请检查 TF 卡";
     draw();
@@ -526,9 +532,9 @@ function frontlightPage() {
   ui.render({ title: "前光", back: true, body: [
     { type: "row", text: "开启前光", check: fl.enabled, onTap() { change({ enabled: !fl.enabled }); } },
     { type: "row", text: "亮度", value: fl.brightness + "%" },
-    { type: "tabs", items: levels.map(v => v + "%"), value: levels.indexOf(fl.brightness), onChange(i) { change({ brightness: levels[i] }); } },
+    { type: "tabs", items: levels.map(v => v + "%"), value: nearest(levels, fl.brightness), onChange(i) { change({ brightness: levels[i] }); } },
     { type: "row", text: "冷暖", value: fl.warmth === 0 ? "冷光" : fl.warmth === 100 ? "暖光" : fl.warmth + "% 暖光" },
-    { type: "tabs", items: ["冷", "偏冷", "均衡", "偏暖", "暖"], value: warmth.indexOf(fl.warmth), onChange(i) { change({ warmth: warmth[i] }); } },
+    { type: "tabs", items: ["冷", "偏冷", "均衡", "偏暖", "暖"], value: nearest(warmth, fl.warmth), onChange(i) { change({ warmth: warmth[i] }); } },
     { type: "text", text: note || "锁屏时自动熄灭，唤醒后恢复。" },
   ] });
 }
