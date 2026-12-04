@@ -173,6 +173,9 @@ static const char* wr_host(const char* path) {
                "{\"bookId\":\"813082\",\"title\":\"魔修求生指南\",\"author\":\"桑莘\"}]}}";
     if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
     // 微信读书上读到第二章，比小纸上新。/ WeRead says chapter two, newer than here.
+    if (strstr(path, "/call/progressMany"))
+        return "{\"result\":{\"progress\":{\"813082\":{\"index\":1,\"title\":\"【002】第二章\",\"pct\":40,\"within\":0,\"offset\":0,\"t\":1765000000000}}}}";
+    if (strstr(path, "/call/covers")) return "{\"result\":{\"covers\":[]}}";
     if (strstr(path, "/call/progress"))
         return "{\"result\":{\"progress\":{\"index\":1,\"title\":\"【002】第二章\",\"pct\":40,\"within\":0,\"offset\":0,\"t\":1765000000000}}}";
     if (strstr(path, "/call/rank"))
@@ -184,6 +187,9 @@ static const char* wr_host(const char* path) {
     if (strstr(path, "/call/search"))
         return "{\"result\":{\"books\":[{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"paid\":true},"
                "{\"bookId\":\"813082\",\"title\":\"魔修求生指南\",\"author\":\"桑莘\",\"paid\":false}]}}";
+    if (strstr(path, "/call/bookExtra"))
+        return "{\"result\":{\"owned\":{\"upto\":12,\"total\":36},\"progress\":{\"index\":7,\"title\":\"第八章 叶文洁\",\"pct\":22,\"within\":0.3,"
+               "\"offset\":900,\"t\":1765000000000},\"similar\":[{\"bookId\":\"5005\",\"title\":\"球状闪电\",\"author\":\"刘慈欣\",\"paid\":true}]}}";
     if (strstr(path, "/call/book"))
         return "{\"result\":{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"intro\":\"文化大革命如火如荼进行的同时，军方探寻外星文明的绝秘计划取得了突破性进展。\","
                "\"chapters\":36,\"free\":3,\"words\":210000,\"signedIn\":false,\"api\":true,\"owned\":{\"upto\":12,\"total\":36},"

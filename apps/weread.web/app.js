@@ -19,7 +19,10 @@ let manage = false;
 // 书的封面：卡上 books/.covers/ 里有的（取回时带来，书架应用也用）记在 saved 里；在线书架的小封面放打包缓存。
 // Covers: those in books/.covers/ (brought when collecting, also used by the Books app) are noted in saved; the online
 // shelf's small covers live in the pack cache.
-let packed = storage.get("packed", {});    // bookId → true：data:covers.pack 里有 / in data:covers.pack
+// bookId → true：data:covers.pack 里有；"none"：这本书没有封面。以前取失败一次也记成没有、再也不取，这里把那些旧记录
+// 丢掉重新取。/ bookId → true: in data:covers.pack; "none": the book has no cover. One failed fetch used to be recorded
+// as none and never retried; those old records are dropped here to be fetched again.
+let packed = Object.fromEntries(Object.entries(storage.get("packed", {})).filter(([, v]) => v === true || v === "none"));
 // 书城：搜索框，下面“推荐 / 榜单 / 分类”。/ The store: a search box above "推荐 / 榜单 / 分类".
 const RANKS = [
   ["rising", "飙升"], ["newbook", "新书"], ["general_novel_rising", "小说"], ["hot_search", "热搜"], ["all", "总榜"],
@@ -167,6 +170,9 @@ async function takeAll(list) {
   busy = "";
   if (!note) note = "取回 " + ok + " 本";
   draw();
+  // 新取回的书也要有微信读书进度。/ Newly collected books need their WeRead progress too.
+  wprog.at = 0;
+  prefetchProgress();
 }
 
 /* ---- 搜书、书 / Search and books ---- */
@@ -227,16 +233,20 @@ async function openBook(b) {
   }
   busy = "";
   draw();
-  // 有 API Key 时再取相似的书，放在详情最下面；取不到就不显示。/ With an API Key, fetch similar books for the bottom of
-  // the details; none shown when it fails.
+  // 有 API Key 时再取官方接口的部分（买到哪、进度、相似的书）：慢，详情先显示，取到了再补上。/ With an API Key,
+  // fetch the official parts (purchases, progress, similar books): they are slow, so the details show first and these
+  // fill in when they arrive.
   if (detail && detail.api) {
+    const d = detail;
+    d.extraPending = true;
     try {
-      const r = await remote.call("similar", { bookId: b.bookId });
-      if (detail && detail.bookId === b.bookId && page === "book") {
-        detail.similar = r.books;
-        draw();
-      }
-    } catch (e) { /* 相似的书可有可无 / similar books are optional */ }
+      const x = await remote.call("bookExtra", { bookId: b.bookId });
+      Object.assign(d, { owned: x.owned, progress: x.progress, similar: x.similar, apiError: x.apiError });
+    } catch (e) {
+      d.apiError = e.message;
+    }
+    d.extraPending = false;
+    if (detail === d && page === "book" && !busy && !jump) draw();
   }
 }
 
@@ -263,14 +273,23 @@ function worthJump(b, prog) {
 // 点书阅读：宿主连得上就先问一下微信读书上读到哪了，比小纸上的新就问要不要跳过去；连不上或者没填 API Key 照常打开。
 // Opening a book: when the host answers, first ask where WeRead says the reading is and offer a jump when it is newer
 // than here; with no host or no API Key the book just opens.
-async function read(b) {
-  busy = "正在打开…";
-  draw();
-  let prog = null;
+// 卡上几本书在微信读书上的进度：打开微读时在后台取一次（10 分钟内不重取），点书时直接用，不用等宿主。
+// WeRead's progress for the card's books: fetched once in the background when the app opens (not again within ten
+// minutes) and used straight away when a book is opened, with no wait for the host.
+let wprog = { at: 0, map: {} };
+async function prefetchProgress() {
+  if (Date.now() - wprog.at < 10 * 60e3) return;
+  const ids = Object.keys(saved).filter((id) => onCard({ bookId: id, title: saved[id].title }));
+  if (!ids.length) return;
   try {
-    prog = (await remote.call("progress", { bookId: b.bookId })).progress;
-  } catch (e) { /* 离线也照常打开 / opens offline too */ }
-  busy = "";
+    wprog = { at: Date.now(), map: (await remote.call("progressMany", { ids })).progress || {} };
+  } catch (e) { /* 下次再取 / fetched next time */ }
+}
+
+// 点书阅读：马上打开；后台取到的微信读书进度比小纸上的新，就先问要不要跳过去。/ Reading a book: it opens at once;
+// when the progress fetched in the background is newer than here, ask about jumping first.
+function read(b) {
+  const prog = wprog.map[b.bookId] || null;
   if (worthJump(b, prog)) {
     jump = { b, prog };
     draw();
@@ -448,24 +467,31 @@ async function syncShelf() {
 // small ones, fetched one by one in the background into the pack cache, redrawing every six.
 let fetchingCovers = false;
 const onlineCovers = () => fetchCovers(shelfBooks, "online");
+// 一次让宿主做 12 张（宿主同时做 4 张），再一张张下载，每下好 6 张重画一次；先做排在前面、屏幕上看得到的。
+// Ask the host for twelve at a time (it makes four at once), then download them one by one, redrawing every six; the
+// ones first in the list, on screen, come first.
 async function fetchCovers(list, where) {
   if (fetchingCovers || !grid) return;
   fetchingCovers = true;
   let got = 0;
-  for (const b of list.slice()) {
-    if (page !== where) break;
-    if (imageOf(b) || packed[b.bookId] === false) continue;
-    try {
-      const c = await remote.call("cover", { bookId: b.bookId, small: true });
-      if (c.blob) {
-        await remote.save(c.blob, packOf(b.bookId));
-        packed[b.bookId] = true;
+  const todo = list.filter((b) => !imageOf(b) && packed[b.bookId] !== "none").map((b) => b.bookId);
+  try {
+    for (let k = 0; k < todo.length && page === where; k += 12) {
+      const r = await remote.call("covers", { ids: todo.slice(k, k + 12), small: true });
+      for (const c of r.covers) {
+        if (page !== where) break;
+        if (!c.blob) {
+          // 真的没有封面才记下；这次没取到的，下次再取。/ Only a real no-cover is recorded; a failed one is fetched
+          // again next time.
+          if (c.none) packed[c.bookId] = "none";
+          continue;
+        }
+        await remote.save(c.blob, packOf(c.bookId));
+        packed[c.bookId] = true;
         if (++got % 6 === 0 && !busy && !confirm) draw();
-      } else packed[b.bookId] = false;
-    } catch (e) {
-      break;
+      }
     }
-  }
+  } catch (e) { /* 下次再取 / fetched next time */ }
   fetchingCovers = false;
   save();
   if (got && page === where && !busy && !confirm) draw();
@@ -498,6 +524,7 @@ function go(p) {
   note = "";
   manage = false;
   if (p === "online") onlineCovers();
+  if (p === "local") prefetchProgress();
   if (p === "store" && store.loaded !== storeKey()) return loadStore(false);
   if (p === "store") fetchCovers(store.items, "store");
   draw();
@@ -657,6 +684,7 @@ function bookPage() {
     body.push({ type: "row", text: "目录", value: d.chapters + " 章" + (d.words ? " · " + Math.round(d.words / 10000) + " 万字" : "") });
     body.push({ type: "row", text: "免费章节", value: d.free >= d.chapters ? "全部" : "前 " + d.free + " 章" });
     if (!d.signedIn && d.free < d.chapters) body.push({ type: "text", text: "没有登录只能下前 " + d.free + " 章。下已购买的章节要先扫码登录。" });
+    if (d.extraPending) body.push({ type: "text", text: "正在向微信读书取已购章节、阅读进度和相似的书…" });
     if (d.owned) body.push({ type: "row", text: "已购买", value: d.owned.upto >= d.owned.total ? "全部" : "到第 " + d.owned.upto + " 章" });
     if (d.progress) body.push({ type: "row", text: "微信读书进度", value: d.progress.pct + "% · " + ago(d.progress.t) });
     if (d.progress) body.push({ type: "text", text: "读到：" + d.progress.title });
@@ -762,4 +790,4 @@ app.onBack(() => {
 });
 
 draw();
-loadJobs();
+loadJobs().then(prefetchProgress);

@@ -25,6 +25,45 @@ function fail(message, code = 502) {
   return Object.assign(new Error(message), { code });
 }
 
+/* ---- 宿主进程里的缓存 / In-process caches ---- */
+
+// 短期缓存：同一个榜单、同一本书的目录一会儿内不再去微信读书取。按 kv 分开（测试里每个假宿主各一份）。
+// Short-lived caches: the same ranking or contents are not fetched from WeRead again for a while. Kept per kv (each
+// fake host in the tests has its own).
+const caches = new WeakMap();
+function cached(ctx, key, ms, fn) {
+  let c = caches.get(ctx.kv);
+  if (!c) caches.set(ctx.kv, (c = new Map()));
+  const hit = c.get(key);
+  if (hit && hit.until > Date.now()) return hit.p;
+  const p = Promise.resolve().then(fn);
+  c.set(key, { p, until: Date.now() + ms });
+  p.catch(() => c.delete(key));
+  if (c.size > 800) c.delete(c.keys().next().value);
+  return p;
+}
+
+// 一批事情最多同时做 n 件。/ Do a batch of things, at most n at a time.
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  }));
+  return out;
+}
+
+// 请求慢的写一行日志，方便看出是不是宿主连微信读书这一段慢。/ A log line for slow requests, to tell whether the
+// host's link to WeRead is the slow part.
+const SLOW_MS = 1500;
+function slow(ctx, what, t0) {
+  const ms = Date.now() - t0;
+  if (ms > SLOW_MS) ctx.log?.(`微信读书请求慢：${what} ${ms} ms`);
+}
+
 /* ---- 会话 / Session ---- */
 
 const COOKIES = ["wr_vid", "wr_skey", "wr_rt"];
@@ -57,6 +96,7 @@ async function request(ctx, method, path, { body, auth = true } = {}) {
   const headers = { "user-agent": UA, origin: HOST, referer: HOST + "/" };
   if (auth && s.wr_vid) headers.cookie = COOKIES.filter((k) => s[k]).map((k) => `${k}=${s[k]}`).join("; ");
   if (body !== undefined) headers["content-type"] = "application/json;charset=UTF-8";
+  const t0 = Date.now();
   let r;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -79,6 +119,7 @@ async function request(ctx, method, path, { body, auth = true } = {}) {
   } catch {
     throw fail(`微信读书回复看不懂（HTTP ${r.status}）`);
   }
+  slow(ctx, path.split("?")[0], t0);
   if (data.errCode === -2012 || data.errcode === -2012) throw Object.assign(fail("微信读书登录过期了，请重新扫码登录", 401), { expired: true });
   if (data.errCode === -2010) throw Object.assign(fail("这一步要先扫码登录微信读书", 401), { anon: true });
   return data;
@@ -101,6 +142,7 @@ const apiKey = (ctx) => {
 async function api(ctx, name, params = {}) {
   const key = apiKey(ctx);
   if (!key) throw fail("宿主面板里没有填微信读书 API Key", 401);
+  const t0 = Date.now();
   let r;
   try {
     r = await ctx.fetch(GATEWAY, {
@@ -118,6 +160,7 @@ async function api(ctx, name, params = {}) {
   } catch {
     throw fail(`微信读书官方接口回复看不懂（HTTP ${r.status}）`);
   }
+  slow(ctx, "官方接口 " + name, t0);
   if (r.status === 401 || r.status === 403) throw fail("微信读书 API Key 不对或过期了，在宿主面板设置里换一个", 401);
   if (d.errcode) throw fail("微信读书官方接口：" + str(d.errmsg || d.errMsg || d.errcode));
   return d;
@@ -202,13 +245,51 @@ async function keepCookies(ctx, context) {
 
 // 书的基本信息记在宿主上（搜索、书架带来的），下载和封面用。/ Basic book info kept on the host (from searches and the
 // shelf) for downloads and covers.
+// 存在自己的文件 meta.json 里、内存里留一份，改了 3 秒后才写盘：以前放在 kv 里，kv 是一个整文件，翻一次榜单就要把
+// 上千本书的信息整个重写一遍，宿主上要好几秒。/ Kept in its own file meta.json with a copy in memory and written 3 s
+// after a change: it used to live in kv, a single file, so every ranking rewrote a thousand books' info and took the
+// host seconds.
+const metas = new WeakMap();
+async function metaAll(ctx) {
+  const m = metas.get(ctx.kv);
+  if (m) return m.data;
+  let data = null;
+  try {
+    data = JSON.parse((await ctx.files.read("meta.json")).toString("utf8"));
+  } catch {}
+  const old = await ctx.kv.get("meta");
+  if (old) {
+    // 以前存在 kv 里的搬出来。/ Move the copy that used to live in kv.
+    data = { ...old, ...(data || {}) };
+    await ctx.kv.set("meta", undefined);
+  }
+  if (metas.get(ctx.kv)) return metas.get(ctx.kv).data;
+  metas.set(ctx.kv, { data: data || {}, timer: null });
+  if (old) metaSave(ctx);
+  return metas.get(ctx.kv).data;
+}
+
+function metaSave(ctx) {
+  const m = metas.get(ctx.kv);
+  if (!m || m.timer) return;
+  m.timer = setTimeout(() => {
+    m.timer = null;
+    ctx.files.write("meta.json", JSON.stringify(m.data)).catch(() => {});
+  }, 3000);
+  m.timer.unref?.();
+}
+
+export async function metaOf(ctx, bookId) {
+  return (await metaAll(ctx))[bookId];
+}
+
 async function remember(ctx, list) {
-  const meta = (await ctx.kv.get("meta")) || {};
+  const meta = await metaAll(ctx);
   for (const b of list) meta[b.bookId] = { ...(meta[b.bookId] || {}), ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== "" && v != null)) };
   const ids = Object.keys(meta);
   // 最多记 2000 本，挤掉最早的。/ At most 2000 books; the oldest go first.
   for (const id of ids.slice(0, Math.max(0, ids.length - 2000))) delete meta[id];
-  await ctx.kv.set("meta", meta);
+  metaSave(ctx);
 }
 
 function bookOf(info) {
@@ -230,6 +311,7 @@ export async function search(ctx, { keyword = "" } = {}) {
   const d = await request(ctx, "GET", "/web/search/global?keyword=" + encodeURIComponent(q), { auth: false });
   const books = (d.books || []).map((x) => bookOf(x.bookInfo || {})).filter((b) => BOOK_ID.test(b.bookId) && b.link).slice(0, 30);
   await remember(ctx, books);
+  warm(ctx, books);
   return { books: books.map(({ bookId, title, author, paid }) => ({ bookId, title, author, paid })) };
 }
 
@@ -255,12 +337,18 @@ export async function rank(ctx, { id = "rising", from = 0 } = {}) {
   id = String(id);
   if (!LISTS.has(id)) throw fail("没有这个榜单", 400);
   const start = Math.max(0, Math.trunc(Number(from)) || 0);
+  // 同一页 10 分钟内直接用上次的。/ The same page within 10 minutes reuses the last answer.
+  return cached(ctx, `rank:${id}:${start}`, 10 * 60e3, () => rankPage(ctx, id, start));
+}
+
+async function rankPage(ctx, id, start) {
   // 主榜要带 rank=1 才有书，分类榜带了反而是空的。/ The main lists need rank=1 to return books; category lists come
   // back empty with it.
   const isRank = RANKS.some(([r]) => r === id);
   const d = await request(ctx, "GET", `/web/bookListInCategory/${encodeURIComponent(id)}?maxIndex=${start}${isRank ? "&rank=1" : ""}`, { auth: false });
   const books = (d.books || []).map((x) => bookOf(x.bookInfo || {})).filter((b) => BOOK_ID.test(b.bookId) && b.link);
   await remember(ctx, books);
+  warm(ctx, books);
   return { books: books.map(short), next: start + (d.books || []).length, more: !!d.hasMore && books.length > 0 };
 }
 
@@ -270,10 +358,21 @@ const CONTEXT = "设备上微读书城的推荐";
 // paged by searchIdx.
 export async function recommend(ctx, { from = 0 } = {}) {
   if (!apiKey(ctx)) return { books: [], needKey: true };
-  const d = await api(ctx, "/book/recommend", { context: CONTEXT, count: 12, maxIdx: Math.max(0, Math.trunc(Number(from)) || 0) });
+  const start = Math.max(0, Math.trunc(Number(from)) || 0);
+  return cached(ctx, "rec:" + start, 5 * 60e3, () => recommendPage(ctx, start));
+}
+
+async function recommendPage(ctx, start) {
+  const d = await api(ctx, "/book/recommend", { context: CONTEXT, count: 12, maxIdx: start });
   const raw = d.books || [];
-  const books = raw.map((b) => ({ ...bookOf(b), reason: str(b.reason, 60) })).filter((b) => BOOK_ID.test(b.bookId));
+  // 只要电子书（type 0）：有声书、公众号这些微读下不了，封面也在别的网站上。/ E-books only (type 0): audiobooks and
+  // official-account items cannot be downloaded here and keep their covers on other sites.
+  const books = raw
+    .filter((b) => b.type === undefined || Number(b.type) === 0)
+    .map((b) => ({ ...bookOf(b), reason: str(b.reason, 60) }))
+    .filter((b) => BOOK_ID.test(b.bookId));
   await remember(ctx, books.map(({ reason, ...b }) => b));
+  warm(ctx, books);
   const last = raw.length ? Number(raw[raw.length - 1].searchIdx) : NaN;
   return { books: books.map((b) => ({ ...short(b), reason: b.reason })), next: Number.isFinite(last) ? last : 0, more: raw.length >= 12 && Number.isFinite(last) };
 }
@@ -282,18 +381,25 @@ export async function recommend(ctx, { from = 0 } = {}) {
 export async function similar(ctx, { bookId } = {}) {
   if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
   if (!apiKey(ctx)) return { books: [], needKey: true };
-  const d = await api(ctx, "/book/similar", { bookId: String(bookId), context: CONTEXT + "：相似的书", count: 12, maxIdx: 0 });
+  return { books: await cached(ctx, "sim:" + String(bookId), 30 * 60e3, () => similarBooks(ctx, String(bookId))) };
+}
+
+async function similarBooks(ctx, bookId) {
+  const d = await api(ctx, "/book/similar", { bookId, context: CONTEXT + "：相似的书", count: 12, maxIdx: 0 });
   const books = ((d.booksimilar && d.booksimilar.books) || [])
-    .map((x) => bookOf((x.book && x.book.bookInfo) || {}))
-    .filter((b) => BOOK_ID.test(b.bookId) && b.bookId !== String(bookId));
+    .map((x) => (x.book && x.book.bookInfo) || {})
+    .filter((info) => info.type === undefined || Number(info.type) === 0)
+    .map(bookOf)
+    .filter((b) => BOOK_ID.test(b.bookId) && b.bookId !== bookId);
   await remember(ctx, books);
-  return { books: books.map(short) };
+  warm(ctx, books);
+  return books.map(short);
 }
 
 // 书架上的书不带阅读页网址：按书名搜一次，找书号一样的那本。/ Shelf books carry no reader address: search the title
 // once and take the result with the same book id.
 async function linkOf(ctx, bookId) {
-  const meta = ((await ctx.kv.get("meta")) || {})[bookId];
+  const meta = (await metaAll(ctx))[bookId];
   if (meta?.link) return meta;
   if (!meta?.title) throw fail("宿主上没有这本书的信息，先搜一下书名", 404);
   const d = await request(ctx, "GET", "/web/search/global?keyword=" + encodeURIComponent(meta.title), { auth: false });
@@ -305,7 +411,21 @@ async function linkOf(ctx, bookId) {
 
 // 公开目录：不登录也能拿到；price 大于 0 的是付费章节。/ The public contents, available signed out; price above 0
 // marks a paid chapter.
-async function publicChapters(ctx, bookId) {
+// 书单一出来，宿主在后台先把前 8 本的目录取好（同时 2 本，不让设备等），点进详情时多半已经在缓存里。/ Once a
+// list goes out the host fetches the first eight books' contents in the background (two at a time, the device does not
+// wait), so opening a book's details usually hits the cache.
+function warm(ctx, books) {
+  const ids = books.slice(0, 8).map((b) => b.bookId);
+  if (!ids.length || !ctx.background) return;
+  ctx.background("warm:" + ids.join(","), () => pool(ids, 2, (id) => publicChapters(ctx, id).catch(() => null)));
+}
+
+// 30 分钟内同一本书的目录直接用上次的。/ The same book's contents within 30 minutes reuse the last answer.
+function publicChapters(ctx, bookId) {
+  return cached(ctx, "pc:" + bookId, 30 * 60e3, () => fetchChapters(ctx, bookId));
+}
+
+async function fetchChapters(ctx, bookId) {
   const d = await request(ctx, "POST", "/web/book/publicchapterInfos", { body: { bookIds: [bookId] }, auth: false });
   const first = (d.data && d.data[0]) || {};
   return (first.updated || [])
@@ -316,7 +436,9 @@ async function publicChapters(ctx, bookId) {
 export async function book(ctx, { bookId } = {}) {
   if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
   bookId = String(bookId);
-  const meta = ((await ctx.kv.get("meta")) || {})[bookId] || {};
+  const meta = (await metaAll(ctx))[bookId] || {};
+  // 只用网页接口的目录，很快；官方接口（买到哪、进度、相似的书）慢，设备另外用 bookExtra 取。/ Only the web
+  // contents, which are quick; the slow official parts (purchases, progress, similar books) come through bookExtra.
   const list = await publicChapters(ctx, bookId);
   let free = 0;
   while (free < list.length && !list[free].paid) free++;
@@ -331,28 +453,39 @@ export async function book(ctx, { bookId } = {}) {
     words: list.reduce((a, c) => a + c.words, 0),
     signedIn: await signedIn(ctx),
     api: !!apiKey(ctx),
-    owned: null,
-    progress: null,
     upload: (await uploads(ctx))[bookId] || null,
     inShelf: ((await ctx.kv.get("shelf")) || []).includes(bookId),
     shelfAdd: (await ctx.kv.get("shelfAdds"))?.[bookId] || null,
     job: job ? view(job) : null,
   };
-  if (out.api) {
-    // 官方接口出错不挡住书的信息。/ An official-interface error does not block the book info.
-    try {
-      out.owned = await ownedUpto(ctx, bookId);
-    } catch (e) {
-      out.apiError = e.message;
-    }
-    try {
-      out.progress = (await ctx.kv.get("held"))?.[bookId] || (await progressOf(ctx, bookId, list));
-    } catch (e) {
-      out.apiError = e.message;
-    }
-  }
   return out;
 }
+
+// 书详情里要官方接口的部分：买到哪、微信读书上的进度、相似的书，三个一起发。官方接口一次要好几秒，结果缓存：
+// 买到哪 10 分钟、进度 1 分钟、相似的书 30 分钟。/ The details that need the official interface: purchases, WeRead
+// progress and similar books, sent together. The official interface takes seconds per call, so results are cached:
+// purchases 10 minutes, progress one minute, similar books 30 minutes.
+export async function bookExtra(ctx, { bookId } = {}) {
+  if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
+  bookId = String(bookId);
+  if (!apiKey(ctx)) return { owned: null, progress: null, similar: [] };
+  const soft = (p) => p.catch((e) => ({ error: e.message }));
+  const [list, owned, raw, sim] = await Promise.all([
+    publicChapters(ctx, bookId),
+    soft(cached(ctx, "own:" + bookId, 10 * 60e3, () => ownedUpto(ctx, bookId))),
+    soft(rawProgress(ctx, bookId)),
+    soft(cached(ctx, "sim:" + bookId, 30 * 60e3, () => similarBooks(ctx, bookId))),
+  ]);
+  const out = { owned: null, progress: null, similar: [] };
+  // 官方接口出错不挡住别的。/ One official error does not hide the rest.
+  for (const r of [owned, raw, sim]) if (r?.error) out.apiError = r.error;
+  if (!owned?.error) out.owned = owned;
+  if (!raw?.error) out.progress = (await ctx.kv.get("held"))?.[bookId] || progressFrom(raw, list);
+  if (!sim?.error) out.similar = sim;
+  return out;
+}
+
+const rawProgress = (ctx, bookId) => cached(ctx, "gp:" + bookId, 60e3, () => api(ctx, "/book/getprogress", { bookId }));
 
 // 能看到第几章为止（不含）：从头数，免费的和买过的都算，碰到第一个付费没买的停。会员书没买也可能能看，这个数
 // 只用来显示，不用来停下载。/ How far one can read (exclusive): counting from the start, free and bought chapters
@@ -370,8 +503,11 @@ async function ownedUpto(ctx, bookId) {
 // 偏移占这一章字数的比例估。/ WeRead's reading progress as a chapter of our TXT: the TXT follows the public list order,
 // matched by chapterUid. The spot within the chapter is only estimated from the offset over the chapter's words.
 async function progressOf(ctx, bookId, list) {
-  const d = await api(ctx, "/book/getprogress", { bookId });
-  const b = d.book || {};
+  return progressFrom(await api(ctx, "/book/getprogress", { bookId }), list);
+}
+
+function progressFrom(d, list) {
+  const b = (d && d.book) || {};
   if (!b.isStartReading && !b.chapterUid) return null;
   const index = list.findIndex((c) => c.uid === Number(b.chapterUid));
   if (index < 0) return null;
@@ -399,7 +535,22 @@ export async function progress(ctx, { bookId } = {}) {
   // the download's temporary spot: give the one noted before it.
   const held = (await ctx.kv.get("held"))?.[String(bookId)];
   if (held) return { progress: held };
-  return { progress: await progressOf(ctx, String(bookId), await publicChapters(ctx, String(bookId))) };
+  return { progress: progressFrom(await rawProgress(ctx, String(bookId)), await publicChapters(ctx, String(bookId))) };
+}
+
+// 设备在后台一次问卡上几本书的进度，点书时就不用等。/ The device asks for several books' progress at once in the
+// background, so opening a book need not wait.
+export async function progressMany(ctx, { ids = [] } = {}) {
+  if (!apiKey(ctx)) return { progress: {} };
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter((id) => BOOK_ID.test(id)))].slice(0, 60);
+  const held = (await ctx.kv.get("held")) || {};
+  const out = {};
+  await pool(list, 3, async (id) => {
+    try {
+      out[id] = held[id] || progressFrom(await rawProgress(ctx, id), await publicChapters(ctx, id));
+    } catch {}
+  });
+  return { progress: out };
 }
 
 async function setHeld(ctx, bookId, v) {
@@ -536,6 +687,7 @@ export async function shelf(ctx) {
       .slice(0, 300);
     await remember(ctx, books.map(({ updated, paid, ...b }) => b));
     await ctx.kv.set("shelf", books.map((b) => b.bookId));
+    warm(ctx, books);
     return { books: books.map(({ bookId, title, author }) => ({ bookId, title, author })) };
   }
   if (!(await signedIn(ctx))) throw fail("书架要扫码登录，或者在宿主面板设置里填微信读书 API Key", 401);
@@ -558,18 +710,57 @@ export async function shelf(ctx) {
 // 300x400 into books/.covers/ when a book is collected; small is a 180x240 one for the online shelf (kept in the pack
 // cache to save space).
 export async function cover(ctx, { bookId, small = false } = {}) {
-  const url = ((await ctx.kv.get("meta")) || {})[String(bookId)]?.cover;
-  if (!url || !/^https:\/\//.test(url)) return { blob: null };
-  for (const u of [url.replace("/s_", "/t7_"), url]) {
+  const jpg = await coverJpeg(ctx, String(bookId), !!small).catch(() => null);
+  // 封面一天后自动删：以前一直留着，宿主上越积越多。/ Covers expire after a day: they used to stay for good and pile up
+  // on the host.
+  return { blob: jpg ? await ctx.blob.put(jpg, "image/jpeg", { ttl: 86400 }) : null };
+}
+
+// 一次做一批封面（同时 4 张），设备一个请求拿到一批 blob，再一张张下载。/ A batch of covers (four at a time): the
+// device gets a batch of blobs in one request, then downloads them one by one.
+export async function covers(ctx, { ids = [], small = true } = {}) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter((id) => BOOK_ID.test(id)))].slice(0, 24);
+  const out = await pool(list, 4, async (bookId) => {
+    let jpg = null;
+    try {
+      jpg = await coverJpeg(ctx, bookId, !!small);
+    } catch {
+      // 这次没取到（网络慢、超时）：不说“没有封面”，设备下次再要。/ Not fetched this time (slow network, timeout):
+      // not "no cover", so the device asks again later.
+      return { bookId, blob: null };
+    }
+    // jpg 是空的才是这本书真的没有封面。/ An empty jpg means the book really has no cover.
+    return jpg ? { bookId, blob: await ctx.blob.put(jpg, "image/jpeg", { ttl: 86400 }) } : { bookId, blob: null, none: true };
+  });
+  return { covers: out };
+}
+
+// 封面图片在内存里留 6 小时，换个书单、换台设备都不用再取。/ Cover images stay in memory six hours, so another list or
+// another device needs no new fetch.
+function coverJpeg(ctx, bookId, small) {
+  return cached(ctx, `cover:${small ? "s" : "l"}:${bookId}`, 6 * 3600e3, () => makeCover(ctx, bookId, small));
+}
+
+async function makeCover(ctx, bookId, small) {
+  const url = (await metaAll(ctx))[String(bookId)]?.cover;
+  if (!url || !/^https:\/\//.test(url)) return null;
+  // 小封面直接取微信读书的小图，大封面先取大图。/ Small covers take WeRead's small image straight away; large ones try
+  // the large image first.
+  const urls = small ? [url, url.replace("/s_", "/t7_")] : [url.replace("/s_", "/t7_"), url];
+  for (const u of [...new Set(urls)]) {
     try {
       const r = await ctx.fetch(u, { signal: AbortSignal.timeout(REQUEST_MS) });
       if (!r.ok) continue;
       const size = small ? { width: 180, height: 240, quality: 70 } : { width: 300, height: 400, quality: 82 };
-      const jpg = await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { ...size, fit: "cover" });
-      return { blob: await ctx.blob.put(jpg, "image/jpeg") };
-    } catch {}
+      return await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { ...size, fit: "cover" });
+    } catch (e) {
+      // 宿主不让访问的网站（应用没声明）也记一行，方便补进 manifest。/ Sites the host refuses (not declared by the
+      // app) are logged too, so they can be added to the manifest.
+      if (/blocked/.test(e.message)) ctx.log?.(`封面在没声明的网站上：${new URL(u).hostname}`);
+    }
   }
-  return { blob: null };
+  // 取不到不记进缓存，下次再试。/ A failed fetch is not cached; the next ask tries again.
+  throw fail("封面没取到");
 }
 
 /* ---- 下载队列 / The download queue ---- */
@@ -874,7 +1065,7 @@ export async function enqueue(ctx, { bookId } = {}) {
   const all = await jobs(ctx);
   const old = all[bookId];
   if (old && (old.state === "queued" || old.state === "running")) return { job: view(old) };
-  const meta = ((await ctx.kv.get("meta")) || {})[bookId];
+  const meta = (await metaAll(ctx))[bookId];
   if (!meta?.title) throw fail("宿主上没有这本书的信息，先搜一下书名", 404);
   if (old?.blob) await ctx.blob.remove(old.blob).catch(() => {});
   // 失败、暂停过的从停下的那章接着下；下好过、停在没购买处的（章节文件已经打包删掉）从头再下，可能刚买了后面的。

@@ -178,6 +178,7 @@ test("weread.web: the official interface gives the shelf, purchases and progress
     if (req.api_name === "/shelf/sync") return { books: [{ bookId: "42", title: "测试书", author: "某人", readerLink: "https://weread.qq.com/web/reader/abc123", readUpdateTime: 5 }] };
     if (req.api_name === "/book/chapterinfo") return { chapters: [0, 0, 0, 0, 1, 0].map((paid, i) => ({ chapterUid: i + 1, price: i >= 4 ? 0.1 : 0, paid })) };
     if (req.api_name === "/book/getprogress") return { book: { chapterUid: 3, chapterOffset: 50, progress: 40, updateTime: 1700000000, isStartReading: 1 } };
+    if (req.api_name === "/book/similar") return { booksimilar: { books: [] } };
     return { errcode: 1, errmsg: "unknown" };
   };
   // 没填 Key：书的信息照常，不调官方接口。/ No key: book info as usual, no official calls.
@@ -185,14 +186,18 @@ test("weread.web: the official interface gives the shelf, purchases and progress
   await srv.search(plain, { keyword: "测试" });
   const b0 = await srv.book(plain, { bookId: "42" });
   assert.equal(b0.api, false);
-  assert.equal(b0.progress, null);
+  assert.deepEqual(await srv.bookExtra(plain, { bookId: "42" }), { owned: null, progress: null, similar: [] });
   assert.deepEqual(await srv.progress(plain, { bookId: "42" }), { progress: null });
   await assert.rejects(srv.shelf(plain), /API Key/);
 
   const ctx = fakeCtx({ batches: [], key: "wrk-test0000", gateway });
   const shelf = await srv.shelf(ctx);
   assert.deepEqual(shelf.books, [{ bookId: "42", title: "测试书", author: "某人" }]);
-  const b = await srv.book(ctx, { bookId: "42" });
+  // 书的信息不等官方接口；买到哪、进度另外取。/ Book info does not wait for the official interface; purchases and
+  // progress come separately.
+  assert.equal((await srv.book(ctx, { bookId: "42" })).api, true);
+  assert.equal(ctx.calls.length, 1);
+  const b = await srv.bookExtra(ctx, { bookId: "42" });
   // 第 5 章买了、第 6 章没买：能看到第 5 章为止。/ Chapter 5 bought, chapter 6 not: readable through chapter 5.
   assert.deepEqual(b.owned, { upto: 5, total: 6 });
   assert.equal(b.progress.index, 2);
@@ -207,9 +212,14 @@ test("weread.web: the official interface gives the shelf, purchases and progress
   // 官方接口出错不挡住书的信息。/ An official-interface error does not block the book info.
   const bad = fakeCtx({ batches: [], key: "wrk-test0000", gateway: () => ({ errcode: -1, errmsg: "限流" }) });
   await srv.search(bad, { keyword: "测试" });
-  const b2 = await srv.book(bad, { bookId: "42" });
-  assert.equal(b2.chapters, 6);
+  assert.equal((await srv.book(bad, { bookId: "42" })).chapters, 6);
+  const b2 = await srv.bookExtra(bad, { bookId: "42" });
   assert.match(b2.apiError, /限流/);
+  assert.equal(b2.owned, null);
+  // 一分钟内再问进度不再调官方接口。/ Asking for progress again within a minute makes no official call.
+  const n = ctx.calls.length;
+  await srv.bookExtra(ctx, { bookId: "42" });
+  assert.deepEqual(ctx.calls.slice(n).map((c) => c.api_name), []);
 });
 
 test("weread.web: the download window, also across midnight", () => {
@@ -253,7 +263,7 @@ test("weread.web: progress while a batch runs, and uploading Read Pico's progres
   // 这本正在下：给下载前记下的位置，不给微信读书上临时的。/ Downloading: the spot noted before, not WeRead's temporary one.
   await ctx.kv.set("held", { 42: { index: 1, title: "【002】章2", pct: 20, within: 0, offset: 0, t: 1700000000000 } });
   assert.equal((await srv.progress(ctx, { bookId: "42" })).progress.index, 1);
-  assert.equal((await srv.book(ctx, { bookId: "42" })).progress.index, 1);
+  assert.equal((await srv.bookExtra(ctx, { bookId: "42" })).progress.index, 1);
   await ctx.kv.set("held", {});
   assert.equal((await srv.progress(ctx, { bookId: "42" })).progress.index, 5);
   // 上传要扫码登录。/ Uploading needs the QR sign-in.
@@ -299,7 +309,7 @@ test("weread.web: rankings without signing in, picks and similar books with an A
   const sim = await srv.similar(ctx, { bookId: "42" });
   assert.deepEqual(sim.books.map((b) => b.bookId), ["8"]);
   // 榜单、推荐里的书能直接打开详情。/ Books from rankings and picks open their details directly.
-  assert.equal((await ctx.kv.get("meta"))["7"].link, "https://weread.qq.com/web/reader/r7");
+  assert.equal((await srv.metaOf(ctx, "7")).link, "https://weread.qq.com/web/reader/r7");
 });
 
 test("weread.web: adding a book to the WeRead shelf through the web page", async () => {
@@ -325,4 +335,71 @@ test("weread.web: adding a book to the WeRead shelf through the web page", async
   await srv.shelfAdd(ctx, { bookId: "42" });
   await ctx.idle();
   assert.match((await srv.shelfAddStatus(ctx, { bookId: "42" })).add.error, /没有反应/);
+});
+
+test("weread.web: book info leaves kv, rankings are cached, covers come in batches", async () => {
+  const ctx = fakeCtx({ batches: [] });
+  // 以前存在 kv 里的书信息搬到自己的文件。/ Book info that lived in kv moves to its own file.
+  await ctx.kv.set("meta", { 9: { bookId: "9", title: "旧书", cover: "https://x.myqcloud.com/s_9.jpg" } });
+  assert.equal((await srv.metaOf(ctx, "9")).title, "旧书");
+  assert.equal(await ctx.kv.get("meta"), undefined);
+  let fetches = 0;
+  let images = 0;
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (url, o) => {
+    if (url.includes("bookListInCategory")) fetches++;
+    if (url.includes("myqcloud")) return images++, { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+    return fetch0(url, o);
+  };
+  await srv.rank(ctx, { id: "rising" });
+  await srv.rank(ctx, { id: "rising" });
+  assert.equal(fetches, 1);
+  ctx.image = { gray: async () => Buffer.from("jpg") };
+  const r = await srv.covers(ctx, { ids: ["9", "42", "bad/id"], small: true });
+  assert.deepEqual(r.covers.map((c) => c.bookId), ["9", "42"]);
+  assert.ok(r.covers[0].blob);
+  // 第二次不再去取图。/ A second time fetches no image.
+  const before = images;
+  await srv.covers(ctx, { ids: ["9"] });
+  assert.equal(images, before);
+});
+
+test("weread.web: progress for several books at once", async () => {
+  const gateway = (req) => (req.api_name === "/book/getprogress" ? { book: { chapterUid: 2, chapterOffset: 0, progress: 10, updateTime: 1700000000, isStartReading: 1 } } : {});
+  const plain = fakeCtx({ batches: [] });
+  assert.deepEqual(await srv.progressMany(plain, { ids: ["42"] }), { progress: {} });
+  const ctx = fakeCtx({ batches: [], key: "wrk-test0000", gateway });
+  const r = await srv.progressMany(ctx, { ids: ["42", "42", "../x"] });
+  assert.deepEqual(Object.keys(r.progress), ["42"]);
+  assert.equal(r.progress["42"].index, 1);
+});
+
+test("weread.web: picks keep e-books, failed covers are retried, listed books' contents are fetched ahead", async () => {
+  const gateway = (req) => (req.api_name === "/book/recommend"
+    ? { books: [
+        { bookId: "7", title: "电子书", type: 0, searchIdx: 1, readerLink: "https://weread.qq.com/web/reader/r7" },
+        { bookId: "8", title: "有声书", type: 4, searchIdx: 2 },
+      ] }
+    : {});
+  const ctx = fakeCtx({ batches: [], key: "wrk-test0000", gateway });
+  assert.deepEqual((await srv.recommend(ctx, { from: 0 })).books.map((b) => b.bookId), ["7"]);
+  // 没有封面地址才是“没有封面”；地址有但取不到，下次再试。/ Only a missing address is "no cover"; an address that
+  // fails is retried later.
+  await ctx.kv.set("meta", undefined);
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.includes("cover") ? Promise.reject(new Error("timeout")) : fetch0(url, o));
+  await srv.search(ctx, { keyword: "测试" });
+  (await srv.metaOf(ctx, "42")).cover = "https://x.myqcloud.com/cover/s_42.jpg";
+  const r = await srv.covers(ctx, { ids: ["42", "7"] });
+  assert.deepEqual(r.covers, [{ bookId: "42", blob: null }, { bookId: "7", blob: null, none: true }]);
+  // 书单出来后宿主先取了目录：点进详情不再去取。/ The host fetched the contents after the list: details need no
+  // new fetch.
+  await ctx.idle();
+  let chapters = 0;
+  ctx.fetch = async (url, o) => {
+    if (url.includes("publicchapterInfos")) chapters++;
+    return fetch0(url, o);
+  };
+  await srv.book(ctx, { bookId: "42" });
+  assert.equal(chapters, 0);
 });
