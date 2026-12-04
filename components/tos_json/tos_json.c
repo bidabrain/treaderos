@@ -100,3 +100,76 @@ bool tos_json_get_str(const char* obj, const char* key, char* out, size_t cap) {
     const char* v = tos_json_find(obj, key);
     return v && *v == '"' && tos_json_read_str(v, out, cap);
 }
+
+static const char* valid_ws(const char* p) {
+    while (*p==' ' || *p=='\t' || *p=='\r' || *p=='\n') p++;
+    return p;
+}
+static const char* valid_string(const char* p) {
+    if (*p++!='"') return NULL;
+    while (*p && *p!='"') {
+        if ((unsigned char)*p<0x20) return NULL;
+        if (*p++=='\\') {
+            if (!*p) return NULL;
+            if (*p=='u') {
+                p++;
+                for (int i=0;i<4;i++) { if (!isxdigit((unsigned char)*p)) return NULL; p++; }
+            } else {
+                if (!strchr("\"\\/bfnrt",*p)) return NULL;
+                p++;
+            }
+        }
+    }
+    return *p=='"' ? p+1 : NULL;
+}
+static const char* valid_value(const char* p,unsigned depth) {
+    p=valid_ws(p);
+    if (depth>16 || !*p) return NULL;
+    if (*p=='"') return valid_string(p);
+    if (*p=='{' || *p=='[') {
+        const bool object=*p=='{';
+        const char close=object?'}':']';
+        p=valid_ws(p+1);
+        if (*p==close) return p+1;
+        for (;;) {
+            if (object) {
+                p=valid_string(p);
+                if (!p) return NULL;
+                p=valid_ws(p);
+                if (*p++!=':') return NULL;
+            }
+            p=valid_value(p,depth+1);
+            if (!p) return NULL;
+            p=valid_ws(p);
+            if (*p==close) return p+1;
+            if (*p++!=',') return NULL;
+            p=valid_ws(p);
+        }
+    }
+    if (!strncmp(p,"true",4)) return p+4;
+    if (!strncmp(p,"false",5)) return p+5;
+    if (!strncmp(p,"null",4)) return p+4;
+    if (*p=='-') p++;
+    if (*p=='0') p++;
+    else {
+        if (*p<'1' || *p>'9') return NULL;
+        while (*p>='0' && *p<='9') p++;
+    }
+    if (*p=='.') {
+        p++;
+        if (*p<'0' || *p>'9') return NULL;
+        while (*p>='0' && *p<='9') p++;
+    }
+    if (*p=='e' || *p=='E') {
+        p++;
+        if (*p=='+' || *p=='-') p++;
+        if (*p<'0' || *p>'9') return NULL;
+        while (*p>='0' && *p<='9') p++;
+    }
+    return p;
+}
+bool tos_json_valid(const char* json) {
+    if (!json) return false;
+    const char* end=valid_value(json,0);
+    return end && !*valid_ws(end);
+}

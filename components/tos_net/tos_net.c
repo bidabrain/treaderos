@@ -14,6 +14,7 @@
  */
 #include "tos_net.h"
 #include "tos_time.h"
+#include "tos_frontlight_config.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -40,6 +41,7 @@
 #include "nvs_flash.h"
 #include "tos_json.h"
 #include "tos_wifi_priv.h"
+#include "tos_config_file.h"
 
 static const char* TAG = "tos_net";
 
@@ -61,6 +63,7 @@ static int s_scale;
 static char s_wallpaper[200];
 static int s_lock_idle = 2, s_lock_mode, s_text_depth;
 static bool s_pickup;
+static tos_frontlight_config_t s_frontlight={false,50,50};
 // 时间与时区、今日塔罗（照 Treader）：自动校时默认开，时区默认第 0 个（北京、上海），塔罗默认关。/ Time and zone and the
 // daily tarot (after Treader): auto time on by default, zone 0 (Beijing, Shanghai) by default, tarot off by default.
 static bool s_time_auto = true, s_tarot;
@@ -81,16 +84,6 @@ static void set_error(const char* e) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     snprintf(s_error, sizeof(s_error), "%s", e ? e : "");
     xSemaphoreGive(s_lock);
-}
-
-static char* load_file(const char* path, size_t max) {
-    FILE* f = fopen(path, "rb");
-    if (!f) return NULL;
-    char* buf = heap_caps_malloc(max + 1, PSRAM);
-    size_t n = buf ? fread(buf, 1, max, f) : 0;
-    fclose(f);
-    if (buf) buf[n] = 0;
-    return buf;
 }
 
 typedef struct {
@@ -141,7 +134,11 @@ void tos_net_reload(void) {
     int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0;
     bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false;
     int volume = 2;
-    char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
+    char* cfg = NULL;
+    if (tos_config_file_read(TOS_NET_CONFIG_PATH,&cfg)!=ESP_OK)
+        ESP_LOGW(TAG,"settings unreadable; using safe defaults without overwriting the file");
+    tos_frontlight_config_t frontlight;
+    tos_frontlight_config_read(cfg,&frontlight);
     if (cfg) {
         const char* ta = tos_json_find(cfg, "time_auto");
         if (ta) time_auto = atoi(ta) != 0;
@@ -197,6 +194,7 @@ void tos_net_reload(void) {
     s_lock_mode = lock_mode;
     s_text_depth = text_depth;
     s_pickup = pickup;
+    s_frontlight=frontlight;
     s_time_auto = time_auto;
     s_tz = tz;
     s_tarot = tarot;
@@ -231,7 +229,12 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     int scale = 0;
     char wallpaper[200] = "";
     int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0;
-    char* cfg = load_file(TOS_NET_CONFIG_PATH, 4096);
+    char* cfg = NULL;
+    // 已有文件损坏/超长/读失败时拒绝修改，避免把默认前光写回去。/ Reject edits to invalid, oversized or unreadable settings.
+    const esp_err_t read=tos_config_file_read(TOS_NET_CONFIG_PATH,&cfg);
+    if (read!=ESP_OK) return read;
+    tos_frontlight_config_t frontlight;
+    tos_frontlight_config_read(cfg,&frontlight);
     if (cfg) {
         const char* ta = tos_json_find(cfg, "time_auto");
         if (ta) time_auto = atoi(ta) != 0;
@@ -265,6 +268,11 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         memset(cfg, 0, strlen(cfg));
         heap_caps_free(cfg);
     }
+    if (c->frontlight_enabled<0 || c->frontlight_enabled>2 || c->frontlight_brightness<0 ||
+        c->frontlight_brightness>101 || c->frontlight_warmth<0 || c->frontlight_warmth>101) return ESP_ERR_INVALID_ARG;
+    if (c->frontlight_enabled) frontlight.enabled=c->frontlight_enabled==2;
+    if (c->frontlight_brightness) frontlight.brightness=c->frontlight_brightness-1;
+    if (c->frontlight_warmth) frontlight.warmth=c->frontlight_warmth-1;
     bool wifi_changed = false;
     if (c->host) snprintf(host, sizeof(host), "%s", c->host);
     if (c->scale) scale = c->scale;
@@ -314,6 +322,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (sound >= 0) fprintf(f, ",\n  \"sound\": %d", sound);
         if (touch_sound >= 0) fprintf(f, ",\n  \"touch_sound\": %d", touch_sound);
         if (volume > 0) fprintf(f, ",\n  \"volume\": %d", volume);
+        fprintf(f, ",\n  \"frontlight_enabled\": %d,\n  \"frontlight_brightness\": %d,\n  \"frontlight_warmth\": %d",
+                frontlight.enabled,frontlight.brightness,frontlight.warmth);
         if (wallpaper[0]) {
             fputs(",\n  \"wallpaper\": ", f);
             put_json_str(f, wallpaper);
@@ -361,6 +371,9 @@ void tos_net_status(tos_net_status_t* out) {
     out->lock_idle = s_lock_idle;
     out->lock_mode = s_lock_mode;
     out->pickup_wake = s_pickup;
+    out->frontlight_enabled=s_frontlight.enabled;
+    out->frontlight_brightness=s_frontlight.brightness;
+    out->frontlight_warmth=s_frontlight.warmth;
     out->text_depth = s_text_depth;
     out->time_auto = s_time_auto;
     out->tz = s_tz;

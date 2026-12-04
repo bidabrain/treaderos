@@ -25,8 +25,19 @@ permissions:
   contents: write
 
 jobs:
-  # Metalio E-Ink4-Plus（ESP32-S31）：还没在实物上验证，只编译、上传构建产物给测试用，不发布。
-  # Metalio E-Ink4-Plus (ESP32-S31): not yet verified on hardware, so build and upload the artifacts for testing only;
+  board-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: board, font and launcher regressions
+        run: |
+          python3 tools/board_tests/run.py
+          python3 tools/font_tests/run.py
+          python3 tools/wifi_tests/run.py
+          node tools/board_tests/test_launcher.js
+
+  # Metalio E-Ink4-Plus（ESP32-S31）：完整实机验收未完成，只编译、上传构建产物给测试用，不发布。
+  # Metalio E-Ink4-Plus (ESP32-S31): full hardware acceptance pending, so build and upload the artifacts for testing only;
   # nothing is published.
   metalio:
     runs-on: ubuntu-latest

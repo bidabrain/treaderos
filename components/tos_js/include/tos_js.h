@@ -56,6 +56,11 @@ size_t tos_js_area_size(void);
 /// 系统信息，给设置页的 os.info()：固件版本、正在用的字体名。/ System info for os.info() on the settings page:
 /// firmware version and the font in use.
 void tos_js_set_info(const char* version, const char* font);
+void tos_js_set_device(const char* name, bool firmware_updates);
+
+// System callbacks run on the caller's main task; JS has no board dependency.
+void tos_js_set_frontlight(bool (*get)(bool* enabled, int* brightness, int* warmth),
+                          bool (*set)(bool enabled, int brightness, int warmth));
 
 /// os.sound 用的发声：ready 板子能不能响；play 在后台放 count 个音（hz_ms 是成对的频率和毫秒，调用后可以放掉），
 /// 成功返回 true；stop 停下。不设就是没有声音。/ Sound for os.sound: ready says whether the board can sound; play

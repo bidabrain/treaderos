@@ -124,7 +124,7 @@ enum EpdDrawError epd_hl_update_screen_full(
 
     uint32_t t2 = esp_timer_get_time() / 1000;
 
-    memcpy(state->back_fb, state->front_fb, (size_t)col_bytes * fb_height);
+    if (err == EPD_DRAW_SUCCESS) memcpy(state->back_fb, state->front_fb, (size_t)col_bytes * fb_height);
 
     uint32_t t3 = esp_timer_get_time() / 1000;
     hl_record_timing(t1 - ts, t2 - t1, t3 - t2);
@@ -143,6 +143,8 @@ enum EpdDrawError epd_hl_update_screen_from_white(
     EpdiyHighlevelState* state, enum EpdDrawMode mode, int temperature
 ) {
     assert(state != NULL);
+    const EpdBoardDefinition* board=epd_current_board();
+    if (board && board->power_ready && !board->power_ready()) return EPD_DRAW_POWER_NOT_READY;
     memset(state->back_fb, 0xFF, (size_t)epd_width() / 2 * epd_height());
     return epd_hl_update_screen_full(state, mode, temperature);
 }
@@ -245,6 +247,8 @@ static enum EpdDrawError hl_update_area(
     );
 
     uint32_t t2 = esp_timer_get_time() / 1000;
+
+    if (err != EPD_DRAW_SUCCESS) return err;
 
     // 回写范围和差分实际算过的列段一致：段外的像素没被驱动，back_fb 不能跟着改。
     int x_start, x_stop;

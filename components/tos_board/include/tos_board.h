@@ -111,6 +111,8 @@ bool tos_board_battery(int* percent, bool* charging);
 /// How the system lets the board run a step on an internal-memory stack: entering light sleep suspends the flash
 /// cache, which a task with its stack in PSRAM cannot do.
 typedef void (*tos_board_internal_call_t)(void (*fn)(void* arg), void* arg);
+/// Register before bring-up; deep-sleep entry must also run on an internal-memory stack.
+void tos_board_set_internal_call(tos_board_internal_call_t internal_call);
 
 /// 浅睡：关屏轨、停外设、睡到按电源键（pickup_wake 为真且板子能拿起唤醒时，拿起也行）才返回。调用前锁屏画面要画好。
 /// 返回是不是拿起唤醒的。/ Light sleep: drop the panel rails, park peripherals and sleep until the power key (or a
@@ -164,6 +166,10 @@ bool tos_board_sound_busy(void);
 /// 音量档：1 低、2 中、3 高，之后放的音都用它。每档多响由板子定。/ Volume level: 1 low, 2 medium, 3 high, used by
 /// every note played afterwards. How loud each level is is up to the board.
 void tos_board_sound_set_volume(int level);
+/// Optional frontlight. Percentages 0..100; get returns false when unavailable.
+typedef struct { bool enabled; int brightness; int warmth; } tos_frontlight_t;
+bool tos_board_frontlight_get(tos_frontlight_t* out);
+esp_err_t tos_board_frontlight_set(const tos_frontlight_t* state);
 
 /* ---- TF 卡 / TF card ---- */
 

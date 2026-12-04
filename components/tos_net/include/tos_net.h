@@ -57,6 +57,8 @@ typedef struct {
     bool sound;             ///< 应用可以发声（默认开）/ Apps may make sounds (on by default)
     bool touch_sound;       ///< 触摸音（默认关）/ Touch click sound (off by default)
     int volume;             ///< 音量：1 低、2 中、3 高（默认 2）/ Volume: 1 low, 2 medium, 3 high (2 by default)
+    bool frontlight_enabled;
+    int frontlight_brightness, frontlight_warmth; ///< 0..100, default 50
 } tos_net_status_t;
 void tos_net_status(tos_net_status_t* out);
 
@@ -83,6 +85,8 @@ typedef struct {
     int sound;               ///< 声音：0 不改，1 关，2 开 / Sound: 0 keeps, 1 off, 2 on
     int touch_sound;         ///< 触摸音：0 不改，1 关，2 开 / Touch sound: 0 keeps, 1 off, 2 on
     int volume;              ///< 音量：0 不改，1 低、2 中、3 高 / Volume: 0 keeps, 1 low, 2 medium, 3 high
+    int frontlight_enabled;   ///< 0 keeps, 1 off, 2 on
+    int frontlight_brightness, frontlight_warmth; ///< 0 keeps, n stores n-1 (1..101)
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
 
@@ -166,11 +170,12 @@ bool tos_net_progress(int job, size_t* done, size_t* total);
 void tos_net_free(tos_net_result_t* r);
 
 /// 在栈放内部内存的小任务里跑 fn(arg) 并等它跑完；本来就在内部内存栈上就直接调。读写 NVS、进浅睡这类会暂停 flash 缓存的
-/// 事，栈在 PSRAM 里的任务（桌面和应用的主循环）不能自己做，要经过这里。开机先调 tos_internal_start()。
+/// 事，以及硬件 AES-GCM 所需的 DMA 栈缓冲，栈在 PSRAM 里的任务（桌面和应用的主循环）要经过这里。
+/// 开机先调 tos_internal_start()。
 /// Run fn(arg) on a small task whose stack is in internal memory and wait for it; called directly when already on an
 /// internal stack. Things that suspend the flash cache, such as NVS reads and writes or light sleep, cannot be done by
-/// a task whose stack is in PSRAM (the launcher and app loop), so they go through here. Call tos_internal_start() at
-/// boot first.
+/// a task whose stack is in PSRAM (the launcher and app loop). Hardware AES-GCM also requires DMA-capable stack
+/// buffers. These operations go through here. Call tos_internal_start() at boot first.
 void tos_internal_call(void (*fn)(void* arg), void* arg);
 /// 起帮手任务（开机调一次）。/ Start the helper task (once at boot).
 esp_err_t tos_internal_start(void);

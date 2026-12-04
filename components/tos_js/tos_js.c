@@ -19,6 +19,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
@@ -46,6 +47,9 @@
 #ifdef ESP_PLATFORM
 #include "ff.h"
 #include "multi_heap.h"
+#elif defined(__APPLE__)
+#include <malloc/malloc.h>
+#define malloc_usable_size(p) malloc_size(p)
 #else
 #include <malloc.h>
 #endif
@@ -2319,6 +2323,12 @@ bool tos_js_take_kbd(tos_js_kbd_req_t* out) {
 /* ---- 显示与系统信息 / Display and system info ---- */
 
 static char s_info_version[32], s_info_font[64];
+static char s_info_device[64];
+static bool s_info_updates=true;
+void tos_js_set_device(const char* name, bool firmware_updates) {
+    snprintf(s_info_device,sizeof(s_info_device),"%s",name?name:"");
+    s_info_updates=firmware_updates;
+}
 void tos_js_set_info(const char* version, const char* font) {
     snprintf(s_info_version, sizeof(s_info_version), "%s", version ? version : "");
     snprintf(s_info_font, sizeof(s_info_font), "%s", font ? font : "");
@@ -2329,6 +2339,8 @@ static JSValue js_info(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     JSValue o = JS_NewObject(c);
     JS_SetPropertyStr(c, o, "version", JS_NewString(c, s_info_version));
     JS_SetPropertyStr(c, o, "font", JS_NewString(c, s_info_font));
+    JS_SetPropertyStr(c,o,"device",JS_NewString(c,s_info_device));
+    JS_SetPropertyStr(c,o,"firmwareUpdates",JS_NewBool(c,s_info_updates));
     // 设备支持的应用运行时版本（固件 0.0.12 起；没有这一项就是 1）。/ The app runtime version the device supports
     // (from firmware 0.0.12; absent means 1).
     JS_SetPropertyStr(c, o, "runtime", JS_NewInt32(c, TOS_RUNTIME_VERSION));
@@ -2589,6 +2601,49 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
 // lift-to-wake in light sleep; os.power.set({idle, mode, pickup}) changes them and saves to config.json. Launcher
 // only.
 static const char* prop_cstr(JSContext* c, JSValueConst o, const char* key);
+static bool (*s_light_get)(bool*,int*,int*);
+static bool (*s_light_set)(bool,int,int);
+void tos_js_set_frontlight(bool (*get)(bool*,int*,int*), bool (*set)(bool,int,int)) {
+    s_light_get=get;
+    s_light_set=set;
+}
+static JSValue js_frontlight_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    bool enabled=false;
+    int brightness=50,warmth=50;
+    const bool available=s_light_get && s_light_get(&enabled,&brightness,&warmth);
+    JSValue o=JS_NewObject(c);
+    JS_SetPropertyStr(c,o,"available",JS_NewBool(c,available));
+    JS_SetPropertyStr(c,o,"enabled",JS_NewBool(c,enabled));
+    JS_SetPropertyStr(c,o,"brightness",JS_NewInt32(c,brightness));
+    JS_SetPropertyStr(c,o,"warmth",JS_NewInt32(c,warmth));
+    return o;
+}
+static JSValue js_frontlight_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c,"only the launcher can do this");
+    if (argc<1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c,"os.frontlight.set({enabled,brightness,warmth})");
+    bool enabled=false;
+    int brightness=50,warmth=50;
+    if (!s_light_get || !s_light_set || !s_light_get(&enabled,&brightness,&warmth)) return JS_FALSE;
+    JSValue v=JS_GetPropertyStr(c,argv[0],"enabled");
+    if (JS_IsException(v)) return JS_EXCEPTION;
+    if (!JS_IsUndefined(v) && !JS_IsBool(v)) { JS_FreeValue(c,v); return JS_ThrowTypeError(c,"enabled must be boolean"); }
+    if (JS_IsBool(v)) enabled=JS_ToBool(c,v);
+    JS_FreeValue(c,v);
+    const char* names[]={"brightness","warmth"};
+    int* values[]={&brightness,&warmth};
+    for (int i=0;i<2;i++) {
+        v=JS_GetPropertyStr(c,argv[0],names[i]);
+        if (JS_IsException(v)) return JS_EXCEPTION;
+        if (!JS_IsUndefined(v)) {
+            double n=0;
+            const bool ok=JS_IsNumber(v) && !JS_ToFloat64(c,&n,v) && isfinite(n) && n>=0 && n<=100 && n==(int)n;
+            JS_FreeValue(c,v);
+            if (!ok) return JS_ThrowRangeError(c,"frontlight percentages must be integers 0..100");
+            *values[i]=(int)n;
+        } else JS_FreeValue(c,v);
+    }
+    return JS_NewBool(c,s_light_set(enabled,brightness,warmth));
+}
 static JSValue js_power_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     tos_net_status_t st;
     tos_net_status(&st);
@@ -3642,6 +3697,10 @@ static void install_api(void) {
     put_fn(power, "get", js_power_get, 0);
     put_fn(power, "set", js_power_set, 1);
     JS_SetPropertyStr(s_ctx, os, "power", power);
+    JSValue light=JS_NewObject(s_ctx);
+    put_fn(light,"get",js_frontlight_get,0);
+    put_fn(light,"set",js_frontlight_set,1);
+    JS_SetPropertyStr(s_ctx,os,"frontlight",light);
     JSValue wallpaper = JS_NewObject(s_ctx);
     put_fn(wallpaper, "get", js_wallpaper_get, 0);
     put_fn(wallpaper, "set", js_wallpaper_set, 1);

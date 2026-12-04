@@ -189,6 +189,7 @@ static int16_t shared_tuple_f2dot14[8];
 static int shared_tuple_count;
 static int gvar_axis_count;
 static bool gvar_ready;
+static int intrinsic_weight = 400;
 typedef struct {
     uint8_t slice[TTF_GVAR_SLICE_MAX];
     int16_t x[TTF_MAX_PTS];
@@ -1334,7 +1335,7 @@ static bool load_variation(const uint8_t* header, size_t header_len) {
     uint32_t gvar_off = 0, gvar_len = 0;
     if (!find_sfnt_table(header, header_len, "fvar", &fvar_off, &fvar_len)
         || !find_sfnt_table(header, header_len, "gvar", &gvar_off, &gvar_len)) {
-        ESP_LOGW(TAG, "no fvar/gvar, weight locked to default");
+        ESP_LOGI(TAG, "static face; bitmap weight synthesis enabled");
         return false;
     }
     file_gvar_len = gvar_len;
@@ -1778,6 +1779,36 @@ static inline uint8_t glyph_level(const glyph_entry_t* glyph, int gx, int gy) {
     return (gx & 1) ? (b & 15) : (b >> 4);
 }
 
+// Static faces have no outlines for the requested weight. Add fractional-pixel
+// coverage horizontally before gamma/quantization, preserving antialiased edges.
+// A 400 -> 700 change grows by 1/24 em; lighter requests never thin a static face.
+static int bitmap_weight_strength(int px) {
+    if (gvar_ready || current_weight <= intrinsic_weight) return 0;
+    return (px * (current_weight-intrinsic_weight) * 64 + 3600) / 7200;
+}
+
+static int glyph_advance_px(int gid,int px,float scale) {
+    int advance=0,lsb=0;
+    stbtt_GetGlyphHMetrics(&font_info,gid,&advance,&lsb);
+    if (!advance) return 0; // Combining marks must not move the following glyph.
+    return (int)lroundf(advance*scale+(float)bitmap_weight_strength(px)/64.f);
+}
+
+static void embolden_coverage(uint8_t* raw,int width,int height,int strength) {
+    const int whole=strength/64, fraction=strength%64;
+    if (!strength) return;
+    for (int y=0;y<height;y++) {
+        uint8_t* row=raw+(size_t)y*width;
+        // Descending order keeps every source pixel unchanged until consumed.
+        for (int x=width-1;x>=0;x--) {
+            unsigned ink=row[x];
+            for (int k=1;k<=whole && k<=x;k++) ink+=row[x-k];
+            if (fraction && x>whole) ink+=(row[x-whole-1]*fraction+32)/64;
+            row[x]=(uint8_t)(ink>255?255:ink);
+        }
+    }
+}
+
 static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
     int gid = glyph_index(codepoint);
     if (!pack_glyph_tree(gid)) return NULL;
@@ -1790,6 +1821,9 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
     int height = y1 - y0;
     if (width < 0) width = 0;
     if (height < 0) height = 0;
+    const int raster_width=width;
+    const int strength=width>0 && height>0 ? bitmap_weight_strength(pixel_height) : 0;
+    width+=(strength+63)/64;
 
     const size_t raw_bytes = (size_t)width * (size_t)height;
     const size_t bitmap_bytes = (size_t)((width + 1) / 2) * (size_t)height;
@@ -1808,14 +1842,12 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
             return NULL;
         }
         PERF_T0(t_raster);
-        stbtt_MakeGlyphBitmap(&font_info, raw, width, height, width, scale, scale, gid);
+        memset(raw,0,raw_bytes);
+        stbtt_MakeGlyphBitmap(&font_info, raw, raster_width, height, width, scale, scale, gid);
+        embolden_coverage(raw,width,height,strength);
         pack_levels(raw, width, height, entry->bitmap);
         perf_glyph_add(PERF_US(t_raster));
     }
-
-    int advance = 0;
-    int lsb = 0;
-    stbtt_GetGlyphHMetrics(&font_info, gid, &advance, &lsb);
 
     entry->codepoint = codepoint;
     entry->size = (uint8_t)pixel_height;
@@ -1824,7 +1856,7 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
     entry->height = (int16_t)height;
     entry->left = (int16_t)x0;
     entry->top = (int16_t)(-y0);
-    entry->advance_x = (int16_t)lroundf(advance * scale);
+    entry->advance_x = (int16_t)glyph_advance_px(gid,pixel_height,scale);
     entry->bitmap_bytes = bitmap_bytes;
 
     unsigned bucket = cache_bucket(codepoint, pixel_height);
@@ -1893,10 +1925,8 @@ static int measure_width(int pixel_height, const char* text) {
     const char* cursor = text;
     while (*cursor != '\0') {
         uint32_t cp = decode_utf8(&cursor);
-        int advance = 0, lsb = 0;
         int gid = glyph_index(cp);
-        stbtt_GetGlyphHMetrics(&font_info, gid, &advance, &lsb);
-        width += (int)lroundf(advance * scale);
+        width += glyph_advance_px(gid,pixel_height,scale);
     }
     return width;
 }
@@ -2012,6 +2042,15 @@ static esp_err_t load_opened_font(void) {
     );
 
     load_variation(header, sizeof(header));
+    intrinsic_weight=400;
+    uint32_t os2_off=0,os2_len=0;
+    uint8_t weight_bytes[2];
+    if (find_sfnt_table(header,sizeof(header),"OS/2",&os2_off,&os2_len) && os2_len>=6 &&
+        file_read_at(os2_off+4,weight_bytes,sizeof(weight_bytes))) {
+        const int weight=be16(weight_bytes);
+        if (weight>=1 && weight<=1000) intrinsic_weight=weight;
+    }
+    current_weight=clamp_weight(base_weight);
     if (gvar_ready && file_gvar_len > 0) {
         try_map_table(
             file_gvar_off, file_gvar_len,
@@ -2205,7 +2244,7 @@ void ttf_draw_text_px(
                     const uint8_t level = glyph_level(glyph, gx, gy);
                     if (level == 0) continue;
                     epd_draw_pixel(
-                        cursor_x + glyph->left + gx, yy, mix_ink(level, fg, bg) << 4, framebuffer
+                        cursor_x + glyph->left + gx, yy, mix_ink(level, fg, bg), framebuffer
                     );
                 }
             }
@@ -2243,7 +2282,7 @@ void ttf_draw_text_px_bw(
                     // coverage at half or more; as ink that is level 10 and up (only coverage 128 and 129 differ).
                     uint8_t ink = glyph_level(glyph, gx, gy) >= 10 ? fg : bg;
                     if (ink == bg) continue;
-                    epd_draw_pixel(cursor_x + glyph->left + gx, yy, ink << 4, framebuffer);
+                    epd_draw_pixel(cursor_x + glyph->left + gx, yy, ink, framebuffer);
                 }
             }
         }

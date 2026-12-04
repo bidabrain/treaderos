@@ -2,10 +2,10 @@
  * SPDX-FileCopyrightText: 2026 mindreset
  * SPDX-License-Identifier: Apache-2.0
  *
- * 可变 TTF 字形缓存：卡上字体或内置子集，按字重光栅化后画到 framebuffer。
+ * TTF 字形缓存：可变字体使用变体字重，静态字体补足抗锯齿笔画覆盖率。
  *
- * Variable TTF glyph cache: SD fonts or the built-in subset, rasterized
- * at the current weight onto the framebuffer.
+ * TTF glyph cache: variable outlines or antialiased bitmap weight synthesis
+ * for static faces, rasterized at the current weight onto the framebuffer.
  */
 
 #pragma once
@@ -69,6 +69,7 @@ bool ttf_font_ready(void);
 int ttf_ascender(int size);
 int ttf_ascender_px(int pixel_height);
 
+/// Colors use 8-bit EPD shades: 0x00 black, 0xFF white; output uses the high nibble.
 void ttf_draw_text(
     uint8_t* framebuffer, int x, int y, int size, const char* text,
     enum EpdFontFlags align, uint8_t fg, uint8_t bg

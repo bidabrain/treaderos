@@ -2,9 +2,14 @@
 
 [Metalio E-Ink4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus)：ESP32-S31，和小纸 Pico 同尺寸的 4.7 寸屏（684×1216）。
 
-**状态：只编译，还没在实物上验证。** CI 编出来的是测试用的构建产物（文件名带 `untested`），不发布。实物上要确认的项目见文末。
+**状态：实机调试中，桌面、触摸、前光、RTC、拿起唤醒及睡眠/开关机已确认，完整验收未完成。** CI 编出来的是测试用的构建产物（文件名带 `untested`），不发布。实物上要确认的项目见文末。
 
-Status: compile-only, not yet verified on hardware. CI produces test artifacts (with `untested` in the name) and
+本轮实现、主机回归和测试包校验见 [验证记录](../../docs/METALIO_VALIDATION.md)。
+
+2026-12-04 字体修复：静态 TTF 的“文字深浅”现在补足抗锯齿笔画，字宽测量与绘制同步；
+同时修正灰色小字混合后的灰阶取位错误。用户已确认正常界面主文字和设置说明均清楚。
+
+Status: desktop, touch, frontlight, RTC, pickup wake, sleep and power cycling confirmed; full hardware acceptance pending. CI produces test artifacts (with `untested` in the name) and
 publishes nothing. What to check on hardware is listed at the end.
 
 | 部件 / Part | 芯片 / Chip | 组件 / Component |
@@ -16,11 +21,31 @@ publishes nothing. What to check on hardware is listed at the end.
 | IO 扩展 / IO expander | TCA9555（0x20，中断接 GPIO2 / interrupt on GPIO2） | `drivers/fca9555` |
 | 电量计 / Fuel gauge | BQ27220 | `drivers/bq27220` |
 | 充电 / Charger | CX25601N（只读状态 / status read only） | `drivers/cx25601n` |
-| 加速度计 / Accelerometer | SC7A20H（目前关着 / currently powered down） | `drivers/sc7a20h` |
+| 加速度计 / Accelerometer | SC7A20H（浅睡可选拿起唤醒 / optional light-sleep pickup wake） | `drivers/sc7a20h` |
+| 前光 / Frontlight | GPIO6/7 冷暖双色，20 kHz PWM，物理总占空比上限 10% | `drivers/frontlight_pwm` |
+| 时钟 / RTC | PCF8563，0x51，UTC，2000..2099 | `drivers/pcf8563` |
 | TF 卡 / TF card | SDMMC 1 线 / 1-bit，20 MHz | ESP-IDF |
 
 板级实现在 `components/board/board.c`。按键：边框三个虚拟键按位置对应 返回 / 主页 / 最近（和小纸 Pico 屏下三键一样）；
 音量键在阅读和看图时翻页（音量- 下一页，音量+ 上一页）；电源键短按锁屏。
+
+2026-12-03 增量：补齐前光、RTC、浅睡拿起唤醒，以及刷新后撤驱动、失败帧不提交参考帧、
+按键消抖和睡眠期间共享中断的独占读取。**已通过主机检查及固件编译，专属外设正在逐项实机验收。**
+本次参考硬件为 CrossMux 已验证的 V1.4；其他版本先核对引脚与中断接法。
+
+实机启动补齐了 P14 → 等待 80 ms → P5 → 等待 80 ms 的外围供电恢复；深睡按相反顺序切断。
+缺少 P14 时本机 TPS65185 不应答。睡眠路径不使用当前 S31 picolibc 会空指针崩溃的 `fflush(NULL)`；
+文件仍由各自的应用/服务负责刷新与关闭，浅睡保留 SD 供电，深睡另卸载 SD。
+
+- 设置 › 显示 › 前光：开关、亮度、冷暖；仅支持的板型显示。默认关闭，偏好存于 TF 卡配置。
+  浅睡临时熄灭，唤醒恢复；深睡/关机熄灭，开机按保存的偏好恢复。
+- PCF8563 开机只读，不自动写日历；无效日期、VL、STOP、测试模式不用于校时。
+  网络/手动可信校时使用 UTC 写入并读回核对，不改报警/定时器寄存器。
+- 设置 › 睡眠与锁屏 › 抬起唤醒：默认关闭，仅浅睡有效。SC7A20H 的开漏低有效 INT1 与 TCA INT
+  共用 GPIO2，运动源与电源键分别判断；音量键不解锁，共线卡低会退出睡眠准备。
+- “关于”显示设备名；本板更新页不提供小纸 Pico 的网页升级入口，继续使用对应的测试包。
+
+阅读、电量、前光、RTC 与睡眠的实际效果均需按下文逐项验收，编译通过不代表功耗或续航已测定。
 
 The board implementation is `components/board/board.c`. Keys: the three bezel keys map by position to back / home /
 recent (as Read Pico's three keys below the panel); the volume keys turn pages while reading or viewing pictures
@@ -34,7 +59,7 @@ byte by byte), so they are shared.
 ## 引脚和来源 / Pins and sources
 
 引脚、TPS65185 上电顺序、电池曲线照 Metalio 官方固件（MIT）`main/boards/metalio-e-ink4-plus/config.h` 和
-Free-Ink SDK 的 `libs/hardware/MetalioPlusBoard`；TF 卡 1 线 20 MHz、CPU 320 MHz、引导程序在 0x2000 照 CrossMux 的
+Free-Ink SDK 的 `BoardConfig`、`MetalioPlusEpd`；TF 卡 1 线 20 MHz、CPU 320 MHz、引导程序在 0x2000 照 CrossMux 的
 实机记录（`docs/engineering/metalio-eink4-plus.md`）。
 
 Pins, the TPS65185 power-up order and the battery curve follow the Metalio stock firmware (MIT) and the Free-Ink
@@ -42,6 +67,9 @@ SDK's MetalioPlusBoard; the 1-bit 20 MHz TF card, 320 MHz CPU and the bootloader
 hardware notes.
 
 ## 第一次安装 / First install
+
+**从 CrossMux/ThingsOS 迁移注意：本仓库程序地址是 0x10000，CrossMux 应用槽是 0x220000，分区布局不同。
+只有已安装本仓库分区布局后才能使用 `upgrade.bin`，不能直接写到旧应用槽。**
 
 全量包（`-full.bin`）和官方固件一样**从 0x0 开始、写到 0x0**。S31 的引导程序在 0x2000（不是 S3 的 0x0），包里前 8 KB
 （0x0～0x1FFF）是 0xFF，引导程序在包里 0x2000 处，所以要整个写到 0x0，写到别的地址起不来。0x9000～0x10000 在包里也是
@@ -67,22 +95,27 @@ download mode and write the backup back from 0x0.
 
 ## 实物上要确认 / To check on hardware
 
-- 屏幕：每行开头的占位字节（现在 0 个，照官方固件；CrossMux 用 1 个）、4 像素一组的位序（看 1 像素宽的竖线）、
+- 屏幕：每行开头的占位字节（现在 0 个，与官方和当前 CrossMux 的 S31 路径一致）、4 像素一组的位序（看 1 像素宽的竖线）、
   SPV 之后的延时（看顶部几行）、实际像素钟 20 MHz、刷新有没有供数不足、DU / GL16 的残影。
 - VCOM：现在用默认 1200 mV；出厂标定存在蓝牙音频芯片里（UART，`AT+RDATA=470`），读取还没做。
 - 触摸坐标方向、边框虚拟键位置。
-- 电源键短按、音量键翻页、浅睡唤醒（只认电源键）、深睡、关机脉冲。
+- 电源键短按、音量键翻页、浅睡电源键/拿起唤醒、深睡、关机脉冲。
 - 电量曲线和充电标志。
 - TF 卡挂载和读写速度。
 - 应用区：16 MB PSRAM 上应用区上限是 12.5 MB，看开机日志 `app area`。
+- 前光：0/低亮/100%、冷暖两端与混色、关闭及连续浅睡恢复；确认低亮可以正常起亮。
+- RTC：校时后直接读回、断网重启继续走时、无效/VL 时不误校时；完全断电保持与漂移另测。
+- 拿起：开关关闭时不唤醒、静置不误唤醒、拿起唤醒、音量不解锁、电源唤醒不重复锁屏；深睡/关机回归。
+- 深睡始终保留 TPS 状态和音量键为输入；GPIO2 是共享中断，音量或状态输入变化也可能唤醒。
 
-- Panel: dummy byte per line (0 now, as the stock firmware; CrossMux uses 1), bit order inside each 4-pixel group
+- Panel: dummy byte per line (0, as in stock firmware and the current CrossMux S31 path), bit order inside each 4-pixel group
   (draw 1-pixel vertical lines), the delay after SPV (top rows), the real 20 MHz pixel clock, underruns, DU / GL16
   ghosting.
 - VCOM: the default 1200 mV for now; reading the factory value from the Bluetooth audio chip (UART,
   `AT+RDATA=470`) is not done yet.
 - Touch orientation and the bezel key positions.
-- Power-key short press, volume-key paging, light-sleep wake (power key only), deep sleep, the power-off pulses.
+- Power-key short press, volume-key paging, light-sleep power/pickup wake, deep sleep, the power-off pulses.
+- Deep sleep keeps TPS status and volume pins as inputs; changes on these shared-IRQ sources may also wake the device.
 - Battery curve and the charging flag.
 - TF card mount and throughput.
 - App area: 12.5 MB cap with 16 MB of PSRAM; see `app area` in the boot log.

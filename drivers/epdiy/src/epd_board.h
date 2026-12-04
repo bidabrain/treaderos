@@ -96,6 +96,8 @@ typedef struct {
      * Set the output level of a GPIO extender, if available.
      */
     esp_err_t (*gpio_write)(int pin, bool value);
+    /** Optional: false inhibits drawing after a failed panel power sequence. */
+    bool (*power_ready)(void);
 } EpdBoardDefinition;
 
 /**

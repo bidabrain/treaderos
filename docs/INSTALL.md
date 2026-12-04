@@ -1,5 +1,8 @@
 # 安装与刷机 / Install and flash
 
+本文的正式发布包和网页刷机面向小纸 Pico。**Metalio E-Ink4-Plus 请使用[该板型的测试安装说明](../boards/metalio-e-ink4-plus/README.md)**，
+两者芯片、引导地址和安装包不同；从 CrossMux 迁移还涉及分区布局变更。
+
 TreaderOS 跑在小纸 Pico（Read Pico）上。装好需要三样东西：**固件**、**TF 卡**，以及可选的**宿主**（番茄、微信读书、小红书、
 微博、X、WEBTOON 这些联网应用要它）。
 
