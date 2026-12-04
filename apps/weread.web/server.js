@@ -1,0 +1,709 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 微读（宿主部分）：搜书、书的简介封面和公开目录用微信读书网页版的普通接口；正文在共享浏览器里打开网页版阅读页，
+// 记下网页画的字还原（capture.js），不用任何私有解码。不登录也能下免费章节；扫码登录（可选）后能下自己已购的章节、
+// 同步书架。下载在宿主上排队，一本一本来，每批最多占浏览器一分钟就放开；碰到没购买的章节就停，已下好的存成一本
+// 不完整的书。设备和宿主面板都能看进度、暂停、取消。登录凭证只存在宿主。只读：不改云端书架。
+// WeRead Web (host half): book search, intro, cover and the public contents come from the WeRead web site's ordinary
+// interfaces; the text comes from opening the web reader in the shared browser and rebuilding what the page draws
+// (capture.js), with no private decoding. Free chapters download without signing in; an optional QR sign-in adds the
+// user's purchased chapters and the shelf. Downloads queue on the host one book at a time, holding the browser for at
+// most a minute per batch; an unpurchased chapter stops the book and what is done becomes an incomplete book. Both the
+// device and the host panel see progress and can pause or cancel. The sign-in stays on the host. Read only: the cloud
+// shelf is never changed.
+
+import { captureBatch } from "./capture.js";
+
+const HOST = "https://weread.qq.com";
+const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+const REQUEST_MS = 30e3;
+const BOOK_ID = /^[A-Za-z0-9_]{1,40}$/;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const str = (v, n = 200) => String(v ?? "").slice(0, n);
+
+function fail(message, code = 502) {
+  return Object.assign(new Error(message), { code });
+}
+
+/* ---- 会话 / Session ---- */
+
+const COOKIES = ["wr_vid", "wr_skey", "wr_rt"];
+
+async function session(ctx) {
+  return (await ctx.kv.get("session")) || {};
+}
+
+async function signedIn(ctx) {
+  const s = await session(ctx);
+  return !!(s.wr_vid && s.wr_skey);
+}
+
+async function absorb(ctx, r) {
+  const set = r.headers.getSetCookie?.() || [];
+  const s = await session(ctx);
+  let changed = false;
+  for (const line of set) {
+    const m = /^(wr_[a-z]+)=([^;]*)/.exec(line);
+    if (m && COOKIES.includes(m[1]) && m[2] && s.wr_vid) {
+      s[m[1]] = m[2];
+      changed = true;
+    }
+  }
+  if (changed) await ctx.kv.set("session", s);
+}
+
+async function request(ctx, method, path, { body, auth = true } = {}) {
+  const s = await session(ctx);
+  const headers = { "user-agent": UA, origin: HOST, referer: HOST + "/" };
+  if (auth && s.wr_vid) headers.cookie = COOKIES.filter((k) => s[k]).map((k) => `${k}=${s[k]}`).join("; ");
+  if (body !== undefined) headers["content-type"] = "application/json;charset=UTF-8";
+  let r;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      r = await ctx.fetch(HOST + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_MS),
+      });
+      break;
+    } catch (e) {
+      if (attempt >= 3) throw fail("连不上微信读书：" + (e.cause?.code || e.message));
+      await sleep(1000 * attempt);
+    }
+  }
+  await absorb(ctx, r);
+  let data;
+  try {
+    data = JSON.parse(await r.text());
+  } catch {
+    throw fail(`微信读书回复看不懂（HTTP ${r.status}）`);
+  }
+  if (data.errCode === -2012 || data.errcode === -2012) throw Object.assign(fail("微信读书登录过期了，请重新扫码登录", 401), { expired: true });
+  if (data.errCode === -2010) throw Object.assign(fail("这一步要先扫码登录微信读书", 401), { anon: true });
+  return data;
+}
+
+/* ---- 官方接口（可选）/ The official interface (optional) ---- */
+
+// 微信读书给 AI 助手开的官方接口：宿主面板设置里填了 API Key（网页 weread.qq.com/r/weread-skills 领）才用。书架、
+// 每章买没买、阅读进度从这里拿；拿不到正文。/ WeRead's official interface for AI assistants, used only when an API
+// Key (from weread.qq.com/r/weread-skills) is set in the host panel settings. The shelf, which chapters were bought
+// and reading progress come from here; it never returns text.
+const GATEWAY = "https://i.weread.qq.com/api/agent/gateway";
+const SKILL_VERSION = "1.0.6";
+
+const apiKey = (ctx) => {
+  const k = String(ctx.secret?.("apiKey") || "").trim();
+  return /^wrk-[A-Za-z0-9_-]{4,200}$/.test(k) ? k : "";
+};
+
+async function api(ctx, name, params = {}) {
+  const key = apiKey(ctx);
+  if (!key) throw fail("宿主面板里没有填微信读书 API Key", 401);
+  let r;
+  try {
+    r = await ctx.fetch(GATEWAY, {
+      method: "POST",
+      headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify({ api_name: name, ...params, skill_version: SKILL_VERSION }),
+      signal: AbortSignal.timeout(REQUEST_MS),
+    });
+  } catch (e) {
+    throw fail("连不上微信读书官方接口：" + (e.cause?.code || e.message));
+  }
+  let d;
+  try {
+    d = JSON.parse(await r.text());
+  } catch {
+    throw fail(`微信读书官方接口回复看不懂（HTTP ${r.status}）`);
+  }
+  if (r.status === 401 || r.status === 403) throw fail("微信读书 API Key 不对或过期了，在宿主面板设置里换一个", 401);
+  if (d.errcode) throw fail("微信读书官方接口：" + str(d.errmsg || d.errMsg || d.errcode));
+  return d;
+}
+
+// 登录过期先用 wr_rt 续一次，续不上就清掉登录，回到不登录（免费章节照样能下）。/ An expired sign-in is renewed once
+// with wr_rt; failing that it is cleared and the app falls back to signed out (free chapters still download).
+async function authed(ctx, fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!e.expired) throw e;
+    const s = await session(ctx);
+    let ok = false;
+    if (s.wr_rt) {
+      try {
+        ok = !!(await request(ctx, "POST", "/web/login/renewal", { body: '{"rq":"%2Fweb%2Fbook%2Fread","ql":false}' })).succeed;
+      } catch {}
+    }
+    if (ok) return fn();
+    await ctx.kv.set("session", {});
+    throw e;
+  }
+}
+
+/* ---- 登录（可选）/ Sign-in (optional) ---- */
+
+export async function loginStart(ctx) {
+  const d = await request(ctx, "GET", "/api/auth/getLoginUid", { auth: false });
+  if (!d.uid) throw fail("微信读书没给登录码");
+  return { uid: d.uid, url: `${HOST}/web/confirm?uid=${encodeURIComponent(d.uid)}` };
+}
+
+export async function loginPoll(ctx, { uid } = {}) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(uid))) throw fail("登录码不对", 400);
+  const d = await request(ctx, "GET", `/api/auth/getLoginInfo?uid=${encodeURIComponent(uid)}&otp=`, { auth: false });
+  if (!d.succeed) {
+    if (d.logicCode && d.logicCode !== "LOGIN_TIMEOUT") return { state: "failed", error: str(d.logicCode) };
+    return { state: "waiting" };
+  }
+  const vid = d.webLoginVid || d.vid || d.userVid;
+  if (!vid || !d.accessToken) return { state: "failed", error: "登录回复里没有凭证" };
+  const old = await session(ctx);
+  if (String(old.wr_vid) !== String(vid)) await ctx.kv.set("shelf", null);
+  await ctx.kv.set("session", { wr_vid: String(vid), wr_skey: String(d.accessToken), wr_rt: str(d.refreshToken || "") });
+  return { state: "ok" };
+}
+
+export async function status(ctx) {
+  return { signedIn: await signedIn(ctx) };
+}
+
+export async function logout(ctx) {
+  await ctx.kv.set("session", {});
+  await ctx.kv.set("shelf", null);
+  return { ok: true };
+}
+
+// 浏览器里用的登录 Cookie（没登录就空）。/ The sign-in cookies for the browser (none when signed out).
+async function browserCookies(ctx) {
+  const s = await session(ctx);
+  if (!s.wr_vid) return [];
+  return COOKIES.filter((k) => s[k]).map((name) => ({ name, value: String(s[name]), domain: ".weread.qq.com", path: "/", secure: true, sameSite: "Lax" }));
+}
+
+// 网页自己续了期：把浏览器里新的 Cookie 存回来。/ The page renewed the sign-in itself: keep the browser's new cookies.
+async function keepCookies(ctx, context) {
+  const s = await session(ctx);
+  if (!s.wr_vid) return;
+  const got = await context.cookies(HOST).catch(() => []);
+  let changed = false;
+  for (const c of got) {
+    if (COOKIES.includes(c.name) && c.value && s[c.name] !== c.value) {
+      s[c.name] = c.value;
+      changed = true;
+    }
+  }
+  if (changed) await ctx.kv.set("session", s);
+}
+
+/* ---- 书 / Books ---- */
+
+// 书的基本信息记在宿主上（搜索、书架带来的），下载和封面用。/ Basic book info kept on the host (from searches and the
+// shelf) for downloads and covers.
+async function remember(ctx, list) {
+  const meta = (await ctx.kv.get("meta")) || {};
+  for (const b of list) meta[b.bookId] = { ...(meta[b.bookId] || {}), ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== "" && v != null)) };
+  const ids = Object.keys(meta);
+  // 最多记 2000 本，挤掉最早的。/ At most 2000 books; the oldest go first.
+  for (const id of ids.slice(0, Math.max(0, ids.length - 2000))) delete meta[id];
+  await ctx.kv.set("meta", meta);
+}
+
+function bookOf(info) {
+  return {
+    bookId: str(info.bookId, 40),
+    title: str(info.title),
+    author: str(info.author),
+    cover: str(info.cover, 400),
+    intro: str(info.intro, 600),
+    link: /^https:\/\/weread\.qq\.com\/web\/reader\/[0-9a-z]+$/.test(info.readerLink || "") ? info.readerLink : "",
+    format: str(info.format, 10),
+    paid: !!(info.price > 0),
+  };
+}
+
+export async function search(ctx, { keyword = "" } = {}) {
+  const q = String(keyword).trim().slice(0, 60);
+  if (!q) return { books: [] };
+  const d = await request(ctx, "GET", "/web/search/global?keyword=" + encodeURIComponent(q), { auth: false });
+  const books = (d.books || []).map((x) => bookOf(x.bookInfo || {})).filter((b) => BOOK_ID.test(b.bookId) && b.link).slice(0, 30);
+  await remember(ctx, books);
+  return { books: books.map(({ bookId, title, author, paid }) => ({ bookId, title, author, paid })) };
+}
+
+// 书架上的书不带阅读页网址：按书名搜一次，找书号一样的那本。/ Shelf books carry no reader address: search the title
+// once and take the result with the same book id.
+async function linkOf(ctx, bookId) {
+  const meta = ((await ctx.kv.get("meta")) || {})[bookId];
+  if (meta?.link) return meta;
+  if (!meta?.title) throw fail("宿主上没有这本书的信息，先搜一下书名", 404);
+  const d = await request(ctx, "GET", "/web/search/global?keyword=" + encodeURIComponent(meta.title), { auth: false });
+  const hit = (d.books || []).map((x) => bookOf(x.bookInfo || {})).find((b) => b.bookId === bookId && b.link);
+  if (!hit) throw fail("网页版搜不到这本书，下载不了", 404);
+  await remember(ctx, [hit]);
+  return { ...meta, ...hit };
+}
+
+// 公开目录：不登录也能拿到；price 大于 0 的是付费章节。/ The public contents, available signed out; price above 0
+// marks a paid chapter.
+async function publicChapters(ctx, bookId) {
+  const d = await request(ctx, "POST", "/web/book/publicchapterInfos", { body: { bookIds: [bookId] }, auth: false });
+  const first = (d.data && d.data[0]) || {};
+  return (first.updated || [])
+    .map((c) => ({ uid: Number(c.chapterUid) || 0, title: str(c.title), words: Number(c.wordCount) || 0, paid: Number(c.price) > 0 }))
+    .filter((c) => c.title);
+}
+
+export async function book(ctx, { bookId } = {}) {
+  if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
+  bookId = String(bookId);
+  const meta = ((await ctx.kv.get("meta")) || {})[bookId] || {};
+  const list = await publicChapters(ctx, bookId);
+  let free = 0;
+  while (free < list.length && !list[free].paid) free++;
+  const job = (await jobs(ctx))[bookId];
+  const out = {
+    bookId,
+    title: meta.title || "",
+    author: meta.author || "",
+    intro: meta.intro || "",
+    chapters: list.length,
+    free,
+    words: list.reduce((a, c) => a + c.words, 0),
+    signedIn: await signedIn(ctx),
+    api: !!apiKey(ctx),
+    owned: null,
+    progress: null,
+    job: job ? view(job) : null,
+  };
+  if (out.api) {
+    // 官方接口出错不挡住书的信息。/ An official-interface error does not block the book info.
+    try {
+      out.owned = await ownedUpto(ctx, bookId);
+    } catch (e) {
+      out.apiError = e.message;
+    }
+    try {
+      out.progress = await progressOf(ctx, bookId, list);
+    } catch (e) {
+      out.apiError = e.message;
+    }
+  }
+  return out;
+}
+
+// 能看到第几章为止（不含）：从头数，免费的和买过的都算，碰到第一个付费没买的停。会员书没买也可能能看，这个数
+// 只用来显示，不用来停下载。/ How far one can read (exclusive): counting from the start, free and bought chapters
+// both count until the first paid one not bought. Member books may open without buying, so this is shown only and
+// never stops a download.
+async function ownedUpto(ctx, bookId) {
+  const d = await api(ctx, "/book/chapterinfo", { bookId });
+  const chs = d.chapters || [];
+  let i = 0;
+  while (i < chs.length && !(Number(chs[i].price) > 0 && Number(chs[i].paid) !== 1)) i++;
+  return { upto: i, total: chs.length };
+}
+
+// 微信读书上的阅读进度换成我们 TXT 里的第几章：TXT 按公开目录的顺序拼，用 chapterUid 对上。章内位置只能按
+// 偏移占这一章字数的比例估。/ WeRead's reading progress as a chapter of our TXT: the TXT follows the public list order,
+// matched by chapterUid. The spot within the chapter is only estimated from the offset over the chapter's words.
+async function progressOf(ctx, bookId, list) {
+  const d = await api(ctx, "/book/getprogress", { bookId });
+  const b = d.book || {};
+  if (!b.isStartReading && !b.chapterUid) return null;
+  const index = list.findIndex((c) => c.uid === Number(b.chapterUid));
+  if (index < 0) return null;
+  const words = list[index].words || 0;
+  const within = words ? Math.max(0, Math.min(0.95, (Number(b.chapterOffset) || 0) / words)) : 0;
+  return {
+    index,
+    title: list[index].title,
+    pct: Math.max(0, Math.min(100, Number(b.progress) || 0)),
+    within,
+    t: (Number(b.updateTime) || 0) * 1000,
+    // 设备阅读页按章内字节偏移定位：中文 UTF-8 一个字 3 字节，夹着标点、数字，按 2.7 估。/ The device reader seeks by
+    // byte offset within the chapter: three bytes per Chinese character in UTF-8, estimated as 2.7 with punctuation and
+    // digits mixed in.
+    offset: Math.round(within * words * 2.7),
+  };
+}
+
+// 设备打开书时问一下微信读书上读到哪了（只读，不往回写）。/ Asked when the device opens a book: where WeRead says the
+// reading is (read only, nothing written back).
+export async function progress(ctx, { bookId } = {}) {
+  if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
+  if (!apiKey(ctx)) return { progress: null };
+  return { progress: await progressOf(ctx, String(bookId), await publicChapters(ctx, String(bookId))) };
+}
+
+// 书架：填了 API Key 走官方接口（带阅读页网址），不然要扫码登录走网页接口。/ The shelf: through the official
+// interface when an API Key is set (it carries reader addresses), otherwise through the web interface after a QR sign-in.
+export async function shelf(ctx) {
+  if (apiKey(ctx)) {
+    const d = await api(ctx, "/shelf/sync");
+    const books = (d.books || [])
+      .map((b) => ({ ...bookOf(b), updated: Number(b.readUpdateTime) || 0 }))
+      .filter((b) => BOOK_ID.test(b.bookId))
+      .sort((a, b) => b.updated - a.updated)
+      .slice(0, 300);
+    await remember(ctx, books.map(({ updated, paid, ...b }) => b));
+    await ctx.kv.set("shelf", books.map((b) => b.bookId));
+    return { books: books.map(({ bookId, title, author }) => ({ bookId, title, author })) };
+  }
+  if (!(await signedIn(ctx))) throw fail("书架要扫码登录，或者在宿主面板设置里填微信读书 API Key", 401);
+  return authed(ctx, async () => {
+    const d = await request(ctx, "GET", "/web/shelf/sync");
+    const books = (d.books || [])
+      .filter((b) => BOOK_ID.test(String(b.bookId || "")))
+      .map((b) => ({ bookId: String(b.bookId), title: str(b.title), author: str(b.author), cover: str(b.cover, 400), updated: Number(b.readUpdateTime) || 0 }))
+      .sort((a, b) => b.updated - a.updated)
+      .slice(0, 300);
+    await remember(ctx, books.map(({ updated, ...b }) => b));
+    await ctx.kv.set("shelf", books.map((b) => b.bookId));
+    return { books: books.map(({ bookId, title, author }) => ({ bookId, title, author })) };
+  });
+}
+
+/* ---- 封面 / Covers ---- */
+
+// 封面：取回书时 300×400 放卡上 books/.covers/；small 是在线书架用的 180×240 小图（放打包缓存，省地方）。/ Covers:
+// 300x400 into books/.covers/ when a book is collected; small is a 180x240 one for the online shelf (kept in the pack
+// cache to save space).
+export async function cover(ctx, { bookId, small = false } = {}) {
+  const url = ((await ctx.kv.get("meta")) || {})[String(bookId)]?.cover;
+  if (!url || !/^https:\/\//.test(url)) return { blob: null };
+  for (const u of [url.replace("/s_", "/t7_"), url]) {
+    try {
+      const r = await ctx.fetch(u, { signal: AbortSignal.timeout(REQUEST_MS) });
+      if (!r.ok) continue;
+      const size = small ? { width: 180, height: 240, quality: 70 } : { width: 300, height: 400, quality: 82 };
+      const jpg = await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { ...size, fit: "cover" });
+      return { blob: await ctx.blob.put(jpg, "image/jpeg") };
+    } catch {}
+  }
+  return { blob: null };
+}
+
+/* ---- 下载队列 / The download queue ---- */
+
+// 每本书一个任务：queued 排队、running 在下、paused 暂停、ready 下好了、partial 碰到没购买的章节停了（已下好的
+// 打成一本）、failed 失败。章节一章一个文件存在 dl/<书号>/<序号>.txt。
+// One job per book: queued, running, paused, ready (done), partial (stopped at an unpurchased chapter; what is done
+// became a book) or failed. Chapters are one file each in dl/<book id>/<index>.txt.
+async function jobs(ctx) {
+  return (await ctx.kv.get("jobs")) || {};
+}
+
+async function saveJob(ctx, job) {
+  const all = await jobs(ctx);
+  if (job.gone) delete all[job.bookId];
+  else all[job.bookId] = job;
+  await ctx.kv.set("jobs", all);
+}
+
+// 下载过程中只改进度这几项，不碰状态：设备、面板这时候可能刚点了暂停或取消。返回存好的任务，取消了就是 null。
+// While downloading only the progress fields change, never the state: the device or panel may just have paused or
+// cancelled. Returns the stored job, or null once cancelled.
+async function update(ctx, bookId, patch) {
+  const all = await jobs(ctx);
+  if (!all[bookId]) return null;
+  all[bookId] = { ...all[bookId], ...patch };
+  await ctx.kv.set("jobs", all);
+  return all[bookId];
+}
+
+function view(j) {
+  return {
+    bookId: j.bookId,
+    title: j.title,
+    author: j.author,
+    state: j.state,
+    done: j.next,
+    total: j.total,
+    upto: j.upto ?? j.total,
+    stopAt: j.stopAt || "",
+    error: j.error || "",
+    // 设备的 remote.save 要的是 {$blob} 引用。/ The device's remote.save takes a {$blob} reference.
+    blob: (j.state === "ready" || j.state === "partial") && j.blob ? { $blob: j.blob } : null,
+  };
+}
+
+const PACES = { fast: [0, 0], medium: [3000, 8000], human: [30000, 90000] };
+const paceOf = (ctx) => {
+  const [a, b] = PACES[ctx.settings()?.pace] || PACES.medium;
+  return () => a + Math.random() * (b - a);
+};
+const BATCH_MS = 60e3;     // 一批最多占浏览器多久 / How long one batch may hold the browser
+const REST_MS = [8e3, 20e3]; // 批与批之间放开浏览器歇多久 / The rest between batches with the browser let go
+let restMs = REST_MS;
+export function setRest(ms) {
+  restMs = [ms, ms];
+}
+
+const dir = (bookId) => "dl/" + bookId;
+
+// 阅读页只认“第…章（节、卷、回…）”或 Chapter 开头的行是章名；微信读书的章名常常是“【001】……”，前面补上“第 N 章”。
+// 每章一定有一行章名，TXT 的第几章就是目录的第几项，跳到微信读书进度靠这个对上。/ The reader takes only lines
+// starting "第…章" (or 节, 卷, 回...) or Chapter as chapter titles; WeRead titles are often "【001】...", so "第N章" goes
+// in front. Every chapter gets one title line, so the TXT's chapter n is contents entry n, which the progress jump
+// relies on.
+const HEADING = /^第[0-9零一二三四五六七八九十百千万两]+[章节卷回集部篇]/;
+export const heading = (title, i) => (HEADING.test(title) ? title : `第${i + 1}章 ${title}`);
+
+// 下好的章节拼成一本 TXT 交给设备：章名单独一行，书本层按它分章。/ Join the chapters into one TXT for the device:
+// each chapter title on its own line, which the book layer splits on.
+async function assemble(ctx, job, list, upto) {
+  const parts = [];
+  for (let i = 0; i < upto; i++) {
+    let text = (await ctx.files.read(`${dir(job.bookId)}/${i}.txt`)).toString("utf8").replace(/^\s+/, "");
+    // 网页自己画的章名（比如“第1章 【001】……”）和下面加的章名重复：去掉。/ The page draws its own chapter heading
+    // (say "第1章 【001】..."), repeating the title added here: drop it.
+    const nl = text.indexOf("\n");
+    const first = nl < 0 ? text : text.slice(0, nl);
+    if (first.length <= list[i].title.length + 12 && first.endsWith(list[i].title)) text = text.slice(first.length).replace(/^\s+/, "");
+    parts.push(heading(list[i].title, i) + "\n\n" + text + "\n");
+  }
+  if (upto < list.length) parts.push(`\n（下到这里：从“${list[upto].title}”起没有购买，或者要登录后才能看）\n`);
+  if (job.blob) await ctx.blob.remove(job.blob).catch(() => {});
+  job.blob = (await ctx.blob.put(Buffer.from(parts.join("\n"), "utf8"), "text/plain; charset=utf-8")).$blob;
+  job.upto = upto;
+}
+
+async function dropChapters(ctx, bookId) {
+  const pre = dir(bookId) + "/";
+  for (const f of await ctx.files.list()) {
+    const name = String(f).replace(/\\/g, "/");
+    if (name.startsWith(pre)) await ctx.files.remove(name).catch(() => {});
+  }
+}
+
+// 下一批：开书、从 job.next 章接着记，存好每一章。/ One batch: open the book, carry on from chapter job.next and save
+// each chapter.
+async function runBatch(ctx, job) {
+  const meta = await linkOf(ctx, job.bookId);
+  const list = await publicChapters(ctx, job.bookId);
+  if (!list.length) throw fail("这本书没有目录");
+  if (job.total && job.total !== list.length) ctx.log?.(`《${job.title}》目录从 ${job.total} 章变成 ${list.length} 章`);
+  job.total = list.length;
+  const cookies = await browserCookies(ctx);
+  // 没登录：付费章节一定看不了，直接停在第一个付费章节。/ Signed out: paid chapters never open, so stop at the first.
+  if (!cookies.length && list[job.next]?.paid) return { list, stop: "locked", index: job.next };
+  const r = await ctx.browser.use(async (page, context) => {
+    try {
+      return await captureBatch(page, { link: meta.link, chapters: list, from: job.next, maxMs: BATCH_MS, pace: paceOf(ctx), cookies });
+    } finally {
+      await keepCookies(ctx, context);
+    }
+  }, { timeoutMs: BATCH_MS + 150e3 });
+  if (r.blocked) ctx.log?.(`《${job.title}》这一批拦下 ${r.blocked} 次网页的阅读进度上报`);
+  for (const c of r.out) {
+    // 付费章节字数远不到目录里的字数：只是试读片段，当成没购买。/ A paid chapter far shorter than its listed word
+    // count is only the trial snippet: treat it as unpurchased.
+    if (list[c.i].paid && list[c.i].words > 400 && c.text.length < list[c.i].words * 0.5) return { list, stop: "locked", index: c.i };
+    await ctx.files.write(`${dir(job.bookId)}/${c.i}.txt`, c.text);
+    job.next = c.i + 1;
+    if (!(await update(ctx, job.bookId, { next: job.next, total: job.total, beat: Date.now() }))) return { list, stop: "gone" };
+  }
+  return { list, ...r };
+}
+
+// 一本结束（下好、停在没购买处、失败）：取消了的不再写回。/ A book ends (done, stopped at an unpurchased chapter,
+// failed): a cancelled one is not written back.
+async function finishJob(ctx, job) {
+  if (!(await jobs(ctx))[job.bookId]) {
+    if (job.blob) await ctx.blob.remove(job.blob).catch(() => {});
+    return dropChapters(ctx, job.bookId);
+  }
+  await saveJob(ctx, { ...job, t: Date.now() });
+}
+
+async function runJob(ctx, job) {
+  const started = Date.now();
+  ctx.log?.(`《${job.title}》开始下载，从第 ${job.next + 1} 章`);
+  for (;;) {
+    const cur = (await jobs(ctx))[job.bookId];
+    // 设备或面板暂停、取消了。/ Paused or cancelled from the device or the panel.
+    if (!cur || cur.state !== "running") return;
+    const r = await runBatch(ctx, job);
+    const list = r.list;
+    if (r.stop === "gone") return dropChapters(ctx, job.bookId);
+    if (r.stop === "end" || job.next >= list.length) {
+      await assemble(ctx, job, list, job.next);
+      job.state = job.next >= list.length ? "ready" : "partial";
+      if (job.state === "partial") job.stopAt = list[job.next]?.title || "";
+      await dropChapters(ctx, job.bookId);
+      ctx.log?.(`《${job.title}》下完了：${job.next} 章，用了 ${Math.round((Date.now() - started) / 60e3)} 分钟`);
+      return finishJob(ctx, job);
+    }
+    if (r.stop === "locked") {
+      if (r.index === 0) {
+        Object.assign(job, { state: "failed", error: "第一章就没有购买（或要登录后才能看）" });
+        await dropChapters(ctx, job.bookId);
+        return finishJob(ctx, job);
+      }
+      job.next = r.index;
+      await assemble(ctx, job, list, r.index);
+      Object.assign(job, { state: "partial", stopAt: list[r.index].title });
+      await dropChapters(ctx, job.bookId);
+      ctx.log?.(`《${job.title}》下到第 ${r.index} 章，“${list[r.index].title}”起没有购买`);
+      return finishJob(ctx, job);
+    }
+    // 这一批时间到了：放开浏览器歇一会儿，让别的应用用。/ This batch's time is up: let the browser go and rest so other
+    // apps get a turn.
+    await sleep(restMs[0] + Math.random() * (restMs[1] - restMs[0]));
+  }
+}
+
+// 一个后台任务按顺序一本本下。/ One background task downloads the books in order, one at a time.
+function kick(ctx) {
+  if (ctx.isRunning("queue")) return;
+  ctx.background("queue", async () => {
+    for (;;) {
+      const all = await jobs(ctx);
+      // 上次没下完的（running）先接着下，其余按排队先后。/ One left running last time goes on first; the rest by
+      // queue order.
+      const rank = (j) => (j.state === "running" ? 0 : 1);
+      const next = Object.values(all)
+        .filter((j) => j.state === "running" || j.state === "queued")
+        .sort((a, b) => rank(a) - rank(b) || a.q - b.q)[0];
+      if (!next) return;
+      next.state = "running";
+      await saveJob(ctx, next);
+      try {
+        await runJob(ctx, next);
+      } catch (e) {
+        const cur = (await jobs(ctx))[next.bookId];
+        if (cur && (cur.state === "running" || cur.state === "paused")) {
+          ctx.log?.(`《${next.title}》失败：${e.message}`);
+          await saveJob(ctx, { ...cur, state: "failed", error: e.message + "（已下好的章节留着，点“继续”接着下）", t: Date.now() });
+        }
+      }
+    }
+  });
+}
+
+export async function enqueue(ctx, { bookId } = {}) {
+  if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
+  bookId = String(bookId);
+  const all = await jobs(ctx);
+  const old = all[bookId];
+  if (old && (old.state === "queued" || old.state === "running")) return { job: view(old) };
+  const meta = ((await ctx.kv.get("meta")) || {})[bookId];
+  if (!meta?.title) throw fail("宿主上没有这本书的信息，先搜一下书名", 404);
+  if (old?.blob) await ctx.blob.remove(old.blob).catch(() => {});
+  // 失败、暂停过的从停下的那章接着下；下好过、停在没购买处的（章节文件已经打包删掉）从头再下，可能刚买了后面的。
+  // Failed or paused jobs resume at the chapter they stopped on; finished or partial ones (their chapter files were
+  // packed and removed) start over, since later chapters may just have been bought.
+  const resumable = old && (old.state === "failed" || old.state === "paused");
+  const job = {
+    bookId,
+    title: meta.title,
+    author: meta.author || "",
+    state: "queued",
+    next: resumable ? old.next || 0 : 0,
+    total: old?.total || 0,
+    q: Date.now(),
+    t: Date.now(),
+  };
+  await saveJob(ctx, job);
+  kick(ctx);
+  return { job: view(job), message: `《${job.title}》加进下载队列` };
+}
+
+export async function jobList(ctx) {
+  const all = Object.values(await jobs(ctx)).sort((a, b) => a.q - b.q);
+  if (all.some((j) => j.state === "running" || j.state === "queued")) kick(ctx);
+  return { jobs: all.map(view), signedIn: await signedIn(ctx) };
+}
+
+async function control(ctx, bookId, what) {
+  const all = await jobs(ctx);
+  const job = all[String(bookId)];
+  if (!job) throw fail("没有这个下载", 404);
+  if (what === "pause" && (job.state === "queued" || job.state === "running")) job.state = "paused";
+  else if (what === "resume" && (job.state === "paused" || job.state === "failed")) {
+    Object.assign(job, { state: "queued", error: "", q: Date.now() });
+  } else if (what === "cancel") {
+    if (job.blob) await ctx.blob.remove(job.blob).catch(() => {});
+    await dropChapters(ctx, job.bookId);
+    job.gone = true;
+  }
+  await saveJob(ctx, job);
+  if (job.state === "queued") kick(ctx);
+  return job;
+}
+
+export async function pause(ctx, { bookId } = {}) {
+  return { job: view(await control(ctx, bookId, "pause")) };
+}
+export async function resume(ctx, { bookId } = {}) {
+  return { job: view(await control(ctx, bookId, "resume")) };
+}
+export async function cancel(ctx, { bookId } = {}) {
+  await control(ctx, bookId, "cancel");
+  return { ok: true };
+}
+
+// 设备存好了：宿主上这本就清掉。/ The device saved it: the host drops the book.
+export async function taken(ctx, { bookId } = {}) {
+  const job = (await jobs(ctx))[String(bookId)];
+  if (job && (job.state === "ready" || job.state === "partial")) await control(ctx, bookId, "cancel");
+  return { ok: true };
+}
+
+// 设备一直没来取的书，宿主上留 keepDays 天。/ Books the device never collects stay keepDays days on the host.
+export async function sweep(ctx) {
+  const limit = Date.now() - (Number(ctx.settings()?.keepDays) || 14) * 86400e3;
+  for (const j of Object.values(await jobs(ctx))) {
+    if ((j.state === "ready" || j.state === "partial" || j.state === "failed") && (j.t || 0) < limit) await control(ctx, j.bookId, "cancel");
+  }
+  return { ok: true };
+}
+
+/* ---- 宿主面板 / Host panel ---- */
+
+const STATE = { queued: "排队中", running: "下载中", paused: "已暂停", ready: "下好了，等设备取", partial: "下了一部分，等设备取", failed: "失败" };
+
+export async function panel(ctx) {
+  await sweep(ctx);
+  const blocks = [];
+  blocks.push({ type: "text", muted: true, text: (await signedIn(ctx))
+    ? "已扫码登录：能下自己已购买的章节。"
+    : "没有登录：只下免费章节。要下已购买的章节，在设备上的微读里扫码登录。" });
+  blocks.push({ type: "section", text: "下载" });
+  const list = Object.values(await jobs(ctx)).sort((a, b) => a.q - b.q);
+  // 升级、重启宿主打断的下载：打开面板页就接着下。/ Downloads cut off by an upgrade or host restart resume when the
+  // panel page opens.
+  if (list.some((j) => j.state === "running" || j.state === "queued")) kick(ctx);
+  if (!list.length) blocks.push({ type: "text", muted: true, text: "还没有。在设备上点书的“下载”，或者在下面搜书添加。" });
+  for (const j of list) {
+    const v = view(j);
+    const buttons = [];
+    if (j.state === "queued" || j.state === "running") buttons.push({ text: "暂停", fn: "pause", args: { bookId: j.bookId } });
+    if (j.state === "paused" || j.state === "failed") buttons.push({ text: "继续", fn: "resume", args: { bookId: j.bookId } });
+    buttons.push({ text: j.state === "ready" || j.state === "partial" ? "删除" : "取消", danger: true, fn: "cancel", args: { bookId: j.bookId } });
+    let sub = STATE[j.state] || j.state;
+    if (v.total) sub += ` · ${v.done}/${v.total} 章`;
+    if (j.stopAt) sub += ` · 从“${j.stopAt}”起没有购买`;
+    if (j.error) sub += ` · ${j.error}`;
+    blocks.push({ type: "row", text: j.title + (j.author ? " · " + j.author : ""), sub, buttons });
+  }
+  blocks.push({ type: "divider" });
+  blocks.push({ type: "section", text: "搜书添加" });
+  blocks.push({ type: "input", key: "keyword", label: "书名或作者", value: (await ctx.kv.get("panelQ")) || "" });
+  blocks.push({ type: "button", text: "搜索", fn: "panelSearch" });
+  for (const b of (await ctx.kv.get("panelHits")) || []) {
+    blocks.push({ type: "row", text: b.title, sub: b.author + (b.paid ? " · 付费书" : ""), buttons: [{ text: "下载", primary: true, fn: "enqueue", args: { bookId: b.bookId } }] });
+  }
+  return { blocks };
+}
+
+export async function panelSearch(ctx, { values = {} } = {}) {
+  const q = str(values.keyword, 60).trim();
+  await ctx.kv.set("panelQ", q);
+  const r = await search(ctx, { keyword: q });
+  await ctx.kv.set("panelHits", r.books.slice(0, 15));
+  return { message: q ? `找到 ${r.books.length} 本` : "" };
+}

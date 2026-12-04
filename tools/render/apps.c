@@ -153,6 +153,40 @@ static const char* ax_host(const char* path) {
     }
     return NULL;
 }
+// 微读用的宿主回答：一本下好的（停在没购买处）、一本在下；搜索结果、书的信息、加进队列。/ Host answers for WeRead
+// Web: one finished book (stopped at an unpurchased chapter) and one downloading; search results, book info, enqueue.
+static int s_wr_taken;
+static const char* wr_host(const char* path) {
+    static char buf[1024];
+    if (strstr(path, "/call/jobList")) {
+        snprintf(buf, sizeof(buf), "{\"result\":{\"signedIn\":false,\"jobs\":[%s{\"bookId\":\"2002\",\"title\":\"北境长歌\",\"author\":\"作者乙\","
+                 "\"state\":\"running\",\"done\":12,\"total\":300,\"upto\":300,\"stopAt\":\"\",\"error\":\"\",\"blob\":null}]}}",
+                 s_wr_taken ? "" : "{\"bookId\":\"813082\",\"title\":\"魔修求生指南\",\"author\":\"桑莘\",\"state\":\"partial\",\"done\":113,"
+                                   "\"total\":1153,\"upto\":113,\"stopAt\":\"【114】秘境？\",\"error\":\"\",\"blob\":{\"$blob\":"
+                                   "\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}},");
+        return buf;
+    }
+    if (strstr(path, "/blob/")) return "@file:build/tpk-test/weread-web-book.txt";
+    if (strstr(path, "/call/taken")) return s_wr_taken = 1, "{\"result\":{\"ok\":true}}";
+    if (strstr(path, "/call/shelf"))
+        return "{\"result\":{\"books\":[{\"bookId\":\"2002\",\"title\":\"北境长歌\",\"author\":\"作者乙\"},"
+               "{\"bookId\":\"813082\",\"title\":\"魔修求生指南\",\"author\":\"桑莘\"}]}}";
+    if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
+    // 微信读书上读到第二章，比小纸上新。/ WeRead says chapter two, newer than here.
+    if (strstr(path, "/call/progress"))
+        return "{\"result\":{\"progress\":{\"index\":1,\"title\":\"【002】第二章\",\"pct\":40,\"within\":0,\"offset\":0,\"t\":1765000000000}}}";
+    if (strstr(path, "/call/search"))
+        return "{\"result\":{\"books\":[{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"paid\":true},"
+               "{\"bookId\":\"813082\",\"title\":\"魔修求生指南\",\"author\":\"桑莘\",\"paid\":false}]}}";
+    if (strstr(path, "/call/book"))
+        return "{\"result\":{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"intro\":\"文化大革命如火如荼进行的同时，军方探寻外星文明的绝秘计划取得了突破性进展。\","
+               "\"chapters\":36,\"free\":3,\"words\":210000,\"signedIn\":false,\"api\":true,\"owned\":{\"upto\":12,\"total\":36},"
+               "\"progress\":{\"index\":7,\"title\":\"第八章 叶文洁\",\"pct\":22,\"within\":0.3,\"offset\":900,\"t\":1765000000000},\"job\":null}}";
+    if (strstr(path, "/call/enqueue"))
+        return "{\"result\":{\"job\":{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"state\":\"queued\",\"done\":0,\"total\":0,"
+               "\"upto\":0,\"stopAt\":\"\",\"error\":\"\",\"blob\":null}}}";
+    return NULL;
+}
 // 懂球帝用的宿主回答：两个分类、一页新闻（一条视频）。/ Host answers for Dongqiudi: two tabs and one page of news
 // (one a video).
 static const char* dqd_host(const char* path) {
@@ -1352,6 +1386,76 @@ int main(int argc, char** argv) {
             snprintf(what, sizeof(what), "dongqiudi_list_%d", dq_scales[k]);
             shot(what);
         }
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
+    }
+
+    // 微读：宿主上的下载、取回到卡上、搜书、书的信息、下载。/ WeRead Web: downloads on the host, collecting to the
+    // card, search, book info and downloading.
+    {
+        put_inbox("weread.web-current.tpk");
+        launcher();
+        g_net_answer = wr_host;
+        open_app("weread.web");
+        settle_net();
+        check("weread.web opens", on("weread.web"));
+        shot("wrweb_home");
+        check("the host's downloads are listed", tos_ui_has_text("宿主上的下载") && tos_ui_has_text("宿主下载中 12/300 章"));
+        check("a partial book says where it stopped", tos_ui_has_text("下好前 113 章，可以取回（“【114】秘境？”起没有购买）"));
+        check("the dock has the three sections", find_any("本地书架") && find_any("在线书架") && find_any("搜书"));
+        tap_text("取回 1 本到卡上");
+        for (int k = 0; k < 4; k++) settle_net();
+        check("the book reaches the card", access("/sdcard/books/魔修求生指南-813082.txt", 0) == 0);
+        check("the card's books show as a cover grid", tos_ui_has_text("卡上的书 · 1 本") && tos_ui_has_text("未读"));
+        shot("wrweb_taken");
+        // 打开卡上的书：微信读书上读得更新，先问要不要跳过去。/ Opening the book: WeRead is further along, so ask first.
+        tap_text("魔修求生指南");
+        settle_net();
+        shot("wrweb_jump");
+        check("opening offers WeRead's position", tos_ui_has_text("跳到微信读书上的位置？") && find_any("跳过去") && find_any("按小纸上的接着读"));
+        tap_text("跳过去");
+        for (int k = 0; k < 3; k++) {
+            tos_js_tick();
+            pump();
+        }
+        check("jumping opens the reader at chapter two", tos_ui_read_active() && tos_ui_read_position().chapter == 1);
+        // 中间点开工具条，左上角返回。/ Tap the middle for the toolbar, then back at the top left.
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving the reader returns to the app", !tos_ui_read_active() && on("weread.web"));
+        tap_text("列表");
+        check("the list view shows how much is on the card", tos_ui_has_text("桑莘 · 前 113/1153 章"));
+        tap_text("封面");
+        // 在线书架：同步微信读书书架，封面网格，登录是可选的。/ The online shelf: sync, a cover grid, optional sign-in.
+        tap_text("在线书架");
+        check("the online shelf asks for a sync first", tos_ui_has_text("点右上角刷新同步微信读书书架。要扫码登录，或者在宿主面板里微读的设置填微信读书 API Key。"));
+        tap_text("同步");
+        for (int k = 0; k < 4; k++) settle_net();
+        shot("wrweb_online");
+        check("the online shelf lists the WeRead shelf", tos_ui_has_text("书架上有 2 本") && find_any("北境长歌") && tos_ui_has_text("卡上有"));
+        check("signing in is offered as optional", tos_ui_has_text("扫码登录微信读书"));
+        tap_text("搜书");
+        tap_text("书名或作者");   // 输入框 / The input
+        check("the search field opens the keyboard", tos_ui_kbd_active());
+        type_keys("santi\n");
+        settle_net();
+        shot("wrweb_search");
+        check("search results show", tos_ui_has_text("刘慈欣 · 付费书") && tos_ui_has_text("卡上有"));
+        tap_text("三体");
+        settle_net();
+        shot("wrweb_book");
+        check("the book page shows the free part", tos_ui_has_text("前 3 章") && tos_ui_has_text("没有登录只能下前 3 章。下已购买的章节要先扫码登录。"));
+        check("with an API Key it shows purchases and WeRead's progress", tos_ui_has_text("到第 12 章") && tos_ui_has_text("读到：第八章 叶文洁"));
+        tap_text("下载（宿主下好后取回）");
+        settle_net();
+        check("downloading shows the host's queue", tos_ui_has_text("宿主排队中") && find_any("暂停") && find_any("取消下载"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back returns to the search", tos_ui_has_text("刘慈欣 · 付费书"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         g_net_answer = NULL;

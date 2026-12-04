@@ -351,6 +351,18 @@ Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`b
 
 `apps/weread.books`，独立的 tpk，和番茄书库共用卡上 `books/`。设备上显示二维码（`qr` 积木，Nayuki qrcodegen）扫码登录，同步书架，整本下载成 TXT 存到 `books/<书名>-<书号>.txt`（照 Treader），点书用阅读页读。宿主 `server.js` 照 Treader 用的 CrossMux WeReadWebApi：协议计算（编号编码、签名、分片校验、换位还原、base64url）在 `protocol.js`，和 C++ 原版生成的向量逐个核对过；每章先取阅读页拿 psvts，再按 e_0 → t_0/t_1（TXT 书）或 e_1/e_3（EPUB 章，转成纯文本）要分片；章与章之间随机等 0.6～1.8 秒；会话过期先用 wr_rt 续期。登录凭证只存在宿主的应用数据里，不进设备。只读，不上传进度。只给整本 EPUB 的书暂不支持。
 
+### 7.8.0 微读 / WeRead Web
+
+`apps/weread.web`，和 `weread.books` 没有关系的新应用，不用任何私有解码。搜书（`/web/search/global`，结果带阅读页网址）、简介、封面和公开目录（`/web/book/publicchapterInfos`，`price` 大于 0 是付费章节）都是网页版的普通接口，不登录也能用。正文：宿主在共享浏览器里打开网页版阅读页，挂在 `CanvasRenderingContext2D.fillText` 上记下网页画的每个字和位置，按 y 分行、按行距和行尾没写满分段，去掉零宽字符和网页量字号的字母表；从目录（DOM 里本来就有，带锁的项是没权限的）用真的鼠标点到要的那章，用右方向键翻页，网址或标题变了就是下一章。下载在宿主上排队，一本一本来；每批最多占浏览器 60 秒就放开、歇 8～20 秒（配合宿主的浏览器排队优先级），每页之间按设置停一会儿（快 / 适中 3～8 秒 / 像真人 30～90 秒）。碰到没购买的章节（目录带锁、没登录时的付费章节、或者抓到的字远少于目录字数的试读片段）就停，已下好的打成一本不完整的 TXT，末尾写明从哪章起没有购买。扫码登录可选：登录后把 `wr_vid`、`wr_skey`、`wr_rt` 放进浏览器，网页自己续期后的新 Cookie 存回来；还能同步书架（书架上的书按书名搜一次拿阅读页网址）。设备和宿主面板页都能看进度、暂停、继续、取消；下好的书设备取回 `books/<书名>-<书号>.txt` 后宿主删掉，没人取的留 `keepDays` 天。TXT 里每章一行章名，不是“第…章”开头的前面补“第 N 章”（阅读页只认这种行），所以 TXT 的第几章就是目录的第几项。抓字时浏览器里拦下网页上报阅读进度、时长、在读状态的请求（`/web/book/read`、`setreading`、`readingStat`、`markStatus`、`/web/readingStat`，就地回成功），一章章翻过去的下载不会改掉微信读书上的真实进度和统计。可选的官方接口：宿主面板设置里填微信读书 API Key（`wrk-` 开头，`weread.qq.com/r/weread-skills` 领），经 `https://i.weread.qq.com/api/agent/gateway`（`Authorization: Bearer`，参数平铺、带 `skill_version`）拿书架（`/shelf/sync`，不用扫码）、每章买没买（`/book/chapterinfo`，只显示“买到第几章”，会员书没买也可能能看，不拿来停下载）和阅读进度（`/book/getprogress`）。进度只拉不写：按 `chapterUid` 对到 TXT 的章，章内位置按偏移占字数的比例、每字约 2.7 字节估成字节偏移；设备点书时宿主连得上就问一次，比小纸上最后一次读的新、章节又不同就问要不要跳过去。官方接口拿不到正文。设备上底栏分三区：本地书架（宿主上的下载和卡上的书，封面网格或列表，管理时点书进详情删）、在线书架（微信读书书架，封面是宿主裁的 180×240 小图，后台取进打包缓存 `data:covers.pack`）、搜书。
+
+WeRead Web: a new app unrelated to `weread.books`, with no private decoding. Search (results carry the reader
+address), intro, cover and the public contents (`price` above 0 marks paid chapters) are the web site's ordinary
+interfaces and work signed out. The text comes from the web reader opened in the shared browser: a hook on
+`CanvasRenderingContext2D.fillText` records each character the page draws, rebuilt into lines by y and paragraphs by
+line gap and short line ends. Downloads queue on the host one book at a time, each batch holding the browser for at
+most 60 s; an unpurchased chapter stops the book and what is done becomes an incomplete TXT. The QR sign-in is
+optional and adds purchased chapters and the shelf.
+
 ### 7.8.1 晋江文学 / JJWXC
 
 `apps/jjwxc.books`，独立的 tpk，界面照番茄书库（书架、书城、榜单封面网格、详情、搜索、检查更新），和番茄书库共用卡上 `books/`，一本书一个 TXT（`books/<书名>.txt`，重名加书号尾号）。宿主 `server.js` 调晋江 App 的非官方接口（请求头带 App 的 UA 后缀 `/JINJIANG-Android` 和 `versiontype: reading`）：书城是 App 首页榜单、今日限免、最新完结和五个 TOP100，缓存 6 小时；搜索可按书名或作者。正文、登录密码和签名用 App 里固定的 DES 钥匙，宿主的 Node（OpenSSL 3）不再提供 DES，`des.js` 是纯 JS 实现，和标准向量、pyDes 核对过；被加密的回复体按回复头的 accesskey、keystring 算钥匙解开。下载在宿主后台一章一章取（章间随机等 1～2.5 秒，不并发），每章存在宿主 `dl/<书号>/`，拼成一个 TXT 交给设备；分章文件留 30 天，追更只取新章。免费章不用登录；VIP 章要登录且只下账号买过的，没买的、锁住的章只留章名和一行说明，买了再下载会补上。登录：设备上扫码（手机晋江 App 扫），或者在宿主面板这个应用的页面用账号密码（密码只用来换 token，不保存；晋江要验证设备时发验证码到邮箱或手机）。token 只存在宿主的应用数据里，不进设备。接口改版后可能失效。

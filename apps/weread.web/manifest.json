@@ -1,0 +1,101 @@
+{
+  "id": "weread.web",
+  "name": {
+    "zh": "微读",
+    "en": "WeRead Web"
+  },
+  "description": {
+    "zh": "微信读书网页版：搜书看简介，宿主用网页版阅读页把正文下成 TXT。不登录下免费章节；扫码登录后下已购章节；填官方 API Key 后同步书架、看已购章节和阅读进度",
+    "en": "WeRead web: search and intros; the host saves text through the web reader as TXT. Free chapters signed out, purchased ones after a QR sign-in; an official API Key adds the shelf and reading progress"
+  },
+  "version": "2.0.2",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": [
+    "storage",
+    "remote",
+    "library"
+  ],
+  "memory": "1M",
+  "remote": {
+    "functions": [
+      "loginStart",
+      "loginPoll",
+      "status",
+      "logout",
+      "search",
+      "book",
+      "shelf",
+      "cover",
+      "enqueue",
+      "jobList",
+      "pause",
+      "resume",
+      "cancel",
+      "taken",
+      "progress"
+    ]
+  },
+  "server": {
+    "hosts": [
+      "weread.qq.com",
+      "myqcloud.com",
+      "qpic.cn"
+    ]
+  },
+  "settings": [
+    {
+      "key": "s1",
+      "type": "section",
+      "label": "下载"
+    },
+    {
+      "key": "pace",
+      "type": "select",
+      "label": "翻页节奏",
+      "default": "medium",
+      "options": [
+        {
+          "value": "fast",
+          "label": "快：不额外停（一章 1～2 秒）"
+        },
+        {
+          "value": "medium",
+          "label": "适中：每页停 3～8 秒（默认）"
+        },
+        {
+          "value": "human",
+          "label": "像真人：每页停 30～90 秒（很慢）"
+        }
+      ]
+    },
+    {
+      "key": "keepDays",
+      "type": "number",
+      "label": "下好没被设备取走的书，宿主上留几天",
+      "default": 14,
+      "min": 1,
+      "max": 90
+    },
+    {
+      "key": "s2",
+      "type": "section",
+      "label": "官方接口（可选）"
+    },
+    {
+      "key": "apiKey",
+      "type": "secret",
+      "label": "微信读书 API Key（wrk- 开头）",
+      "help": "在 weread.qq.com/r/weread-skills 登录后领取。填了以后：书架不用扫码就能同步，书的详情显示买到第几章和微信读书上的阅读进度，设备打开书时可以跳到那里。正文还是要扫码登录才能下已购章节。"
+    }
+  ],
+  "panel": {
+    "functions": [
+      "pause",
+      "resume",
+      "cancel",
+      "enqueue",
+      "panelSearch"
+    ]
+  }
+}
