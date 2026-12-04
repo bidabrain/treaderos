@@ -6,6 +6,14 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.21
+
+- 卡上只有一种字重的字体，“文字深浅”调深后笔画真的会加粗（以前没变化）；灰色小字边缘的灰阶取错的问题修好了，说明文字更清楚。
+- 保存 Wi-Fi 密码时的加解密挪到片内内存的任务里做（Metalio 上保存密码会重启的问题修好了；小纸 Pico 结果不变）。
+- 设置文件 `TreaderOS/config.json` 手改时多了逗号或带 BOM 也照常读得出；改设置时会先把这样的原文件备份成 `config.json.bak` 再写新的。
+- 关于页显示设备名。
+- Metalio E-Ink4-Plus（测试中）：实机能开机进桌面；前光（亮度、冷暖）、断电也走的时钟、拿起唤醒、浅睡 / 深睡 / 关机；屏幕上电失败会在下次刷新时重试。
+
 ## 0.0.20
 
 - 应用可以发声了（小纸 Pico 的蜂鸣器）：`os.sound.beep` 响一声，`os.sound.play` 在后台放一串音，给闹钟、计时、小游戏用；应用退出、锁屏时自动停。新的“设置 › 声音”页：应用提示音开关、触摸音开关（每次点屏幕或屏下按键轻响一声，全局，默认关）、音量低 / 中 / 高三档（选的时候试听）。没有发声硬件的板子不显示这一项。
