@@ -28,6 +28,9 @@ extern "C" {
 
 /// 系统配置文件（TF 卡）。/ System config file on the TF card.
 #define TOS_NET_CONFIG_PATH "/sdcard/TreaderOS/config.json"
+/// 写回时原文件不是合规 JSON（手改坏了、带 BOM、超长）就先备份到这里，只留最近一份。/ Where an unclean original
+/// (badly hand-edited, a BOM, too long) is backed up before a save; only the latest is kept.
+#define TOS_NET_CONFIG_BACKUP TOS_NET_CONFIG_PATH ".bak"
 
 /// 起联网服务（不连网）。activity 在 Wi-Fi 开关时回调（主程序用它调整刷屏）。/ Start the service without connecting;
 /// activity is called when Wi-Fi goes up or down (the main program adjusts presenting).

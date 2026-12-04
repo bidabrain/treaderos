@@ -135,8 +135,11 @@ void tos_net_reload(void) {
     bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false;
     int volume = 2;
     char* cfg = NULL;
-    if (tos_config_file_read(TOS_NET_CONFIG_PATH,&cfg)!=ESP_OK)
-        ESP_LOGW(TAG,"settings unreadable; using safe defaults without overwriting the file");
+    bool clean = true;
+    if (tos_config_file_read(TOS_NET_CONFIG_PATH, &cfg, &clean) != ESP_OK)
+        ESP_LOGW(TAG, "cannot read %s; using defaults", TOS_NET_CONFIG_PATH);
+    else if (!clean)
+        ESP_LOGW(TAG, "%s is not clean JSON; reading what it can, backed up on the next save", TOS_NET_CONFIG_PATH);
     tos_frontlight_config_t frontlight;
     tos_frontlight_config_read(cfg,&frontlight);
     if (cfg) {
@@ -230,9 +233,14 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     char wallpaper[200] = "";
     int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0;
     char* cfg = NULL;
-    // 已有文件损坏/超长/读失败时拒绝修改，避免把默认前光写回去。/ Reject edits to invalid, oversized or unreadable settings.
-    const esp_err_t read=tos_config_file_read(TOS_NET_CONFIG_PATH,&cfg);
-    if (read!=ESP_OK) return read;
+    // 文件内容不合规（手改坏了、带 BOM、超长）照样宽松读、照样能改，写回前把原文件备份成 config.json.bak；只有读卡
+    // 出错才拒绝修改，免得覆盖一个只是暂时读不出的文件。/ A file that is not clean (hand-edited badly, a BOM, too long)
+    // is still read leniently and can still be changed, with the original backed up to config.json.bak before the
+    // write; only a card read error refuses the change, so a file that is merely unreadable for now is not overwritten.
+    bool clean = true;
+    const esp_err_t read = tos_config_file_read(TOS_NET_CONFIG_PATH, &cfg, &clean);
+    if (read != ESP_OK) return read;
+    const bool cfg_present = cfg != NULL;
     tos_frontlight_config_t frontlight;
     tos_frontlight_config_read(cfg,&frontlight);
     if (cfg) {
@@ -338,8 +346,23 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         fputs("\n}\n", f);
         if (fclose(f) != 0) err = ESP_FAIL;
         if (err == ESP_OK) {
-            remove(TOS_NET_CONFIG_PATH);
-            if (rename(tmp, TOS_NET_CONFIG_PATH) != 0) err = ESP_FAIL;
+            // 新文件写好了才动原文件。不合规的原文件改名成 .bak（FAT 改名不覆盖，先删旧备份；只留最近一份），改名
+            // 失败就不写，原文件留着。/ Touch the original only once the new file is written. An unclean original is
+            // renamed to .bak (a FAT rename does not overwrite, so the old backup goes first; only the latest is
+            // kept); if that rename fails, nothing is written and the original stays.
+            if (cfg_present && !clean) {
+                remove(TOS_NET_CONFIG_BACKUP);
+                if (rename(TOS_NET_CONFIG_PATH, TOS_NET_CONFIG_BACKUP) != 0) err = ESP_FAIL;
+                else ESP_LOGW(TAG, "%s was not clean JSON; backed up to %s", TOS_NET_CONFIG_PATH, TOS_NET_CONFIG_BACKUP);
+            } else {
+                remove(TOS_NET_CONFIG_PATH);
+            }
+            if (err == ESP_OK && rename(tmp, TOS_NET_CONFIG_PATH) != 0) {
+                err = ESP_FAIL;
+                // 新文件没换上去就把备份改回原名，不留下没有设置文件的卡。/ If the new file did not go in, put the
+                // backup back so the card is not left without a settings file.
+                if (cfg_present && !clean) rename(TOS_NET_CONFIG_BACKUP, TOS_NET_CONFIG_PATH);
+            }
         }
         if (err != ESP_OK) remove(tmp);
     }
