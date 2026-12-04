@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.19
+
+- 看图时长按设壁纸后锁屏是空白的问题修好了：做壁纸时内存不够会先放掉缩略图缓存再试，还不够就解小一点再放大铺满。
+
 ## 0.0.18
 
 - 应用从卡上读远程画面的帧文件时按文件大小要内存，不再固定要 512 KB：内存零碎时（比如 arXiv 看全文）每屏都打不开的问题修好了。

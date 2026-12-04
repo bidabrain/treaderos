@@ -107,7 +107,8 @@ static uint8_t* read_all(const char* path, size_t* len) {
     fseek(f, 0, SEEK_END);
     const long n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    uint8_t* data = n > 0 && n <= 12 * 1024 * 1024 ? heap_caps_malloc((size_t)n, PSRAM) : NULL;
+    // 解码器只收 8 MB 以内（同看图）。/ The decoder takes at most 8 MB (as the viewer does).
+    uint8_t* data = n > 0 && n <= 8 * 1024 * 1024 ?heap_caps_malloc((size_t)n, PSRAM) : NULL;
     if (data && fread(data, 1, (size_t)n, f) != (size_t)n) {
         heap_caps_free(data);
         data = NULL;
@@ -151,6 +152,24 @@ bool tos_ui_wallpaper_build(const char* path) {
     // 直接解成铺满整屏的大小（小图按原大小回来，下面再放大）。/ Decode straight to the screen-filling size (a small
     // picture comes back at its own size and is enlarged below).
     bool ok = data && book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
+    if (!ok && data) {
+        // 设壁纸多半是在看图时（缩略图缓存、下一页预画都还占着 PSRAM），整屏灰度要一大块连续内存：照看图的做法放掉
+        // 缩略图缓存再试，还不行就只解到装进整屏的大小（下面 fill_row 再放大铺满）。/ Setting a wallpaper usually
+        // happens while viewing (thumbnail cache and the pre-drawn next page still hold PSRAM), and the full-screen
+        // gray needs one large block: free the thumbnail cache and retry as the viewer does, then fall back to
+        // decoding only to fit the screen (fill_row enlarges it to fill below).
+        ESP_LOGW(TAG, "wallpaper %s: decode failed (%s), retrying after freeing thumbnails", path,
+                 book_image_last_error());
+        free(gray);
+        gray = NULL;
+        ticon_flush_thumbs();
+        ok = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
+        if (!ok) {
+            free(gray);
+            gray = NULL;
+            ok = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, false, &gray, &w, &h) && w && h;
+        }
+    }
     heap_caps_free(data);
     if (!ok) ESP_LOGW(TAG, "wallpaper %s: cannot decode (%s)", path, book_image_last_error());
     // 一行一行铺满、抖动、写文件：只多要一行灰度、两行误差和一行输出。/ Fill, dither and write row by row: only one
