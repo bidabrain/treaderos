@@ -57,6 +57,7 @@ const jobOf = (id) => jobs.find((j) => j.bookId === id) || null;
 function jobText(j) {
   if (!j) return "";
   const n = j.total ? " " + j.done + "/" + j.total + " 章" : "";
+  if (j.wait) return j.wait + n;
   if (j.state === "queued") return "宿主排队中" + n;
   if (j.state === "running") return "宿主下载中" + n;
   if (j.state === "paused") return "已暂停" + n;
@@ -248,6 +249,31 @@ async function openAt(b, at) {
     storage.set("px", r.px);
     save();
   }
+  draw();
+}
+
+function uploadText(u) {
+  const where = "“" + u.title + "”";
+  if (u.state === "pending") return where + " · 等宿主同步";
+  if (u.state === "done") return where + " · " + ago(u.t) + "已同步";
+  return where + " · 失败：" + u.error;
+}
+
+// 把小纸上读到的地方传到微信读书：宿主排到浏览器后在网页版翻到那里，网页自己报进度。/ Send Read Pico's reading spot
+// to WeRead: once the host gets the browser it pages there on the web reader and the page reports it.
+async function uploadProgress(b) {
+  const p = pos[b.bookId];
+  busy = "正在交给宿主…";
+  note = "";
+  draw();
+  try {
+    const r = await remote.call("uploadProgress", { bookId: b.bookId, chapter: p.chapter || 0, offset: p.offset || 0 });
+    if (detail && detail.bookId === b.bookId) detail.upload = r.upload;
+    note = "已交给宿主：排到浏览器后同步到微信读书，正在下这本的话这一批完了就同步。";
+  } catch (e) {
+    note = "没传上：" + e.message;
+  }
+  busy = "";
   draw();
 }
 
@@ -505,6 +531,7 @@ function bookPage() {
     if (d.progress) body.push({ type: "row", text: "微信读书进度", value: d.progress.pct + "% · " + ago(d.progress.t) });
     if (d.progress) body.push({ type: "text", text: "读到：" + d.progress.title });
     if (d.apiError) body.push({ type: "text", text: "官方接口：" + d.apiError });
+    if (d.upload) body.push({ type: "row", text: "上传的进度", value: uploadText(d.upload) });
     if (d.intro) body.push({ type: "text", text: d.intro });
   }
   if (j) body.push({ type: "row", text: "宿主", value: jobText(j) });
@@ -512,6 +539,15 @@ function bookPage() {
   if (have) body.push({ type: "button", text: "阅读", primary: true, onTap() { read(b); } });
   if (have && d && d.progress && (!chaptersOnCard(b) || d.progress.index < chaptersOnCard(b))) {
     body.push({ type: "button", text: "从微信读书的进度读", onTap() { openAt(b, { chapter: d.progress.index, offset: d.progress.offset }); } });
+  }
+  if (have && pos[b.bookId]) {
+    body.push({
+      type: "button",
+      text: "把小纸的进度传到微信读书",
+      disabled: !d || !d.signedIn || !!busy,
+      onTap() { uploadProgress(b); },
+    });
+    if (d && !d.signedIn) body.push({ type: "text", text: "上传进度要先扫码登录（在线书架底下）。" });
   }
   if (j && j.blob) body.push({ type: "button", text: "取回到卡上", primary: !have, disabled: taking, onTap() { takeAll([j]); } });
   if (j && (j.state === "queued" || j.state === "running")) body.push({ type: "button", text: "暂停", onTap() { act("pause", b); } });
@@ -562,8 +598,8 @@ app.onBack(() => {
   note = "";
   if (jump) jump = null;
   else if (confirm) confirm = null;
-  else if (manage) manage = false;
   else if (page === "book") page = ["search", "online"].includes(current.from) ? current.from : "local";
+  else if (manage) manage = false;
   else if (page === "login") {
     page = "online";
     login = null;

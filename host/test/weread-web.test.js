@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isReport, matchCatalog, toLines, toParas } from "../../apps/weread.web/capture.js";
+import { chapterOfTitle, matchCatalog, toLines, toParas } from "../../apps/weread.web/capture.js";
 import * as srv from "../../apps/weread.web/server.js";
 
 test("weread.web: lines and paragraphs from drawn characters", () => {
@@ -38,7 +38,7 @@ test("weread.web: page contents matched to the public list in order", () => {
 });
 
 // 假的宿主环境：公开目录 6 章，第 5 章起付费。/ A fake host: six chapters in the public list, paid from the fifth.
-function fakeCtx({ batches, key = "", gateway = null }) {
+function fakeCtx({ batches, key = "", gateway = null, settings = {} }) {
   const kv = new Map();
   const files = new Map();
   const blobs = new Map();
@@ -46,7 +46,7 @@ function fakeCtx({ batches, key = "", gateway = null }) {
   const chapters = Array.from({ length: 6 }, (_, i) => ({ chapterUid: i + 1, title: `【00${i + 1}】章${i + 1}`, wordCount: 100, price: i >= 4 ? 0.1 : 0 }));
   const ctx = {
     kv: { get: async (k) => (kv.has(k) ? structuredClone(kv.get(k)) : null), set: async (k, v) => void kv.set(k, structuredClone(v)) },
-    settings: () => ({ pace: "fast" }),
+    settings: () => ({ pace: "fast", ...settings }),
     secret: (k) => (k === "apiKey" ? key : ""),
     calls: [],
     log: () => {},
@@ -150,13 +150,27 @@ test("weread.web: pause, resume where it stopped, cancel", async () => {
   assert.equal(ctx.blobs.size, 0);
 });
 
-test("weread.web: progress reports are kept inside the browser", () => {
-  assert.equal(isReport("https://weread.qq.com/web/book/read"), true);
-  assert.equal(isReport("https://weread.qq.com/web/book/setreading"), true);
-  assert.equal(isReport("https://weread.qq.com/web/readingStat"), true);
-  assert.equal(isReport("https://weread.qq.com/web/book/readInfo?bookId=1"), false);
-  assert.equal(isReport("https://weread.qq.com/web/book/chapter/t_0"), false);
-  assert.equal(isReport("https://example.com/web/book/read"), false);
+test("weread.web: the chapter the page opened on, from its title", () => {
+  const list = [{ title: "【001】开始" }, { title: "【002】又见" }];
+  assert.equal(chapterOfTitle("魔修求生指南 - 【002】又见 - 桑莘 - 微信读书", list), 1);
+  assert.equal(chapterOfTitle("魔修求生指南 - 桑莘 - 微信读书", list), -1);
+  assert.equal(chapterOfTitle("", list), -1);
+});
+
+test("weread.web: where to go back after a batch", () => {
+  const held = { index: 7, within: 0.4 };
+  // 小纸刚传上来的进度优先。/ A fresh upload from Read Pico comes first.
+  assert.deepEqual(srv.chooseBack({ pending: { state: "pending", index: 3, frac: 0.2 }, held, origin: 7, now: { index: 12 }, captured: [10, 11, 12], from: 10 }), { index: 3, frac: 0.2, upload: true });
+  // 现在的进度是下载报的（这批下过的章）：回到下载前。/ The progress now came from the download: go back.
+  assert.deepEqual(srv.chooseBack({ held, origin: 7, now: { index: 12 }, captured: [10, 11, 12], from: 10 }), { index: 7, frac: 0.4 });
+  // 有人在手机上读到了别处：不动。/ Someone read elsewhere on a phone: leave it.
+  assert.equal(srv.chooseBack({ held, origin: 7, now: { index: 30 }, captured: [10, 11, 12], from: 10 }), null);
+  // 没有 API Key：回到网页打开时停的那章；那章也不知道就不动。/ No API Key: the chapter the page opened on; unknown
+  // means leave it.
+  assert.deepEqual(srv.chooseBack({ origin: 5, captured: [10], from: 10 }), { index: 5, frac: 0 });
+  assert.equal(srv.chooseBack({ origin: -1, captured: [10], from: 10 }), null);
+  // 已经生效的上传不再用。/ An upload already applied is not reused.
+  assert.deepEqual(srv.chooseBack({ pending: { state: "done", index: 3 }, origin: 5, captured: [], from: 0 }), { index: 5, frac: 0 });
 });
 
 test("weread.web: the official interface gives the shelf, purchases and progress", async () => {
@@ -196,4 +210,62 @@ test("weread.web: the official interface gives the shelf, purchases and progress
   const b2 = await srv.book(bad, { bookId: "42" });
   assert.equal(b2.chapters, 6);
   assert.match(b2.apiError, /限流/);
+});
+
+test("weread.web: the download window, also across midnight", () => {
+  const at = (h, m) => new Date(2026, 11, 4, h, m);
+  assert.equal(srv.inWindow({}, at(3, 0)), true);
+  const day = { windowOn: true, windowStart: "08:00", windowEnd: "23:00" };
+  assert.equal(srv.inWindow(day, at(7, 59)), false);
+  assert.equal(srv.inWindow(day, at(8, 0)), true);
+  assert.equal(srv.inWindow(day, at(22, 59)), true);
+  assert.equal(srv.inWindow(day, at(23, 0)), false);
+  const night = { windowOn: true, windowStart: "22:00", windowEnd: "06:00" };
+  assert.equal(srv.inWindow(night, at(23, 30)), true);
+  assert.equal(srv.inWindow(night, at(5, 59)), true);
+  assert.equal(srv.inWindow(night, at(12, 0)), false);
+});
+
+test("weread.web: the daily cap stops after today's amount and says why", async () => {
+  srv.setRest(0, 10);
+  let asked = null;
+  const ctx = fakeCtx({
+    settings: { capOn: true, dailyChapters: 2 },
+    batches: [() => ({ out: [ch(0), ch(1)], stop: "time" }), () => { asked = "a second batch"; return { out: [], stop: "time" }; }],
+  });
+  await srv.search(ctx, { keyword: "测试" });
+  await srv.enqueue(ctx, { bookId: "42" });
+  await new Promise((r) => setTimeout(r, 120));
+  const j = (await srv.jobList(ctx)).jobs[0];
+  assert.equal(j.state, "running");
+  assert.equal(j.done, 2);
+  assert.equal(j.wait, "今天已下 2 章，明天接着下");
+  assert.equal(asked, null);
+  await srv.cancel(ctx, { bookId: "42" });
+  await ctx.idle();
+  srv.setRest(0, 0);
+});
+
+test("weread.web: progress while a batch runs, and uploading Read Pico's progress", async () => {
+  const gateway = (req) => (req.api_name === "/book/getprogress" ? { book: { chapterUid: 6, chapterOffset: 0, progress: 99, updateTime: 1800000000, isStartReading: 1 } } : {});
+  const ctx = fakeCtx({ batches: [], key: "wrk-test0000", gateway });
+  await srv.search(ctx, { keyword: "测试" });
+  // 这本正在下：给下载前记下的位置，不给微信读书上临时的。/ Downloading: the spot noted before, not WeRead's temporary one.
+  await ctx.kv.set("held", { 42: { index: 1, title: "【002】章2", pct: 20, within: 0, offset: 0, t: 1700000000000 } });
+  assert.equal((await srv.progress(ctx, { bookId: "42" })).progress.index, 1);
+  assert.equal((await srv.book(ctx, { bookId: "42" })).progress.index, 1);
+  await ctx.kv.set("held", {});
+  assert.equal((await srv.progress(ctx, { bookId: "42" })).progress.index, 5);
+  // 上传要扫码登录。/ Uploading needs the QR sign-in.
+  await assert.rejects(srv.uploadProgress(ctx, { bookId: "42", chapter: 2, offset: 135 }), /扫码登录/);
+  await ctx.kv.set("session", { wr_vid: "1", wr_skey: "k" });
+  ctx.browser.use = async () => {};
+  const r = await srv.uploadProgress(ctx, { bookId: "42", chapter: 2, offset: 135 });
+  assert.equal(r.upload.index, 2);
+  assert.equal(r.upload.title, "【003】章3");
+  assert.equal(r.upload.state, "pending");
+  assert.equal(r.upload.frac, 0.5);
+  await assert.rejects(srv.uploadProgress(ctx, { bookId: "42", chapter: 9 }), /目录/);
+  await ctx.idle();
+  assert.equal((await srv.book(ctx, { bookId: "42" })).upload.state, "pending");
 });

@@ -138,52 +138,21 @@ export function matchCatalog(items, chapters) {
   return map;
 }
 
-// 网页报告阅读进度、阅读时长、在读状态的接口：抓字时在浏览器里就地回“成功”，不发出去，你在微信读书上的真实
-// 进度和统计不会被一章章翻过去的下载改掉。别的请求照常。/ The page's reports of reading progress, reading time and
-// reading status: answered with "success" inside the browser while capturing and never sent, so the downloads paging
-// through every chapter leave your real WeRead progress and stats alone. Everything else goes through as usual.
-export const REPORTS = /^\/web\/(book\/(read|setreading|readingStat|markStatus)|readingStat)$/;
-
-export function isReport(url) {
-  try {
-    const u = new URL(url);
-    return /(^|\.)weread\.qq\.com$/.test(u.hostname) && REPORTS.test(u.pathname);
-  } catch {
-    return false;
-  }
+// 网页标题是“书名 - 章名 - 作者 - 微信读书”：拿章名在公开目录里找是第几章，找不到（封面页、还没读过）是 -1。
+// The page title is "book - chapter - author - 微信读书": find the chapter's index in the public list by its name, or -1
+// when there is none (the cover, or a book never opened).
+export function chapterOfTitle(title, chapters) {
+  const parts = String(title || "").split(" - ");
+  if (parts.length < 4) return -1;
+  return chapters.findIndex((c) => c.title === parts[1]);
 }
 
-export class Locked extends Error {
-  constructor(index) {
-    super("未购买");
-    this.index = index;
-  }
-}
-
-// 打开书、跳到第 from 章（公开目录序号），按页记字，最多用 maxMs；每页之间按 pace 停一会儿。返回抓好的整章
-// [{i, text}] 和停下的原因：end 书完了、locked 碰到没购买的章节（index 是哪一章）、time 这一批时间到了。
-// Open the book, jump to chapter `from` (public list index) and record page by page for up to maxMs, resting `pace`
-// between pages. Returns the whole chapters captured [{i, text}] and why it stopped: end (book over), locked (an
-// unpurchased chapter; index says which) or time (this batch's time is up).
-export async function captureBatch(page, { link, chapters, from, maxMs = 60000, pace = () => 0, cookies = [] }) {
-  const t0 = Date.now();
-  const context = page.context();
-  if (cookies.length) await context.addCookies(cookies).catch(() => {});
-  let blocked = 0;
-  const guard = (route) => {
-    blocked++;
-    return route.fulfill({ status: 200, contentType: "application/json", body: '{"succ":1,"errCode":0}' });
-  };
-  await page.route(isReport, guard);
-  try {
-    const r = await capturePages(page, { link, chapters, from, maxMs, pace, t0 });
-    return { ...r, blocked };
-  } finally {
-    await page.unroute(isReport, guard).catch(() => {});
-  }
-}
-
-async function capturePages(page, { link, chapters, from, maxMs, pace, t0 }) {
+// 打开书：带上登录、装上记字、等网页目录出来。返回网页目录、它和公开目录的对应，以及网页一打开停在第几章——
+// 登录时就是微信读书上记的阅读位置。/ Open the book: sign-in cookies, the recording hook, wait for the page's contents.
+// Returns the contents, their match to the public list, and which chapter the page opened on, which signed in is the
+// reading position WeRead keeps.
+async function openBook(page, { link, chapters, cookies = [] }) {
+  if (cookies.length) await page.context().addCookies(cookies).catch(() => {});
   await page.setViewportSize({ width: 1000, height: 2200 }).catch(() => {});
   await page.addInitScript(HOOK);
   await page.goto(link, { waitUntil: "domcontentloaded", timeout: 45000 });
@@ -191,13 +160,16 @@ async function capturePages(page, { link, chapters, from, maxMs, pace, t0 }) {
   await page.waitForSelector(".readerCatalog_list_item", { state: "attached", timeout: 30000 });
   await settle(page, 500, 15000);
   const items = await readCatalog(page);
-  const map = matchCatalog(items, chapters);
-  const lockedAt = (i) => (map[i] >= 0 ? items[map[i]].lock : false);
-  if (lockedAt(from)) return { out: [], stop: "locked", index: from };
-  // 跳到要的那一章：打开目录，点那一项（网页不认脚本点的，用真的鼠标点）。/ Jump to the chapter wanted: open the
-  // contents and click the item (the page ignores scripted clicks; a real mouse click).
-  const k = map[from];
-  if (k < 0) throw new Error(`网页目录里找不到“${chapters[from].title}”`);
+  return { items, map: matchCatalog(items, chapters), at: chapterOfTitle(await page.title(), chapters) };
+}
+
+const lockedIn = (book, i) => (book.map[i] >= 0 ? book.items[book.map[i]].lock : false);
+
+// 跳到第 index 章的开头：打开目录，点那一项（网页不认脚本点的，用真的鼠标点）。/ Jump to the start of chapter index:
+// open the contents and click the item (the page ignores scripted clicks; a real mouse click).
+async function jumpTo(page, book, chapters, index) {
+  const k = book.map[index];
+  if (k < 0) throw new Error(`网页目录里找不到“${chapters[index].title}”`);
   await page.locator(".readerControls_item.catalog").click();
   await sleep(1200);
   const item = page.locator(".readerCatalog_list_item").nth(k);
@@ -206,6 +178,73 @@ async function capturePages(page, { link, chapters, from, maxMs, pace, t0 }) {
   await item.click();
   await sleep(1500);
   await settle(page, 400, 15000);
+}
+
+// 从章首往后翻到这一章大约 frac 的地方：按第一页画了多少字、这章多少字算要翻几页，翻进下一章就退回一页。/ Page
+// forward from the chapter start to about `frac` of it: the pages to turn come from the characters on the first page
+// and the chapter's words; turning into the next chapter steps back one page.
+async function pageInto(page, chapter, frac) {
+  const perPage = toLines(await take(page)).reduce((a, l) => a + l.text.length, 0);
+  if (!(frac > 0) || !perPage || !chapter.words) return;
+  const n = Math.min(80, Math.round((frac * chapter.words) / perPage));
+  const url = page.url();
+  for (let k = 0; k < n; k++) {
+    await page.keyboard.press("ArrowRight");
+    await settle(page, 300, 8000);
+    if (page.url() !== url) {
+      await page.keyboard.press("ArrowLeft");
+      await settle(page, 300, 8000);
+      break;
+    }
+  }
+  await take(page);
+}
+
+// 停在一个位置，让网页自己按平常的方式报进度：在那一页停几秒。/ Stay on a spot so the page reports progress the usual
+// way: rest on that page a few seconds.
+const REPORT_MS = 5000;
+async function stayThere(page, book, chapters, spot) {
+  if (lockedIn(book, spot.index)) return false;
+  await jumpTo(page, book, chapters, spot.index);
+  await pageInto(page, chapters[spot.index], spot.frac || 0);
+  await sleep(REPORT_MS);
+  return true;
+}
+
+// 打开书、跳到第 from 章（公开目录序号），按页记字，最多用 maxMs；每页之间按 pace 停一会儿。下载时网页照常报进度；
+// 这一批完了问 back(这批的结果) 要回到哪（{index, frac}，null 是不回），跳回去停一会儿，网页就把进度报回那里。
+// 返回抓好的整章 [{i, text}]、停下的原因（end 书完了、locked 碰到没购买的章节、time 这一批时间到了）、网页打开时
+// 停在第几章（origin）和最后跳回了哪（back）。
+// Open the book, jump to chapter `from` (public list index) and record page by page for up to maxMs, resting `pace`
+// between pages. The page reports progress as usual while downloading; when the batch is done back(result) says where
+// to return ({index, frac}, or null for nowhere), and resting there makes the page report the progress back to it.
+// Returns the whole chapters captured [{i, text}], why it stopped (end, locked or time), the chapter the page opened on
+// (origin) and where it went back to (back).
+export async function captureBatch(page, { link, chapters, from, maxMs = 60000, maxChapters = Infinity, pace = () => 0, cookies = [], back = null }) {
+  const t0 = Date.now();
+  const book = await openBook(page, { link, chapters, cookies });
+  let r;
+  if (lockedIn(book, from)) r = { out: [], stop: "locked", index: from };
+  else {
+    await jumpTo(page, book, chapters, from);
+    r = await readPages(page, book, { chapters, from, maxMs, maxChapters, pace, t0 });
+  }
+  r.origin = book.at;
+  r.back = null;
+  const spot = back ? await back(r) : null;
+  if (spot && spot.index >= 0 && spot.index < chapters.length && (await stayThere(page, book, chapters, spot))) r.back = spot.index;
+  return r;
+}
+
+// 把微信读书上的进度挪到第 index 章大约 frac 的地方（上传小纸的进度用）。/ Move the WeRead progress to about `frac`
+// of chapter index (for uploading Read Pico's progress).
+export async function moveTo(page, { link, chapters, index, frac = 0, cookies = [] }) {
+  const book = await openBook(page, { link, chapters, cookies });
+  if (!(await stayThere(page, book, chapters, { index, frac }))) throw new Error(`“${chapters[index].title}”没有购买，网页版打不开`);
+  return { origin: book.at };
+}
+
+async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace, t0 }) {
   const out = [];
   let i = from;
   let pages = [];
@@ -226,8 +265,8 @@ async function capturePages(page, { link, chapters, from, maxMs, pace, t0 }) {
       url = u;
       title = t;
       if (i >= chapters.length) return { out, stop: "end" };
-      if (lockedAt(i)) return { out, stop: "locked", index: i };
-      if (Date.now() - t0 > maxMs) return { out, stop: "time" };
+      if (lockedIn(book, i)) return { out, stop: "locked", index: i };
+      if (Date.now() - t0 > maxMs || out.length >= maxChapters) return { out, stop: "time" };
     }
     if (!recs.length) {
       // 什么也没画：书完了，或者这一章打不开。/ Nothing drawn: the book ended or the chapter would not open.

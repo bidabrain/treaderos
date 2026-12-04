@@ -12,7 +12,7 @@
 // device and the host panel see progress and can pause or cancel. The sign-in stays on the host. Read only: the cloud
 // shelf is never changed.
 
-import { captureBatch } from "./capture.js";
+import { captureBatch, moveTo } from "./capture.js";
 
 const HOST = "https://weread.qq.com";
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -276,6 +276,7 @@ export async function book(ctx, { bookId } = {}) {
     api: !!apiKey(ctx),
     owned: null,
     progress: null,
+    upload: (await uploads(ctx))[bookId] || null,
     job: job ? view(job) : null,
   };
   if (out.api) {
@@ -286,7 +287,7 @@ export async function book(ctx, { bookId } = {}) {
       out.apiError = e.message;
     }
     try {
-      out.progress = await progressOf(ctx, bookId, list);
+      out.progress = (await ctx.kv.get("held"))?.[bookId] || (await progressOf(ctx, bookId, list));
     } catch (e) {
       out.apiError = e.message;
     }
@@ -335,7 +336,88 @@ async function progressOf(ctx, bookId, list) {
 export async function progress(ctx, { bookId } = {}) {
   if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
   if (!apiKey(ctx)) return { progress: null };
+  // 这本正在下的那一会儿，微信读书上是下载临时报的位置：给下载前记下的。/ While this book's batch runs WeRead holds
+  // the download's temporary spot: give the one noted before it.
+  const held = (await ctx.kv.get("held"))?.[String(bookId)];
+  if (held) return { progress: held };
   return { progress: await progressOf(ctx, String(bookId), await publicChapters(ctx, String(bookId))) };
+}
+
+async function setHeld(ctx, bookId, v) {
+  const all = (await ctx.kv.get("held")) || {};
+  if (v) all[bookId] = v;
+  else delete all[bookId];
+  await ctx.kv.set("held", all);
+}
+
+// 一批下完回到哪：小纸刚传上来、还没生效的进度优先；不然回到下载前的位置（有 API Key 是官方进度，没有就是网页打开时
+// 停的那章）。有 API Key 时再看一眼现在的进度：落在这批下过的章或原来那章，是下载报的，跳回；落在别处，说明有人在
+// 手机或网页上读过，不动。/ Where to return after a batch: an upload from Read Pico not yet applied comes first;
+// otherwise the spot before downloading (the official progress with an API Key, else the chapter the page opened on).
+// With an API Key the progress is checked once more: inside this batch's chapters or the old chapter it came from the
+// download, so go back; anywhere else someone read on a phone or the web meanwhile, so leave it.
+export function chooseBack({ pending, held, origin, now, captured = [], from }) {
+  if (pending && pending.state === "pending") return { index: pending.index, frac: pending.frac, upload: true };
+  const base = held ? { index: held.index, frac: held.within || 0 } : origin >= 0 ? { index: origin, frac: 0 } : null;
+  if (!base) return null;
+  if (now && !new Set([...captured, from, base.index]).has(now.index)) return null;
+  return base;
+}
+
+/* ---- 上传小纸的进度 / Uploading Read Pico's progress ---- */
+
+async function uploads(ctx) {
+  return (await ctx.kv.get("uploads")) || {};
+}
+
+async function markUpload(ctx, bookId, patch) {
+  const all = await uploads(ctx);
+  if (!all[bookId]) return;
+  all[bookId] = { ...all[bookId], ...patch };
+  await ctx.kv.set("uploads", all);
+}
+
+// 把小纸上读到的地方传到微信读书：宿主在浏览器里打开这本书、翻到那一章大约那个位置停一会儿，网页自己报进度，和你在
+// 网页上读到那里一样。要扫码登录。这本正在下载的话，这一批完了直接回到这里（不会被跳回盖掉）。
+// Send Read Pico's reading spot to WeRead: the host opens the book in the browser, pages to about that spot of the
+// chapter and rests there so the page reports it, just as reading up to there on the web. Needs the QR sign-in. If
+// this book is downloading, the batch returns here when it ends (so the jump back does not undo it).
+export async function uploadProgress(ctx, { bookId, chapter = 0, offset = 0 } = {}) {
+  if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
+  bookId = String(bookId);
+  if (!(await signedIn(ctx))) throw fail("上传进度要先扫码登录微信读书（在线书架底下）", 401);
+  const list = await publicChapters(ctx, bookId);
+  const index = Math.trunc(Number(chapter));
+  if (!(index >= 0 && index < list.length)) throw fail("这一章不在微信读书的目录里", 400);
+  const words = list[index].words || 0;
+  const frac = words ? Math.max(0, Math.min(0.95, (Number(offset) || 0) / (words * 2.7))) : 0;
+  const all = await uploads(ctx);
+  all[bookId] = { index, frac, title: list[index].title, t: Date.now(), state: "pending", error: "" };
+  await ctx.kv.set("uploads", all);
+  ctx.background("upload:" + bookId, async () => {
+    // 排到浏览器时先看一眼：下载那一批可能已经替它回到这里了。/ Look again once the browser is ours: a download batch
+    // may already have returned here for it.
+    try {
+      const meta = await linkOf(ctx, bookId);
+      const cookies = await browserCookies(ctx);
+      if (!cookies.length) throw fail("扫码登录已经退出了");
+      await ctx.browser.use(async (page, context) => {
+        const u = (await uploads(ctx))[bookId];
+        if (!u || u.state !== "pending") return;
+        try {
+          await moveTo(page, { link: meta.link, chapters: list, index: u.index, frac: u.frac, cookies });
+        } finally {
+          await keepCookies(ctx, context);
+        }
+        await markUpload(ctx, bookId, { state: "done", t: Date.now() });
+      }, { timeoutMs: 180e3 });
+      ctx.log?.(`《${(await uploads(ctx))[bookId]?.title || bookId}》小纸的进度传到了微信读书`);
+    } catch (e) {
+      await markUpload(ctx, bookId, { state: "failed", error: e.message });
+      ctx.log?.(`上传进度失败：${e.message}`);
+    }
+  });
+  return { upload: all[bookId] };
 }
 
 // 书架：填了 API Key 走官方接口（带阅读页网址），不然要扫码登录走网页接口。/ The shelf: through the official
@@ -424,6 +506,7 @@ function view(j) {
     total: j.total,
     upto: j.upto ?? j.total,
     stopAt: j.stopAt || "",
+    wait: j.state === "running" || j.state === "queued" ? j.wait || "" : "",
     error: j.error || "",
     // 设备的 remote.save 要的是 {$blob} 引用。/ The device's remote.save takes a {$blob} reference.
     blob: (j.state === "ready" || j.state === "partial") && j.blob ? { $blob: j.blob } : null,
@@ -438,8 +521,59 @@ const paceOf = (ctx) => {
 const BATCH_MS = 60e3;     // 一批最多占浏览器多久 / How long one batch may hold the browser
 const REST_MS = [8e3, 20e3]; // 批与批之间放开浏览器歇多久 / The rest between batches with the browser let go
 let restMs = REST_MS;
-export function setRest(ms) {
+let waitMs = 60e3;         // 等时段、等明天时多久看一次 / How often to look again while waiting for the window or tomorrow
+export function setRest(ms, wait = ms) {
   restMs = [ms, ms];
+  waitMs = wait;
+}
+
+/* ---- 每天上限、下载时段 / Daily cap and download window ---- */
+
+// 宿主的本地时间（Docker 默认 Asia/Shanghai）。/ The host's local time (Asia/Shanghai by default in Docker).
+function today(now = new Date()) {
+  return now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate();
+}
+
+function minutes(v, dflt) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || ""));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : dflt;
+}
+
+// 开着时段时，现在在不在下载时段里；跨半夜的时段（比如 22:00–06:00）也行。/ With the window on, whether now is inside
+// it; windows across midnight (22:00 to 06:00, say) work too.
+export function inWindow(set, now = new Date()) {
+  if (!set.windowOn) return true;
+  const a = minutes(set.windowStart, 8 * 60);
+  const b = minutes(set.windowEnd, 23 * 60);
+  const t = now.getHours() * 60 + now.getMinutes();
+  return a <= b ? t >= a && t < b : t >= a || t < b;
+}
+
+async function usedToday(ctx) {
+  const d = (await ctx.kv.get("daily")) || {};
+  return d.day === today() ? d.n || 0 : 0;
+}
+
+async function countChapter(ctx) {
+  const n = (await usedToday(ctx)) + 1;
+  await ctx.kv.set("daily", { day: today(), n });
+}
+
+// 今天还能下几章（没开上限是无穷）。/ How many chapters today still allows (infinite with no cap).
+async function allowance(ctx) {
+  const set = ctx.settings() || {};
+  const cap = Number(set.dailyChapters) || 0;
+  if (!set.capOn || cap <= 0) return Infinity;
+  return Math.max(0, cap - (await usedToday(ctx)));
+}
+
+// 现在为什么不能下：不在时段里，或者今天的量下完了；能下返回空。/ Why downloading must wait now: outside the window,
+// or today's amount is used up; empty when it may go on.
+async function waitReason(ctx) {
+  const set = ctx.settings() || {};
+  if (!inWindow(set)) return `等到下载时段 ${set.windowStart || "08:00"}～${set.windowEnd || "23:00"}`;
+  if ((await allowance(ctx)) <= 0) return `今天已下 ${Number(set.dailyChapters)} 章，明天接着下`;
+  return "";
 }
 
 const dir = (bookId) => "dl/" + bookId;
@@ -490,19 +624,53 @@ async function runBatch(ctx, job) {
   const cookies = await browserCookies(ctx);
   // 没登录：付费章节一定看不了，直接停在第一个付费章节。/ Signed out: paid chapters never open, so stop at the first.
   if (!cookies.length && list[job.next]?.paid) return { list, stop: "locked", index: job.next };
-  const r = await ctx.browser.use(async (page, context) => {
+  const maxChapters = await allowance(ctx);
+  // 登录时网页下载会照常报进度：先记下原来的位置（有 API Key 用官方进度，准到章内），这一批完了跳回去。下载这一会儿
+  // 设备来问进度，给的是记下的这个。/ Signed in, the page reports progress as usual while downloading: note the old
+  // spot first (the official progress, exact within the chapter, when there is an API Key) and go back to it after the
+  // batch. A device asking for progress meanwhile gets this noted spot.
+  let held = null;
+  if (cookies.length && apiKey(ctx)) {
     try {
-      return await captureBatch(page, { link: meta.link, chapters: list, from: job.next, maxMs: BATCH_MS, pace: paceOf(ctx), cookies });
-    } finally {
-      await keepCookies(ctx, context);
-    }
-  }, { timeoutMs: BATCH_MS + 150e3 });
-  if (r.blocked) ctx.log?.(`《${job.title}》这一批拦下 ${r.blocked} 次网页的阅读进度上报`);
+      held = await progressOf(ctx, job.bookId, list);
+    } catch {}
+    if (held) await setHeld(ctx, job.bookId, held);
+  }
+  let chosen = null;
+  const back = cookies.length
+    ? async (r) => {
+        let now = null;
+        if (held) {
+          try {
+            now = await progressOf(ctx, job.bookId, list);
+          } catch {}
+        }
+        chosen = chooseBack({ pending: (await uploads(ctx))[job.bookId], held, origin: r.origin, now, captured: r.out.map((c) => c.i), from: job.next });
+        return chosen;
+      }
+    : null;
+  let r;
+  try {
+    r = await ctx.browser.use(async (page, context) => {
+      try {
+        return await captureBatch(page, { link: meta.link, chapters: list, from: job.next, maxMs: BATCH_MS, maxChapters, pace: paceOf(ctx), cookies, back });
+      } finally {
+        await keepCookies(ctx, context);
+      }
+    }, { timeoutMs: BATCH_MS + 150e3 });
+  } finally {
+    await setHeld(ctx, job.bookId, null);
+  }
+  if (r.back != null) {
+    ctx.log?.(`《${job.title}》这一批下完，微信读书进度回到“${list[r.back].title}”`);
+    if (chosen?.upload) await markUpload(ctx, job.bookId, { state: "done", t: Date.now() });
+  } else if (cookies.length) ctx.log?.(`《${job.title}》这一批下完，没有跳回（${chosen ? "原来那章打不开" : "不知道原来读到哪，或者你在别处读过"}）`);
   for (const c of r.out) {
     // 付费章节字数远不到目录里的字数：只是试读片段，当成没购买。/ A paid chapter far shorter than its listed word
     // count is only the trial snippet: treat it as unpurchased.
     if (list[c.i].paid && list[c.i].words > 400 && c.text.length < list[c.i].words * 0.5) return { list, stop: "locked", index: c.i };
     await ctx.files.write(`${dir(job.bookId)}/${c.i}.txt`, c.text);
+    await countChapter(ctx);
     job.next = c.i + 1;
     if (!(await update(ctx, job.bookId, { next: job.next, total: job.total, beat: Date.now() }))) return { list, stop: "gone" };
   }
@@ -526,6 +694,18 @@ async function runJob(ctx, job) {
     const cur = (await jobs(ctx))[job.bookId];
     // 设备或面板暂停、取消了。/ Paused or cancelled from the device or the panel.
     if (!cur || cur.state !== "running") return;
+    // 不在下载时段、或者今天的量下完了：记下原因，过一会儿再看。/ Outside the window or today's amount used up: note why
+    // and look again later.
+    const why = await waitReason(ctx);
+    if (why) {
+      if (cur.wait !== why) {
+        await update(ctx, job.bookId, { wait: why });
+        ctx.log?.(`《${job.title}》${why}`);
+      }
+      await sleep(waitMs);
+      continue;
+    }
+    if (cur.wait) await update(ctx, job.bookId, { wait: "" });
     const r = await runBatch(ctx, job);
     const list = r.list;
     if (r.stop === "gone") return dropChapters(ctx, job.bookId);
@@ -686,6 +866,7 @@ export async function panel(ctx) {
     buttons.push({ text: j.state === "ready" || j.state === "partial" ? "删除" : "取消", danger: true, fn: "cancel", args: { bookId: j.bookId } });
     let sub = STATE[j.state] || j.state;
     if (v.total) sub += ` · ${v.done}/${v.total} 章`;
+    if (v.wait) sub += ` · ${v.wait}`;
     if (j.stopAt) sub += ` · 从“${j.stopAt}”起没有购买`;
     if (j.error) sub += ` · ${j.error}`;
     blocks.push({ type: "row", text: j.title + (j.author ? " · " + j.author : ""), sub, buttons });

@@ -1420,6 +1420,17 @@ int main(int argc, char** argv) {
         tap_text("列表");
         check("the list view shows how much is on the card", tos_ui_has_text("桑莘 · 前 113/1153 章"));
         tap_text("封面");
+        // 管理时点书进详情：读过的书能把小纸的进度传到微信读书（要扫码登录）。/ Managing, a tap opens the details: a
+        // book read here can send its progress to WeRead (needs the QR sign-in).
+        tap_text("管理");
+        tap_text("魔修求生指南");
+        settle_net();
+        shot("wrweb_manage_book");
+        check("a read book offers to upload its progress", find_any("把小纸的进度传到微信读书") && tos_ui_has_text("上传进度要先扫码登录（在线书架底下）。"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from the details returns to the shelf, still managing", find_any("管理完了"));
+        tap_text("管理完了");
         // 在线书架：同步微信读书书架，封面网格，登录是可选的。/ The online shelf: sync, a cover grid, optional sign-in.
         tap_text("在线书架");
         check("the online shelf asks for a sync first", tos_ui_has_text("点右上角刷新同步微信读书书架。要扫码登录，或者在宿主面板里微读的设置填微信读书 API Key。"));

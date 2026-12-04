@@ -8,7 +8,7 @@
     "zh": "微信读书网页版：搜书看简介，宿主用网页版阅读页把正文下成 TXT。不登录下免费章节；扫码登录后下已购章节；填官方 API Key 后同步书架、看已购章节和阅读进度",
     "en": "WeRead web: search and intros; the host saves text through the web reader as TXT. Free chapters signed out, purchased ones after a QR sign-in; an official API Key adds the shelf and reading progress"
   },
-  "version": "2.0.2",
+  "version": "2.0.4",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [
@@ -33,7 +33,8 @@
       "resume",
       "cancel",
       "taken",
-      "progress"
+      "progress",
+      "uploadProgress"
     ]
   },
   "server": {
@@ -76,6 +77,40 @@
       "default": 14,
       "min": 1,
       "max": 90
+    },
+    {
+      "key": "capOn",
+      "type": "bool",
+      "label": "每天限量",
+      "default": false,
+      "help": "开了以后每天最多下下面这么多章，到量就停，第二天接着下。"
+    },
+    {
+      "key": "dailyChapters",
+      "type": "number",
+      "label": "每天最多下几章",
+      "default": 200,
+      "min": 1,
+      "max": 5000
+    },
+    {
+      "key": "windowOn",
+      "type": "bool",
+      "label": "只在下载时段里下",
+      "default": false,
+      "help": "按宿主的时间（Docker 默认北京时间）；开始比结束晚就是跨半夜。"
+    },
+    {
+      "key": "windowStart",
+      "type": "time",
+      "label": "下载时段开始",
+      "default": "08:00"
+    },
+    {
+      "key": "windowEnd",
+      "type": "time",
+      "label": "下载时段结束",
+      "default": "23:00"
     },
     {
       "key": "s2",
