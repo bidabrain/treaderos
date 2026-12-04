@@ -45,13 +45,13 @@ jobs:
           . $IDF_PATH/export.sh
           ver=$(sed -n 's/^set(PROJECT_VER "\(.*\)")/\1/p' CMakeLists.txt)
           mkdir -p out
-          # 全量包从 0x2000 开始（S31 的引导程序在这里），写到 0x2000：不碰前两个扇区，0x9000～0x10000 填 0xFF 顺带清掉
-          # 原厂留下的 NVS、启动记录和校准数据。/ The full image starts at 0x2000 (where the S31 bootloader lives) and is
-          # written there: the first two sectors stay untouched, and 0x9000-0x10000 is 0xFF, clearing the stock NVS, boot
-          # record and calibration left there.
+          # 全量包和官方固件一样从 0x0 开始、写到 0x0：前 8 KB 是 0xFF，S31 的引导程序在包里 0x2000 处；0x9000～0x10000
+          # 也是 0xFF，顺带清掉原厂留下的 NVS、启动记录和校准数据。/ Like the stock firmware, the full image starts at 0x0
+          # and is written to 0x0: the first 8 KB are 0xFF and the S31 bootloader sits at 0x2000 inside it; 0x9000-0x10000
+          # is 0xFF too, clearing the stock NVS, boot record and calibration left there.
           cd build-metalio-e-ink4-plus
-          python -m esptool --chip esp32s31 merge-bin -o "../out/treaderos-metalio-e-ink4-plus-${ver}-untested-full-at-0x2000.bin" \
-            --target-offset 0x2000 --flash-mode keep --flash-freq keep --flash-size 16MB \
+          python -m esptool --chip esp32s31 merge-bin -o "../out/treaderos-metalio-e-ink4-plus-${ver}-untested-full.bin" \
+            --flash-mode keep --flash-freq keep --flash-size 16MB \
             0x2000 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x10000 TreaderOS.bin
           cd ..
           cp build-metalio-e-ink4-plus/TreaderOS.bin "out/treaderos-metalio-e-ink4-plus-${ver}-untested-upgrade.bin"

@@ -43,21 +43,21 @@ hardware notes.
 
 ## 第一次安装 / First install
 
-S31 的引导程序在 0x2000，不是 S3 的 0x0。全量包（`-full-at-0x2000.bin`）从 0x2000 开始，**写到 0x2000**：前两个扇区
-（0x0～0x1FFF）不碰（CrossMux 的安装也刻意不碰，内容未知），0x9000～0x10000 在包里是空白，写进去就清掉原厂留在那里
-的 NVS、启动记录和校准数据——TreaderOS 的 NVS 占整段，系统不会自己擦 NVS。**不要整片擦除。** 先完整备份 16 MB flash
-（原厂分区表不同，只有这份备份能恢复）：
+全量包（`-full.bin`）和官方固件一样**从 0x0 开始、写到 0x0**。S31 的引导程序在 0x2000（不是 S3 的 0x0），包里前 8 KB
+（0x0～0x1FFF）是 0xFF，引导程序在包里 0x2000 处，所以要整个写到 0x0，写到别的地址起不来。0x9000～0x10000 在包里也是
+空白，写进去就清掉原厂留在那里的 NVS、启动记录和校准数据——TreaderOS 的 NVS 占整段，系统不会自己擦 NVS。**不要整片
+擦除。** 先完整备份 16 MB flash（原厂分区表不同，只有这份备份能恢复）：
 
-The S31 bootloader lives at 0x2000, not 0x0 as on the S3. The full image (`-full-at-0x2000.bin`) starts at 0x2000 and
-**is written to 0x2000**: the first two sectors (0x0-0x1FFF) stay untouched (CrossMux's installer leaves them too;
-their contents are unknown), and 0x9000-0x10000 is blank in the image, clearing the stock NVS, boot record and
-calibration left there, since TreaderOS's NVS spans that whole range and the system never erases NVS itself. **Do not
-erase the whole chip.** Back up the whole 16 MB flash first (the stock partition table differs and only this backup
-restores it):
+Like the stock firmware, the full image (`-full.bin`) **starts at 0x0 and is written to 0x0**. The S31 bootloader
+lives at 0x2000 (not 0x0 as on the S3); the first 8 KB of the image (0x0-0x1FFF) are 0xFF and the bootloader sits at
+0x2000 inside it, so write the whole file to 0x0: at any other address the device will not boot. 0x9000-0x10000 is
+blank in the image too, clearing the stock NVS, boot record and calibration left there, since TreaderOS's NVS spans
+that whole range and the system never erases NVS itself. **Do not erase the whole chip.** Back up the whole 16 MB flash
+first (the stock partition table differs and only this backup restores it):
 
 ```
 python -m esptool --chip esp32s31 -p COMx read-flash 0 0x1000000 metalio-backup.bin
-python -m esptool --chip esp32s31 -p COMx write-flash 0x2000 treaderos-metalio-e-ink4-plus-<版本>-untested-full-at-0x2000.bin
+python -m esptool --chip esp32s31 -p COMx write-flash 0x0 treaderos-metalio-e-ink4-plus-<版本>-untested-full.bin
 ```
 
 之后只换程序：`write-flash 0x10000 …-untested-upgrade.bin`。恢复原厂：按住 BOOT 进下载模式，把备份从 0x0 整个写回。
