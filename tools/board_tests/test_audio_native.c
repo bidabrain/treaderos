@@ -9,11 +9,13 @@
 #define tskIDLE_PRIORITY 0
 BaseType_t xTaskCreateWithCaps(void (*f)(void*),const char*,uint32_t,void*,UBaseType_t,TaskHandle_t*,uint32_t);
 #include "../../boards/metalio-e-ink4-plus/components/board/metalio_audio.c"
+#include "../../boards/metalio-e-ink4-plus/components/board/metalio_vcom.c"
 #include "../../boards/metalio-e-ink4-plus/components/board/metalio_sound.c"
 
 static int64_t ticks;
 static const char* reply="";
 static bool pa,ever_played,fail_mute,fail_all_mutes;
+static const char* factory_reply="AT+RDATA=470,V1|-1380|E0470A14-AF_TEST\r\n";
 static unsigned channel_creations;
 int64_t esp_timer_get_time(void) { return ticks*1000; }
 void vTaskDelay(TickType_t t) { ticks+=t; }
@@ -44,6 +46,7 @@ esp_err_t i2s_channel_write(i2s_chan_handle_t h,const void* data,size_t n,size_t
 int uart_write_bytes(int uart,const void* data,size_t n) {
     assert(uart==1);
     if(n==11 && memcmp(data,"AT+MODE=1\r\n",11)==0) reply="SET MODE 1\r\n";
+    if(n==14 && memcmp(data,"AT+RDATA=470\r\n",14)==0) reply=factory_reply;
     return (int)n;
 }
 esp_err_t uart_wait_tx_done(int uart,unsigned ms) { return ESP_OK; }
@@ -66,6 +69,7 @@ static bool pa_set(bool on) {
 }
 static void reset_test(void) {
     s_control=NULL;s_amp_gate=NULL;s_task=NULL;s_ready=false;s_muted=false;s_stream_closed=true;s_uart=false;
+    s_factory_vcom=0;
     s_tx=NULL;s_enabled=false;memset(&s_queue,0,sizeof(s_queue));
     pa=false;ever_played=false;fail_mute=false;fail_all_mutes=false;
 }
@@ -73,6 +77,8 @@ int main(void) {
     assert(metalio_sound_init(pa_set)==ESP_OK && tos_board_sound_ready());
     // Board init precedes NVS/cache setup on a PSRAM stack. No DMA transport may
     // be started there; the internal-stack playback worker owns first use.
+    unsigned factory=0;
+    assert(metalio_sound_vcom(&factory) && factory==1380);
     assert(channel_creations==0);
     const tos_note_t note={1000,8};
     assert(tos_board_sound_play(&note,1)==ESP_OK);
@@ -86,6 +92,14 @@ int main(void) {
     fail_mute=false;
     assert(metalio_sound_suspend()==ESP_OK && !pa); // A successful retry unblocks sleep.
     metalio_sound_resume();
+    assert(metalio_sound_vcom(&factory) && factory==1380); // retained over light sleep
+    reset_test();
+    factory_reply="AT+RDATA=470,V1|-1381|BAD\r\n";
+    assert(metalio_sound_init(pa_set)==ESP_OK && tos_board_sound_ready());
+    factory=1200;assert(!metalio_sound_vcom(&factory) && factory==1200);
+    reset_test();factory_reply=""; // Old modules without RDATA still provide sound.
+    assert(metalio_sound_init(pa_set)==ESP_OK && tos_board_sound_ready());
+    assert(!metalio_sound_vcom(&factory) && factory==1200);
     reset_test();
     fail_all_mutes=true;assert(metalio_sound_init(pa_set)!=ESP_OK);
     fail_all_mutes=false;

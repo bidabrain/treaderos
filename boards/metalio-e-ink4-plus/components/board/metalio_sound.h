@@ -6,5 +6,7 @@
 
 // The callback changes only PA_EN, through the board's existing expander lock.
 esp_err_t metalio_sound_init(bool (*amplifier)(bool enabled));
+// Cached, validated factory value read through the same UART owner at boot.
+bool metalio_sound_vcom(unsigned* mv);
 esp_err_t metalio_sound_suspend(void);
 void metalio_sound_resume(void);

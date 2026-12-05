@@ -32,6 +32,7 @@ static portMUX_TYPE s_lock=portMUX_INITIALIZER_UNLOCKED;
 static metalio_audio_queue_t s_queue;
 static bool s_ready,s_muted,s_stream_closed=true,s_uart;
 static int s_volume=2;
+static unsigned s_factory_vcom;
 static bool (*s_amplifier)(bool);
 // Worker-owned during playback; init and gated idle cleanup may also touch them.
 static i2s_chan_handle_t s_tx;
@@ -182,6 +183,11 @@ esp_err_t metalio_sound_init(bool (*amp)(bool)) {
         mode=metalio_audio_mode(&io);
     }
     if(!mode) { err=ESP_ERR_TIMEOUT;ESP_LOGW(TAG,"no SET MODE 1 acknowledgement");goto fail; }
+    // One UART owner, before the worker can play and before the panel is powered.
+    // Older module firmware / absent or malformed calibration is nonfatal.
+    if(metalio_audio_read_vcom(&io,&s_factory_vcom))
+        ESP_LOGI(TAG,"factory VCOM: -%u mV (validated record)",s_factory_vcom);
+    else ESP_LOGW(TAG,"factory VCOM unavailable; board default retained");
     // Board bring-up runs on the UI's PSRAM stack, before NVS/cache setup.
     // Start I2S only in the internal-stack worker, on demand; its PA-off
     // pre-roll verifies clocks before enabling the amplifier.
@@ -203,6 +209,12 @@ fail:
         s_amp_gate=NULL;s_control=NULL;
     }
     return err;
+}
+
+bool metalio_sound_vcom(unsigned* mv) {
+    if(!mv || !s_factory_vcom) return false;
+    *mv=s_factory_vcom;
+    return true;
 }
 
 bool tos_board_sound_ready(void) {

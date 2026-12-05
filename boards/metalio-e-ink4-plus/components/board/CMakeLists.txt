@@ -4,6 +4,7 @@ idf_component_register(
         "board.c"
         "metalio_sleep.c"
         "metalio_audio.c"
+        "metalio_vcom.c"
         "metalio_sound.c"
     REQUIRES
         tos_board

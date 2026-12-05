@@ -26,6 +26,8 @@ typedef struct {
 
 typedef enum { METALIO_AUDIO_OK, METALIO_AUDIO_CANCELLED, METALIO_AUDIO_ERROR } metalio_audio_result_t;
 bool metalio_audio_mode(const metalio_audio_control_t* io);
+// Strict read-only factory record; leaves *mv unchanged on failure.
+bool metalio_audio_read_vcom(const metalio_audio_control_t* io, unsigned* mv);
 metalio_audio_result_t metalio_audio_play(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume);
 
 typedef struct { tos_note_t notes[METALIO_AUDIO_NOTES]; int count; uint32_t generation; } metalio_audio_job_t;

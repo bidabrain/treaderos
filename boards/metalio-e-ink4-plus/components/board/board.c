@@ -111,8 +111,7 @@ static const EpdDisplay_t METALIO_DISPLAY = {
 #define LINE_PORCH 4
 #define LINE_END 23
 #define LINE_CKV_HIGH 159
-// 默认 VCOM（-1.20 V）；出厂标定存在蓝牙音频芯片里，读取等实物再做。/ Default VCOM (-1.20 V); the factory
-// calibration lives in the Bluetooth audio chip and reading it waits for hardware.
+// Default -1.20 V when the read-only factory record is absent or invalid.
 #define DEFAULT_VCOM_MV 1200
 // TPS65185 上电顺序（官方固件）。/ TPS65185 power-up order (stock firmware).
 #define TPS_UPSEQ0 0xE4
@@ -554,6 +553,8 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     (void)mount_card();
     const esp_err_t sound=metalio_sound_init(sound_amplifier);
     if(sound!=ESP_OK) ESP_LOGW(TAG,"sound unavailable: %s",esp_err_to_name(sound));
+    unsigned factory_vcom;
+    if(metalio_sound_vcom(&factory_vcom)) epd_set_vcom((int)factory_vcom);
     ESP_LOGI(TAG,"peripherals: touch=%d motion=%d gauge=%d charger=%d rtc=%d frontlight=%d sd=%d",
              s_touch!=NULL,s_acc!=NULL,s_gauge!=NULL,s_charger!=NULL,s_rtc!=NULL,s_light.ready,s_card!=NULL);
     // Read the independent clock even on warm boots, when ESP system time may survive reset.
