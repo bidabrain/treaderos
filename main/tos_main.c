@@ -329,6 +329,18 @@ static void system_face(const char* line1, const char* line2) {
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
 }
 
+// A board returning TIMEOUT has left SD mounted and powered because a worker
+// still owns it. Keep a lock face and let the board's safe shallow fallback wait
+// for a fresh power press; never restart or unmount over that writer.
+static void power_down_busy(void) {
+    system_face("暂时无法休眠", "短按电源键返回桌面");
+    tos_board_light_sleep(false,tos_internal_call);
+    tos_net_resume();
+    launch(&APPS[0],false);
+    app_touch_flush();
+    app_touch_resume();
+}
+
 static void do_system(tos_sys_t what) {
     if (what == TOS_SYS_NONE) return;
     tos_js_stop();
@@ -338,7 +350,7 @@ static void do_system(tos_sys_t what) {
         esp_restart();
     }
     system_face("已关机", "长按电源键约 1 秒开机");
-    tos_board_power_off();
+    if(tos_board_power_off()==ESP_ERR_TIMEOUT) { power_down_busy();return; }
     // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
     esp_restart();
 }
@@ -597,9 +609,10 @@ static void deep_sleep(void) {
     // 锁屏已经在屏上：这时候画好唤醒用的桌面，看不出多花的时间。/ The lock face is up: draw the wake desktop now,
     // where the extra time goes unseen.
     wake_face_save();
-    tos_board_deep_sleep();
+    const esp_err_t result=tos_board_deep_sleep();
     deep_mark_set(false);
     remove(WAKE_FACE);
+    if(result==ESP_ERR_TIMEOUT) { power_down_busy();return; }
     ESP_LOGW(TAG, "deep sleep failed, restarting");
     esp_restart();
 }

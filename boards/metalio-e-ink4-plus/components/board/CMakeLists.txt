@@ -8,6 +8,7 @@ idf_component_register(
     REQUIRES
         tos_board
     PRIV_REQUIRES
+        tos_net
         epdiy
         e0470_epaper_waveform
         tps65185

@@ -25,6 +25,7 @@
 #include "metalio_keys.h"
 #include "metalio_power.h"
 #include "metalio_sound.h"
+#include "tos_net.h"
 
 #include "bq27220.h"
 #include "cx25601n.h"
@@ -720,6 +721,7 @@ static bool locked_read(void* context,uint16_t* input) { (void)context;return ex
 static int64_t locked_now(void* context) { (void)context;return esp_timer_get_time()/1000; }
 
 bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
+    const bool network_parked=tos_net_suspend(2000);
     // Taking the gate is the acknowledgement that no key read is still in flight.
     xSemaphoreTake(s_key_gate,portMAX_DELAY);
     portENTER_CRITICAL(&s_event_lock);
@@ -732,7 +734,7 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     const bool audio_parked=metalio_sound_suspend()==ESP_OK;
     // Light sleep keeps SD powered; writers own their stream flush/close.
     // S31 picolibc fflush(NULL) dereferences NULL instead of flushing all streams.
-    bool ready=audio_parked && internal_call && wait_power_key_up(3000);
+    bool ready=network_parked && audio_parked && internal_call && wait_power_key_up(3000);
     if (s_light.ready && frontlight_pwm_set(&s_light,false,saved.brightness,saved.warmth)!=ESP_OK) ready=false;
     epd_poweroff();
     if (s_panel.fault) ready=false;
@@ -766,6 +768,7 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     (void)wait_power_key_up(3000);
     keys_resume();
     metalio_sound_resume();
+    tos_net_resume();
     if (s_light.ready && tos_board_frontlight_set(&saved)!=ESP_OK) ESP_LOGW(TAG,"frontlight wake restore failed");
     return reason==METALIO_WAKE_PICKUP;
 }
@@ -838,6 +841,7 @@ static esp_err_t enter_deep_sleep(void) {
 }
 
 esp_err_t tos_board_deep_sleep(void) {
+    if(!tos_net_suspend(2000)) return ESP_ERR_TIMEOUT;
     esp_err_t err=prepare_power_down();
     if (err==ESP_OK) err=enter_deep_sleep();
     // The system restarts on a failed deep transition; no stale LCD/card drivers are reused.
@@ -846,6 +850,7 @@ esp_err_t tos_board_deep_sleep(void) {
 }
 
 esp_err_t tos_board_power_off(void) {
+    if(!tos_net_suspend(2000)) return ESP_ERR_TIMEOUT;
     esp_err_t err=prepare_power_down();
     if (err==ESP_OK) {
         for (int train=0;train<2;train++) {

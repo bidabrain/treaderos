@@ -13,6 +13,8 @@
  * namespace tos is written.
  */
 #include "tos_net.h"
+#include "tos_net_jobs.h"
+#include "tos_net_download.h"
 #include "tos_time.h"
 #include "tos_frontlight_config.h"
 
@@ -764,12 +766,12 @@ typedef struct {
 
 // 取消：代数加一，旧代数的请求不再发、正在下的停下。/ Cancelling bumps the generation: older requests are not sent
 // and the one under way stops.
-static volatile uint32_t s_gen;
+
 // 正在写文件的请求的进度。/ Progress of the request writing to a file.
 static volatile int s_prog_job;
 static volatile size_t s_prog_done, s_prog_total;
 
-void tos_net_cancel_all(void) { s_gen++; }
+
 
 bool tos_net_progress(int job, size_t* done, size_t* total) {
     if (!job || s_prog_job != job) return false;
@@ -778,7 +780,7 @@ bool tos_net_progress(int job, size_t* done, size_t* total) {
     return s_prog_job == job;
 }
 
-static bool cancelled(const job_t* j) { return j->cancellable && j->gen != s_gen; }
+static bool cancelled(const job_t* j) { return tos_net_jobs_cancelled(j->gen,j->cancellable); }
 
 static QueueHandle_t s_jobs, s_done;
 static int s_seq;
@@ -1151,7 +1153,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
 
     FILE* out = NULL;
     char tmp[260] = "";
-    if (j->save_to && r->status == 200) {
+    if (j->save_to && r->status == 200 && !cancelled(j)) {
         snprintf(tmp, sizeof(tmp), "%s.part", j->save_to);
         mkdirs_for(tmp);
         errno = 0;
@@ -1207,6 +1209,11 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
                 break;
             }
             const int n = esp_http_client_read(c, out ? buf : buf + len, cap);
+            if (cancelled(j)) {
+                stopped = true;
+                r->err = ESP_ERR_INVALID_STATE;
+                break;
+            }
             if (n < 0) {
                 r->err = ESP_FAIL;
                 break;
@@ -1224,6 +1231,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     } else {
         r->err = ESP_ERR_NO_MEM;
     }
+    if (r->err==ESP_OK && !esp_http_client_is_complete_data_received(c)) r->err=ESP_FAIL;
     if (out) s_prog_job = 0;
     // 读完整、服务器允许 keep-alive 就留着连接，否则关掉只留 TLS 会话。/ Keep the connection when the body was read
     // whole and the server allows keep-alive; otherwise close it and keep only the TLS session.
@@ -1234,15 +1242,11 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     s_keep_live = live;
     snprintf(s_keep_host, sizeof(s_keep_host), "%s", host);
     if (out) {
-        const bool ok = fclose(out) == 0 && r->err == ESP_OK;
+        const bool ok=tos_net_download_finish(out,tmp,j->save_to,r->err==ESP_OK,j->gen);
+        stopped=stopped || cancelled(j);
+        if(!ok && r->err==ESP_OK) r->err=ESP_FAIL;
         heap_caps_free(buf);
         buf = NULL;
-        if (ok) {
-            remove(j->save_to);
-            if (rename(tmp, j->save_to) != 0) r->err = ESP_FAIL;
-        } else {
-            remove(tmp);
-        }
     } else if (buf) {
         buf[len] = 0;
         r->body = buf;
@@ -1294,6 +1298,7 @@ static void task(void* arg) {
             run(&j, &r);
         }
         job_free(&j);
+        tos_net_jobs_finish();
         if (xQueueSend(s_done, &r, pdMS_TO_TICKS(5000)) != pdTRUE) tos_net_free(&r);
     }
 }
@@ -1326,6 +1331,13 @@ esp_err_t tos_net_start(void (*activity)(bool online)) {
     return ESP_OK;
 }
 
+static bool submit_job(job_t* j) {
+    if (!j->path || !tos_net_jobs_acquire(&j->gen)) return false;
+    if (xQueueSend(s_jobs,j,0)==pdTRUE) return true;
+    tos_net_jobs_finish();
+    return false;
+}
+
 int tos_net_submit(const tos_net_req_t* req) {
     if (!s_jobs || !req || !req->path) return 0;
     job_t j = {0};
@@ -1337,9 +1349,8 @@ int tos_net_submit(const tos_net_req_t* req) {
     if (req->app_hash) snprintf(j.app_hash, sizeof(j.app_hash), "%s", req->app_hash);
     if (req->if_none_match) snprintf(j.inm, sizeof(j.inm), "%s", req->if_none_match);
     j.max_body = req->max_body;
-    j.gen = s_gen;
     j.cancellable = true;
-    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+    if (!submit_job(&j)) {
         job_free(&j);
         return 0;
     }
@@ -1352,7 +1363,7 @@ int tos_net_submit_link(int mode) {
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "LINK%d", mode);
     j.path = dup_psram("link");
-    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+    if (!submit_job(&j)) {
         job_free(&j);
         return 0;
     }
@@ -1365,7 +1376,7 @@ int tos_net_submit_scan(void) {
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "SCAN");
     j.path = dup_psram("scan");
-    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+    if (!submit_job(&j)) {
         job_free(&j);
         return 0;
     }
@@ -1378,7 +1389,7 @@ int tos_net_submit_release(void) {
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "RELS");
     j.path = dup_psram("release");
-    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+    if (!submit_job(&j)) {
         job_free(&j);
         return 0;
     }

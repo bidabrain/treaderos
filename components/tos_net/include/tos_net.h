@@ -166,6 +166,12 @@ bool tos_net_take(tos_net_result_t* out);
 /// ones are never sent and the one under way stops, its temporary file removed; their results say "已取消". Transfer
 /// links and Wi-Fi scans are unaffected.
 void tos_net_cancel_all(void);
+/// Gate all new jobs and cancel/drain previously admitted work before removing SD
+/// power or entering sleep. True means every worker stream is closed; false means
+/// timeout and callers MUST keep SD mounted/powered. Admission stays closed on
+/// either result until resume. Call from the UI/lifecycle owner, never the worker.
+bool tos_net_suspend(unsigned timeout_ms);
+void tos_net_resume(void);
 /// 正在写文件的请求的进度：已收 done 字节，共 total 字节（宿主没给长度时为 0）。不是这个请求在下返回 false。
 /// / Progress of a request writing to a file: done bytes received of total (0 when the host gave no length). False when
 /// that request is not the one downloading.
