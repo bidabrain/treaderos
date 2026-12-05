@@ -65,20 +65,20 @@ func emit(v map[string]any) {
 	fmt.Println(string(b))
 }
 
-// 安卓上没有 /etc/resolv.conf，Go 默认去问 [::1]:53（不存在）。androidbin 的 androiddns 能接上系统的 dnsproxyd 时
-// 由它解析；接不上（实测在宿主 App 的子进程里就接不上）时用这里：先问 TOS_DNS 给的手机当前 DNS，再依次问几个
-// 公共 DNS，每次查询换下一个，一个不通就换。/ Android has no /etc/resolv.conf and Go asks [::1]:53 (nothing there) by
-// default. When androidbin's androiddns reaches the system dnsproxyd it resolves; when it cannot (as observed in the
-// host app's child process) this takes over: the phone's current DNS from TOS_DNS first, then a few public resolvers,
-// moving to the next on each query so one that does not answer is skipped.
+// 安卓上没有 /etc/resolv.conf，Go 默认去问 [::1]:53（不存在）；androidbin 的 androiddns 在宿主 App 的子进程里实测也
+// 查不通（探测能连上，真查询不回）。所以没有 /etc/resolv.conf 时一律用这里：先问 TOS_DNS 给的手机当前 DNS，再依次问
+// 几个公共 DNS，每次查询换下一个；UDP 不通时 Go 会自己改用 TCP。启动时用每个服务器查一次控制服务器，结果打进日志。
+// Android has no /etc/resolv.conf and Go asks [::1]:53 (nothing there); androidbin's androiddns was also observed to
+// fail in the host app's child process (its probe connects, real queries get no answer). So without /etc/resolv.conf
+// this always takes over: the phone's current DNS from TOS_DNS first, then a few public resolvers, moving to the next
+// on each query; Go falls back to TCP by itself when UDP fails. At start each server looks up the control server once
+// and the results go to the log.
 func setupDNS() {
-	if net.DefaultResolver.Dial != nil {
-		return // androiddns 已经接管 / androiddns took over
-	}
 	if _, err := os.Stat("/etc/resolv.conf"); err == nil {
 		return
 	}
 	var servers []string
+	seen := map[string]bool{}
 	for _, s := range strings.Split(os.Getenv("TOS_DNS")+",223.5.5.5,119.29.29.29,1.1.1.1,8.8.8.8", ",") {
 		s = strings.TrimSpace(s)
 		if s == "" {
@@ -87,12 +87,14 @@ func setupDNS() {
 		if net.ParseIP(s) != nil {
 			s = net.JoinHostPort(s, "53")
 		}
-		servers = append(servers, s)
+		if !seen[s] {
+			seen[s] = true
+			servers = append(servers, s)
+		}
 	}
 	var mu sync.Mutex
 	next := 0
-	net.DefaultResolver.PreferGo = true
-	net.DefaultResolver.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
 		mu.Lock()
 		s := servers[next%len(servers)]
 		next++
@@ -100,7 +102,28 @@ func setupDNS() {
 		d := net.Dialer{Timeout: 3 * time.Second}
 		return d.DialContext(ctx, network, s)
 	}
-	log.New(os.Stderr, "", 0).Printf("dns: no system resolver; using %s", strings.Join(servers, " "))
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial}
+	logf := log.New(os.Stderr, "", 0).Printf
+	logf("dns: no system resolver; using %s", strings.Join(servers, " "))
+	// 自检：每个服务器单独查一次控制服务器。/ Self-check: each server looks up the control server once.
+	go func() {
+		for _, s := range servers {
+			srv := s
+			r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				d := net.Dialer{Timeout: 3 * time.Second}
+				return d.DialContext(ctx, network, srv)
+			}}
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			t0 := time.Now()
+			ips, err := r.LookupHost(ctx, "controlplane.tailscale.com")
+			cancel()
+			if err != nil {
+				logf("dns check %s: failed after %v: %v", srv, time.Since(t0).Round(time.Millisecond), err)
+			} else {
+				logf("dns check %s: ok %v %v", srv, time.Since(t0).Round(time.Millisecond), ips)
+			}
+		}
+	}()
 }
 
 // 只放行设备接口。先规范化：带 .. 或规范化后变了样的（/v1/../panel/ 这种）一律不放。/ Only the device API passes.
