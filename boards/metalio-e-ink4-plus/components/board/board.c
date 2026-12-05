@@ -36,6 +36,7 @@
 #include "epd_display.h"
 #include "epdiy.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "esp_memory_utils.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
@@ -154,6 +155,15 @@ static uint16_t s_out;  // TCA9555 输出脚当前值 / Current TCA9555 output l
 static int s_vcom_mv = DEFAULT_VCOM_MV;
 static sdmmc_card_t* s_card;
 static int64_t s_card_retry_ms;
+
+// Retained read-only evidence: no calibration/register changes or wake policy.
+#define DEEP_TRACE_MAGIC 0x4d445431u
+static RTC_NOINIT_ATTR struct {
+    uint32_t magic;
+    uint16_t input,output;
+    uint32_t uptime_ms;
+    int irq;
+} s_deep_trace;
 
 static SemaphoreHandle_t s_key_sem;
 static metalio_keys_t s_keys;
@@ -421,6 +431,21 @@ static esp_err_t init_expander(void) {
     cfg.int_gpio = PIN_EXP_INT;
     esp_err_t err = fca9555_init(s_bus, &cfg, &s_exp);
     if (err != ESP_OK) return err;
+    // Sample retained hardware BEFORE normal boot changes latches, directions or
+    // rails. Reading both inputs acknowledges INT only after its level is saved.
+    const int irq_before=gpio_get_level(PIN_EXP_INT);
+    fca9555_map_t raw={0};
+    const esp_err_t sampled=fca9555_read_all(s_exp,&raw);
+    const uint32_t causes=esp_sleep_get_wakeup_causes();
+    ESP_LOGI(TAG,"wake snapshot: causes=0x%lx ext1=0x%llx irq=%d raw=%s in=0x%04x out=0x%04x cfg=0x%04x",
+             (unsigned long)causes,(unsigned long long)esp_sleep_get_ext1_wakeup_status(),irq_before,
+             sampled==ESP_OK ? "ok" : esp_err_to_name(sampled),raw.input,raw.output,raw.config);
+    if((causes&(1u<<ESP_SLEEP_WAKEUP_EXT1)) && s_deep_trace.magic==DEEP_TRACE_MAGIC) {
+        ESP_LOGI(TAG,"deep retained: in=0x%04x out=0x%04x irq=%d uptime=%lu ms changed_inputs=0x%04x",
+                 s_deep_trace.input,s_deep_trace.output,s_deep_trace.irq,(unsigned long)s_deep_trace.uptime_ms,
+                 sampled==ESP_OK ? (raw.input^s_deep_trace.input)&X_INPUT_MASK : 0);
+    }
+    s_deep_trace.magic=0;
     // 先定输出值再改方向；依次恢复 P14、P5 后才访问 SD/TPS。/ Set latches before directions, then restore
     // shared P14 before screen P5; SD and TPS must wait until both have settled.
     s_out = 0;
@@ -837,6 +862,11 @@ static esp_err_t enter_deep_sleep(void) {
     for (int i=0;i<8;i++) park_pin(PIN_DATA[i]);
     // Recheck after cutting peripheral rails; otherwise a stuck line instantly reboots.
     if (!exp_read(&in) || !(in & X_POWER_KEY) || gpio_get_level(PIN_EXP_INT)==0) return ESP_FAIL;
+    s_deep_trace.input=in;s_deep_trace.output=s_out;
+    s_deep_trace.irq=gpio_get_level(PIN_EXP_INT);
+    s_deep_trace.uptime_ms=(uint32_t)(esp_timer_get_time()/1000);
+    s_deep_trace.magic=DEEP_TRACE_MAGIC;
+    ESP_LOGI(TAG,"deep pre-entry: in=0x%04x out=0x%04x irq=%d",in,s_out,s_deep_trace.irq);
     s_internal_call(deep_sleep_call,NULL);
     return ESP_FAIL;
 }
