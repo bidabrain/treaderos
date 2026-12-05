@@ -1397,8 +1397,9 @@ static void draw_box(const frame_t* f, const box_t* b) {
         if (n->value && ticon_known(n->value)) {
             ticon_glyph(r.x + r.width / 2, r.y + r.height / 2, S(50), n->value, ink);
         } else {
+            // 小字保留边缘覆盖，底栏本来就按灰阶更新。/ Preserve small-stroke coverage; dock updates use grayscale.
             text_at(r.x + r.width / 2, r.y + (r.height - S(24)) / 2 - S(2), S(24),
-                    fit(n->text, S(24), r.width - S(8), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, ink, INK_WHITE, true);
+                    fit(n->text, S(24), r.width - S(8), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, ink, INK_WHITE, false);
         }
         return;
     }
