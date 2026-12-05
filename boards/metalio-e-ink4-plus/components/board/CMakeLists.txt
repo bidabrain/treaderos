@@ -3,6 +3,8 @@ idf_component_register(
     SRCS
         "board.c"
         "metalio_sleep.c"
+        "metalio_audio.c"
+        "metalio_sound.c"
     REQUIRES
         tos_board
     PRIV_REQUIRES
@@ -18,6 +20,8 @@ idf_component_register(
         frontlight_pwm
         esp_driver_gpio
         esp_driver_i2c
+        esp_driver_i2s
+        esp_driver_uart
         esp_driver_sdmmc
         sdmmc
         fatfs

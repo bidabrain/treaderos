@@ -24,6 +24,7 @@ publishes nothing. What to check on hardware is listed at the end.
 | 加速度计 / Accelerometer | SC7A20H（浅睡可选拿起唤醒 / optional light-sleep pickup wake） | `drivers/sc7a20h` |
 | 前光 / Frontlight | GPIO6/7 冷暖双色，20 kHz PWM，物理总占空比上限 10% | `drivers/frontlight_pwm` |
 | 时钟 / RTC | PCF8563，0x51，UTC，2000..2099 | `drivers/pcf8563` |
+| 声音 / Sound | 外置音频模块、NS4150 功放；UART1 + I2S0 从机 | `components/board/metalio_audio.c`、`metalio_sound.c` |
 | TF 卡 / TF card | SDMMC 1 线 / 1-bit，20 MHz | ESP-IDF |
 
 板级实现在 `components/board/board.c`。按键：边框三个虚拟键按位置对应 返回 / 主页 / 最近（和小纸 Pico 屏下三键一样）；
@@ -46,6 +47,26 @@ publishes nothing. What to check on hardware is listed at the end.
 - “关于”显示设备名；本板更新页不提供小纸 Pico 的网页升级入口，继续使用对应的测试包。
 
 阅读、电量、前光、RTC 与睡眠的实际效果均需按下文逐项验收，编译通过不代表功耗或续航已测定。
+
+## 声音输出 / Sound output
+
+原生声音驱动接入既有 `os.sound` 与“设置 › 声音”，支持提示音、音序、触摸音及低/中/高三档音量。
+最多拷贝 64 个音符，每个最长 2000 ms；0 Hz 为休止，频率必须小于 8000 Hz。接收后在片内栈后台任务播放，
+新音序替换旧音序，停止和休眠取消尚未开始的任务。音频失败不阻止桌面启动。
+
+引脚与协议依据 [Plus 官方配置](https://github.com/CloudZao/Metalio-E-INK4-Plus/blob/2742932aa324ee3b08280068e1be2b961400969e/main/boards/metalio-e-ink4-plus/config.h)
+和[官方音频协议](https://github.com/CloudZao/Metalio-E-INK4-Plus/blob/2742932aa324ee3b08280068e1be2b961400969e/docs/ble_chip-audio-protocol.md)：
+UART1 TX39/RX38，115200 8N1；发送 `AT+RX=2` 后等 700 ms，再发送 `AT+MODE=1`，必须收到完整 `SET MODE 1`。
+I2S0 是 16 kHz、Philips 32 位立体声从机，BCLK42/WS43/DOUT44，左右槽输出相同 PCM；首轮只申请 TX，不开放录音。
+开机只确认模块模式并准备播放任务，不在 NVS/缓存初始化前试跑 I2S。
+I2S 在片内栈播放任务中按需申请；每次先在功放关闭时确认静音写入能推进，缺少外部时钟时有界失败。
+
+功放只操作 TCA P0.4，完成、停止、取消和错误时关闭并释放 I2S。休眠前排空后台操作、将音频通信脚置为无上下拉输入，
+浅睡唤醒恢复 UART 引脚；清理失败时拒绝进入睡眠。音频不切断共享 P1.4，也不发送尚未验证的模块低功耗/复位命令。
+功放从关闭状态启动时，先保持 300 ms 静音再输出音符；这段等待也可取消，避免短音在模拟功放就绪前结束。
+模块低功耗、录音、蓝牙配对及耳机路由不在本轮范围，待机电流仍需仪器测量。
+
+当前驱动和协议/PCM/取消测试已实现，固件构建通过，听感及睡眠实物验收结果见[验证记录](../../docs/METALIO_VALIDATION.md)。
 
 The board implementation is `components/board/board.c`. Keys: the three bezel keys map by position to back / home /
 recent (as Read Pico's three keys below the panel); the volume keys turn pages while reading or viewing pictures
@@ -95,6 +116,7 @@ download mode and write the backup back from 0x0.
 
 ## 实物上要确认 / To check on hardware
 
+- 声音：启用提示音、三档音量、8 ms 触摸音、音序/休止/替换/停止、重复锁屏恢复，以及联网/读卡/刷屏时的稳定性。
 - 屏幕：每行开头的占位字节（现在 0 个，与官方和当前 CrossMux 的 S31 路径一致）、4 像素一组的位序（看 1 像素宽的竖线）、
   SPV 之后的延时（看顶部几行）、实际像素钟 20 MHz、刷新有没有供数不足、DU / GL16 的残影。
 - VCOM：现在用默认 1200 mV；出厂标定存在蓝牙音频芯片里（UART，`AT+RDATA=470`），读取还没做。

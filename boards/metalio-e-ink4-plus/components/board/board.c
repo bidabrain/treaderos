@@ -24,6 +24,7 @@
 #include "metalio_sleep.h"
 #include "metalio_keys.h"
 #include "metalio_power.h"
+#include "metalio_sound.h"
 
 #include "bq27220.h"
 #include "cx25601n.h"
@@ -80,6 +81,7 @@ static const gpio_num_t PIN_DATA[8] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_10, GPIO
 #define X_VCOM_CTRL FCA9555_P00
 #define X_PWRUP FCA9555_P01
 #define X_WAKEUP FCA9555_P02
+#define X_PA_EN FCA9555_P04
 #define X_SCREEN_EN FCA9555_P05  // 屏幕和摄像头电源 / Screen and camera rail
 #define X_PWR_GOOD FCA9555_P07   // 输入 / Input
 #define X_VOL_UP FCA9555_P10     // 输入，低有效 / Input, active low
@@ -396,6 +398,10 @@ static void key_task(void* arg) {
 
 /* ---- 开机 / Bring-up ---- */
 
+static bool sound_amplifier(bool enabled) {
+    return exp_write(X_PA_EN,enabled ? X_PA_EN : 0);
+}
+
 static void release_holds(void) {
     // 深睡时锁住的脚开机后还锁着，会把总线拉死。/ Pins latched for deep sleep stay latched after reset and would
     // pin the bus.
@@ -545,6 +551,8 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     if (frontlight_pwm_init(&s_light, GPIO_NUM_6, GPIO_NUM_7) != ESP_OK) ESP_LOGW(TAG, "frontlight unavailable");
     init_keys();
     (void)mount_card();
+    const esp_err_t sound=metalio_sound_init(sound_amplifier);
+    if(sound!=ESP_OK) ESP_LOGW(TAG,"sound unavailable: %s",esp_err_to_name(sound));
     ESP_LOGI(TAG,"peripherals: touch=%d motion=%d gauge=%d charger=%d rtc=%d frontlight=%d sd=%d",
              s_touch!=NULL,s_acc!=NULL,s_gauge!=NULL,s_charger!=NULL,s_rtc!=NULL,s_light.ready,s_card!=NULL);
     // Read the independent clock even on warm boots, when ESP system time may survive reset.
@@ -721,9 +729,10 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     const tos_frontlight_t saved={s_light.enabled,s_light.brightness,s_light.warmth};
     sleep_context_t ctx={.call=internal_call};
     metalio_wake_t reason=METALIO_SLEEP_ERROR;
+    const bool audio_parked=metalio_sound_suspend()==ESP_OK;
     // Light sleep keeps SD powered; writers own their stream flush/close.
     // S31 picolibc fflush(NULL) dereferences NULL instead of flushing all streams.
-    bool ready=internal_call && wait_power_key_up(3000);
+    bool ready=audio_parked && internal_call && wait_power_key_up(3000);
     if (s_light.ready && frontlight_pwm_set(&s_light,false,saved.brightness,saved.warmth)!=ESP_OK) ready=false;
     epd_poweroff();
     if (s_panel.fault) ready=false;
@@ -756,6 +765,7 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     }
     (void)wait_power_key_up(3000);
     keys_resume();
+    metalio_sound_resume();
     if (s_light.ready && tos_board_frontlight_set(&saved)!=ESP_OK) ESP_LOGW(TAG,"frontlight wake restore failed");
     return reason==METALIO_WAKE_PICKUP;
 }
@@ -766,6 +776,7 @@ static esp_err_t prepare_power_down(void) {
     s_keys_paused=true;
     portEXIT_CRITICAL(&s_event_lock);
     gpio_isr_handler_remove(PIN_EXP_INT);
+    if(metalio_sound_suspend()!=ESP_OK) return ESP_FAIL;
     if (!wait_power_key_up(3000)) return ESP_FAIL;
     if (s_light.ready && frontlight_pwm_set(&s_light,false,s_light.brightness,s_light.warmth)!=ESP_OK) return ESP_FAIL;
     if (s_acc && (sc7a20h_disable_motion(s_acc)!=ESP_OK || sc7a20h_power_down(s_acc)!=ESP_OK)) return ESP_FAIL;
@@ -882,23 +893,6 @@ esp_err_t tos_board_frontlight_set(const tos_frontlight_t* state) {
     if (!state) return ESP_ERR_INVALID_ARG;
     return frontlight_pwm_set(&s_light,state->enabled,state->brightness,state->warmth);
 }
-
-/* ---- 声音 / Sound ---- */
-
-// 还没接这块板的发声硬件：先报没有。/ The board's sound hardware is not wired up yet: report none.
-bool tos_board_sound_ready(void) { return false; }
-
-esp_err_t tos_board_sound_play(const tos_note_t* notes, int count) {
-    (void)notes;
-    (void)count;
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
-void tos_board_sound_stop(void) {}
-
-bool tos_board_sound_busy(void) { return false; }
-
-void tos_board_sound_set_volume(int level) { (void)level; }
 
 /* ---- TF 卡 / TF card ---- */
 
