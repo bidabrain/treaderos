@@ -61,6 +61,7 @@ before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "tos-host-"));
   process.env.LOG_STDOUT = "0";
   process.env.CALL_TIMEOUT_MS = "3000";
+  process.env.LAN_PORT = "0";   // 测试不占局域网端口 / Tests leave the LAN port alone
   host = createHost({ dataDir, adminPassword: PASSWORD });
   await new Promise((r) => host.server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${host.server.address().port}`;

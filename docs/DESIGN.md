@@ -121,7 +121,7 @@ Wi-Fi without a TF card.
 
 结论：1.5 MB 的默认 JS 堆对普通应用绰绰有余，以后可以降到 1 MB，给原生组件多留空间；死循环 2 秒内被打断、内存用光、未处理的错误都只结束应用、回到桌面。
 
-**应用区（P4b 起）**：开机先换上 TF 卡字体，再从 PSRAM 最大的连续块里一次划出应用区（给系统留 1.5 MB，最多 4.5 MB），之后每个应用都用这一块，不会因为碎片打不开。应用打开时，开头是它的 JS 堆（manifest 的 `memory`，默认 1.5 MB），后面剩下的部分给系统组件当这个应用的“原生区”（`tos_js_native_calloc`）：0.0.15 以前拼音词库（约 1.1 MB）打开键盘时读进这里，关键盘就放掉；0.0.15 起词库编进固件、直接从 flash 读，不再占这块；应用退出时整块作废，什么都不用还。所以装多少应用、用不用键盘，系统那份内存都不变。
+**应用区（P4b 起）**：开机先换上 TF 卡字体，再从 PSRAM 最大的连续块里一次划出应用区（0.0.22 起大小按 PSRAM 总量定，见 `components/tos_mem`：8 MB 的板子 3 MB，给系统至少留总量的 1/5、不少于 1.5 MB；以前是“当时最大的块减 1.5 MB、最多 4.5 MB”，别处省下的内存会被它吞掉），之后每个应用都用这一块，不会因为碎片打不开。应用打开时，开头是它的 JS 堆（manifest 的 `memory`，默认 1.5 MB），后面剩下的部分给系统组件当这个应用的“原生区”（`tos_js_native_calloc`）：0.0.15 以前拼音词库（约 1.1 MB）打开键盘时读进这里，关键盘就放掉；0.0.15 起词库编进固件、直接从 flash 读，不再占这块；应用退出时整块作废，什么都不用还。所以装多少应用、用不用键盘，系统那份内存都不变。
 
 ---
 
@@ -303,7 +303,7 @@ ui.render({
 | `grid` | 封面网格，`cells`（`image` 卡上图片路径、`text`、`badge`），缩略图缓存最近 12 张 |
 | `post` | 帖子卡片（照 Treader 的小红书、微博、X 列表）：`author`、`meta`、`text`（`lines` 行）、`image`（`imageLeft` 放左边，否则在正文下面）、`foot`、`dot`、`avatar: false`（评论），一张卡不跨页 |
 | `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |
-| 页面的 `dock` | 贴底的底栏（白底、上边一道细线），`[{text, icon, onTap}]` 最多 5 个，每页都在；有底栏时翻页条在底栏上方。应用的常用操作（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传）都放底栏，右上角不放按钮。图标除了应用图标还有 search、refresh、trash、store、list、grid |
+| 页面的 `dock` | 贴底的底栏（白底、上边一道细线），`[{text, icon, onTap}]` 最多 5 个，每页都在。0.0.22 起底栏和翻页键合成贴底的一条：左边是底栏按钮（只画图标，没有图标的才写名字），右边固定一对上下翻页键（胶囊，只有一页或到头时变灰）；没有底栏的页面这一条只有翻页键；全屏页不画翻页键。以前底栏占整条、翻页条另起一行在它上方，两条共 216 点高。应用的常用操作（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传）都放底栏，右上角不放按钮。图标除了应用图标还有 search、refresh、trash、store、list、grid |
 | `text` | 正文，支持段落、粗体、灰字；长文按页显示 |
 | `image` | `src`（包内资源 / 远程资源 / 缓存键）、`fit` |
 | `button` / `toggle` / `progress` | 常规控件 |
@@ -325,7 +325,7 @@ ui.render({
 3. 按下态由系统在触摸瞬间直接画（不等 JS），JS 处理完再提交新树。
 4. 应用可以提示 `ui.refresh("full")`，但不能直接选波形。
 
-显示大小（正常 / 大 / 特大）、语言、字体由系统统一应用，应用不用管。字体：开机用 Treader 设置里选的 TF 卡字体（只读 Treader 的 NVS），没有就用卡上 `fonts/` 里排第一的 TTF，都没有才用内置子集（缺字）。
+显示大小（正常 / 大 / 特大）、语言、字体由系统统一应用，应用不用管。字体：开机用 Treader 设置里选的 TF 卡字体（只读 Treader 的 NVS），没有就用卡上 `fonts/` 里排第一的 TTF，都没有用内置字体。内置字体是思源宋体可变字体的中日韩常用字子集（GB2312、JIS X 0208、KS X 1001 全部字符加源码里出现的字，约 10.5 MB，`tools/make_builtin_font.py` 生成），直接在 flash 里读。卡上的字体和内置的是同一家族（按 name 表的家族名，比如完整版思源宋体）时用内置的，内置没有的生僻字用到时才从卡上那份补（只记表位置、直接读卡几小段，查过的字记在 128 项的小表里）。字体引擎（stb_truetype）的字符→字形、字宽、轮廓位置、可变字重的变化数据位置都按需读，不整张进内存：内置字体直接查 flash；卡上字体只建一张 128 KB 的基本平面字符表和每字形 2 字节的字宽表；交给 stb_truetype 的工作字体只有 48 个槽（要画的字和它的部件，部件编号改成槽号）。板子 flash 不够放内置字体时在 `board.cmake` 里 `set(BOARD_BUILTIN_FONT builtin-ui.ttf)` 改用只有界面文字的小字体。
 
 ---
 
@@ -444,6 +444,8 @@ separate from the Tomato, WeRead and WEBTOON apps.
 
 **睡眠与锁屏**（照 Treader）：多久不碰自动锁屏（1 / 2 / 5 / 10 分钟 / 从不，默认 2 分钟）；锁屏时三选一（照 Treader）：浅睡（短按电源键回到当前页）、深睡（PMU 拉低主机使能断电，锁屏画面下面写“短按电源键开机”，短按开机重新启动）、关机（PMU 关机，长按约 1 秒开机）；`lock_mode` 0 浅睡、1 关机、2 深睡。传文件开着、应用有没回来的联网请求、后台在复制或删除时不算空闲。**抬起唤醒**（照 Treader，默认关）：浅睡锁屏前打开加速度计的运动中断（INT1，自己的引脚），等它安静下来才当唤醒源，刚睡下 80 毫秒内的晃动算放下时的余震不算，一直静不下来就只用按键；醒来把加速度计恢复成睡前的状态。深睡和关机时主机断电，拿起不会醒。存在 `config.json` 的 `lock_idle` / `lock_mode` / `pickup_wake`，JS 接口（只有桌面）：`os.power.get()` → `{idle, mode, pickup}` / `os.power.set({idle, mode, pickup})`。闹钟唤醒还没做（要在真机上调 PMU 闹钟）。
 
+**回桌面**（0.0.22 起）：桌面每次从首页启动画好后，把屏上画面游程压缩存在 PSRAM（有对话框时不存，压缩后超过 256 KB 不存）；按 Home 回桌面首页时先把它解开、画上现在的状态栏、整页 GL16 刷上去，再启动桌面脚本，脚本画出的第一张和屏上逐字节一样就不刷，不一样照常整页 GL16（只有变了的点会动）并丢掉期间按存图点的触摸。桌面脚本（内置、源码在固件里）开机后第一次启动时编成 QuickJS 字节码留在 PSRAM，之后直接载入；字节码只在本机内存里，不落卡，卡上的应用照旧每次解析源码。深睡唤醒同一套思路：深睡前把锁屏画面和画好的桌面首页存到卡上，醒来锁屏读进 back（屏上现状）、桌面读进 front 先刷出来。
+
 **锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。
 Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level and one folder down); a tap offers a full-screen preview and "set as wallpaper", or "no wallpaper". Locking draws it filling the screen like a comic page, falling back to TreaderOS when unset, missing or undecodable. Launcher-only JS: `os.wallpaper.get()` and `os.wallpaper.set(name)` with `name` relative to `pictures/`, `""` for none.
 
@@ -491,7 +493,7 @@ Any app can call `ui.transfer`: the system shows a full-screen page with QR code
 
 图标风格（0.0.17 起）：浅灰圆角方块，中间一个黑色扁平图形，没有渐变和阴影，墨量少、切页残影少；以前是 Firefox OS 式的深灰圆形图块。manifest 的 `icon` 可以是内置图形名（`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`），或照官方图标做的 `weread`（摊开的书，黑底）、`weibo`（眼睛和信号弧，浅底深图）、`xhs`（“小红书”字标，黑底，官方图标本身就是字）、`x`（黑底）；也可以是包里的图片路径（如 `assets/icon.png`，裁成圆角方块）；都没有就是通用的 `app` 图形，图块上不写字。画好的图块按图标和边长缓存在 PSRAM。底栏按钮只画深色图形。
 
-**屏下三键照安卓**：左键返回（键盘开着时是取消）、中键 Home（回桌面首页，按住 0.5 秒是整屏 GC16 刷新）、右键“最近”（最近打开过的应用，新的在前，点一下接着用，可以清空）。阅读页（看书、漫画、大图）也一样：翻页靠点屏幕左右，左键返回时先收起工具条、目录、菜单，在正文就退出阅读页回到原来的应用。按 Home 或右键离开阅读页时，系统先关掉阅读页、把位置交给应用（和点返回一样），再回桌面。“最近”只存在内存里、只记打开成功的应用、不含桌面；每次重读应用列表（装、卸、换卡）都去掉已经不在的，所以卸掉的应用不会出现；重新装回来的也要打开一次才回到“最近”。桌面排列里卸掉的应用一起去掉。
+**屏下三键照安卓**：左键返回（键盘开着时是取消）、中键 Home（回桌面首页，按住 0.5 秒是整屏 GC16 刷新）、右键向下翻页（0.0.22 起：和点底部那条的下一页键一样，翻不了时什么都不做，阅读页里是下一页；以前是“最近”，系统不跑多任务，这一下只会误按，桌面里的“最近”页现在没有入口）。阅读页（看书、漫画、大图）也一样：翻页靠点屏幕左右，左键返回时先收起工具条、目录、菜单，在正文就退出阅读页回到原来的应用。按 Home 离开阅读页时，系统先关掉阅读页、把位置交给应用（和点返回一样），再回桌面。“最近”只存在内存里、只记打开成功的应用、不含桌面；每次重读应用列表（装、卸、换卡）都去掉已经不在的，所以卸掉的应用不会出现；重新装回来的也要打开一次才回到“最近”。桌面排列里卸掉的应用一起去掉。
 
 Keys follow Android: left is Back, middle is Home (hold 0.5 s for a full refresh), right is Recents; in the reading page left and right still turn pages, and leaving it with Home or Recents first hands the position to the app. Recents lives in memory, records only successful launches, never the launcher, and drops apps that are no longer installed on every reread of the app list.
 
@@ -693,6 +695,8 @@ export async function feed(ctx) {
 ### 11.5 部署
 
 **一个地址、一个端口**：设备只连宿主这一个地址（一个端口，或一条 cloudflared 隧道），所有应用按路径 `/v1/apps/<id>/…` 区分。新增应用只是在面板里装一个包，不开新端口、不改设备设置；设备里也只需要填一次宿主地址并配对。
+
+**局域网直连**（0.0.22 起，`components/tos_net` 的 `lan_check`，宿主 `host/src/lan.js`）：宿主在局域网端口（默认 8091）另开一个只放设备接口的 HTTPS，证书是宿主自己生成的 EC P-256 自签名证书。设备经平常的地址调 `/v1/lan` 拿到局域网地址、端口和这张证书，只试和自己同一网段的地址，`/v1/lan/ping` 通了才换过去，之后所有请求都走它，只认这张证书（地址是 IP，不比对名字）。局域网请求连不上时那一个请求马上改走平常的地址重发，十分钟内不再试；换 Wi-Fi、换宿主、重新配对都重新判断。Docker 宿主的局域网地址由 `LAN_ADDRESS` 给，安卓宿主由 App 每 30 秒写进 `host/lan-addr.txt`。
 
 Docker 一键部署：宿主 + 面板（安装 / 升级 / 删除应用包、看日志、填密钥、配对设备）+ 可选 cloudflared，见 [host/README.md](../host/README.md)。也可以装安卓 App 在手机上跑同一份宿主代码（nodejs-mobile + 内置番茄下载器，浏览器用手机的 WebView，见 [host/android/README.md](../host/android/README.md)）。小红书、微博、X、WEBTOON、微信读书的抓取都在各自应用的 `server.js` 里直接做，不再需要 Treader 的 rednote / weibo / x / webtoon 服务器；番茄书库调用户自己部署的 Tomato-Novel-Downloader（地址填在应用设置里）。
 

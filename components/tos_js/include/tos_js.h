@@ -114,6 +114,9 @@ bool tos_js_start(const tos_js_app_t* app);
 /// 下次打开桌面时先显示哪一页（"recents" 是最近用过的应用，NULL 或 "" 是首页）。/ The page the launcher shows first
 /// next time it opens ("recents" for recent apps, NULL or "" for home).
 void tos_js_set_start_page(const char* page);
+/// 下次启动桌面时是不是开在首页（没指定或指定 "home"）。/ Whether the next launcher start opens on the home page
+/// (none given, or "home").
+bool tos_js_start_page_home(void);
 /// 传文件页要画的内容（ui.transfer 开着、有变化时返回 true）；主循环拿去 tos_ui_xfer_show。/ What the transfer page
 /// should show (true while ui.transfer is open and something changed); the loop passes it to tos_ui_xfer_show.
 bool tos_js_take_xfer(tos_xfer_view_t* out);

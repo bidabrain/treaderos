@@ -31,12 +31,19 @@ services:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       PORT: 8090
+      # 局域网直连：设备和宿主在同一个 Wi-Fi 时直接连到这个地址（填 NAS / 电脑的局域网 IP，比如 192.168.1.20），
+      # 不绕外网隧道，快很多；不填就一直走隧道。/ LAN direct: devices on the same Wi-Fi connect to this address (the
+      # NAS / computer LAN IP, such as 192.168.1.20) instead of going round the tunnel, much faster; leave empty to
+      # always use the tunnel.
+      LAN_ADDRESS: ${LAN_ADDRESS:-}
       TZ: ${TZ:-Asia/Shanghai}
       # 老的 .env 里填过 TUNNEL_TOKEN：第一次启动自动当作面板里的“我的隧道”。/ A TUNNEL_TOKEN from an old .env becomes
       # the panel's "my tunnel" on first start.
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     ports:
       - "${HOST_PORT:-8090}:8090"
+      # 局域网直连的 HTTPS（只有设备接口）。/ HTTPS for LAN direct (device API only).
+      - "${LAN_PORT:-8091}:8091"
     volumes:
       - ./data:/data
 

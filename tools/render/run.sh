@@ -14,7 +14,7 @@ set -euo pipefail
 OUT=${OUT:-build/render}
 OBJ=build/render-obj
 mkdir -p "$OUT" "$OBJ" build/sdcard/TreaderOS
-INC="-Icomponents/tos_book/include -Icomponents/tos_pkg/include -Icomponents/tos_book -Icomponents/tos_book/vendor -Icomponents/pinyin_ime/include -Itools/render/stubs -Idrivers/epdiy/src -Idrivers/epdiy/include -Icomponents/tos_ui/include -Icomponents/tos_font/include -Icomponents/tos_font -Imain/demo"
+INC="-Icomponents/tos_book/include -Icomponents/tos_pkg/include -Icomponents/tos_book -Icomponents/tos_book/vendor -Icomponents/pinyin_ime/include -Itools/render/stubs -Idrivers/epdiy/src -Idrivers/epdiy/include -Icomponents/tos_ui/include -Icomponents/tos_font/include -Icomponents/tos_mem/include -Icomponents/tos_font -Imain/demo"
 CFLAGS="-std=gnu11 -O1 -g -w -include tools/render/host_fs.h"
 if [ "$(uname -s)" = Darwin ]; then
     python3 tools/render/embed_macos.py components/tos_font/assets/builtin.ttf builtin_ttf "$OBJ/builtin_ttf.o"
@@ -35,6 +35,13 @@ gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos
     components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
     main/demo/tos_demo.c "$OBJ/builtin_ttf.o" "$OBJ/pinyin_lexicon.o" -lz -lm -o "$OBJ/render"
 "$OBJ/render" "$OUT"
+
+# 生僻字补字（要完整版思源宋体：TOS_FONT_FULL=<路径>）。/ Rare-character filling (needs the full Noto Serif CJK SC:
+# TOS_FONT_FULL=<path>).
+if [ -n "${TOS_FONT_FULL:-}" ]; then
+    gcc $CFLAGS $INC tools/render/font_fallback_test.c components/tos_font/ttf_font.c "$OBJ/builtin_ttf.o" -lm -o "$OBJ/font_fallback"
+    "$OBJ/font_fallback" "$OUT"
+fi
 
 # TXT 目录快路扫描和逐字扫描逐条对照（含存下的目录、追加后接着扫）。/ The fast TXT index scan checked entry for entry
 # against the character scan (with the stored index and continuing after an append).

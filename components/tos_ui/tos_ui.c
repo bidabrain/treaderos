@@ -144,18 +144,25 @@ void tos_ui_set_scale(int pct) { s_scale = pct < 100 ? 100 : pct > 150 ? 150 : p
 int tos_ui_scale(void) { return s_scale; }
 static int S(int v) { return (v * s_scale + 50) / 100; }
 
-// 有底栏的页面：底栏贴底，翻页条在底栏上方；没有标题、返回和按钮的页面（桌面）标题栏只留状态栏的高度。
-// Pages with a dock keep it at the bottom with the pager above it; a page with no title, back or actions (the
-// launcher) keeps only the status bar's height for its header.
+// 底部一条（2026-12 起）：左边是底栏按钮（只画图标），右边固定一对上下翻页键，翻不了时变灰；没有底栏的页面这一条
+// 只有翻页键。以前底栏占整条、翻页条另起一行压在它上面，两条一共要 216 点高，网格页常常少一行。没有标题、返回和
+// 按钮的页面（桌面）标题栏只留状态栏的高度。
+// The bottom bar (from 2026-12): dock buttons on the left (pictograms only) and a fixed pair of up / down page keys on
+// the right, grayed when they cannot turn; pages without a dock show only the page keys there. The dock used to take
+// the whole bar with the pager as its own row above it, 216 points between them, often costing grid pages a row. A
+// page with no title, back or actions (the launcher) keeps only the status bar's height for its header.
 static bool s_dock, s_bare, s_full;
-static int dock_h(void) { return S(120); }
+static bool s_bar_dock;   // 屏上那条底栏画的时候有没有底栏按钮 / Whether the bar on screen was drawn with a dock
+static int s_bar_page;    // 屏上翻页键按哪一页画的 / The page the on-screen page keys were drawn for
+static int dock_h(void) { return S(96); }
 static EpdRect dock_rect(void) { return (EpdRect){0, s_h - dock_h(), s_w, dock_h()}; }
 static int header_h(void) { return s_full ? 0 : s_bare ? S(56) : S(132); }
 static int pager_h(void) { return S(88); }
+static int bar_h(void) { return s_dock ? dock_h() : pager_h(); }
 static int body_top(void) { return s_full ? 0 : header_h() + S(8); }
-// 全屏页不留翻页条（frame 这类一页放得下的）。/ Full-screen pages leave no pager space (frames and the like fit on one
-// page).
-static int body_bottom(void) { return s_full ? (s_dock ? dock_rect().y - S(8) : s_h) : (s_dock ? dock_rect().y : s_h) - pager_h() - S(8); }
+// 全屏页不留翻页键（frame 这类一页放得下的），有底栏也只画按钮。/ Full-screen pages leave no page keys (frames and
+// the like fit on one page); a dock there has buttons only.
+static int body_bottom(void) { return s_full ? (s_dock ? dock_rect().y - S(8) : s_h) : s_h - bar_h() - S(8); }
 static int content_w(void) { return s_w - 2 * MARGIN; }
 
 /* ---- 格子 / Boxes ---- */
@@ -850,12 +857,16 @@ static void layout_dialog(frame_t* f, const tos_node_t* d) {
 // DOCK_PAGE) and share the bar evenly.
 #define DOCK_PAGE (-2)
 
+static EpdRect pager_prev(void);
+
 static void layout_dock(frame_t* f, const tos_node_t* d) {
     int count = 0;
     for (const tos_node_t* k = d->child; k; k = k->next) count += k->kind == TOS_BUTTON;
     if (!count) return;
     const EpdRect r = dock_rect();
-    const int pad = MARGIN / 2, w = (r.width - 2 * pad) / count;
+    // 按钮平分翻页键左边那段；全屏页没有翻页键，平分整条。/ Buttons share the part left of the page keys; full-screen
+    // pages have no page keys and share the whole bar.
+    const int pad = MARGIN / 2, right = s_full ? r.width - pad : pager_prev().x - S(8), w = (right - pad) / count;
     int i = 0;
     for (const tos_node_t* k = d->child; k; k = k->next) {
         if (k->kind != TOS_BUTTON) continue;
@@ -1266,11 +1277,15 @@ static void draw_box(const frame_t* f, const box_t* b) {
         return;
     }
     case BX_DOCK: {
-        const int g = S(50), cy = r.y + S(12) + g / 2;
+        // 只画图标，名字不写（底栏右边让给了翻页键）；没有图标的按钮才写名字。/ Pictogram only, no name (the right
+        // of the bar went to the page keys); a button without a pictogram shows its name instead.
         const uint8_t ink = (n->flags & TOS_F_DISABLED) ? INK_GRAY : INK_BLACK;   // 变灰不能点 / Grayed out
-        ticon_glyph(r.x + r.width / 2, cy, g, n->value, ink);
-        text_at(r.x + r.width / 2, cy + g / 2 + S(8), S(22), fit(n->text, S(22), r.width - S(8), buf, sizeof(buf)),
-                EPD_DRAW_ALIGN_CENTER, ink, INK_WHITE, true);
+        if (n->value && ticon_known(n->value)) {
+            ticon_glyph(r.x + r.width / 2, r.y + r.height / 2, S(50), n->value, ink);
+        } else {
+            text_at(r.x + r.width / 2, r.y + (r.height - S(24)) / 2 - S(2), S(24),
+                    fit(n->text, S(24), r.width - S(8), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, ink, INK_WHITE, true);
+        }
         return;
     }
     case BX_CELL: {
@@ -1463,38 +1478,77 @@ static void draw_header(const tos_node_t* page) {
     }
 }
 
-// 翻页条：“‹  2 / 5  ›”，有底栏时在底栏上方。/ Pager: "‹  2 / 5  ›", above the dock when there is one.
-static int pager_y(void) { return (s_dock ? dock_rect().y - S(8) : s_h) - pager_h(); }
-static EpdRect pager_rect(void) { return (EpdRect){0, pager_y(), s_w, pager_h()}; }
-static EpdRect pager_prev(void) { return (EpdRect){MARGIN, pager_y() + S(12), S(64), S(64)}; }
-static EpdRect pager_next(void) { return (EpdRect){s_w - MARGIN - S(64), pager_y() + S(12), S(64), S(64)}; }
+// 翻页键：底部那条右边一个胶囊，左半上一页、右半下一页。/ Page keys: a capsule at the right of the bottom bar, the
+// left half for the previous page and the right half for the next.
+static int pager_cy(void) { return s_h - bar_h() / 2; }
+static EpdRect pager_next(void) { return (EpdRect){s_w - MARGIN - S(80), pager_cy() - S(32), S(80), S(64)}; }
+static EpdRect pager_prev(void) { return (EpdRect){s_w - MARGIN - 2 * S(80), pager_cy() - S(32), S(80), S(64)}; }
+static EpdRect pager_rect(void) {
+    const EpdRect pv = pager_prev();
+    return (EpdRect){pv.x - S(8), s_h - bar_h(), s_w - pv.x + S(8), bar_h()};
+}
 
-// 两边是圆形箭头，中间是页码；页数不多（7 页以内）时页码前面再画一排点，当前页是一小段横条。/ Round arrows on both
-// sides and the page number between; with few pages (7 or fewer) a row of dots precedes the number, the current page
-// a short bar.
-static void draw_pager(const frame_t* f) {
-    if (f->pages <= 1) return;
-    char label[32];
-    snprintf(label, sizeof(label), "%d / %d", s_page + 1, f->pages);
-    const EpdRect pv = pager_prev(), nx = pager_next();
-    const uint8_t pc = s_page > 0 ? INK_BLACK : INK_LINE, nc = s_page + 1 < f->pages ? INK_BLACK : INK_LINE;
-    stroke_round(pv, pv.height / 2, S(2), pc, INK_WHITE);
-    stroke_round(nx, nx.height / 2, S(2), nc, INK_WHITE);
-    chevron(pv.x + pv.width / 2, pv.y + pv.height / 2, S(24), -1, S(4), pc);
-    chevron(nx.x + nx.width / 2, nx.y + nx.height / 2, S(24), 1, S(4), nc);
-    const int px = S(26), lw = ttf_text_width_px(px, label), cy = pv.y + pv.height / 2;
-    const int dot = S(12), bar = S(30), gap = S(10);
-    const int dots_w = f->pages <= 7 ? (f->pages - 1) * (dot + gap) + bar + S(20) : 0;
-    int x = s_w / 2 - (dots_w + lw) / 2;
-    if (dots_w) {
-        for (int i = 0; i < f->pages; i++) {
-            const int w = i == s_page ? bar : dot;
-            fill_round((EpdRect){x, cy - dot / 2, w, dot}, dot / 2, i == s_page ? INK_BLACK : INK_LINE);
-            x += w + gap;
-        }
-        x += S(20) - gap;
+// 竖向的箭头：dir 1 朝下，-1 朝上。/ A vertical chevron: dir 1 points down, -1 up.
+static void chevron_v(int cx, int cy, int size, int dir, int t, uint8_t c) {
+    const int half = size / 2, depth = size / 4;
+    for (int i = 0; i <= half; i++) {
+        const int y = cy + dir * (depth * 2 * i / half - depth);
+        fill((EpdRect){cx - half + i - t / 2, y - t / 2, t, t}, c);
+        fill((EpdRect){cx + half - i - t / 2, y - t / 2, t, t}, c);
     }
-    text_at(x, cy - px / 2 - S(2), px, label, EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE, false);
+}
+
+// 底部那条：上边一道细线，右边翻页键（只有一页时两个都灰）。/ The bottom bar: a hairline on top and the page keys on
+// the right (both gray with a single page).
+// 半个胶囊的描边：side -1 是左半（左边圆、右边直），1 是右半（右边圆、左边直）。/ The outline of half a capsule:
+// side -1 is the left half (round on the left, straight on the right), 1 the right half (round on the right).
+static bool in_half_pill(EpdRect r, int side, int inset, int x, int y) {
+    const int rad = r.height / 2 - inset;
+    const int y0 = r.y + inset, y1 = r.y + r.height - inset;
+    if (y < y0 || y >= y1 || rad <= 0) return false;
+    const int cy2 = 2 * r.y + r.height - 1;   // 两倍的圆心纵坐标，免得半像素 / twice the centre y, avoiding halves
+    if (side > 0) {
+        const int cx = r.x + r.width - r.height / 2;
+        if (x < r.x + inset || x >= r.x + r.width - inset) return false;
+        if (x <= cx) return true;
+        const int dx2 = 2 * (x - cx), dy2 = 2 * y - cy2;
+        return dx2 * dx2 + dy2 * dy2 <= 4 * rad * rad;
+    }
+    const int cx = r.x + r.height / 2;
+    if (x < r.x + inset || x >= r.x + r.width - inset) return false;
+    if (x >= cx) return true;
+    const int dx2 = 2 * (cx - x), dy2 = 2 * y - cy2;
+    return dx2 * dx2 + dy2 * dy2 <= 4 * rad * rad;
+}
+
+static void stroke_half_pill(EpdRect r, int side, int t, uint8_t c) {
+    for (int y = r.y; y < r.y + r.height; y++) {
+        for (int x = r.x; x < r.x + r.width; x++) {
+            if (in_half_pill(r, side, 0, x, y) && !in_half_pill(r, side, t, x, y)) fill((EpdRect){x, y, 1, 1}, c);
+        }
+    }
+}
+
+// 底部那条：上边一道细线，右边翻页键（照阅读器的样子：一个胶囊分左右两半，能按的那半黑框黑箭头，按不了的浅灰；
+// 只有一页时两半都灰）。/ The bottom bar: a hairline on top and the page keys on the right (styled after e-readers: a
+// capsule split in two halves, the one that can be pressed in a black frame with a black arrow, the other light gray;
+// both gray with a single page).
+static void draw_pager(const frame_t* f) {
+    fill((EpdRect){0, s_h - bar_h(), s_w, 2}, INK_LINE);
+    const EpdRect pv = pager_prev(), nx = pager_next();
+    const bool can_prev = s_page > 0, can_next = s_page + 1 < f->pages;
+    const int t = S(2) < 2 ? 2 : S(2);
+    // 先画按不了的那半，再画能按的，中间那道竖线按能按的颜色。/ The half that cannot be pressed first, then the one
+    // that can, so the shared middle line takes the active colour.
+    // 左半往右多伸一道线宽，和右半的直边重合，中间只有一道竖线。/ The left half reaches one line width further so its
+    // straight edge lands on the right half's: a single middle line.
+    const EpdRect lv = {pv.x, pv.y, pv.width + t, pv.height};
+    if (!can_prev) stroke_half_pill(lv, -1, t, INK_LINE);
+    if (!can_next) stroke_half_pill(nx, 1, t, INK_LINE);
+    if (can_prev) stroke_half_pill(lv, -1, t, INK_BLACK);
+    if (can_next) stroke_half_pill(nx, 1, t, INK_BLACK);
+    chevron_v(pv.x + pv.width / 2 + S(4), pv.y + pv.height / 2, S(24), -1, S(4), can_prev ? INK_BLACK : INK_LINE);
+    chevron_v(nx.x + nx.width / 2 - S(4), nx.y + nx.height / 2, S(24), 1, S(4), can_next ? INK_BLACK : INK_LINE);
 }
 
 /* ---- 状态栏 / Status bar ---- */
@@ -1527,6 +1581,15 @@ static void draw_status(void) {
     if (s_status.clock[0]) text_at(MARGIN, y + (h - px) / 2 - S(2), px, s_status.clock, EPD_DRAW_ALIGN_LEFT,
                                    INK_BLACK, INK_WHITE, true);
 }
+
+void tos_ui_paint_status(const tos_status_t* st) {
+    s_status = *st;
+    if (!s_fb) return;
+    fill(status_rect(), INK_WHITE);
+    draw_status();
+}
+
+bool tos_ui_has_dialog(void) { return has_dialog(&s_cur); }
 
 tos_present_t tos_ui_set_status(const tos_status_t* st) {
     if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
@@ -1578,12 +1641,10 @@ static void draw_frame(frame_t* f) {
     }
     for (int i = 0; i < f->boxes.n; i++)
         if (f->boxes.v[i].page == s_page) draw_box(f, &f->boxes.v[i]);
-    draw_pager(f);
-    // 底栏：贴底的白色整条，上边一道细线，按钮是图形加名字。/ Dock: a white bar along the bottom under a hairline;
-    // buttons are a pictogram and a name.
+    if (!s_full) draw_pager(f);
+    // 底栏按钮（全屏页的底栏自己画那道细线）。/ Dock buttons (a full-screen page's dock draws its own hairline).
     if (s_dock) {
-        const EpdRect d = dock_rect();
-        fill((EpdRect){0, d.y, s_w, 2}, INK_LINE);
+        if (s_full) fill((EpdRect){0, dock_rect().y, s_w, 2}, INK_LINE);
         for (int i = 0; i < f->boxes.n; i++)
             if (f->boxes.v[i].page == DOCK_PAGE) draw_box(f, &f->boxes.v[i]);
     }
@@ -1675,6 +1736,7 @@ static void dirty_add(dirty_t* d, EpdRect r, bool bw) {
 }
 
 static EpdRect s_pending;   // 按下态擦掉后还没刷的区域 / Cleared pressed state not yet presented
+static EpdRect s_toast;     // 屏上 ui.note 的提示，下次重画要刷掉 / The ui.note on screen, cleared on the next draw
 // 键盘刚关、屏上可能还是键盘时为真：下一次提交整屏刷。/ True right after the keyboard closed while the screen may
 // still show it: the next commit refreshes the whole screen.
 static bool s_force_full;
@@ -1736,8 +1798,18 @@ static tos_present_t diff(void) {
         box_t* b = &s_prev.boxes.v[i];
         if (on_screen(b) && !b->diffed && !found(&s_cur, b->page, b)) dirty_add(&d, b->r, b->bw);
     }
-    if (s_cur.pages != s_prev.pages) dirty_add(&d, pager_rect(), false);
+    // 翻页键的灰不灰跟着页数和当前页走；有没有底栏变了，底部那条高度也变，整条都算。/ The page keys' gray follows the
+    // page count and current page; when the dock comes or goes the bar changes height, so all of it counts.
+    if (s_dock != s_bar_dock) {
+        const int h = dock_h() > pager_h() ? dock_h() : pager_h();
+        dirty_add(&d, (EpdRect){0, s_h - h, s_w, h}, false);
+    } else if (s_cur.pages != s_prev.pages || s_page != s_bar_page) {
+        dirty_add(&d, pager_rect(), false);
+    }
+    s_bar_dock = s_dock;
+    s_bar_page = s_page;
     if (s_pending.width > 0) dirty_add(&d, s_pending, true);
+    if (s_toast.width > 0) dirty_add(&d, s_toast, false);
     if (s_frame_dirty.width > 0) dirty_add(&d, s_frame_dirty, false);
     // 只有画布里几处变化：合起来比各自加起来大一倍以上就分开刷。/ Only a few canvas spots changed: present them
     // separately when their union is over twice their total.
@@ -1866,6 +1938,12 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     else if (s_force_full) p = full(TOS_REFRESH_GL16);
     else if (how == TOS_COMMIT_NAV) p = full(TOS_REFRESH_GL16);
     else p = diff();
+    s_toast = (EpdRect){0};
+    if (p.mode != TOS_REFRESH_NONE && p.area.width >= s_w && p.area.height >= s_h) {
+        // 整屏刷：底部那条照现在的样子上屏。/ A whole-screen refresh: the bar goes up as it is now.
+        s_bar_dock = s_dock;
+        s_bar_page = s_page;
+    }
     s_pending = (EpdRect){0};
     s_frame_dirty = (EpdRect){0};
     s_force_full = false;
@@ -1883,8 +1961,13 @@ tos_present_t tos_ui_redraw(tos_refresh_t mode) {
     if (tkbd_active()) tkbd_draw();
     else if (txfer_active()) txfer_draw();
     else if (tread_active()) tread_draw();
-    else draw_frame(&s_cur);
+    else {
+        draw_frame(&s_cur);
+        s_bar_dock = s_dock;
+        s_bar_page = s_page;
+    }
     s_pending = (EpdRect){0};
+    s_toast = (EpdRect){0};
     return full(mode);
 }
 
@@ -1971,10 +2054,14 @@ tos_present_t tos_ui_turn(int dir) {
     const int next = s_page + dir;
     if (tkbd_active() || next < 0 || next >= s_cur.pages) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_page = next;
+    const int64_t t0 = ui_ms();
     draw_frame(&s_cur);
+    const int draw_ms = (int)(ui_ms() - t0);
+    s_bar_page = s_page;   // 下面整个正文区连底部那条一起刷 / The body below, bar included, is presented
+    s_toast = (EpdRect){0};
     s_pending = (EpdRect){0};
     const EpdRect body = {0, header_h(), s_w, s_h - header_h()};
-    ESP_LOGI(TAG, "turn to page %d/%d", s_page + 1, s_cur.pages);
+    ESP_LOGI(TAG, "turn to page %d/%d (draw %d ms)", s_page + 1, s_cur.pages, draw_ms);
     return (tos_present_t){.mode = TOS_REFRESH_GL16, .area = body};
 }
 
@@ -2193,10 +2280,12 @@ boxes:
         s_pressed_mark = s_dot_r;
         return (tos_present_t){.mode = TOS_REFRESH_DU, .area = s_pressed_mark};
     }
-    // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新。/ Switches, segments and check rows change
-    // look right away, so skip the separate pressed-state refresh.
-    if (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB || s_pressed->role == BX_CANVAS
-                      || (s_pressed->node->kind == TOS_ROW && (s_pressed->node->flags & TOS_F_CHECK)))) {
+    // 开关、分段、勾选行点下去马上就会变样，不另刷按下态，省掉一次刷新；翻页箭头也一样，松手整页就换了，按下态那次
+    // DU（两百多毫秒）只会让翻页更慢。/ Switches, segments and check rows change look right away, so skip the separate
+    // pressed-state refresh; the pager arrows too: the whole page changes on release, and the pressed DU (over 200 ms)
+    // would only delay the turn.
+    if (s_pressed_kind == 3 || s_pressed_kind == 4 || (s_pressed && (s_pressed->role == BX_SWITCH || s_pressed->role == BX_TAB || s_pressed->role == BX_CANVAS
+                      || (s_pressed->node->kind == TOS_ROW && (s_pressed->node->flags & TOS_F_CHECK))))) {
         s_pressed_mark = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
@@ -2590,6 +2679,15 @@ bool tos_ui_frame_pixels(const char* id, uint8_t* out, size_t cap, int* w, int* 
     *w = t->lw;
     *h = t->lh;
     return true;
+}
+
+tos_present_t tos_ui_toast(const char* text) {
+    if (!text || !text[0] || tkbd_active() || tread_active() || txfer_active()) {
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
+    const tos_present_t p = tos_ui_note(text);
+    if (p.mode != TOS_REFRESH_NONE) s_toast = s_toast.width > 0 ? union_rect(s_toast, p.area) : p.area;
+    return p;
 }
 
 tos_present_t tos_ui_note(const char* text) {

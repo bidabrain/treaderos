@@ -88,10 +88,12 @@ macOS 可直接用系统 C 编译器运行 `bash tools/render/run.sh`。主机�
 仓库 `build/sdcard/`，不要求写系统根目录；生成的所有截图和临时文件仍在 `build/`。
 只复跑应用部分可用 `TOS_APPS_ONLY=1 bash tools/render/run.sh`。同一仓库内串行运行测试，避免共用的临时书籍相互覆盖。
 
-加 `-e TOS_FONT=/w/sdcard/fonts/ChillDuanSansVF.ttf` 用完整字体画（内置字体缺字）。跑过一次以后，可以用阅读页预览任意一本书
+加 `-e TOS_FONT=<卡上字体在容器里的路径>` 用卡上的字体画（内置字体是中日韩常用字，生僻字缺）。加 `-e TOS_FONT_FULL=<完整版思源宋体在容器里的路径>` 再跑生僻字补字测试（`tools/render/font_fallback_test.c`，对比图存到 `fallback.pgm`）。
+
+**PSRAM 诊断版**：`python tools/build_board.py <板型> --heap-diag` 编到 `build-<板型>-diag/`（多带 `sdkconfig.heapdiag` 的堆追踪配置），开机起每分钟和每次打开应用时在串口打 PSRAM 清单：总量、空闲、最大连续块、按大小分档、分布图、最大的几块和分配它的调用地址（用 `xtensa-esp32s3-elf-addr2line -e build-<板型>-diag/TreaderOS.elf` 换成函数名）。RISC-V 芯片默认没有调用栈回溯，只有前面几项。正式版里这些都是空函数。/ PSRAM diagnostic build: `--heap-diag` builds into `build-<board>-diag/` and prints a PSRAM report every minute and at each app launch (totals, largest block, bands, a map, the biggest blocks and their call addresses); RISC-V chips lack the call stacks by default; empty in product builds.跑过一次以后，可以用阅读页预览任意一本书
 （比如宿主做出来的 EPUB），前几页存进指定的文件夹：
 
-Add `-e TOS_FONT=/w/sdcard/fonts/ChillDuanSansVF.ttf` to draw with the full font (the built-in one lacks glyphs). After
+Add `-e TOS_FONT=<the font's path in the container>` to draw with a card font (the built-in one has CJK common characters and lacks rare ones). Add `-e TOS_FONT_FULL=<the full Noto Serif CJK SC in the container>` to run the rare-character test as well (`tools/render/font_fallback_test.c`, picture in `fallback.pgm`). After
 one run, any book (say an EPUB made by the host) can be previewed in the reader, its first pages saved to a folder:
 
 ```

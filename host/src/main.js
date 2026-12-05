@@ -17,6 +17,7 @@ import { Devices } from "./devices.js";
 import { HttpError, json } from "./http.js";
 import { loadKeys } from "./keys.js";
 import { migrate } from "./layout.js";
+import { Lan } from "./lan.js";
 import { Logs } from "./logs.js";
 import { Runner } from "./runner.js";
 import { Scheduler } from "./scheduler.js";
@@ -24,7 +25,7 @@ import { Settings } from "./settings.js";
 import { Store } from "./store.js";
 import { Tunnel, viaTunnel } from "./tunnel.js";
 
-export const VERSION = "0.4.3";
+export const VERSION = "0.4.4";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
@@ -52,11 +53,12 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
   const runner = new Runner(store, settings, logs, browser);
   const tunnel = new Tunnel(layout.host, port, logs, { envToken: process.env.TUNNEL_TOKEN || "" });
   const scheduler = new Scheduler({ store, settings, runner, logs, layout, tickMs: Number(process.env.SCHEDULE_TICK_MS || 30000) });
-  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout, tunnel, scheduler };
+  const lan = new Lan(layout.host, logs);
+  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout, tunnel, scheduler, lan };
   const device = deviceApi(ctx);
   const panel = panelApi(ctx);
 
-  const server = createServer(async (req, res) => {
+  const handle = async (req, res) => {
     const path = new URL(req.url, "http://host").pathname;
     try {
       if (path === "/healthz") return json(res, 200, { ok: true, version: VERSION });
@@ -99,7 +101,11 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
       if (!res.headersSent) json(res, status, { error: status === 500 ? "internal error" : e.message, ...(e.extra || {}) });
       else res.end();
     }
-  });
+  };
+  const server = createServer(handle);
+  // 局域网 HTTPS 和主端口一起开，用同一套处理（它自己只放设备接口）。/ The LAN HTTPS listener opens with the main
+  // port and uses the same handling (it lets through the device API only).
+  server.on("listening", () => lan.start(handle));
 
   // 远程画面：WebSocket 升级到 /panel/api/vnc，登录过面板才转给 x11vnc。/ The remote screen: a WebSocket upgrade on
   // /panel/api/vnc, relayed to x11vnc only after the panel sign-in.
@@ -137,6 +143,7 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
         scheduler.close();
         runner.close();
         tunnel.stop();
+        lan.stop();
         server.close(r);
         server.closeAllConnections?.();
       }),

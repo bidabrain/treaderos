@@ -241,6 +241,12 @@ typedef struct {
 /// 更新状态栏；有变化就画进帧缓冲并返回要刷的那一条（DU）。/ Update the status bar; on a change it is drawn into the
 /// framebuffer and the strip to present (DU) is returned.
 tos_present_t tos_ui_set_status(const tos_status_t* status);
+/// 把状态栏按给的状态画进帧缓冲，不管当前是哪页、也不刷屏（给存下的整页画面换上现在的时间和电量）。/ Paint the
+/// status bar with the given state into the framebuffer whatever the page, without presenting (puts the current time
+/// and battery on a saved full-page picture).
+void tos_ui_paint_status(const tos_status_t* status);
+/// 当前页开着对话框没有。/ Whether the current page has a dialog open.
+bool tos_ui_has_dialog(void);
 
 /// 整屏重画当前页（中键长按、唤醒后）。/ Redraw the whole current page (middle-key hold, after waking).
 tos_present_t tos_ui_redraw(tos_refresh_t mode);
@@ -339,6 +345,10 @@ void tos_ui_read_close(void);
 /// 在当前画面下方画一个黑底白字的小提示（比如“正在打开…”），返回要刷的区域（DU）。/ Draw a small white-on-black
 /// note near the bottom of the current screen (such as "正在打开…") and return the area to present (DU).
 tos_present_t tos_ui_note(const char* text);
+/// 应用的 ui.note：同样的小提示画在当前页上（阅读页、键盘、传文件开着时不画），页面下次重画时连同这块一起刷掉。
+/// An app's ui.note: the same note over the current page (not while the reader, keyboard or transfer is open), cleared
+/// together with its area the next time the page draws.
+tos_present_t tos_ui_toast(const char* text);
 /// 删书时把它存在卡上的 TXT 目录一起删（book 是卡上路径）。/ When a book is deleted, remove its stored TXT index
 /// (book is the card path).
 void tos_ui_read_index_forget(const char* book);

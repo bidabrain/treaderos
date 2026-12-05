@@ -36,7 +36,7 @@ r.onerror=()=>{msg.textContent="网络断了，重新扫码再传";go.disabled=f
 </script></body></html>`;
 }
 
-export function deviceApi({ store, devices, runner, keys, logs }) {
+export function deviceApi({ store, devices, runner, keys, logs, lan }) {
   // 上传口令（应用的 files/uploads/tokens.json）：在、没过期就给。/ An upload token (the app's
   // files/uploads/tokens.json): returned when present and unexpired.
   const uploadsDir = (id) => join(store.dataDir(id), "files", "uploads");
@@ -95,6 +95,18 @@ export function deviceApi({ store, devices, runner, keys, logs }) {
       const r = devices.poll(String(body.pairId || ""));
       if (r.status === "approved") return json(res, 200, { ...r, hostKey: keys.publicKey });
       json(res, r.status === "pending" ? 202 : 410, r);
+    }],
+
+    // 局域网直连：地址、端口和自签名证书（只经已配对的请求给）；设备在同一网段时直接连过去，ping 用来确认连上的是这台
+    // 宿主。/ LAN direct: addresses, port and the self-signed certificate (to paired requests only); a device on the
+    // same subnet connects directly, and ping confirms it reached this host.
+    ["GET", /^\/v1\/lan$/, async (req, res) => {
+      auth(req);
+      json(res, 200, lan ? lan.info() : { port: 0, addrs: "", cert: "" });
+    }],
+    ["GET", /^\/v1\/lan\/ping$/, async (req, res) => {
+      auth(req);
+      json(res, 200, { ok: true });
     }],
 
     ["GET", /^\/v1\/catalog$/, async (req, res) => {

@@ -84,6 +84,7 @@ before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "tos-panel-"));
   process.env.LOG_STDOUT = "0";
   process.env.SCHEDULE_TICK_MS = "3600000";   // 测试里手动 tick / ticks are driven by hand here
+  process.env.LAN_PORT = "0";   // 测试不占局域网端口 / Tests leave the LAN port alone
   host = createHost({ dataDir, adminPassword: PASSWORD });
   await new Promise((r) => host.server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${host.server.address().port}`;

@@ -31,6 +31,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "tos_mem.h"
 #include "tos_ui_priv.h"
 #include "tos_pack.h"
 
@@ -318,21 +319,49 @@ static int glyph_ink(int g, float x, float y) {
 }
 static bool glyph_hit(int g, float x, float y) { return glyph_ink(g, x, y) != 0; }
 
+/* ---- 半字节灰度 / Half-byte gray ---- */
+
+// 缓存里的图块和缩略图每个点只存 16 级灰度（半个字节）：屏幕缓冲本来就是 16 级，epd_draw_pixel 只取高 4 位，存
+// 半字节画出来逐像素一样，内存省一半。/ Cached tiles and thumbnails keep 16 gray levels per point (half a byte): the
+// screen buffer is 16 levels and epd_draw_pixel takes only the high four bits, so half bytes draw identically at half
+// the memory.
+static inline size_t nib_bytes(size_t n) { return (n + 1) / 2; }
+static inline void nib_put(uint8_t* p, size_t i, uint8_t v) {
+    uint8_t* b = p + (i >> 1);
+    *b = (i & 1) ? (uint8_t)((*b & 0x0F) | (v & 0xF0)) : (uint8_t)((*b & 0xF0) | (v >> 4));
+}
+static inline uint8_t nib_get(const uint8_t* p, size_t i) {
+    const uint8_t n = (i & 1) ? (uint8_t)(p[i >> 1] >> 4) : (uint8_t)(p[i >> 1] & 0x0F);
+    return (uint8_t)(n << 4 | n);
+}
+
 /* ---- 图块缓存 / Tile cache ---- */
 
-#define CACHE_N 24
+// 缓存几个图块按 PSRAM 总量定（tos_mem.h，8 MB 时 24 个），槽位第一次用时在 PSRAM 里分配。/ How many tiles to cache
+// follows the PSRAM size (tos_mem.h; 24 at 8 MB); the slots are allocated in PSRAM on first use.
+static int CACHE_N;
 
 typedef struct {
     char key[200];
     int size;
-    uint8_t* px;   // size × size 灰度，白底上画好 / size × size gray, drawn over white
+    uint8_t* px;   // size × size 个点的半字节灰度，白底上画好 / size × size points of half-byte gray, drawn over white
     uint32_t used;
 } tile_t;
 
-static tile_t s_cache[CACHE_N];
+static tile_t* s_cache;
+
+static bool cache_slots(void) {
+    if (s_cache) return true;
+    const int n = tos_mem_icon_tiles();
+    s_cache = heap_caps_calloc((size_t)n, sizeof(tile_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_cache) return false;
+    CACHE_N = n;
+    return true;
+}
 static uint32_t s_tick;
 
 static tile_t* cache_get(const char* key, int size) {
+    if (!cache_slots()) return NULL;
     for (int i = 0; i < CACHE_N; i++)
         if (s_cache[i].px && s_cache[i].size == size && !strcmp(s_cache[i].key, key)) {
             s_cache[i].used = ++s_tick;
@@ -342,6 +371,7 @@ static tile_t* cache_get(const char* key, int size) {
 }
 
 static tile_t* cache_new(const char* key, int size) {
+    if (!cache_slots()) return NULL;
     tile_t* t = &s_cache[0];
     for (int i = 0; i < CACHE_N; i++) {
         if (!s_cache[i].px) {
@@ -351,7 +381,7 @@ static tile_t* cache_new(const char* key, int size) {
         if (s_cache[i].used < t->used) t = &s_cache[i];
     }
     heap_caps_free(t->px);
-    t->px = heap_caps_malloc((size_t)size * size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    t->px = heap_caps_malloc(nib_bytes((size_t)size * size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!t->px) return NULL;
     snprintf(t->key, sizeof(t->key), "%s", key);
     t->size = size;
@@ -387,9 +417,10 @@ static bool disk_key(const tile_t* t, const char* key, int glyph, bool file, cha
         h = fnv(h, GLYPHS[glyph].p, sizeof(prim_t) * (size_t)GLYPHS[glyph].n);
         h = fnv(h, &GLYPHS[glyph].tone, sizeof(GLYPHS[glyph].tone.top) * 4);
     }
-    // 图块的画法换过就重算（2 是圆角方块）。/ Recompute when the tile design changes (2 is the rounded square).
+    // 图块的画法或存法换过就重算（2 是圆角方块，3 改成半字节）。/ Recompute when the tile design or format changes (2
+    // is the rounded square, 3 half bytes).
     {
-        const int design = 2;
+        const int design = 3;
         h = fnv(h, &design, sizeof(design));
     }
     snprintf(out, cap, ICON_PACK "#t%d-%08lx", t->size, (unsigned long)h);
@@ -401,7 +432,7 @@ static bool disk_load(tile_t* t, const char* key, int glyph, bool file) {
     if (!disk_key(t, key, glyph, file, path, sizeof(path))) return false;
     size_t len = 0;
     uint8_t* data = tos_pack_read(path, &len);
-    const bool ok = data && len == (size_t)t->size * t->size;
+    const bool ok = data && len == nib_bytes((size_t)t->size * t->size);
     if (ok) memcpy(t->px, data, len);
     heap_caps_free(data);
     return ok;
@@ -412,7 +443,7 @@ static void disk_save(const tile_t* t, const char* key, int glyph, bool file) {
     if (!disk_key(t, key, glyph, file, path, sizeof(path))) return;
     struct stat st;
     if (stat("/sdcard/TreaderOS", &st) != 0) mkdir("/sdcard/TreaderOS", 0755);
-    tos_pack_put(path, t->px, (size_t)t->size * t->size);
+    tos_pack_put(path, t->px, nib_bytes((size_t)t->size * t->size));
 }
 
 /* ---- 画图块 / Drawing tiles ---- */
@@ -444,16 +475,41 @@ static void render_tile(uint8_t* out, int size, int glyph, const uint8_t* img, i
                 }
                 sum += v;
             }
-            out[y * size + x] = (uint8_t)(sum / 4);
+            nib_put(out, (size_t)y * size + x, (uint8_t)(sum / 4));
         }
     }
 }
 
-static void blit(const uint8_t* px, int size, int x0, int y0) {
+// 半字节点阵（w×h，按行存）贴到界面 (x0, y0)。帧缓冲是倒置竖屏时直接按它的排布写：界面上一列是缓冲里同一行的连续
+// 半字节，不用每个点都过一遍 epd_draw_pixel 的旋转和边界判断（桌面一页二十来个图块，逐点画要一两百毫秒）；其他
+// 排布逐点画。两种写法结果逐像素一样。/ Paste a half-byte bitmap (w x h, row-major) at UI (x0, y0). With the
+// framebuffer in inverted portrait, write its layout directly: a UI column is a run of nibbles in one buffer row, so no
+// point goes through epd_draw_pixel's rotation and bounds checks (a desktop page of twenty-odd tiles took one or two
+// hundred milliseconds point by point); other layouts draw point by point. Both give identical pixels.
+static void blit_nib(const uint8_t* src, int w, int h, int x0, int y0) {
     uint8_t* fb = tui_fb();
-    for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++) epd_draw_pixel(x0 + x, y0 + y, px[y * size + x], fb);
+    const int sw = tui_w(), sh = tui_h();
+    if (epd_get_rotation() == EPD_ROT_INVERTED_PORTRAIT && epd_height() == sw && epd_width() == sh) {
+        for (int x = 0; x < w; x++) {
+            const int ux = x0 + x;
+            if (ux < 0 || ux >= sw) continue;
+            uint8_t* row = fb + (size_t)(sw - 1 - ux) * (size_t)(sh / 2);
+            for (int y = 0; y < h; y++) {
+                const int px = y0 + y;
+                if (px < 0) continue;
+                if (px >= sh) break;
+                const uint8_t n = nib_get(src, (size_t)y * w + x) & 0x0F;
+                uint8_t* b = row + px / 2;
+                *b = (px & 1) ? (uint8_t)((*b & 0x0F) | (n << 4)) : (uint8_t)((*b & 0xF0) | n);
+            }
+        }
+        return;
+    }
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) epd_draw_pixel(x0 + x, y0 + y, nib_get(src, (size_t)y * w + x), fb);
 }
+
+static void blit(const uint8_t* px, int size, int x0, int y0) { blit_nib(px, size, size, x0, y0); }
 
 // 图片图标：解成正方形（短边铺满）。/ Picture icon: decoded into a square (the short side fills it).
 static uint8_t* load_square(const char* path, int size, int* w, int* h) {
@@ -514,7 +570,8 @@ void ticon_tile(int x0, int y0, int size, const char* icon, const char* name) {
 // 网格里的图片缩略图：解成装进格子的大小居中画，按“路径 + 大小”缓存最近的几张（一页网格），翻回来不用再解。
 // Picture thumbnails in grids: decoded to fit the cell and centred, the last few (one grid page) cached by path and
 // size so turning back does not decode again.
-#define THUMB_N 12
+// 缩略图缓存几张也按 PSRAM 总量定（8 MB 时 12 张）。/ The thumbnail count follows the PSRAM size too (12 at 8 MB).
+static int THUMB_N;
 
 typedef struct {
     char path[200];
@@ -523,7 +580,16 @@ typedef struct {
     uint32_t used;
 } thumb_t;
 
-static thumb_t s_thumbs[THUMB_N];
+static thumb_t* s_thumbs;
+
+static bool thumb_slots(void) {
+    if (s_thumbs) return true;
+    const int n = tos_mem_thumbs();
+    s_thumbs = heap_caps_calloc((size_t)n, sizeof(thumb_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_thumbs) return false;
+    THUMB_N = n;
+    return true;
+}
 
 bool ticon_thumb_shown(const char* path) {
     for (int i = 0; path && i < THUMB_N; i++)
@@ -541,7 +607,8 @@ void ticon_flush_thumbs(void) {
 // 等比铺满 dw×dh、从中间裁（最近邻）。/ Fill dw x dh keeping proportions, cropped from the middle (nearest
 // neighbour).
 static uint8_t* crop_fill(const uint8_t* src, int sw, int sh, int dw, int dh) {
-    uint8_t* out = malloc((size_t)dw * dh);
+    // 输出是半字节灰度（见上面）。/ The output is half-byte gray (see above).
+    uint8_t* out = malloc(nib_bytes((size_t)dw * dh));
     if (!out) return NULL;
     // 比例 = max(dw/sw, dh/sh)，用整数比较两个比例。/ Scale = max(dw/sw, dh/sh), compared in integers.
     const bool by_w = (long)dw * sh >= (long)dh * sw;
@@ -553,14 +620,14 @@ static uint8_t* crop_fill(const uint8_t* src, int sw, int sh, int dw, int dh) {
         for (int x = 0; x < dw; x++) {
             int sx = ox + (int)((long)x * num / den);
             if (sx >= sw) sx = sw - 1;
-            out[(size_t)y * dw + x] = src[(size_t)sy * sw + sx];
+            nib_put(out, (size_t)y * dw + x, src[(size_t)sy * sw + sx]);
         }
     }
     return out;
 }
 
 bool ticon_thumb(EpdRect r, const char* path) {
-    if (!path || r.width <= 0 || r.height <= 0) return false;
+    if (!path || r.width <= 0 || r.height <= 0 || !thumb_slots()) return false;
     thumb_t* t = NULL;
     for (int i = 0; i < THUMB_N; i++)
         if (s_thumbs[i].px && s_thumbs[i].cw == r.width && s_thumbs[i].ch == r.height && !strcmp(s_thumbs[i].path, path)) {
@@ -663,10 +730,7 @@ bool ticon_thumb(EpdRect r, const char* path) {
         snprintf(t->path, sizeof(t->path), "%s", path);
     }
     t->used = ++s_tick;
-    uint8_t* fb = tui_fb();
-    const int x0 = r.x + (r.width - t->w) / 2, y0 = r.y + (r.height - t->h) / 2;
-    for (int y = 0; y < t->h; y++)
-        for (int x = 0; x < t->w; x++) epd_draw_pixel(x0 + x, y0 + y, t->px[y * t->w + x], fb);
+    blit_nib(t->px, t->w, t->h, r.x + (r.width - t->w) / 2, r.y + (r.height - t->h) / 2);
     return true;
 }
 

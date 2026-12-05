@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "0.0.21")
+set(PROJECT_VER "0.0.22")
 
 # 板型：idf.py -DBOARD=<板型>（boards/ 下的目录名），或环境变量 TREADEROS_BOARD；都没给时是 read-pico，
 # 照旧 idf.py build 编出来的还是小纸 Pico。用 tools/build_board.py 每块板各用一个构建目录。
@@ -31,6 +31,11 @@ set(COMPONENTS main)
 
 # 配置：共用的 sdkconfig.defaults 加上板子的。/ Configuration: the shared sdkconfig.defaults plus the board's.
 set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults" "${BOARD_DIR}/sdkconfig.defaults")
+# PSRAM 诊断版再加上堆追踪的配置（main/heap_diag.h）。/ PSRAM diagnostic builds add the heap tracing settings
+# (main/heap_diag.h).
+if(TOS_HEAP_DIAG)
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.heapdiag")
+endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(TreaderOS)

@@ -1,0 +1,8 @@
+# PSRAM 诊断版额外的配置（tools/build_board.py <板型> --heap-diag，见 main/heap_diag.h）。正式版不用。
+# Extra settings for the PSRAM diagnostic build (tools/build_board.py <board> --heap-diag, see main/heap_diag.h). Not used
+# by product builds.
+CONFIG_HEAP_TRACING_STANDALONE=y
+CONFIG_HEAP_TRACING_STACK_DEPTH=6
+CONFIG_HEAP_TRACE_HASH_MAP=y
+CONFIG_HEAP_TRACE_HASH_MAP_IN_EXT_RAM=y
+CONFIG_HEAP_TRACE_HASH_MAP_SIZE=1024

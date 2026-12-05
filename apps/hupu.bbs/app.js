@@ -103,7 +103,54 @@ async function loadList(fresh) {
 // redrawing every three (as the feed apps).
 const thumbTried = new Set();
 let fetching = false;
+// 一批批取缩略图（固件有 remote.unpack 时）：先取眼前这一页附近的，每批 8 张一个包，取到一批重画一次；没取完的（老
+// 固件、批量出错）交给下面一张张取的老办法。/ Fetch thumbnails in batches (when the firmware has remote.unpack): those
+// near the page in view first, 8 per bundle, redrawing after each; whatever is left (older firmware, a failed batch)
+// goes to the old one-by-one loop below.
 async function fetchThumbs() {
+  if (fetching || !remote.unpack) return fetchThumbsOne();
+  fetching = true;
+  try {
+    for (;;) {
+      if (!(seg === "rec" && !stack.length)) break;
+      const span = (lists.rec || []).slice(0, 150);
+      const todo = nearView(span.filter((b) => b.img && !thumbTried.has(b.id) && !fs.stat(thumbPath(b.id))), span).slice(0, 8);
+      if (!todo.length) break;
+      for (const b of todo) thumbTried.add(b.id);
+      let got = 0;
+      try {
+        const r = await remote.call("thumbs", { items: todo.map((b) => ({ id: b.id, url: b.img })) });
+        if (r.blob) got = await remote.unpack(r.blob, "data:thumbs.pack");
+        if (r.missing && r.missing.length) console.log("thumbs: none for " + r.missing.join(","));
+      } catch (e) {
+        console.log("thumbs: " + e.message);
+        for (const b of todo) thumbTried.delete(b.id);
+        break;
+      }
+      if (got && (seg === "rec" && !stack.length)) draw();
+    }
+  } finally {
+    fetching = false;
+  }
+  return fetchThumbsOne();
+}
+
+// 按眼前这一页排：这一页上的先，后面的接着，前面的最后（ui.page 固件 0.0.22 起才有，按页数平分估一下位置）。
+// Order by the page in view: those on it first, then those after, those before last (ui.page exists from firmware
+// 0.0.22; the position is estimated by splitting the list evenly over the pages).
+function nearView(todo, span) {
+  const pg = ui.page ? ui.page() : null;
+  if (!pg || pg.pages <= 1 || !span.length) return todo;
+  const lo = Math.floor((span.length * pg.page) / pg.pages);
+  const at = new Map(span.map((b, i) => [b.id, i]));
+  const rank = (b) => {
+    const i = at.get(b.id);
+    return i >= lo ? i - lo : span.length + lo - i;
+  };
+  return todo.slice().sort((a, b) => rank(a) - rank(b));
+}
+
+async function fetchThumbsOne() {
   if (fetching || seg !== "rec") return;
   fetching = true;
   let fresh = 0;

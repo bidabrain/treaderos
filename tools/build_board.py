@@ -11,6 +11,7 @@ first. Extra arguments go to idf.py as they are.
   python tools/build_board.py --list               # 列出板型 / list boards
   python tools/build_board.py read-pico            # 编译 / build
   python tools/build_board.py read-pico flash monitor
+  python tools/build_board.py read-pico --heap-diag # PSRAM 诊断版，放在 build-<板型>-diag/ / PSRAM diagnostic build in build-<board>-diag/
 """
 import os
 import shutil
@@ -33,13 +34,19 @@ def main():
     if args[0] == "--list":
         print("\n".join(boards()))
         return
-    board, rest = args[0], args[1:] or ["build"]
+    board, rest = args[0], args[1:]
+    # PSRAM 诊断版：单独的构建目录，不和正式版的配置混在一起。/ PSRAM diagnostic build: its own build directory, kept apart
+    # from the product configuration.
+    diag = "--heap-diag" in rest
+    rest = [a for a in rest if a != "--heap-diag"] or ["build"]
     if board not in boards():
         sys.exit("unknown board %r; boards: %s" % (board, ", ".join(boards())))
     idf = shutil.which("idf.py") or shutil.which("idf.py.exe")
     cmd = ([idf] if idf else [sys.executable, os.path.join(os.environ.get("IDF_PATH", ""), "tools", "idf.py")])
-    build_dir = os.path.join(ROOT, "build-" + board)
+    build_dir = os.path.join(ROOT, "build-" + board + ("-diag" if diag else ""))
     cmd += ["-C", ROOT, "-B", build_dir, "-DBOARD=" + board, "-DSDKCONFIG=" + os.path.join(build_dir, "sdkconfig")]
+    if diag:
+        cmd += ["-DTOS_HEAP_DIAG=1"]
     sys.exit(subprocess.call(cmd + rest))
 
 

@@ -39,6 +39,10 @@ typedef struct {
 
 #define TTF_FONT_BUILTIN "builtin"
 
+/// 卡上这个字体是不是和内置字体同一个家族（按 name 表的家族名）。/ Whether this card font is the built-in font's
+/// family (by the family name in its name table).
+bool ttf_font_path_is_builtin_family(const char* path);
+
 /// 灰阶字覆盖率伽马。小于 1 抬中间覆盖率，抗锯齿边缘更深；满墨仍是 0。
 /// Coverage gamma for gray glyphs. Below 1 lifts mid coverage so AA edges are darker; full ink stays 0.
 #ifndef TTF_COVER_GAMMA

@@ -11,7 +11,8 @@
 // - Lists: the timeline (every photo by date taken, newest first) and albums, 60 a page through Immich's search
 //   endpoint, cached for a few minutes.
 // - Thumbnails: Immich's preview filled and cropped to a 300x400 gray JPEG.
-// - Viewing: tapping a photo has its group (12 neighbours on the timeline) each fitted whole into the 684x1216 screen
+// - Viewing: the device asks for a range of photos (the tapped one alone first, then up to 12 neighbours on the
+//   timeline in the background), each fitted whole into the 684x1216 screen
 //   (proportions kept, blank around, never cut) and packed as a one-per-screen CBZ for the reader; videos give their
 //   cover only.
 // - Caching: everything handed to the device is a blob removed once collected, or after an hour otherwise; the host's
@@ -189,6 +190,47 @@ export async function thumb(ctx, { id } = {}) {
   if (!idOk(id)) return { blob: null };
   const jpg = await ctx.image.gray(await preview(ctx, id), { width: 300, height: 400, fit: "cover", quality: 80 });
   return { blob: await hand(ctx, "t_" + id, jpg, "image/jpeg") };
+}
+
+/* ---- 一批缩略图 / Thumbnail batches ---- */
+
+// 一批缩略图（最多 8 张，三路同时取、转灰度）打成一个 zip，条目名 <id>.jpg；设备用 remote.unpack 一次存进打包缓存，
+// 不再每张来回三趟（thumb、下载、thumbDone）。包是十分钟的短期 blob，宿主到期自己删，不用设备再来说一声；没取到的
+// 放在 missing 里。老固件没有 remote.unpack，照旧一张张调 thumb。
+// A batch of thumbnails (at most 8, three fetched and grayed at a time) packed as one zip with entries named
+// <id>.jpg; the device stores them in its pack cache in one go with remote.unpack instead of three round trips each
+// (thumb, download, thumbDone). The zip is a ten-minute blob the host deletes by itself, with no call back from the
+// device; those not fetched go in missing. Older firmware lacks remote.unpack and still calls thumb one by one.
+export async function thumbs(ctx, { items = [] } = {}) {
+  const list = (Array.isArray(items) ? items : []).slice(0, 8);
+  const st = (cfg(ctx), null);
+  const files = [];
+  const missing = [];
+  let next = 0;
+  async function worker() {
+    while (next < list.length) {
+      const it = list[next++] || {};
+      const id = String(it.id ?? "");
+      try {
+        const jpg = /^[\w.-]{1,60}$/.test(id) ? await thumbJpg(ctx, it, st) : null;
+        if (jpg) files.push([id + ".jpg", jpg]);
+        else missing.push(id);
+      } catch (e) {
+        missing.push(id);
+        ctx.warn("缩略图 " + id + " 没取到：" + String((e && e.message) || e).slice(0, 80));
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  if (!files.length) return { blob: null, missing };
+  return { blob: await ctx.blob.put(ctx.zip(files), "application/zip", { ttl: 600 }), missing };
+}
+
+// 一张缩略图的灰度 JPEG；这条没有图时给 null，取不到抛错。/ One thumbnail as a gray JPEG; null when the item has no
+// picture, an error when it cannot be fetched.
+async function thumbJpg(ctx, it, st) {
+  if (!idOk(it.id)) return null;
+  return ctx.image.gray(await preview(ctx, str(it.id)), { width: 300, height: 400, fit: "cover", quality: 80 });
 }
 
 // 一组照片（最多 GROUP 张）每张整张缩进屏幕，打成一屏一张的 CBZ。/ A group of photos (at most GROUP) each fitted whole

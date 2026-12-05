@@ -1,10 +1,12 @@
 # tos_font
 
 字形缓存与文字绘制，来自 Treader `main/font`（stb_truetype）。`settings.h` 是 TreaderOS 的桩，暂时固定用内置字体。
-`assets/builtin.ttf` 是 ChillDuanSans VF 按 Treader 界面文字裁出的子集（SIL OFL-1.1）；TreaderOS 新增界面文字后要重新裁子集。
+`assets/builtin.ttf` 是思源宋体可变字体（Noto Serif CJK SC VF，SIL OFL-1.1，授权见 `assets/OFL.txt`）的中日韩常用字子集：GB2312、JIS X 0208、KS X 1001 全部字符加上源码里出现的所有字，保留 wght 轴；用 `python tools/make_builtin_font.py <NotoSerifCJKsc-VF.ttf>` 生成，界面加了这三套以外的字要重新生成。
 `stb_truetype.h` 是第三方单文件库（public domain / MIT），`fallback.h` 是生成的位图，都不要手改。
 
 Glyph cache and text drawing from Treader `main/font` (stb_truetype). `settings.h` is a TreaderOS stub that pins the
-built-in font for now. `assets/builtin.ttf` is a ChillDuanSans VF subset cut for Treader's UI text (SIL OFL-1.1);
-re-subset it once TreaderOS adds UI text. `stb_truetype.h` is a third-party single-file library (public domain / MIT)
+built-in font for now. `assets/builtin.ttf` is a CJK common-character subset of the variable Noto Serif CJK SC (SIL
+OFL-1.1, licence in `assets/OFL.txt`): all of GB2312, JIS X 0208 and KS X 1001 plus every character in the sources, with
+the wght axis; build it with `python tools/make_builtin_font.py <NotoSerifCJKsc-VF.ttf>` and rebuild when the UI gains
+characters outside those sets. `stb_truetype.h` is a third-party single-file library (public domain / MIT)
 and `fallback.h` is a generated bitmap; do not edit either by hand.

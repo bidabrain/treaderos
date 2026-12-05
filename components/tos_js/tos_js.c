@@ -304,6 +304,7 @@ static void recent_push(const char* id) {
 }
 
 void tos_js_set_start_page(const char* page) { snprintf(s_start_page, sizeof(s_start_page), "%s", page ? page : ""); }
+bool tos_js_start_page_home(void) { return !s_start_page[0] || !strcmp(s_start_page, "home"); }
 
 void tos_js_refresh_apps(void) {
     s_pkg_n = tos_pkg_list(s_pkgs, TOS_PKG_MAX_APPS);
@@ -1578,7 +1579,7 @@ static void put_fn(JSValueConst obj, const char* name, JSCFunction* fn, int argc
 /* ---- 联网（异步，Promise）/ Networking (async, Promises) ---- */
 
 // 发出去还没回来的请求：回来时按编号找到对应的 Promise。/ Requests in flight; results find their Promise by id.
-typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL, PK_SCAN, PK_PACK, PK_RELEASE } pkind_t;
+typedef enum { PK_CALL, PK_HOST, PK_DOWNLOAD, PK_PAIR_POLL, PK_SCAN, PK_PACK, PK_RELEASE, PK_UNPACK } pkind_t;
 #define MAX_PENDING 8
 typedef struct {
     int job;
@@ -2168,6 +2169,94 @@ static JSValue js_remote_save(JSContext* c, JSValueConst t, int argc, JSValueCon
     return p;
 }
 
+// remote.unpack(blob, "data:thumbs.pack") → Promise<条数>：宿主用 ctx.zip 打的一包（只用存储方式）下到内存，每个条目
+// 追加进这个打包缓存，键是条目名去掉扩展名（"123.jpg" 存成 "thumbs.pack#123"）。一批缩略图一次取完，不用每张都来回
+// 三趟。固件 0.0.22 起；老固件没有，应用写 if (remote.unpack)。/ remote.unpack(blob, "data:thumbs.pack") →
+// Promise<count>: a stored-only zip from ctx.zip is fetched into memory and each entry appended to this pack cache
+// keyed by its name without the extension ("123.jpg" becomes "thumbs.pack#123"). A batch of thumbnails in one go
+// instead of three round trips each. Firmware 0.0.22 on; older firmware lacks it, so apps check if (remote.unpack).
+static JSValue js_remote_unpack(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const tos_pkg_app_t* pkg = pkg_of(s_app);
+    if (!pkg) return JS_ThrowTypeError(c, "remote.unpack is only for installed apps");
+    char sha[72] = "";
+    if (argc > 0 && JS_IsObject(argv[0])) {
+        JSValue v = JS_GetPropertyStr(c, argv[0], "$blob");
+        const char* s = JS_IsString(v) ? JS_ToCString(c, v) : NULL;
+        if (s) {
+            snprintf(sha, sizeof(sha), "%s", s);
+            JS_FreeCString(c, s);
+        }
+        JS_FreeValue(c, v);
+    }
+    bool hex = strlen(sha) == 64;
+    for (int i = 0; hex && sha[i]; i++) hex = (sha[i] >= '0' && sha[i] <= '9') || (sha[i] >= 'a' && sha[i] <= 'f');
+    if (!hex) return JS_ThrowTypeError(c, "remote.unpack needs a blob reference from server.js");
+    const char* in = argc > 1 ? JS_ToCString(c, argv[1]) : NULL;
+    if (!in) return JS_EXCEPTION;
+    char dest[400];
+    const bool ok = card_path(c, in, dest, sizeof(dest));
+    JS_FreeCString(c, in);
+    if (!ok) return JS_EXCEPTION;
+    const size_t dl = strlen(dest);
+    if (dl < 6 || strcmp(dest + dl - 5, ".pack") || strchr(dest, '#')) {
+        return JS_ThrowTypeError(c, "remote.unpack needs a pack name such as data:thumbs.pack");
+    }
+    char path[200];
+    snprintf(path, sizeof(path), "/v1/apps/%s/blob/%s", pkg->id, sha);
+    const tos_net_req_t req = {.path = path, .app_hash = pkg->hash, .max_body = 2 * 1024 * 1024};
+    return promise_for(c, tos_net_submit(&req), PK_UNPACK, dest);
+}
+
+static uint16_t zip16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
+static uint32_t zip32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// 解内存里一个只用存储方式的 zip，按中央目录逐条追加进打包缓存 pack；条目名只认字母、数字、点、横线、下划线，压缩过
+// 的、越界的跳过。返回存进去几条，格式不对返回 -1。/ Unpack a stored-only zip in memory into the pack cache, entry by
+// entry from the central directory; names may hold only letters, digits, dot, dash and underscore, and compressed or
+// out-of-range entries are skipped. Returns how many were stored, -1 when the format is wrong.
+static int unpack_stored_zip(const uint8_t* z, size_t n, const char* pack) {
+    if (!z || n < 22) return -1;
+    size_t e = n - 22;
+    while (zip32(z + e) != 0x06054b50) {
+        if (e == 0 || n - e > 22 + 65535) return -1;
+        e--;
+    }
+    const unsigned count = zip16(z + e + 10);
+    const size_t cd_size = zip32(z + e + 12), cd_off = zip32(z + e + 16);
+    if (cd_off > e || cd_size > e - cd_off) return -1;
+    size_t p = cd_off;
+    int saved = 0;
+    for (unsigned i = 0; i < count; i++) {
+        if (p + 46 > e || zip32(z + p) != 0x02014b50) return saved ? saved : -1;
+        const unsigned method = zip16(z + p + 10);
+        const size_t csize = zip32(z + p + 20), usize = zip32(z + p + 24);
+        const unsigned nlen = zip16(z + p + 28), xlen = zip16(z + p + 30), clen = zip16(z + p + 32);
+        const size_t loff = zip32(z + p + 42);
+        const char* name = (const char*)z + p + 46;
+        p += 46 + (size_t)nlen + xlen + clen;
+        if (p > e || method != 0 || csize != usize || nlen == 0 || nlen > 63 || loff + 30 > n || zip32(z + loff) != 0x04034b50)
+            continue;
+        const size_t data = loff + 30 + zip16(z + loff + 26) + zip16(z + loff + 28);
+        if (data > n || csize > n - data) continue;
+        unsigned klen = nlen;
+        for (unsigned k = nlen; k > 0; k--)
+            if (name[k - 1] == '.') {
+                klen = k - 1;
+                break;
+            }
+        bool good = klen > 0;
+        for (unsigned k = 0; good && k < klen; k++) {
+            const char ch = name[k];
+            good = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-' || ch == '_' || ch == '.';
+        }
+        if (!good) continue;
+        char path[330];
+        snprintf(path, sizeof(path), "%s#%.*s", pack, (int)klen, name);
+        if (tos_pack_put(path, z + data, csize)) saved++;
+    }
+    return saved;
+}
+
 static int prop_int_or(JSContext* c, JSValueConst o, const char* key, int def) {
     JSValue v = JS_GetPropertyStr(c, o, key);
     int32_t n = def;
@@ -2182,6 +2271,30 @@ static int prop_int_or(JSContext* c, JSValueConst o, const char* key, int def) {
 // Opens the system reading page full screen; src is a card path (TXT, EPUB, CBZ or a single JPEG / PNG); with saveTo
 // (a folder, usually pictures:…) the comic toolbar offers "存图"; onProgress runs on a chapter change or every few
 // turns, and on exit the Promise gives the last position.
+// ui.note(text)：当前页下方马上亮一个小提示（比如“正在打开…”），页面下次重画时消失；固件 0.0.22 起，老固件没有，
+// 应用写 ui.note && ui.note(...)。/ ui.note(text): flash a small note at the bottom of the current page at once (such
+// as "正在打开…"), gone the next time the page draws; firmware 0.0.22 on, older firmware lacks it, so apps write
+// ui.note && ui.note(...).
+// ui.page() → {page, pages}：当前显示的是第几页（从 0 数）、一共几页；列表应用拿它先取眼前这一页的缩略图。固件
+// 0.0.22 起。/ ui.page() → {page, pages}: the page shown (from 0) and the page count; list apps use it to fetch the
+// thumbnails in view first. Firmware 0.0.22 on.
+static JSValue js_page(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "page", JS_NewInt32(c, tos_ui_page()));
+    JS_SetPropertyStr(c, o, "pages", JS_NewInt32(c, tos_ui_pages()));
+    return o;
+}
+
+static JSValue js_note(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const char* s = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!s) return JS_UNDEFINED;
+    const tos_present_t p = tos_ui_toast(s);
+    JS_FreeCString(c, s);
+    if (p.mode != TOS_REFRESH_NONE && s_fpresent_n < (int)(sizeof(s_fpresent) / sizeof(s_fpresent[0])))
+        s_fpresent[s_fpresent_n++] = p;
+    return JS_UNDEFINED;
+}
+
 static JSValue js_read(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     if (JS_IsFunction(c, s_read_resolve)) return JS_ThrowTypeError(c, "a book is already open");
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.read({src})");
@@ -2914,6 +3027,13 @@ static void settle(pending_t* q, tos_net_result_t* r) {
         ok = r->err == ESP_OK && r->status == 200 && r->body && tos_pack_put(q->cache, (const uint8_t*)r->body, r->len);
         v = ok ? JS_NewBool(c, true)
                : error_value(c, r->error[0] ? r->error : r->status == 200 ? "写不进 TF 卡" : "下载失败");
+    } else if (q->kind == PK_UNPACK) {
+        const int n = r->err == ESP_OK && r->status == 200 && r->body
+                          ? unpack_stored_zip((const uint8_t*)r->body, r->len, q->cache)
+                          : -2;
+        ok = n >= 0;
+        v = ok ? JS_NewInt32(c, n)
+               : error_value(c, r->error[0] ? r->error : n == -1 ? "宿主给的包格式不对" : "下载失败");
     } else if (q->kind == PK_DOWNLOAD) {
         ok = r->err == ESP_OK && r->status == 200;
         v = ok ? JS_NewBool(c, true) : error_value(c, r->error[0] ? r->error : "下载失败");
@@ -3640,6 +3760,8 @@ static void install_api(void) {
     put_fn(ui, "frameCaps", js_frame_caps, 0);
     put_fn(ui, "keyboard", js_keyboard, 1);
     put_fn(ui, "read", js_read, 1);
+    put_fn(ui, "note", js_note, 1);
+    put_fn(ui, "page", js_page, 0);
     put_fn(ui, "transfer", js_transfer, 1);
     JS_SetPropertyStr(s_ctx, g, "ui", ui);
     put_fn(g, "setTimeout", js_set_timeout, 2);
@@ -3723,6 +3845,7 @@ static void install_api(void) {
     JSValue remote = JS_NewObject(s_ctx);
     put_fn(remote, "call", js_remote_call, 2);
     put_fn(remote, "save", js_remote_save, 2);
+    put_fn(remote, "unpack", js_remote_unpack, 2);
     JSValue fs = JS_NewObject(s_ctx);
     put_fn(fs, "list", js_fs_list, 1);
     put_fn(fs, "stat", js_fs_stat, 1);
@@ -3747,6 +3870,51 @@ static void install_api(void) {
 }
 
 /* ---- 生命周期 / Lifecycle ---- */
+
+// 内置桌面的字节码：开机后第一次启动时编好，存在 PSRAM（约 80 KB），之后每次回桌面直接载入，不再解析源码。源码在
+// 固件里不会变，字节码由同一个引擎在本机生成、只在内存里，不落卡；卡上的应用照旧每次解析。
+// The built-in launcher's bytecode: compiled on its first start after boot and kept in PSRAM (about 80 KB); every
+// later return to the desktop loads it instead of parsing the source. The source is in the firmware and never
+// changes, and the bytecode is made on the device by the same engine and never leaves memory; card apps still parse.
+static uint8_t* s_launcher_bc;
+static size_t s_launcher_bc_len;
+static const char* s_launcher_bc_src;   // 编出这份字节码的源码（地址和长度对上才用）/ The source it came from
+static size_t s_launcher_bc_src_len;
+
+// 跑内置桌面的源码：有字节码就载入，没有就编译、留一份字节码再跑。/ Run the built-in launcher: load the bytecode
+// when there is one, else compile, keep the bytecode and run.
+static JSValue eval_launcher(const char* code, const char* name) {
+    const size_t code_len = strlen(code);
+    if (s_launcher_bc && (s_launcher_bc_src != code || s_launcher_bc_src_len != code_len)) {
+        heap_caps_free(s_launcher_bc);
+        s_launcher_bc = NULL;
+        s_launcher_bc_len = 0;
+    }
+    if (s_launcher_bc) {
+        JSValue fn = JS_ReadObject(s_ctx, s_launcher_bc, s_launcher_bc_len, JS_READ_OBJ_BYTECODE);
+        if (!JS_IsException(fn)) return JS_EvalFunction(s_ctx, fn);
+        // 读不出来（不该发生）：丢掉，照源码来。/ Unreadable (should not happen): drop it and use the source.
+        JS_FreeValue(s_ctx, JS_GetException(s_ctx));
+        heap_caps_free(s_launcher_bc);
+        s_launcher_bc = NULL;
+        s_launcher_bc_len = 0;
+    }
+    JSValue fn = JS_Eval(s_ctx, code, code_len, name, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(fn)) return fn;
+    size_t n = 0;
+    uint8_t* bc = JS_WriteObject(s_ctx, &n, fn, JS_WRITE_OBJ_BYTECODE);
+    if (bc) {
+        s_launcher_bc = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (s_launcher_bc) {
+            memcpy(s_launcher_bc, bc, n);
+            s_launcher_bc_len = n;
+            s_launcher_bc_src = code;
+            s_launcher_bc_src_len = code_len;
+        }
+        js_free(s_ctx, bc);
+    }
+    return JS_EvalFunction(s_ctx, fn);
+}
 
 bool tos_js_start(const tos_js_app_t* app) {
     stat_forget();
@@ -3801,11 +3969,14 @@ bool tos_js_start(const tos_js_app_t* app) {
     s_started_ms = now_ms();
     s_confirmed = !pkg_of(app);
     enter();
-    const bool ok = leave(JS_Eval(s_ctx, code, app->code ? strlen(code) : code_len, app->id, JS_EVAL_TYPE_GLOBAL));
+    const bool builtin = app->code && is_launcher();
+    const bool had_bc = builtin && s_launcher_bc && s_launcher_bc_src == code && s_launcher_bc_src_len == strlen(code);
+    const bool ok = leave(builtin ? eval_launcher(code, app->id)
+                                  : JS_Eval(s_ctx, code, app->code ? strlen(code) : code_len, app->id, JS_EVAL_TYPE_GLOBAL));
     heap_caps_free(loaded);
     s_launch_ms = now_ms() - t0;
-    ESP_LOGI(TAG, "%s started in %lld ms: heap %u KB, used %u KB", app->id, (long long)s_launch_ms,
-             (unsigned)(bytes / 1024), (unsigned)(heap_used() / 1024));
+    ESP_LOGI(TAG, "%s started in %lld ms%s: heap %u KB, used %u KB", app->id, (long long)s_launch_ms,
+             had_bc ? " (bytecode)" : "", (unsigned)(bytes / 1024), (unsigned)(heap_used() / 1024));
     // 打开成功的应用记进“最近”（桌面不记）。/ A successfully opened app goes into Recents (the launcher does not).
     if (ok && s_catalog_n > 0 && app != &s_catalog[0]) recent_push(app->id);
     return ok;

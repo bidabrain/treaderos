@@ -7,7 +7,7 @@ Introduction poster: the showcase screenshots (launcher, shelf, reader) in three
 only screenshots of built-in apps and public-domain content.
 
   # 先出截图 / Screenshots first (the render tests build the binary):
-  TOS_SHOWCASE=1 TOS_FONT=<ChillDuanSansVF.ttf> build/render-obj/apps build/showcase
+  TOS_SHOWCASE=1 TOS_FONT=<NotoSerifCJKsc-VF.ttf> build/render-obj/apps build/showcase
   python tools/render/showcase_poster.py build/showcase <NotoSansCJKsc-VF.ttf>
 """
 import sys

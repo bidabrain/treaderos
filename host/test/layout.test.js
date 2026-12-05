@@ -59,6 +59,7 @@ try {
 test("ctx.python runs a package script in the app's data folder", { skip: !hasPython && "no python3 here" }, async () => {
   const d = mkdtempSync(join(tmpdir(), "tos-py-"));
   process.env.LOG_STDOUT = "0";
+  process.env.LAN_PORT = "0";   // 测试不占局域网端口 / Tests leave the LAN port alone
   const host = createHost({ dataDir: d, adminPassword: "python-test-pass" });
   await new Promise((r) => host.server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${host.server.address().port}`;

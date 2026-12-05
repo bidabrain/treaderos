@@ -25,6 +25,8 @@
 #include "epd_highlevel.h"
 #include "epdiy.h"
 #include "esp_heap_caps.h"
+#include "heap_diag.h"
+#include "tos_mem.h"
 #include "esp_psram.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
@@ -100,6 +102,12 @@ static void present(tos_present_t p) {
 
 static void launch(const tos_js_app_t* app, bool boot);
 static bool s_wake_shown;   // 深睡唤醒时已经先刷出了存下的桌面 / The saved desktop was shown early on a deep wake
+static bool s_home_compare; // 屏上是存下的桌面首页：桌面画好后和屏上比，一样就不刷 / The saved home is on screen:
+                            // compare the launcher's first picture with it and skip the refresh when equal
+static bool s_home_capture; // 桌面首页画好后存一份 / Save the home page once the launcher has drawn it
+static size_t fb_bytes(void);
+static void home_face_show(void);
+static void home_face_save(void);
 
 // 状态栏：电量、充电、时间（对过时才显示）、联网时的网络名。/ Status bar: battery, charging, time (once set) and the
 // network name while online.
@@ -152,7 +160,25 @@ static bool frontlight_set(bool enabled, int brightness, int warmth) {
 static void pump(int force) {
     tos_commit_t how;
     tos_tree_t* t = tos_js_take(&how);
-    if (t) present(tos_ui_commit(t, force >= 0 ? (tos_commit_t)force : how));
+    if (t) {
+        tos_present_t p = tos_ui_commit(t, force >= 0 ? (tos_commit_t)force : how);
+        if (s_home_compare) {
+            s_home_compare = false;
+            if (p.mode != TOS_REFRESH_NONE) {
+                // 和屏上存下的首页一样就不刷；不一样（整点换了问候、装了应用）照常刷，只有变了的点会动，先前按着存图
+                // 点的也不算了。/ Equal to the saved home on screen: no refresh. Different (the greeting changed on
+                // the hour, an app was installed): refresh as usual, where only changed pixels move, and taps made on
+                // the saved picture are dropped.
+                if (!memcmp(s_hl.front_fb, s_hl.back_fb, fb_bytes())) p.mode = TOS_REFRESH_NONE;
+                else app_touch_flush();
+            }
+        }
+        present(p);
+        if (s_home_capture) {
+            s_home_capture = false;
+            home_face_save();
+        }
+    }
     tos_js_kbd_req_t kr;
     if (tos_js_take_kbd(&kr)) present(tos_ui_kbd_open(kr.title, kr.value, kr.placeholder, kr.chinese));
     static tos_js_read_req_t rr;
@@ -192,6 +218,21 @@ static void launch(const tos_js_app_t* app, bool boot) {
     ESP_LOGI(TAG, "open %s (PSRAM free %u KB, largest %u KB)", app->id,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+#ifdef TOS_HEAP_DIAG
+    {
+        // 诊断版：打开每个应用前打一份 PSRAM 清单（上一个应用已经退出）。/ Diagnostic builds: a PSRAM report before each
+        // launch (the previous app has already exited).
+        char why[48];
+        snprintf(why, sizeof(why), "open %s", app->id);
+        heap_diag_dump(why);
+    }
+#endif
+    // 回桌面首页：先把上次存下的首页刷上去，桌面脚本在后面起来。/ Back to the launcher home: show the home saved last
+    // time first while the launcher script starts behind it.
+    const bool home = app == &APPS[0] && tos_js_start_page_home();
+    s_home_compare = false;
+    if (home && !boot) home_face_show();
+    s_home_capture = home;
     app_touch_flush();
     if (!tos_js_start(app)) {
         // 打开失败：回桌面；桌面自己也失败就停在原画面。/ Launch failed: back to the launcher; if the launcher itself
@@ -233,11 +274,13 @@ static void to_launcher(const char* page) {
     launch(&APPS[0], false);
 }
 
-// 屏下三键处处照安卓：左返回、中 Home（按住 0.5 秒整屏刷新）、右最近用过的应用。阅读页（看书、漫画、大图）也一样，
-// 翻页用点屏幕左右；返回先收起工具条，在正文就退出回到原来的应用。
-// The keys below the panel follow Android everywhere: left is Back, middle is Home (hold 0.5 s for a full refresh),
-// right is the recent apps. The reading page (books, comics, pictures) too: pages turn by tapping the screen's sides;
-// Back closes the toolbar first and from the text returns to the app.
+// 屏下三键：左返回、中 Home（按住 0.5 秒整屏刷新）、右向下翻页（和点底部那条的下一页键一样，翻不了就什么都不做；
+// 阅读页里是下一页）。以前右键是“最近用过的应用”，系统不跑多任务，这一下只会误按。阅读页（看书、漫画、大图）返回
+// 先收起工具条，在正文就退出回到原来的应用。
+// The keys below the panel: left is Back, middle is Home (hold 0.5 s for a full refresh), right turns to the next page
+// (as the bar's next-page key does, nothing when it cannot; the next page in the reader). The right key used to open
+// the recent apps, but the system runs no multitasking and it was mostly pressed by mistake. On the reading page
+// (books, comics, pictures) Back closes the toolbar first and from the text returns to the app.
 static void on_key(int k) {
     // 应用用 app.onKey 接了左右键（比如 frame 游戏）：先交给它。阅读页、键盘、传文件开着时照旧。/ An app that took the
     // left and right keys with app.onKey (a frame game, say) gets them first; not while the reader, keyboard or
@@ -268,7 +311,7 @@ static void on_key(int k) {
             pump(-1);
         }
     } else if (k == TOS_KEY_RECENT) {
-        if (!tos_ui_kbd_active()) to_launcher("recents");
+        present(tos_ui_turn(1));
     }
 }
 
@@ -327,7 +370,7 @@ static void deep_mark_set(bool on) {
     if (!f) return;
     // 写不全就留个空标记：照样算深睡唤醒，只是醒来重画。/ A short write leaves an empty marker: still a deep wake,
     // just redrawn on waking.
-    const bool ok = fwrite(s_hl.back_fb, 1, fb_bytes(), f) == fb_bytes();
+    const bool ok = fwrite(s_hl.front_fb, 1, fb_bytes(), f) == fb_bytes();
     fclose(f);
     if (!ok) {
         f = fopen(DEEP_MARK, "wb");
@@ -377,7 +420,7 @@ static void wake_face_save(void) {
         (void)tos_ui_commit(t, TOS_COMMIT_ENTER);   // 只画进内存，不刷屏 / Drawn in memory only, not presented
         FILE* f = fopen(WAKE_FACE, "wb");
         if (f) {
-            const bool ok = fwrite(s_hl.back_fb, 1, fb_bytes(), f) == fb_bytes();
+            const bool ok = fwrite(s_hl.front_fb, 1, fb_bytes(), f) == fb_bytes();
             fclose(f);
             if (!ok) remove(WAKE_FACE);
         }
@@ -394,6 +437,79 @@ static bool wake_face_take(uint8_t* dst) {
     }
     remove(WAKE_FACE);
     return ok;
+}
+
+/* ---- 回桌面先显示存好的首页 / Home shows the saved home first ---- */
+
+// 桌面首页每次从首页启动画好后存一份（游程压缩，大部分是白底，放 PSRAM）；按 Home 回来先把它刷上去、换上现在的
+// 状态栏，桌面脚本起来后画的和屏上一样就不再刷。有对话框时不存；压缩后太大（图多）也不存。
+// The launcher home is saved each time it is drawn from a home start (run-length packed, mostly white, in PSRAM);
+// Home shows it first with the current status bar, and once the launcher script is up nothing is refreshed when its
+// picture equals the screen. Not saved with a dialog open, nor when it packs too large (many pictures).
+#define HOME_FACE_MAX (256 * 1024)
+static uint8_t* s_home_face;
+static size_t s_home_face_len;
+
+// 游程：每段两个字节，长度（1–255）和值；dst 为空时只算长度。/ Runs of two bytes each, length (1–255) and value;
+// with dst NULL only the length is counted.
+static size_t rle_pack(const uint8_t* src, size_t n, uint8_t* dst) {
+    size_t o = 0;
+    for (size_t i = 0; i < n;) {
+        const uint8_t v = src[i];
+        size_t run = 1;
+        while (i + run < n && run < 255 && src[i + run] == v) run++;
+        if (dst) {
+            dst[o] = (uint8_t)run;
+            dst[o + 1] = v;
+        }
+        o += 2;
+        i += run;
+    }
+    return o;
+}
+
+static bool rle_unpack(const uint8_t* src, size_t len, uint8_t* dst, size_t n) {
+    size_t o = 0;
+    for (size_t i = 0; i + 1 < len; i += 2) {
+        if (o + src[i] > n) return false;
+        memset(dst + o, src[i + 1], src[i]);
+        o += src[i];
+    }
+    return o == n;
+}
+
+static void home_face_drop(void) {
+    heap_caps_free(s_home_face);
+    s_home_face = NULL;
+    s_home_face_len = 0;
+}
+
+static void home_face_save(void) {
+    if (tos_ui_has_dialog()) return;
+    const size_t len = rle_pack(s_hl.back_fb, fb_bytes(), NULL);
+    home_face_drop();
+    if (len > HOME_FACE_MAX) {
+        ESP_LOGI(TAG, "home face not kept: %u KB packed", (unsigned)(len / 1024));
+        return;
+    }
+    s_home_face = heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_home_face) return;
+    s_home_face_len = rle_pack(s_hl.back_fb, fb_bytes(), s_home_face);
+    ESP_LOGI(TAG, "home face kept: %u KB", (unsigned)(len / 1024));
+}
+
+static void home_face_show(void) {
+    if (!s_home_face) return;
+    if (!rle_unpack(s_home_face, s_home_face_len, s_hl.front_fb, fb_bytes())) {
+        home_face_drop();
+        return;
+    }
+    const tos_status_t st = read_status();
+    tos_ui_paint_status(&st);
+    s_home_compare = true;
+    // 屏上已经是它（在首页按 Home）就不刷。/ Already on screen (Home on the home page): no refresh.
+    if (!memcmp(s_hl.front_fb, s_hl.back_fb, fb_bytes())) return;
+    present((tos_present_t){.mode = TOS_REFRESH_GL16, .area = {0, 0, s_w, s_h}});
 }
 
 // os.sound.play 的音（成对的频率、毫秒）转成板级的音符。/ Turn os.sound.play's notes (frequency and ms pairs) into
@@ -559,8 +675,10 @@ static void ui_run(void) {
     // screen and show the saved desktop right away.
     bool lock_face_known = false;
     if (deep_wake) {
-        lock_face_known = deep_mark_take_face(s_hl.front_fb);
-        if (lock_face_known && wake_face_take(s_hl.back_fb)) {
+        // 屏上现状（锁屏）进 back，要刷上去的桌面进 front。/ What is on screen (the lock face) goes into back, the
+        // desktop to show into front.
+        lock_face_known = deep_mark_take_face(s_hl.back_fb);
+        if (lock_face_known && wake_face_take(s_hl.front_fb)) {
             guard_draw_result(&s_hl, update_display_full(&s_hl));
             s_wake_shown = true;
             mark("wake desktop shown");
@@ -621,16 +739,20 @@ static void ui_run(void) {
         const tos_status_t st = read_status();
         tos_ui_set_status(&st);
     }
-    // 应用区：开机就划出来，之后每个应用都用它，不会因为碎片打不开。给系统（联网、图片、字体）留 1.5 MB；上限是 PSRAM
-    // 容量减 3.5 MB（8 MB 的板子是 4.5 MB，16 MB 的是 12.5 MB）。/ App area: carved at boot and used by every app from
-    // then on, so fragmentation never blocks a launch. Leaves 1.5 MB for the system (networking, images, fonts); capped
-    // at the PSRAM size minus 3.5 MB (4.5 MB on 8 MB boards, 12.5 MB on 16 MB ones).
+    // 应用区：开机就划出来，之后每个应用都用它，不会因为碎片打不开。大小按 PSRAM 总量定（tos_mem.h，8 MB 的板子
+    // 3 MB），不再是“当时最大的块减 1.5 MB”，别处省下的内存留在公共区给看图、解码；划的时候仍给系统留够
+    // tos_mem_system_reserve()，且不超过 PSRAM 容量减 3.5 MB。/ App area: carved at boot and used by every app from
+    // then on, so fragmentation never blocks a launch. Its size follows the PSRAM size (tos_mem.h; 3 MB on 8 MB boards)
+    // rather than "the largest block then, minus 1.5 MB", so memory saved elsewhere stays common for pictures and
+    // decoding; carving still leaves tos_mem_system_reserve() to the system and stays under the PSRAM size minus 3.5 MB.
     {
         const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
         const size_t psram = esp_psram_get_size();
         const size_t cap = psram > 3584 * 1024 ? psram - 3584 * 1024 : 0;
-        size_t area = largest > 1536 * 1024 ? largest - 1536 * 1024 : 0;
+        const size_t reserve = tos_mem_system_reserve();
+        size_t area = largest > reserve ? largest - reserve : 0;
         if (area > cap) area = cap;
+        if (area > tos_mem_app_area()) area = tos_mem_app_area();
         area &= ~(size_t)0xFFF;
         const bool ok = area >= 1024 * 1024 && tos_js_reserve_area(area);
         ESP_LOGI(TAG, "app area %s: %u KB (PSRAM largest block was %u KB)", ok ? "reserved" : "NOT reserved",
@@ -665,11 +787,11 @@ static void ui_run(void) {
         // sleep: draw it again in memory and hand it to the driver as what is on screen, so the launcher refreshes
         // straight over it pixel by pixel without a clear first (a second saved, one flash fewer, as on a light wake).
         if (s_wake_shown || lock_face_known) {
-            // 屏上的现状已经在 front 里（存下的桌面或锁屏）。/ What is on screen is already in front (the saved
+            // 屏上的现状已经在 back 里（存下的桌面或锁屏）。/ What is on screen is already in back (the saved
             // desktop or the lock face).
         } else {
             draw_lock_face(true);
-            memcpy(s_hl.front_fb, s_hl.back_fb, fb_bytes());
+            memcpy(s_hl.back_fb, s_hl.front_fb, fb_bytes());
         }
     }
     launch(&APPS[0], true);
@@ -699,8 +821,13 @@ static void ui_run(void) {
     // transfer, an app waiting on the network or a background file job do not count as idle.
     int64_t last_input_ms = esp_timer_get_time() / 1000, last_power_cfg_ms = 0;
     tos_net_status_t power = {.lock_idle = 2};
+    int64_t loop_prev_ms = esp_timer_get_time() / 1000;
     for (;;) {
         const int64_t now = esp_timer_get_time() / 1000;
+        // 主循环一轮超过 1 秒记一笔（这期间点的可能被丢掉）。/ A loop round over a second is logged (taps made then
+        // may be dropped).
+        if (now - loop_prev_ms > 1000) ESP_LOGI(TAG, "main loop busy %lld ms", (long long)(now - loop_prev_ms));
+        loop_prev_ms = now;
         rails_idle_check(now);
         if (now - last_power_cfg_ms >= 1000) {
             last_power_cfg_ms = now;
@@ -857,5 +984,8 @@ static void ui_task(void* unused) {
 }
 
 void app_main(void) {
+    // 诊断版从这里开始记每块内存是谁分的；正式版是空函数。/ Diagnostic builds start recording who allocates what from
+    // here; an empty function in product builds.
+    heap_diag_start();
     tos_start_ui(ui_task);
 }

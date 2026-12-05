@@ -5,6 +5,7 @@ idf_component_register(
         "app_touch.c"
         "tos_fonts.c"
         "tos_crash.c"
+        "heap_diag.c"
     INCLUDE_DIRS "."
     EMBED_TXTFILES
         "apps/launcher.js"
@@ -12,6 +13,7 @@ idf_component_register(
         "assets/splash.png"
     REQUIRES
         tos_js
+        tos_mem
         tos_net
         tos_pkg
         tos_ui
@@ -32,3 +34,7 @@ idf_component_register(
         pinyin_ime
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE TOS_BOARD_NAME="${BOARD_DISPLAY_NAME}" TOS_BOARD_RELEASED=${BOARD_RELEASED})
+# PSRAM 诊断版（-DTOS_HEAP_DIAG=1）：见 heap_diag.h。/ PSRAM diagnostic build (-DTOS_HEAP_DIAG=1): see heap_diag.h.
+if(TOS_HEAP_DIAG)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TOS_HEAP_DIAG=1)
+endif()

@@ -63,9 +63,12 @@ bool tos_fonts_open_card(void) {
         ESP_LOGI(TAG, "no TF font; using the built-in subset");
         return false;
     }
-    // 打不开时 ttf_font_open 自己退回内置子集。/ ttf_font_open falls back to the built-in subset on failure.
-    if (ttf_font_open(path) == ESP_OK && !ttf_font_is_builtin()) {
-        ESP_LOGI(TAG, "font %s", path);
+    // 打不开时 ttf_font_open 自己退回内置子集；和内置同一家族的字体（比如完整版思源宋体）它有意用内置的，不算失败。
+    // ttf_font_open falls back to the built-in subset on failure; a font of the built-in family (the full Noto Serif
+    // CJK SC, say) deliberately uses the built-in one, which is no failure.
+    const bool same_family = ttf_font_path_is_builtin_family(path);
+    if (ttf_font_open(path) == ESP_OK && (!ttf_font_is_builtin() || same_family)) {
+        ESP_LOGI(TAG, "font %s%s", path, same_family ? " (built-in family: using the built-in font)" : "");
         return true;
     }
     ESP_LOGW(TAG, "font %s did not open; using the built-in subset", path);

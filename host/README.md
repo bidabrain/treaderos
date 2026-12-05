@@ -68,6 +68,24 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 - 以前在 `.env` 里填过 `TUNNEL_TOKEN` 的，升级后第一次启动会自动变成“我的隧道”；原来的 `cloudflared` 容器可以删掉（新的 compose 文件里已经没有）。
 - 设备上的“宿主地址”换成外网地址后要重新配对一次（配对和地址绑在一起）。
 
+## 局域网直连（可选）/ LAN direct (optional)
+
+设备和宿主在同一个 Wi-Fi 时，设备直接连宿主的局域网地址，不绕外网隧道：每个请求从几百毫秒降到几十毫秒，看图、刷缩略图快很多。设备的“宿主地址”照旧填外网地址，不用改。
+
+- 宿主在局域网端口 8091 另开一个 HTTPS（只有设备接口），证书是宿主自己生成的，存在 `data/host/lan.json`。设备经外网拿到局域网地址和这张证书，只认这一张，所以局域网里别的机器冒充不了宿主。
+- **Docker**：在 `.env` 里写 `LAN_ADDRESS=<NAS 或电脑的局域网 IP>`（比如 `192.168.1.20`，几个用逗号隔开），compose 里要有 `8091:8091` 端口（新的 compose 文件里已经有）。不写 `LAN_ADDRESS` 就一直走外网隧道（容器自己看到的地址设备连不到）。端口改 `LAN_PORT`。
+- **安卓宿主**：自动用手机当前的 Wi-Fi / 热点地址，换网络跟着变，不用设置。
+- 设备只在和宿主地址同一网段时去试，试通了才换过去；局域网连不上（出了门、宿主关了）那个请求马上改走外网重发，十分钟后再试局域网；换了 Wi-Fi 重新判断。设备固件 0.0.22 起。
+
+Devices on the same Wi-Fi as the host connect to its LAN address directly instead of going round the tunnel (tens of
+milliseconds per request instead of hundreds). The host opens HTTPS on LAN port 8091 (device API only) with a
+self-signed certificate kept in `data/host/lan.json`; devices fetch the addresses and this certificate over the tunnel
+and trust that certificate alone. Docker: set `LAN_ADDRESS` in `.env` to the NAS / computer LAN IP and publish
+`8091:8091` (already in the new compose files); without it devices keep using the tunnel. The Android host uses the
+phone's current Wi-Fi / hotspot address by itself. A device tries only addresses on its own subnet, falls back to the
+tunnel at once when the LAN fails, and tries the LAN again ten minutes later or after a Wi-Fi change. Firmware 0.0.22
+on.
+
 The host image bundles a pinned `cloudflared`, configured in the panel's 外网 tab with no extra container: a quick
 tunnel (a temporary trycloudflare.com address, no account) or your own tunnel token (fixed address; public hostname
 service `http://localhost:8090`). The token stays in `data/host/tunnel.json`. The tunnel carries only the device API

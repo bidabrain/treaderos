@@ -58,6 +58,7 @@ static const char* TAG = "tos_net";
 
 static SemaphoreHandle_t s_lock;
 static char s_ssid[33], s_host[160], s_token[96];
+static void lan_reset(void);
 static bool s_has_wifi, s_from_treader, s_online;
 static int s_scale;
 static char s_wallpaper[200];
@@ -187,6 +188,8 @@ void tos_net_reload(void) {
     tos_internal_call(token_read, &ta);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (!s_online) memcpy(s_ssid, ssid, sizeof(s_ssid));
+    // 换了宿主或重新配对：局域网直连重新判断。/ Another host or a new pairing: decide LAN direct again.
+    if (strcmp(s_host, host) || strcmp(s_token, token)) lan_reset();
     memcpy(s_host, host, sizeof(s_host));
     memcpy(s_token, token, sizeof(s_token));
     s_has_wifi = has_wifi;
@@ -419,6 +422,7 @@ esp_err_t tos_net_set_token(const char* token) {
     if (err == ESP_OK) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         snprintf(s_token, sizeof(s_token), "%s", token ? token : "");
+        lan_reset();
         xSemaphoreGive(s_lock);
     }
     return err;
@@ -922,6 +926,82 @@ static void run_release(tos_net_result_t* r) {
     ESP_LOGI(TAG, "release check -> %d, %u bytes", r->status, (unsigned)len);
 }
 
+/* ---- 局域网直连 / LAN direct ---- */
+
+// 宿主经公网（/v1/lan）告诉设备它的局域网地址、端口和自签名证书；设备只在和自己同一网段时试，ping 通了才换过去，
+// 只认那张证书。换了 Wi-Fi 重新来；没用上时十分钟再看一次。
+// The host tells the device its LAN addresses, port and self-signed certificate over the public route (/v1/lan); the
+// device tries only addresses on its own subnet and switches once a ping succeeds, trusting that certificate alone.
+// Starts over on a Wi-Fi change; when not in use, looks again after ten minutes.
+#define LAN_RECHECK_US (10LL * 60 * 1000000)
+#define LAN_PROBE_MS 2000
+static char s_lan_base[48];   // "https://192.168.1.20:8091"，空是不用 / empty: not in use
+static char* s_lan_cert;      // 宿主的证书（PEM，PSRAM）/ The host's certificate (PEM, in PSRAM)
+static int64_t s_lan_next_us;
+static bool s_conn_failed;    // 上一个请求连都没连上 / The last request never connected
+
+static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char* cert, int timeout_ms);
+
+static void lan_reset(void) {
+    s_lan_base[0] = 0;
+    s_lan_next_us = 0;
+}
+
+static void lan_forget(void) {
+    s_lan_base[0] = 0;
+    s_lan_next_us = esp_timer_get_time() + LAN_RECHECK_US;
+}
+
+static void lan_check(void) {
+    if (s_lan_base[0] || esp_timer_get_time() < s_lan_next_us || s_ap) return;
+    s_lan_next_us = esp_timer_get_time() + LAN_RECHECK_US;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ready = s_host[0] && s_token[0];
+    xSemaphoreGive(s_lock);
+    if (!ready || wifi_up() != ESP_OK) return;
+    esp_netif_ip_info_t me;
+    esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (!sta || esp_netif_get_ip_info(sta, &me) != ESP_OK || !me.ip.addr) return;
+    char path[16] = "/v1/lan";
+    job_t q = {.method = "GET", .path = path, .max_body = 8192};
+    tos_net_result_t res = {0};
+    run_http(&q, &res, NULL, NULL, HTTP_TIMEOUT_MS);
+    char addrs[96] = "";
+    char* cert = heap_caps_malloc(2048, PSRAM);
+    const char* pv = res.body ? tos_json_find(res.body, "port") : NULL;
+    const int port = pv ? atoi(pv) : 0;
+    const bool ok = res.status == 200 && res.body && cert && port > 0 && port < 65536 &&
+                    tos_json_get_str(res.body, "addrs", addrs, sizeof(addrs)) &&
+                    tos_json_get_str(res.body, "cert", cert, 2048) && strstr(cert, "BEGIN CERTIFICATE");
+    tos_net_free(&res);
+    if (!ok || !addrs[0]) {
+        heap_caps_free(cert);
+        return;
+    }
+    heap_caps_free(s_lan_cert);
+    s_lan_cert = cert;
+    for (char* a = strtok(addrs, ","); a; a = strtok(NULL, ",")) {
+        esp_ip4_addr_t ip;
+        if (esp_netif_str_to_ip4(a, &ip) != ESP_OK) continue;
+        // 不在同一网段（在外面、别人的 Wi-Fi）就不试。/ Not on this subnet (away, someone else's Wi-Fi): skip.
+        if ((ip.addr ^ me.ip.addr) & me.netmask.addr) continue;
+        char base[sizeof(s_lan_base)];
+        snprintf(base, sizeof(base), "https://%s:%d", a, port);
+        char ping[20] = "/v1/lan/ping";
+        job_t pq = {.method = "GET", .path = ping, .max_body = 1024};
+        tos_net_result_t pr = {0};
+        run_http(&pq, &pr, base, s_lan_cert, LAN_PROBE_MS);
+        const bool good = pr.status == 200;
+        tos_net_free(&pr);
+        if (good) {
+            snprintf(s_lan_base, sizeof(s_lan_base), "%s", base);
+            ESP_LOGI(TAG, "LAN direct to %s", base);
+            return;
+        }
+    }
+    ESP_LOGI(TAG, "LAN direct: no host address reachable on this network");
+}
+
 static void run(job_t* j, tos_net_result_t* r) {
     memset(r, 0, sizeof(*r));
     r->job = j->job;
@@ -937,6 +1017,29 @@ static void run(job_t* j, tos_net_result_t* r) {
         run_release(r);
         return;
     }
+    // 在家：先走局域网直连；连不上（换了网络、宿主关了局域网端口）马上改走公网重发这一次，以后十分钟内都走公网。
+    // At home: LAN direct first; when it cannot connect (another network, the host closed its LAN port) this request
+    // goes again over the public route at once, and the public route is used for the next ten minutes.
+    lan_check();
+    char lan[sizeof(s_lan_base)];
+    snprintf(lan, sizeof(lan), "%s", s_lan_base);
+    if (lan[0]) {
+        run_http(j, r, lan, s_lan_cert, HTTP_TIMEOUT_MS);
+        if (!s_conn_failed || cancelled(j)) return;
+        ESP_LOGW(TAG, "LAN %s unreachable, back to the public address", lan);
+        lan_forget();
+        tos_net_free(r);
+        memset(r, 0, sizeof(*r));
+        r->job = j->job;
+    }
+    run_http(j, r, NULL, NULL, HTTP_TIMEOUT_MS);
+}
+
+// 一个宿主请求。base 给了就连它（局域网地址，cert 是只认的那张证书），否则连设置里的宿主地址（公网证书库）。
+// One host request. With base, connect there (a LAN address, cert being the only certificate trusted); otherwise the
+// host address from the settings (the public certificate bundle).
+static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char* cert, int timeout_ms) {
+    s_conn_failed = false;
     // 开着热点时连不了外网。/ No internet while the hotspot is on.
     if (s_ap) {
         r->err = ESP_ERR_INVALID_STATE;
@@ -945,10 +1048,10 @@ static void run(job_t* j, tos_net_result_t* r) {
     }
     char url[400], auth[112];
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    snprintf(url, sizeof(url), "%s%s", s_host, j->path);
+    snprintf(url, sizeof(url), "%s%s", base ? base : s_host, j->path);
     snprintf(auth, sizeof(auth), "Bearer %s", s_token);
     char host[sizeof(s_keep_host)];
-    snprintf(host, sizeof(host), "%s", s_host);
+    snprintf(host, sizeof(host), "%s", base ? base : s_host);
     const bool has_host = s_host[0] != 0, has_token = s_token[0] != 0;
     xSemaphoreGive(s_lock);
     if (!has_host) {
@@ -972,14 +1075,19 @@ static void run(job_t* j, tos_net_result_t* r) {
         s_keep = NULL;
         reused = s_keep_live;
         esp_http_client_set_method(c, method);
-        esp_http_client_set_timeout_ms(c, HTTP_TIMEOUT_MS);
+        esp_http_client_set_timeout_ms(c, timeout_ms);
     } else {
         keep_drop();
         esp_http_client_config_t cfg = {
             .url = url,
             .method = method,
-            .timeout_ms = HTTP_TIMEOUT_MS,
-            .crt_bundle_attach = esp_crt_bundle_attach,
+            .timeout_ms = timeout_ms,
+            // 局域网直连只认宿主那张自签名证书（地址是 IP，不比对名字）；公网用证书库。/ LAN direct trusts only the
+            // host's self-signed certificate (the address is an IP, so no name check); the public route uses the
+            // bundle.
+            .crt_bundle_attach = cert ? NULL : esp_crt_bundle_attach,
+            .cert_pem = cert,
+            .skip_cert_common_name_check = cert != NULL,
             .buffer_size = 4096,
             .buffer_size_tx = 1536,
             .disable_auto_redirect = true,
@@ -1022,6 +1130,7 @@ static void run(job_t* j, tos_net_result_t* r) {
     }
     if (err != ESP_OK) {
         r->err = err;
+        s_conn_failed = true;
         if (tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) snprintf(r->error, sizeof(r->error), "域名解析失败");
         else if (tls_err == ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED || tls_err == ESP_ERR_MBEDTLS_X509_CRT_PARSE_FAILED)
             snprintf(r->error, sizeof(r->error), "HTTPS 握手失败");
@@ -1172,6 +1281,8 @@ static void task(void* arg) {
         if (s_reconnect && !s_hold) {
             s_reconnect = false;
             wifi_down();
+            // 换了 Wi-Fi：局域网直连重新判断。/ Another Wi-Fi: decide LAN direct again.
+            lan_reset();
         }
         tos_net_result_t r;
         if (cancelled(&j)) {

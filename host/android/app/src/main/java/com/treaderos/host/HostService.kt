@@ -41,6 +41,7 @@ class HostService : Service() {
         if (!started) {
             started = true
             hold()
+            watchAddresses()
             WebBrowser.prepareProcess()
             WebBrowser.create(this)
             LoginWatcher.start(this)
@@ -85,6 +86,33 @@ class HostService : Service() {
             .apply { setReferenceCounted(false); acquire() }
     }
 
+    // 局域网直连：每 30 秒把手机当前的 Wi-Fi、热点地址写进 host/lan-addr.txt，宿主经公网告诉设备去哪连（换网络跟着
+    // 变，Node 自己在安卓上常常读不到网卡）。/ LAN direct: every 30 seconds the phone's current Wi-Fi and hotspot
+    // addresses go into host/lan-addr.txt, which the host passes to devices over the public route (following network
+    // changes; Node itself often cannot read the interfaces on Android).
+    private fun watchAddresses() {
+        val file = File(HostFiles.data(this), "host/lan-addr.txt")
+        Thread({
+            var last = ""
+            while (true) {
+                try {
+                    val now = HostFiles.addresses().joinToString(",") { it.ip }
+                    if (now != last) {
+                        file.parentFile?.mkdirs()
+                        file.writeText(now)
+                        last = now
+                    }
+                } catch (_: Exception) {
+                }
+                try {
+                    Thread.sleep(30_000)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+            }
+        }, "lan-addr").apply { isDaemon = true }.start()
+    }
+
     private fun runHost() {
         val log = HostFiles.nodeLog(this)
         val code = try {
@@ -96,6 +124,7 @@ class HostService : Service() {
             val env = arrayOf(
                 "DATA_DIR=${data.absolutePath}",
                 "PORT=${HostFiles.PORT}",
+                "LAN_ADDRESS_FILE=${File(data, "host/lan-addr.txt").absolutePath}",
                 "ADMIN_PASSWORD=${HostFiles.password(this)}",
                 "HOME=${filesDir.absolutePath}",
                 "TMPDIR=${tmp.absolutePath}",

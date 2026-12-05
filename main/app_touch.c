@@ -140,6 +140,9 @@ esp_err_t app_touch_read(tos_touch_t* out, int64_t* t_ms) {
             // 主循环还没见过这一笔的按下，而它按下太久了：整笔丢掉。/ The loop never saw this stroke's press and it is
             // too old: drop the whole stroke.
             const uint32_t stroke = f->stroke;
+            // 记一笔：主循环忙到没顾上这一下（查“点了没反应”用）。/ Logged: the loop was too busy for this tap (for
+            // tracking "tapped and nothing happened").
+            ESP_LOGW("app_touch", "dropped a stroke pressed %lld ms ago (the loop was busy)", (long long)(now - f->stroke_ms));
             while (s_n > 0 && s_q[s_head].stroke == stroke) {
                 s_head = (s_head + 1) % QUEUE_N;
                 s_n--;
