@@ -70,31 +70,77 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 
 ## Tailscale Funnel（可选）/ Tailscale Funnel (optional)
 
-不需要公网 IP、域名、frp 或 Cloudflare：宿主用你的 Tailscale 账号（免费）加入 tailnet，经 Tailscale Funnel 得到一个固定的公网地址 `https://treaderos-host.<你的 tailnet>.ts.net`。Docker 宿主和安卓宿主都有。
+不需要公网 IP、域名、frp 或 Cloudflare：宿主用你的 Tailscale 账号（免费套餐就行）加入你的 tailnet，经 Tailscale Funnel 得到一个固定的公网地址 `https://treaderos-host.<你的 tailnet>.ts.net`。Docker 宿主（0.4.5 起）和安卓宿主（0.1.5 起）都有，固件不用改。
 
-1. Tailscale 后台：DNS 页打开 MagicDNS 和 “HTTPS Certificates”；Access controls 的策略文件里加：
+### 第一步：Tailscale 后台打开 HTTPS 证书（只做一次）
+
+1. 浏览器打开 [login.tailscale.com/admin](https://login.tailscale.com/admin)，用你的 Tailscale 账号登录。
+2. 点上方的 **DNS**。
+3. 找到 **MagicDNS**，没开就点 **Enable MagicDNS**。
+4. 往下找到 **HTTPS Certificates**，点 **Enable HTTPS**，在弹出的说明里确认。
+5. 这一页能看到你的 tailnet 名（形如 `tail1234ab.ts.net`），宿主的外网地址就是 `https://treaderos-host.` 加上它。
+
+打开 HTTPS 证书不影响现有设备之间怎么连。要知道的是：设备申请证书时，它的名字和 tailnet 名会写进公开的证书透明度日志，只有名字，不是地址，也不代表别人能连进来。
+
+### 第二步：在访问策略里允许 Funnel（只做一次）
+
+1. 点上方的 **Access controls**。
+2. 切到 **JSON editor**（策略文件的文本编辑，有的界面叫 Edit file）。
+3. 在最外层大括号里、和 `"grants"` / `"acls"` 平级的位置加上下面这段（文件允许尾随逗号；已经有 `"nodeAttrs"` 就把中间那一项加进它的方括号里）：
 
    ```json
+   // 允许设备用 Tailscale Funnel 把服务开到公网。
    "nodeAttrs": [
-     { "target": ["autogroup:member"], "attr": ["funnel"] },
+     {
+       "target": ["autogroup:member"],
+       "attr":   ["funnel"],
+     },
    ],
    ```
 
-2. 面板“外网”页选 “Tailscale Funnel”，保存，点状态里的登录链接用你的账号批准。没开好上面两项时状态里会说缺什么，开好后十几秒内自己连上，不用重启。
-3. 状态里出现外网地址后，在设备的“设置 › 宿主地址”里填它，重新配对。
+4. 点 **Save**。格式不对页面会提示，改好再存。
 
-- 宿主里的 `tos-funnel`（`host/tsfunnel`，用 Tailscale 的 tsnet 库写的小程序）在进程里加入 tailnet，不要 TUN、不要 root，安卓上不占 VPN，不影响手机上的 Tailscale App。登录状态存在 `data/host/tailscale/`，面板上可以退出登录。
-- Funnel 只放行设备接口 `/v1/` 和 `/healthz`，面板等其它路径一律 404；宿主也认得 Funnel 来的请求（`X-Tos-Funnel`），面板照旧只能在局域网打开。
-- 第一次访问要等 Tailscale 签发 HTTPS 证书（半分钟左右）。设备名和 tailnet 名会出现在公开的证书透明度日志里（只有名字，不是地址）。Funnel 的流量有 Tailscale 不公开的带宽限制。
-- 装了 Tailscale 的电脑访问这个地址会走 tailnet 内部、连不上（Funnel 只收公网来的），用手机流量或没装 Tailscale 的网络测。
+`autogroup:member` 表示你账号下的设备都可以用 Funnel，但只是“允许”，哪台设备自己不开 Funnel 就什么都不会公开。想只给宿主一台：先在 `"tagOwners"` 里定义一个标签（如 `"tag:treaderos": ["autogroup:admin"]`），在后台 Machines 里给 `treaderos-host` 加上这个标签，再把上面的 `"autogroup:member"` 换成 `"tag:treaderos"`。
+
+### 第三步：在宿主面板里开启
+
+1. 局域网里打开宿主面板，点 **外网**，选 **Tailscale Funnel（地址固定，不用域名和公网 IP）**，点 **保存并应用**。
+2. 状态卡片里出现 **打开登录链接，用你的 Tailscale 账号批准**，点开批准（谁先打开这个链接，宿主就加入谁的 tailnet，别发给别人）。
+3. 状态变成 **已连接**，下面显示 **外网地址：https://treaderos-host.xxx.ts.net**。第一步、第二步没做好时状态里会写缺什么（HTTPS 没开、`funnel` 属性没设），去后台改好后十几秒内自己连上，不用重启宿主。
+4. 回到后台 **Machines**，找到 `treaderos-host`，点右边的 **⋯ › Disable key expiry**。不关的话设备密钥 180 天后过期，Funnel 会断、要重新登录。
+
+### 第四步：设备上填地址
+
+1. 先用手机流量（不连家里 Wi-Fi，也别开 Tailscale App）在浏览器打开 `https://treaderos-host.xxx.ts.net/healthz`，看到 `{"ok":true,...}` 就通了。第一次打开要等 Tailscale 签发证书，可能要半分钟，超时就再刷新一次。
+2. 小纸 Pico：**设置 › 宿主**，地址填 `https://treaderos-host.xxx.ts.net`（不用写端口），重新配对。
+
+在家时设备照样会走局域网直连（见下一节），出门才走 Funnel。
+
+### 管理和关闭
+
+| 想做什么 | 在哪做 |
+| --- | --- |
+| 暂停 Funnel（地址立刻失效，以后再开地址不变、不用重新登录） | 面板 › 外网 › 选“关闭” › 保存并应用 |
+| 退出登录（清掉宿主上的 Tailscale 登录，再开要重新登录） | 面板 › 外网 › 退出 Tailscale 登录 |
+| 改名、删除这台、关闭密钥过期 | Tailscale 后台 › Machines › `treaderos-host` |
+| 整个 tailnet 都不许用 Funnel | 访问策略里删掉上面那段 `nodeAttrs` |
+
+- 地址固定：只要设备名 `treaderos-host` 和 tailnet 名不变就一直不变。退出登录后重新登录前，先在 Machines 里删掉旧的 `treaderos-host`，不然新登录的会被叫成 `treaderos-host-1`，地址跟着变。
+- Funnel 只放行设备接口 `/v1/` 和 `/healthz`，面板等其它路径一律 404；宿主也认得 Funnel 来的请求，面板照旧只能在局域网打开。
+- 装了 Tailscale 的电脑或手机（开着 Tailscale）访问这个地址会走 tailnet 内部，连不上，这是正常的（Funnel 只收公网来的）；测试用不装 Tailscale 的网络。
+- 流量经 Tailscale 的服务器转发，速度和 Cloudflare 隧道差不多；Tailscale 对 Funnel 有不公开的带宽限制。
+- 实现：宿主里的 `tos-funnel`（`host/tsfunnel`，用 Tailscale 的 tsnet 库写的小程序）在进程里加入 tailnet，不要 TUN、不要 root；安卓上不占 VPN，和手机上的 Tailscale App 互不影响。登录状态存在 `data/host/tailscale/`。
 
 The host joins your tailnet with your (free) Tailscale account and gets a fixed public address
-`https://treaderos-host.<tailnet>.ts.net` through Tailscale Funnel: no public IP, domain, frp or Cloudflare. In the admin
-console enable MagicDNS and HTTPS Certificates and add the `funnel` node attribute; then pick Tailscale Funnel in the
-panel's 外网 tab and approve the login link. `tos-funnel` (host/tsfunnel, built on tsnet) joins in-process (no TUN, no
-root, no VPN slot on Android), keeps its state in `data/host/tailscale/` and forwards only `/v1/` and `/healthz`. The
-first request waits for the certificate; machine and tailnet names appear in public certificate transparency logs.
-Both the Docker and the Android host have it.
+`https://treaderos-host.<tailnet>.ts.net` through Tailscale Funnel: no public IP, domain, frp or Cloudflare, and no
+firmware change. Once in the admin console: **DNS** › enable MagicDNS and **Enable HTTPS** under HTTPS Certificates;
+**Access controls** › JSON editor › add the `nodeAttrs` block above (`"attr": ["funnel"]`) and save. Then in the panel's
+外网 tab pick Tailscale Funnel, approve the login link, and in **Machines** › `treaderos-host` › **Disable key expiry**.
+Check `https://treaderos-host.<tailnet>.ts.net/healthz` from a network without Tailscale (the first request waits for
+the certificate), then set that address on the device and pair again. Switch to 关闭 to pause (same address later),
+log out in the panel, or delete the machine in the admin console. Only `/v1/` and `/healthz` are forwarded; machine and
+tailnet names appear in public certificate transparency logs. `tos-funnel` (host/tsfunnel, built on tsnet) needs no
+TUN or root and no VPN slot on Android; its state lives in `data/host/tailscale/`.
 
 ## 局域网直连（可选）/ LAN direct (optional)
 

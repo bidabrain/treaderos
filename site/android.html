@@ -101,8 +101,10 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
     <ul>
       <li lang="zh">必须是 64 位 ARM 手机（近几年的安卓手机基本都是），Android 8.0 以上。</li>
       <li lang="en">It must be a 64-bit ARM phone (nearly every recent one is), Android 8.0 or later.</li>
-      <li lang="zh">有 NAS 或常开的电脑，更推荐用 Docker 版（<a href="host.html">NAS 部署教程</a>）：性能更好，还有远程画面和外网访问。</li>
-      <li lang="en">With a NAS or an always-on computer, the Docker host is the better choice (<a href="host.html">NAS guide</a>): faster, with the remote screen and outside access.</li>
+      <li lang="zh">有 NAS 或常开的电脑，更推荐用 Docker 版（<a href="host.html">NAS 部署教程</a>）：性能更好，还有远程画面和 Cloudflare 隧道。</li>
+      <li lang="en">With a NAS or an always-on computer, the Docker host is the better choice (<a href="host.html">NAS guide</a>): faster, with the remote screen and the Cloudflare tunnel.</li>
+      <li lang="zh">出门在外也想用：安卓宿主 0.1.5 起有 Tailscale Funnel 外网访问，不用公网 IP、域名，也不占手机的 VPN（手机上的 Tailscale App 照常用）。设置步骤和 Docker 版一样，见 <a href="host.html#s8">NAS 部署教程第 08 步</a>：先在 Tailscale 后台打开 HTTPS 证书、在策略里允许 Funnel，再在面板“外网”页选 Tailscale Funnel 并登录。</li>
+      <li lang="en">Away from home: from Android host 0.1.5 there is Tailscale Funnel for outside access, with no public IP or domain and no VPN slot taken (the phone's Tailscale app keeps working). Setup is the same as the Docker host, see <a href="host.html#s8">step 08 of the NAS guide</a>: enable HTTPS certificates and allow Funnel in the Tailscale admin console, then pick Tailscale Funnel on the panel's 外网 tab and log in.</li>
     </ul>
   </div>
 </section>
@@ -234,8 +236,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
       <li lang="en"><b>The phone runs warm or comics convert slowly</b>: image processing on a phone is slower than on a NAS; large comics take longer.</li>
       <li lang="zh"><b>出错了</b>：面板上点那个应用的“日志”；App 主界面的“日志”里有宿主和番茄下载器的输出。</li>
       <li lang="en"><b>Something fails</b>: press 日志 on the app's card in the panel; 日志 on the app's main screen shows the host's and the Tomato downloader's output.</li>
-      <li lang="zh"><b>没有的功能</b>：外网隧道、远程画面和 Python 只有 Docker 版有。</li>
-      <li lang="en"><b>Not available</b>: the outside-access tunnel, the remote screen and Python exist only in the Docker host.</li>
+      <li lang="zh"><b>没有的功能</b>：Cloudflare 隧道、远程画面和 Python 只有 Docker 版有（外网访问用 Tailscale Funnel）。</li>
+      <li lang="en"><b>Not available</b>: the Cloudflare tunnel, the remote screen and Python exist only in the Docker host (use Tailscale Funnel for outside access).</li>
     </ul>
   </div>
 </section>
