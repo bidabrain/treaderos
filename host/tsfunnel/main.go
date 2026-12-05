@@ -51,6 +51,7 @@ import (
 	// Linux.
 	_ "tailscale.com/feature/androidbin"
 	"tailscale.com/net/dnscache"
+	"tailscale.com/net/netns"
 	"tailscale.com/tsnet"
 )
 
@@ -218,6 +219,17 @@ func main() {
 			return d.DialContext(ctx, network, address)
 		},
 	}
+	// 安卓上整个关掉 netns：中继（DERP）、netcheck、STUN 也走普通套接字。非 root 打不了 SO_MARK，tailscale 退回
+	// SO_BINDTODEVICE 绑“默认路由网卡”，安卓的策略路由让它猜错（或绑到 lo），结果只有控制服务器连得上、中继全超时，
+	// Funnel 进来的连接到不了这台。tsnet 在用户态，没有 TUN，不会绕回自己，用不着 netns。Docker 不变。
+	// On Android turn netns off entirely so DERP, netcheck and STUN use plain sockets too. Without root SO_MARK fails
+	// and tailscale falls back to SO_BINDTODEVICE on the "default route interface", which Android's policy routing
+	// makes it guess wrong (or lo): only the control server connects, every relay times out and Funnel connections
+	// never reach this node. tsnet is userspace with no TUN, so there is no loop for netns to prevent. Docker is
+	// unchanged.
+	if onAndroid() {
+		netns.SetEnabled(false)
+	}
 	defer srv.Close()
 	if err := srv.Start(); err != nil {
 		emit(map[string]any{"state": "error", "error": err.Error()})
@@ -296,4 +308,14 @@ func main() {
 		emit(map[string]any{"state": "error", "error": err.Error()})
 		os.Exit(1)
 	}
+}
+
+// 是不是在安卓上跑（安卓宿主把它当子进程起，继承 ANDROID_ROOT；保险起见也看 app_process）。/ Whether this runs on
+// Android (the Android host starts it as a child, which inherits ANDROID_ROOT; app_process is checked as a backup).
+func onAndroid() bool {
+	if os.Getenv("ANDROID_ROOT") != "" {
+		return true
+	}
+	_, err := os.Stat("/system/bin/app_process")
+	return err == nil
 }
