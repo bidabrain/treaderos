@@ -234,6 +234,19 @@ static const char* weather_host(const char* path) {
                "{\"date\":\"2026-12-04\",\"label\":\"周五\",\"max\":2,\"min\":-3,\"rain\":60,\"sunrise\":\"\",\"sunset\":\"\",\"icon\":\"snow\",\"text\":\"小雪\"}]}}";
     return NULL;
 }
+// 航班用的宿主回答：一班已起飞的航班（机场名故意长，看截短）。/ Host answer for the flights app: one departed flight
+// (airport names deliberately long to exercise shortening).
+static const char* flight_host(const char* path) {
+    if (strstr(path, "/call/lookup"))
+        return "{\"result\":{\"at\":0,\"flights\":[{\"id\":\"MU5101_2026-12-06_SHA_PEK\",\"number\":\"MU 5101\",\"airline\":\"China Eastern Airlines\","
+               "\"status\":\"Departed\",\"statusText\":\"已起飞\",\"final\":false,\"codeshare\":false,\"aircraft\":\"Airbus A330-300\",\"reg\":\"B-6123\",\"km\":1088,"
+               "\"dep\":{\"code\":\"SHA\",\"city\":\"Shanghai\",\"name\":\"Shanghai Hongqiao International Airport\",\"date\":\"2026-12-06\",\"sched\":\"08:00\",\"schedUtc\":0,"
+               "\"time\":\"08:22\",\"timeDate\":\"2026-12-06\",\"kind\":\"实际\",\"late\":22,\"terminal\":\"2\",\"gate\":\"A12\",\"desk\":\"C01-C20\",\"belt\":\"\"},"
+               "\"arr\":{\"code\":\"PEK\",\"city\":\"Beijing\",\"name\":\"Beijing Capital International Airport\",\"date\":\"2026-12-06\",\"sched\":\"10:15\",\"schedUtc\":0,"
+               "\"time\":\"10:31\",\"timeDate\":\"2026-12-06\",\"kind\":\"预测\",\"late\":16,\"terminal\":\"3\",\"gate\":\"\",\"desk\":\"\",\"belt\":\"26\"},"
+               "\"updated\":\"\"}]}}";
+    return NULL;
+}
 void xfer_stub_received(const char* name);
 
 #define W 684
@@ -1737,6 +1750,42 @@ int main(int argc, char** argv) {
         settle_net();
         shot("weather_old_firmware");
         check("old firmware gets text only", !tos_ui_has_text("/assets/") && tos_ui_has_text("升级固件到 0.0.11"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
+    }
+
+    // 航班：输入航班号、选日期、记下，主页是画布画的登机牌；切换页能看到这一班。/ Flights: type a number, pick a date,
+    // save it; the main page is a boarding pass on a canvas, and the switch page lists the flight.
+    {
+        put_inbox("flight.status-current.tpk");
+        launcher();
+        tos_js_set_info("0.0.22", "");
+        g_net_answer = flight_host;
+        open_app("flight.status");
+        settle_net();
+        check("flights open with a hint", on("flight.status") && tos_ui_has_text("还没有记下的航班"));
+        tap_text("添加");
+        check("adding asks for the number", tos_ui_kbd_active());
+        type_keys("mu\n");  // 测试只按字母层的键 / The test presses letter-layer keys only
+        pump();
+        shot("flight_date");
+        check("a date is asked for", tos_ui_has_text("MU 哪天出发"));
+        tap_text("今天");
+        settle_net();
+        shot("flight_results");
+        check("the result lists the flight", tos_ui_has_text("SHA → PEK"));
+        tap_text("MU 5101  SHA → PEK");
+        settle_net();
+        shot("flight_main");
+        check("the boarding pass shows", tos_ui_has_text("已起飞") && tos_ui_has_text("A12") && tos_ui_has_text("晚 22 分"));
+        int cx, cy, cw, ch;
+        check("the boarding pass is a canvas", tos_ui_canvas_rect(&cx, &cy, &cw, &ch) && cw == 600 && ch == 610);
+        tap_text("切换");
+        shot("flight_list");
+        check("the switch page lists the flight", tos_ui_has_text("MU 5101  SHA → PEK"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         g_net_answer = NULL;
