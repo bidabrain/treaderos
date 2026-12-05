@@ -138,17 +138,42 @@ export class Tunnel {
         } catch {
           continue;
         }
-        if (m.state === "NeedsLogin") Object.assign(this.state, { status: "等待登录：在下面打开登录链接批准", authURL: m.authURL || "" });
+        if (m.state === "NeedsLogin") Object.assign(this.state, {
+          status: m.authURL ? "等待登录：在下面打开登录链接批准" : "正在向 Tailscale 要登录链接…",
+          authURL: m.authURL || "",
+          error: m.authURL ? "" : this.state.error,
+        });
         else if (m.state === "Running") Object.assign(this.state, { status: "已登录，正在打开 Funnel…", authURL: "", error: "" });
         else if (m.state === "Funnel") Object.assign(this.state, { status: "已连接", url: m.url || "", error: "", authURL: "" });
         else if (m.state === "error") this.state.error = String(m.error || "").slice(0, 300);
         else if (m.state) this.state.status = "Tailscale：" + m.state;
       }
     });
-    let err = "";
+    // tos-funnel 的 stderr（tsnet 给人看的日志）实时进宿主日志，最后一行留着：等登录链接超过 20 秒还没有时显示在
+    // 状态里，看得出卡在哪（连不上控制服务器、DNS、证书）。/ tos-funnel's stderr (tsnet's human-facing log) goes to
+    // the host log as it comes, keeping the last line: when no login link has come after 20 seconds it shows in the
+    // status, telling where it is stuck (control server, DNS, certificates).
+    let err = "", errBuf = "", lastLine = "";
+    const started = Date.now();
     proc.stderr.on("data", (d) => {
-      err = (err + d.toString("utf8")).slice(-2000);
+      const text = d.toString("utf8");
+      err = (err + text).slice(-2000);
+      errBuf = (errBuf + text).slice(-8000);
+      const lines = errBuf.split("\n");
+      errBuf = lines.pop();
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t) continue;
+        lastLine = t.slice(0, 300);
+        this.logs.add("_host", "info", "tos-funnel: " + lastLine);
+      }
     });
+    const watch = setInterval(() => {
+      if (this.proc !== proc || proc.exitCode !== null) return clearInterval(watch);
+      if (this.state.url || this.state.authURL) return;
+      if (Date.now() - started > 20000 && lastLine && !this.state.error) this.state.error = "还在等 Tailscale：" + lastLine;
+    }, 2000);
+    watch.unref?.();
     proc.on("exit", (code) => {
       if (this.proc !== proc) return;
       this.state.status = `tos-funnel 退出了（${code}）`;
