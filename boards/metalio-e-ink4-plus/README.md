@@ -119,7 +119,8 @@ download mode and write the backup back from 0x0.
 - 声音：启用提示音、三档音量、8 ms 触摸音、音序/休止/替换/停止、重复锁屏恢复，以及联网/读卡/刷屏时的稳定性。
 - 屏幕：每行开头的占位字节（现在 0 个，与官方和当前 CrossMux 的 S31 路径一致）、4 像素一组的位序（看 1 像素宽的竖线）、
   SPV 之后的延时（看顶部几行）、实际像素钟 20 MHz、刷新有没有供数不足、DU / GL16 的残影。
-- VCOM：现在用默认 1200 mV；出厂标定存在蓝牙音频芯片里（UART，`AT+RDATA=470`），读取还没做。
+- VCOM：启动时复用音频 UART 只读查询 `AT+RDATA=470`，严格校验版本、负毫伏值、10 mV 步进和屏幕标识；
+  有效时在首次屏幕上电前应用，读取失败沿用 1200 mV。实现与主机回归已完成，实物读取/光学验收待做。
 - 触摸坐标方向、边框虚拟键位置。
 - 电源键短按、音量键翻页、浅睡电源键/拿起唤醒、深睡、关机脉冲。
 - 电量曲线和充电标志。
@@ -133,11 +134,14 @@ download mode and write the backup back from 0x0.
 - Panel: dummy byte per line (0, as in stock firmware and the current CrossMux S31 path), bit order inside each 4-pixel group
   (draw 1-pixel vertical lines), the delay after SPV (top rows), the real 20 MHz pixel clock, underruns, DU / GL16
   ghosting.
-- VCOM: the default 1200 mV for now; reading the factory value from the Bluetooth audio chip (UART,
-  `AT+RDATA=470`) is not done yet.
+- VCOM: the audio UART owner reads factory slot 470 at boot, validates the version, negative millivolts, 10 mV step
+  and panel ID, then applies it before first panel power-on. Unsupported/invalid records retain 1200 mV. Host tests
+  pass; device readback and optical checks remain pending.
 - Touch orientation and the bezel key positions.
 - Power-key short press, volume-key paging, light-sleep power/pickup wake, deep sleep, the power-off pulses.
 - Deep sleep keeps TPS status and volume pins as inputs; changes on these shared-IRQ sources may also wake the device.
 - Battery curve and the charging flag.
 - TF card mount and throughput.
 - App area: 12.5 MB cap with 16 MB of PSRAM; see `app area` in the boot log.
+
+集中验证步骤及未测边界见 [实机验收表](../../docs/METALIO_DEVICE_TESTS.md)。
