@@ -48,7 +48,7 @@ if sys.platform=='darwin':
 else:
     subprocess.run(['ld','-r','-b','binary','-o',str(obj),'builtin.ttf'],cwd=ROOT/'components/tos_font/assets',check=True)
 cmd=['cc','-std=gnu11','-O1','-w']
-for p in ['tools/render/stubs','drivers/epdiy/src','drivers/epdiy/include','components/tos_font/include','components/tos_font']:
+for p in ['tools/render/stubs','drivers/epdiy/src','drivers/epdiy/include','components/tos_font/include','components/tos_font','components/tos_mem/include']:
     cmd+=['-I'+str(ROOT/p)]
 binary=OUT/'font_weight'
 subprocess.run(cmd+[str(ROOT/'tools/font_tests/test_font_weight.c'),str(ROOT/'components/tos_font/ttf_font.c'),str(obj),'-lm','-o',str(binary)],check=True)
