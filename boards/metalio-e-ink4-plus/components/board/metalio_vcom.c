@@ -6,7 +6,7 @@
 #include "metalio_audio.h"
 #include <string.h>
 
-typedef struct { char line[160];size_t used;bool invalid; } vcom_reply_t;
+typedef struct { char line[160];size_t used;bool invalid,received; } vcom_reply_t;
 static bool vcom_value(const char* line,unsigned* mv) {
     const char prefix[]="AT+RDATA=470,V1|-";
     if(strncmp(line,prefix,sizeof(prefix)-1)) return false;
@@ -27,8 +27,8 @@ static bool vcom_value(const char* line,unsigned* mv) {
     *mv=value;
     return true;
 }
-// 0: no value, 1: value, -1: dirty/invalid response. Keep the whole read chunk
-// authoritative: an ERROR after a valid line in the same chunk wins.
+// 0: no new value, 1: staged value, -1: dirty/invalid response. The caller
+// waits for a quiet boundary, so errors/duplicates win across UART fragments.
 static int vcom_bytes(vcom_reply_t* r,const char* data,int n,unsigned* mv,bool accept) {
     int result=0;
     for(int i=0;i<n;i++) {
@@ -40,7 +40,8 @@ static int vcom_bytes(vcom_reply_t* r,const char* data,int n,unsigned* mv,bool a
                 if(!strcmp(r->line,"ERROR") || !strcmp(r->line,"FAIL")) return -1;
                 if(!strncmp(r->line,"AT+RDATA=470,",13)) {
                     unsigned value;
-                    if(!vcom_value(r->line,&value)) return -1;
+                    if(r->received || !vcom_value(r->line,&value)) return -1;
+                    r->received=true;
                     *mv=value;result=1;
                 }
             }
@@ -64,6 +65,7 @@ bool metalio_audio_read_vcom(const metalio_audio_control_t* io,unsigned* mv) {
     if(reply.used || reply.invalid) return false;
     if(!io->send(io->ctx,"AT+RDATA=470\r\n")) return false;
     const int64_t deadline=io->now(io->ctx)+1800;
+    int64_t quiet_until=0;
     for(unsigned bytes=0;bytes<4096;) {
         const int64_t left=deadline-io->now(io->ctx);
         if(left<=0) return false;
@@ -72,7 +74,11 @@ bool metalio_audio_read_vcom(const metalio_audio_control_t* io,unsigned* mv) {
         bytes+=(unsigned)n;
         const int result=vcom_bytes(&reply,data,n,&value,true);
         if(result<0) return false;
-        if(result>0) { *mv=value;return true; }
+        if(n>0) quiet_until=io->now(io->ctx)+20;
+        if(!n && reply.received && io->now(io->ctx)>=quiet_until) {
+            if(reply.used || reply.invalid) return false;
+            *mv=value;return true;
+        }
     }
     return false;
 }

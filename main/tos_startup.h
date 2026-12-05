@@ -23,3 +23,9 @@ static inline void tos_start_ui(void (*ui_task)(void*)) {
         esp_restart();
     }
 }
+
+// A failed transition restarts in software with SD possibly already unmounted.
+// Only an actual deep reset or PMU power cycle may consume the saved wake face.
+static inline bool tos_startup_deep_wake(bool marked,esp_reset_reason_t reason) {
+    return marked && (reason==ESP_RST_POWERON || reason==ESP_RST_DEEPSLEEP);
+}

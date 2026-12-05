@@ -38,9 +38,12 @@ int main(void) {
         "AT+RDATA=470,V1|-1380|A|B\n", "AT+RDATA=470,V1|-1380|A\tB\n",
         "AT+RDATA=470,V1|-9999999999999999999999|A\n",
         "AT+RDATA=470,V1|-1380|A", "AT+RDATA=470,V1|-1380|A\x80\n",
-        "AT+RDATA=470,V1|-1380|A\nERROR\n"};
-    for(unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);i++) {
-        fake_t f={.text=invalid[i],.chunk=64};unsigned mv=1200;
+        "AT+RDATA=470,V1|-1380|A\nERROR\n",
+        "AT+RDATA=470,V1|-1380|A\nFAIL\n",
+        "AT+RDATA=470,V1|-1380|A\nAT+RDATA=470,V1|-1400|B\n",
+        "AT+RDATA=470,V1|-1380|A\nAT+RDATA=470,V1|-"};
+    for(unsigned i=0;i<sizeof(invalid)/sizeof(*invalid);i++) for(size_t chunk=1;chunk<=64;chunk*=2) {
+        fake_t f={.text=invalid[i],.chunk=chunk};unsigned mv=1200;
         assert(!query(&f,&mv) && mv==1200 && f.ms<=1820);
     }
     char id[81];memset(id,'A',80);id[80]=0;char line[256];

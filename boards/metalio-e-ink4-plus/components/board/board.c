@@ -842,7 +842,7 @@ static esp_err_t enter_deep_sleep(void) {
 }
 
 esp_err_t tos_board_deep_sleep(void) {
-    if(!tos_net_suspend(2000)) return ESP_ERR_TIMEOUT;
+    if(!tos_net_suspend(2000)) return ESP_ERR_NOT_FINISHED;
     esp_err_t err=prepare_power_down();
     if (err==ESP_OK) err=enter_deep_sleep();
     // The system restarts on a failed deep transition; no stale LCD/card drivers are reused.
@@ -851,7 +851,7 @@ esp_err_t tos_board_deep_sleep(void) {
 }
 
 esp_err_t tos_board_power_off(void) {
-    if(!tos_net_suspend(2000)) return ESP_ERR_TIMEOUT;
+    if(!tos_net_suspend(2000)) return ESP_ERR_NOT_FINISHED;
     esp_err_t err=prepare_power_down();
     if (err==ESP_OK) {
         for (int train=0;train<2;train++) {

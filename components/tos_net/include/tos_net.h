@@ -157,7 +157,8 @@ typedef struct {
 } tos_net_result_t;
 
 /// 排一个请求，返回编号（失败返回 0）。字符串都会复制。/ Queue a request and return its id (0 on failure). Strings
-/// are copied.
+/// are copied. At most eight ordinary jobs/results remain outstanding until taken;
+/// transfer teardown has one reserved slot. Incomplete string copies are rejected.
 int tos_net_submit(const tos_net_req_t* req);
 /// 取一个完成的结果；没有返回 false。/ Take one finished result; false when none.
 bool tos_net_take(tos_net_result_t* out);
@@ -166,7 +167,8 @@ bool tos_net_take(tos_net_result_t* out);
 /// ones are never sent and the one under way stops, its temporary file removed; their results say "已取消". Transfer
 /// links and Wi-Fi scans are unaffected.
 void tos_net_cancel_all(void);
-/// Gate all new jobs and cancel/drain previously admitted work before removing SD
+/// Gate all new jobs and cancel/drain previously admitted work (including mandatory
+/// queued transfer teardown) before removing SD
 /// power or entering sleep. True means every worker stream is closed; false means
 /// timeout and callers MUST keep SD mounted/powered. Admission stays closed on
 /// either result until resume. Call from the UI/lifecycle owner, never the worker.
