@@ -847,6 +847,9 @@ static void deep_sleep_call(void* arg) {
     int probe;
     if (!esp_ptr_internal(&probe)) { ESP_LOGE(TAG,"deep sleep requires internal stack"); return; }
     ESP_LOGI(TAG,"entering deep sleep: GPIO2 EXT1 low");
+    if(gpio_get_level(PIN_EXP_INT)==0) {
+        ESP_LOGW(TAG,"deep IRQ changed after qualification; sleep refused");return;
+    }
     esp_deep_sleep_start();
 }
 static bool deep_configure(void* context,unsigned port,uint8_t inputs) {
@@ -861,6 +864,13 @@ static bool deep_idle(void* context) {
     uint16_t in;
     // 读两端口清除电源轨/音量键变化的中断。/ Acknowledge both ports after rail and volume transitions.
     return exp_read(&in) && (in&X_POWER_KEY) && gpio_get_level(PIN_EXP_INT)!=0;
+}
+static bool deep_quiet_sample(void* context,uint16_t* input,bool* idle) {
+    (void)context;
+    const bool before=gpio_get_level(PIN_EXP_INT)!=0;
+    if(!exp_read(input)) return false;
+    *idle=before && gpio_get_level(PIN_EXP_INT)!=0;
+    return true;
 }
 static bool deep_arm(void* context) {
     (void)context;
@@ -877,8 +887,12 @@ static esp_err_t enter_deep_sleep(void) {
         PIN_XCL,PIN_XLE,PIN_XOE,PIN_XSTL,PIN_SPV,PIN_CKV,PIN_MODE,PIN_BORDER};
     for (unsigned i=0;i<sizeof(pins)/sizeof(*pins);i++) park_pin(pins[i]);
     for (int i=0;i<8;i++) park_pin(PIN_DATA[i]);
+    // Account for delayed input changes after peripheral power falls, before
+    // accepting the final input/IRQ state and handing it to the sleep helper.
+    const metalio_deep_quiet_io_t quiet={NULL,deep_quiet_sample,sleep_delay,locked_now};
+    if(!metalio_power_deep_quiet(&quiet,&in)) return ESP_FAIL;
     // Recheck after cutting peripheral rails; otherwise a stuck line instantly reboots.
-    if (!exp_read(&in) || !(in & X_POWER_KEY) || gpio_get_level(PIN_EXP_INT)==0) return ESP_FAIL;
+    if (gpio_get_level(PIN_EXP_INT)==0) return ESP_FAIL;
     s_deep_trace.input=in;s_deep_trace.output=s_out;
     s_deep_trace.irq=gpio_get_level(PIN_EXP_INT);
     s_deep_trace.uptime_ms=(uint32_t)(esp_timer_get_time()/1000);
