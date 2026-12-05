@@ -255,8 +255,8 @@ docker compose up -d</code></pre>
     </ul>
     <figure><img src="img/host/panel-tunnel.jpg" width="800" height="500" loading="lazy" alt="面板的外网页 / The outside-access tab"><figcaption lang="zh">隧道只放行设备接口，面板仍然只能在局域网里打开。</figcaption><figcaption lang="en">The tunnel carries only the device API; the panel stays local.</figcaption></figure>
     <h3><span lang="zh">Tailscale Funnel：不用公网 IP、域名和 Cloudflare</span><span lang="en">Tailscale Funnel: no public IP, domain or Cloudflare</span></h3>
-    <p lang="zh">宿主用你的 Tailscale 账号（免费套餐就行）加入你的 tailnet，得到一个固定的公网地址 <code>https://treaderos-host.&lt;你的 tailnet&gt;.ts.net</code>。安卓宿主也有。第一次用要在 Tailscale 后台做两件事：</p>
-    <p lang="en">The host joins your tailnet with your Tailscale account (the free plan is enough) and gets a fixed public address <code>https://treaderos-host.&lt;your tailnet&gt;.ts.net</code>. The Android host has it too. The first time, do two things in the Tailscale admin console:</p>
+    <p lang="zh">宿主用你的 Tailscale 账号（免费套餐就行）加入你的 tailnet，得到一个固定的公网地址 <code>https://treaderos-host.&lt;你的 tailnet&gt;.ts.net</code>。安卓宿主从 0.1.12 起也支持，面板和步骤一样。第一次用要在 Tailscale 后台做两件事：</p>
+    <p lang="en">The host joins your tailnet with your Tailscale account (the free plan is enough) and gets a fixed public address <code>https://treaderos-host.&lt;your tailnet&gt;.ts.net</code>. The Android host supports it from 0.1.12, with the same panel and steps. The first time, do two things in the Tailscale admin console:</p>
     <ol>
       <li lang="zh"><b>打开 HTTPS 证书</b>：打开 <a href="https://login.tailscale.com/admin/dns">login.tailscale.com/admin/dns</a>（后台上方的 <b>DNS</b>），MagicDNS 没开就点 <b>Enable MagicDNS</b>；再往下找到 <b>HTTPS Certificates</b>，点 <b>Enable HTTPS</b> 并确认。这一页也能看到你的 tailnet 名（形如 <code>tail1234ab.ts.net</code>）。</li>
       <li lang="en"><b>Turn on HTTPS certificates</b>: open <a href="https://login.tailscale.com/admin/dns">login.tailscale.com/admin/dns</a> (<b>DNS</b> at the top), click <b>Enable MagicDNS</b> if it is off, then under <b>HTTPS Certificates</b> click <b>Enable HTTPS</b> and confirm. This page also shows your tailnet name (such as <code>tail1234ab.ts.net</code>).</li>
@@ -280,8 +280,8 @@ docker compose up -d</code></pre>
       <li lang="en">The status turns to 已连接 and shows the public address. If either admin step is missing the status says which; once fixed it connects by itself within seconds, no restart.</li>
       <li lang="zh">回到后台 <b>Machines</b>，找到 <code>treaderos-host</code>，点 <b>⋯ › Disable key expiry</b>，不然 180 天后要重新登录。</li>
       <li lang="en">Back in the admin console, open <b>Machines</b>, find <code>treaderos-host</code> and click <b>⋯ › Disable key expiry</b>, or you will have to log in again after 180 days.</li>
-      <li lang="zh">用手机流量（别开 Tailscale App）打开 <code>https://treaderos-host.xxx.ts.net/healthz</code>，看到 <code>{"ok":true,...}</code> 就通了（第一次要等证书签发，半分钟内超时就再刷新）。再把这个地址填到小纸 Pico 的 <b>设置 › 宿主</b>，重新配对。</li>
-      <li lang="en">On mobile data (with the Tailscale app off) open <code>https://treaderos-host.xxx.ts.net/healthz</code>; <code>{"ok":true,...}</code> means it works (the first request waits for the certificate; refresh if it times out). Then put the address in Read Pico's <b>Settings › Host</b> and pair again.</li>
+      <li lang="zh">用手机流量（别开 Tailscale App）打开 <code>https://treaderos-host.xxx.ts.net/healthz</code>，看到 <code>{"ok":true,...}</code> 就通了（第一次要等证书签发，可能要一两分钟，超时就过一会儿再刷新）。再把这个地址填到小纸 Pico 的 <b>设置 › 宿主</b>，重新配对。</li>
+      <li lang="en">On mobile data (with the Tailscale app off) open <code>https://treaderos-host.xxx.ts.net/healthz</code>; <code>{"ok":true,...}</code> means it works (the first request waits for the certificate, which can take a minute or two; refresh a little later if it times out). Then put the address in Read Pico's <b>Settings › Host</b> and pair again.</li>
     </ol>
     <ul>
       <li lang="zh">地址固定。暂停：面板选“关闭”（以后再开地址不变）；退出登录：面板“退出 Tailscale 登录”；彻底删除：后台 Machines 里删掉 <code>treaderos-host</code>（重新登录前先删旧的，不然新的会叫 <code>treaderos-host-1</code>，地址也变）。</li>

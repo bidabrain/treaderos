@@ -70,7 +70,7 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 
 ## Tailscale Funnel（可选）/ Tailscale Funnel (optional)
 
-不需要公网 IP、域名、frp 或 Cloudflare：宿主用你的 Tailscale 账号（免费套餐就行）加入你的 tailnet，经 Tailscale Funnel 得到一个固定的公网地址 `https://treaderos-host.<你的 tailnet>.ts.net`。Docker 宿主（0.4.5 起）和安卓宿主（0.1.5 起）都有，固件不用改。
+不需要公网 IP、域名、frp 或 Cloudflare：宿主用你的 Tailscale 账号（免费套餐就行）加入你的 tailnet，经 Tailscale Funnel 得到一个固定的公网地址 `https://treaderos-host.<你的 tailnet>.ts.net`。Docker 宿主（0.4.5 起）和安卓宿主（**0.1.12 起**，更早的安卓版在手机上连不通）都支持，面板和步骤一样，固件不用改。
 
 ### 第一步：Tailscale 后台打开 HTTPS 证书（只做一次）
 
@@ -111,7 +111,7 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 
 ### 第四步：设备上填地址
 
-1. 先用手机流量（不连家里 Wi-Fi，也别开 Tailscale App）在浏览器打开 `https://treaderos-host.xxx.ts.net/healthz`，看到 `{"ok":true,...}` 就通了。第一次打开要等 Tailscale 签发证书，可能要半分钟，超时就再刷新一次。
+1. 先用手机流量（不连家里 Wi-Fi，也别开 Tailscale App）在浏览器打开 `https://treaderos-host.xxx.ts.net/healthz`，看到 `{"ok":true,...}` 就通了。第一次打开要等 Tailscale 签发证书，可能要一两分钟，超时就过一会儿再刷新。
 2. 小纸 Pico：**设置 › 宿主**，地址填 `https://treaderos-host.xxx.ts.net`（不用写端口），重新配对。
 
 在家时设备照样会走局域网直连（见下一节），出门才走 Funnel。
@@ -133,7 +133,8 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 
 The host joins your tailnet with your (free) Tailscale account and gets a fixed public address
 `https://treaderos-host.<tailnet>.ts.net` through Tailscale Funnel: no public IP, domain, frp or Cloudflare, and no
-firmware change. Once in the admin console: **DNS** › enable MagicDNS and **Enable HTTPS** under HTTPS Certificates;
+firmware change. The Docker host has it from 0.4.5 and the Android host from **0.1.12** (earlier Android builds cannot get
+through on a phone), with the same panel and steps. Once in the admin console: **DNS** › enable MagicDNS and **Enable HTTPS** under HTTPS Certificates;
 **Access controls** › JSON editor › add the `nodeAttrs` block above (`"attr": ["funnel"]`) and save. Then in the panel's
 外网 tab pick Tailscale Funnel, approve the login link, and in **Machines** › `treaderos-host` › **Disable key expiry**.
 Check `https://treaderos-host.<tailnet>.ts.net/healthz` from a network without Tailscale (the first request waits for

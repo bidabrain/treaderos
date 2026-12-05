@@ -74,6 +74,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
   <h1><span lang="zh">没有 NAS？<br>用安卓手机当宿主</span><span lang="en">No NAS?<br>Use an Android phone.</span></h1>
   <p class="lead" lang="zh">装一个 App，就能把一台闲置的安卓手机变成宿主。App 里跑的是和 Docker 版同一份宿主代码，面板、应用、配对都一样，还内置了番茄下载器；不用命令行，不用服务器。手机开热点让小纸 Pico 连上，或者和设备连同一个 Wi-Fi，就能用番茄、微信读书、小红书、微博、X、WEBTOON、虎扑这些联网应用。</p>
   <p class="lead" lang="en">One app turns a spare Android phone into the host. It runs the same host code as the Docker image, so the panel, apps and pairing are the same, and it has the Tomato downloader built in; no command line, no server. Let Read Pico join the phone's hotspot, or put both on one Wi-Fi, and the online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu) work.</p>
+  <p class="note" lang="zh"><b>新：安卓宿主从 0.1.12 起支持 Tailscale Funnel 外网访问。</b>出门在外也能连家里这台手机，不用公网 IP、域名，也不占手机的 VPN；在面板“外网”页选 Tailscale Funnel 并登录，步骤见下面第 01 步。</p>
+  <p class="note" lang="en"><b>New: from Android host 0.1.12, Tailscale Funnel gives outside access.</b> Reach the phone at home from anywhere, with no public IP or domain and no VPN slot taken; pick Tailscale Funnel on the panel's 外网 tab and log in, see step 01 below.</p>
   <ul class="toc">
     <li><a href="#a1">01 <span lang="zh">准备手机</span><span lang="en">Phone</span></a></li>
     <li><a href="#a2">02 <span lang="zh">安装启动</span><span lang="en">Install</span></a></li>
@@ -103,8 +105,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
       <li lang="en">It must be a 64-bit ARM phone (nearly every recent one is), Android 8.0 or later.</li>
       <li lang="zh">有 NAS 或常开的电脑，更推荐用 Docker 版（<a href="host.html">NAS 部署教程</a>）：性能更好，还有远程画面和 Cloudflare 隧道。</li>
       <li lang="en">With a NAS or an always-on computer, the Docker host is the better choice (<a href="host.html">NAS guide</a>): faster, with the remote screen and the Cloudflare tunnel.</li>
-      <li lang="zh">出门在外也想用：安卓宿主 0.1.5 起有 Tailscale Funnel 外网访问，不用公网 IP、域名，也不占手机的 VPN（手机上的 Tailscale App 照常用）。设置步骤和 Docker 版一样，见 <a href="host.html#s8">NAS 部署教程第 08 步</a>：先在 Tailscale 后台打开 HTTPS 证书、在策略里允许 Funnel，再在面板“外网”页选 Tailscale Funnel 并登录。</li>
-      <li lang="en">Away from home: from Android host 0.1.5 there is Tailscale Funnel for outside access, with no public IP or domain and no VPN slot taken (the phone's Tailscale app keeps working). Setup is the same as the Docker host, see <a href="host.html#s8">step 08 of the NAS guide</a>: enable HTTPS certificates and allow Funnel in the Tailscale admin console, then pick Tailscale Funnel on the panel's 外网 tab and log in.</li>
+      <li lang="zh"><b>出门在外也想用：安卓宿主从 0.1.12 起支持 Tailscale Funnel 外网访问</b>（更早的版本在手机上连不通，请先升级），不用公网 IP、域名，也不占手机的 VPN（手机上的 Tailscale App 照常用）。设置步骤和 Docker 版一样，见 <a href="host.html#s8">NAS 部署教程第 08 步</a>：先在 Tailscale 后台打开 HTTPS 证书、在策略里允许 Funnel，再在面板“外网”页选 Tailscale Funnel 并登录。</li>
+      <li lang="en"><b>Away from home: from Android host 0.1.12, Tailscale Funnel gives outside access</b> (earlier versions cannot get through on a phone, so upgrade first), with no public IP or domain and no VPN slot taken (the phone's Tailscale app keeps working). Setup is the same as the Docker host, see <a href="host.html#s8">step 08 of the NAS guide</a>: enable HTTPS certificates and allow Funnel in the Tailscale admin console, then pick Tailscale Funnel on the panel's 外网 tab and log in.</li>
     </ul>
   </div>
 </section>
