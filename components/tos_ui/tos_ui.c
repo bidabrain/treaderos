@@ -475,20 +475,69 @@ static int grid_img_h(int w, int gap) {
     return h > w * 3 / 2 ? w * 3 / 2 : h < w ? w : h;
 }
 
+// 这一页的网格从 c->y 开始（上面可能还有标签、说明）：算这页排几行、封面多高、行距多大。差一点就能多排一行时，这一页
+// 的封面压矮一点（最多 15%）多排一行；后面还有行、这页又剩着空时，把空分到行与行之间（每道最多多 40），页底不留
+// 一大块白。整页从头开始的照 grid_img_h 本来就排满。/ This page's grid starts at c->y (tabs or notes may sit above):
+// work out how many rows go here, how tall the covers are and the row gap. When one more row nearly fits, this page's
+// covers get a little shorter (at most 15%) to take it; when more rows follow and space is left, it goes between the
+// rows (at most 40 more per gap), so the page does not end in a large white block. Pages starting at the top already
+// fill through grid_img_h.
+static void grid_page(cursor_t* c, int base, int text, int gap, int rows_left, int* img_h, int* row_gap, int* rows) {
+    for (int pass = 0; pass < 2; pass++) {
+        const int room = body_bottom() - c->y;
+        const int fit = (room + gap) / (base + text + gap);
+        int n = fit, ih = base;
+        if (rows_left > fit) {
+            const int squeeze = (room + gap) / (fit + 1) - text - gap;
+            if (squeeze * 100 >= base * 85) {
+                n = fit + 1;
+                ih = squeeze;
+            }
+        }
+        if (n > rows_left) n = rows_left;
+        if (n >= 1) {
+            *rows = n;
+            *img_h = ih;
+            *row_gap = gap;
+            if (rows_left > n && n > 1) {
+                int extra = (room - n * (ih + text) - (n - 1) * gap) / (n - 1);
+                if (extra > S(40)) extra = S(40);
+                if (extra > 0) *row_gap = gap + extra;
+            }
+            return;
+        }
+        // 这页一行都放不下：换到下一页再算（整页都放不下就照常排一行）。/ Not one row fits here: move to the next page
+        // and work it out again (a row too tall for a whole page is placed anyway).
+        if (c->y <= body_top()) break;
+        c->page++;
+        c->y = body_top();
+    }
+    *rows = 1;
+    *img_h = base;
+    *row_gap = gap;
+}
+
 static void layout_grid(cursor_t* c, const tos_node_t* n) {
-    const int cols = 3, gap = S(20);
+    const int cols = 3, gap = S(20), text = grid_text_h();
     const int w = (content_w() - gap * (cols - 1)) / cols;
-    const int img_h = grid_img_h(w, gap), cell_h = img_h + grid_text_h();
+    const int base = grid_img_h(w, gap);
+    int count = 0;
+    for (const tos_node_t* k = n->child; k; k = k->next) count++;
+    int rows_left = (count + cols - 1) / cols, page_rows = 0, img_h = base, row_gap = gap;
     int col = 0;
     for (const tos_node_t* k = n->child; k; k = k->next) {
-        if (col == 0) need(c, cell_h);
-        place(c, k, BX_CELL, (EpdRect){MARGIN + col * (w + gap), c->y, w, cell_h});
+        if (col == 0) {
+            if (page_rows == 0) grid_page(c, base, text, gap, rows_left, &img_h, &row_gap, &page_rows);
+            page_rows--;
+            rows_left--;
+        }
+        place(c, k, BX_CELL, (EpdRect){MARGIN + col * (w + gap), c->y, w, img_h + text});
         if (++col == cols) {
             col = 0;
-            c->y += cell_h + gap;
+            c->y += img_h + text + (page_rows > 0 ? row_gap : gap);
         }
     }
-    if (col) c->y += cell_h + gap;
+    if (col) c->y += img_h + text + gap;
 }
 
 // 桌面图标网格：一行 4 个，图标在上、名字在下，排不下翻到下一页。/ Launcher icon grid: four per row, icon above
@@ -561,6 +610,13 @@ static int post_side_w(void) { return S(200); }
 static int post_side_h(void) { return S(266); }
 static int post_img_h(void) { return S(240); }
 static int post_img_w(void) { return content_w() * 3 / 5; }
+// 正文下面的图放高了宽度跟着按比例放宽（最宽到正文宽），压矮了宽度不变（照旧裁）。/ A picture below the text made
+// taller widens in proportion (at most to the text width); made shorter it keeps its width (cropped as before).
+static int post_img_w_for(int ih) {
+    if (ih <= post_img_h()) return post_img_w();
+    const int w = post_img_w() * ih / post_img_h();
+    return w > content_w() ? content_w() : w;
+}
 static int post_gap(void) { return S(28); }
 static bool post_side(const tos_node_t* n) { return n->value && (n->flags & TOS_F_SIDE); }
 static int post_text_w(const tos_node_t* n) {
@@ -590,6 +646,63 @@ static int post_lines(const tos_node_t* n) {
     const int room = body_bottom() - body_top();
     while (lines > 1 && post_h(n, lines) > room) lines--;
     return lines;
+}
+
+// 帖子列表排完以后，不是最后一页、页底还空着的：把这一页帖子的图放大来补（正文下面的图最多高一半、宽跟着放；左边
+// 的封面最多高四分之一），还剩的空分到卡片之间（每道最多多 24）。卡片照旧是整张，不切半张。
+// After a post list is laid out, a page other than the last that still has space at the bottom: the posts' pictures
+// on it grow to fill it (a picture below the text up to half again as tall, widening with it; a side cover up to a
+// quarter), and what remains goes between the cards (at most 24 more per gap). Cards stay whole, never cut.
+static void fill_post_pages(frame_t* f) {
+    for (int p = 0; p + 1 < f->pages; p++) {
+        int bottom = body_top(), posts = 0, pics = 0;
+        for (int i = 0; i < f->boxes.n; i++) {
+            const box_t* b = &f->boxes.v[i];
+            if (b->page != p) continue;
+            if (b->r.y + b->r.height > bottom) bottom = b->r.y + b->r.height;
+            if (b->node && b->node->kind == TOS_POST && b->role == BX_BLOCK) {
+                posts++;
+                pics += b->node->value != NULL;
+            }
+        }
+        int left = body_bottom() - bottom;
+        if (!posts || left < S(24)) continue;
+        const int gaps = posts - 1;
+        int shift = 0;
+        for (int i = 0; i < f->boxes.n; i++) {
+            box_t* b = &f->boxes.v[i];
+            if (b->page != p) continue;
+            const bool post = b->node && b->node->kind == TOS_POST && b->role == BX_BLOCK;
+            b->r.y += shift;
+            if (!post || !b->node->value || pics <= 0) continue;
+            const tos_node_t* n = b->node;
+            const int ih = b->line0 > 0 ? b->line0 : post_ih(n);
+            const int cap = post_side(n) ? post_side_h() / 4 : post_img_h() / 2;
+            int g = left / pics;
+            if (g > cap) g = cap;
+            pics--;
+            if (g <= 0) continue;
+            const int old_h = b->r.height, new_h = post_h2(n, b->line1, ih + g);
+            if (new_h - old_h > left) continue;
+            b->line0 = ih + g;
+            b->r.height = new_h;
+            shift += new_h - old_h;
+            left -= new_h - old_h;
+        }
+        // 图补完还剩：再走一遍，把剩下的分到卡片之间。/ Space left after the pictures: a second pass spreads it
+        // between the cards.
+        if (gaps > 0 && left >= S(8)) {
+            int extra = left / gaps;
+            if (extra > S(24)) extra = S(24);
+            int add = 0, k = 0;
+            for (int i = 0; i < f->boxes.n; i++) {
+                box_t* b = &f->boxes.v[i];
+                if (b->page != p) continue;
+                if (b->node && b->node->kind == TOS_POST && b->role == BX_BLOCK && k++ > 0) add += extra;
+                b->r.y += add;
+            }
+        }
+    }
 }
 
 static void layout_post(cursor_t* c, const tos_node_t* n) {
@@ -912,6 +1025,7 @@ static void layout(frame_t* f) {
     }
     for (const tos_node_t* n = page->child; n; n = n->next) layout_block(&c, n);
     f->pages = c.page + 1;
+    fill_post_pages(f);
     for (const tos_node_t* n = page->child; n; n = n->next)
         if (n->kind == TOS_DOCK) layout_dock(f, n);
     for (const tos_node_t* n = page->child; n; n = n->next)
@@ -1171,7 +1285,7 @@ static void draw_post(const box_t* b) {
         y += lines * post_lh() + S(8);
     }
     if (n->value && !side) {
-        const EpdRect img = {r.x, y + S(4), post_img_w(), ih};
+        const EpdRect img = {r.x, y + S(4), post_img_w_for(ih), ih};
         fill_round(img, S(12), INK_LIGHT);
         ticon_thumb(img, n->value);
         y += ih + S(12);
