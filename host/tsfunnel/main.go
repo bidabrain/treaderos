@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"strings"
 	"sync"
 	"syscall"
@@ -62,8 +63,21 @@ func emit(v map[string]any) {
 	fmt.Println(string(b))
 }
 
-// 只放行设备接口。/ Only the device API passes.
-func allowed(p string) bool { return p == "/healthz" || strings.HasPrefix(p, "/v1/") }
+// 只放行设备接口。先规范化：带 .. 或规范化后变了样的（/v1/../panel/ 这种）一律不放。/ Only the device API passes.
+// Normalised first: anything with .. or that changes under normalisation (such as /v1/../panel/) is refused.
+func allowed(p string) bool {
+	if strings.Contains(p, "..") {
+		return false
+	}
+	c := path.Clean(p)
+	if strings.HasSuffix(p, "/") && c != "/" {
+		c += "/"
+	}
+	if c != p {
+		return false
+	}
+	return p == "/healthz" || strings.HasPrefix(p, "/v1/")
+}
 
 func proxy(target *url.URL) http.Handler {
 	rp := httputil.NewSingleHostReverseProxy(target)
@@ -104,12 +118,30 @@ func main() {
 	if name == "" {
 		name = "treaderos-host"
 	}
+	// tsnet 的细节日志只在启动后头 3 分钟（或 TOS_FUNNEL_VERBOSE=1 时一直）打到 stderr，查连不上时有东西看，平时不刷屏。
+	// tsnet's detail log goes to stderr only for the first 3 minutes after start (always with TOS_FUNNEL_VERBOSE=1),
+	// so there is something to read when it cannot connect without flooding the log otherwise.
+	verboseUntil := time.Now().Add(3 * time.Minute)
+	always := os.Getenv("TOS_FUNNEL_VERBOSE") == "1"
+	detail := log.New(os.Stderr, "v ", 0)
 	srv := &tsnet.Server{
 		Dir:      dir,
 		Hostname: name,
 		AuthKey:  os.Getenv("TS_AUTHKEY"),
-		Logf:     func(string, ...any) {},   // tsnet 自己的细节日志不要 / tsnet's own detail logs are dropped
+		Logf: func(format string, args ...any) {
+			if always || time.Now().Before(verboseUntil) {
+				detail.Printf(format, args...)
+			}
+		},
 		UserLogf: log.New(os.Stderr, "", 0).Printf,
+		// 连控制服务器等走主机网络的连接用普通拨号：tsnet 默认的拨号器在 Linux 上要打路由标记、绑网卡，要读路由表，
+		// 安卓上 App 没这些权限。/ Host-network dials (the control server and the like) use a plain dialer: tsnet's
+		// default one on Linux sets routing marks and binds to an interface after reading the routing table, none of
+		// which an Android app may do.
+		SystemDial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, address)
+		},
 	}
 	defer srv.Close()
 	if err := srv.Start(); err != nil {
