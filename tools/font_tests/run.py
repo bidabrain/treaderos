@@ -13,6 +13,10 @@ def static_font(weight,path,zero_advance=False):
     for pos in range(12,12+16*struct.unpack_from('>H',data,4)[0],16):
         tag,_,start,size=struct.unpack_from('>4sIII',data,pos)
         if tag in (b'fvar',b'gvar'):data[pos:pos+4]=b'zz'+tag[0:2]
+        # 名字表也藏起来：内置字体是思源宋体，样本不改名会被当成“同家族”直接换成内置字体（0.0.22 的规则），测不到
+        # 卡上字体那条路。/ Hide the name table too: the built-in font is Noto Serif CJK, and a sample keeping its name
+        # would count as the same family and be swapped for the built-in font (the 0.0.22 rule), missing the card path.
+        if tag==b'name':data[pos:pos+4]=b'zzna'
         if tag==b'OS/2':struct.pack_into('>H',data,start+4,weight)
         if tag==b'head':head=start
         entries.append((pos,start,size))
