@@ -18,8 +18,6 @@
 //	TS_HOSTNAME   在 tailnet 里的名字，默认 treaderos-host / name on the tailnet, default treaderos-host
 //	TS_AUTHKEY    可选的授权密钥；没有就走登录链接 / optional auth key; the login link otherwise
 //	TOS_TARGET    宿主地址，默认 http://127.0.0.1:8090 / the host, default http://127.0.0.1:8090
-//	TOS_DNS       可选，域名解析服务器（安卓上没有 /etc/resolv.conf）/ optional DNS server (Android has no
-//	              /etc/resolv.conf), such as 223.5.5.5:53
 package main
 
 import (
@@ -43,6 +41,12 @@ import (
 	// certificates on the system (slim images, Android) Go's bundled set is used; requesting the HTTPS certificate and
 	// reaching the control server depend on it.
 	_ "golang.org/x/crypto/x509roots/fallback"
+	// 在安卓上当普通程序跑：App 拿不到 netlink 和 /proc/net（读不了网卡），也没有 /etc/resolv.conf；这个包补上网卡
+	// 列表、经系统的 dnsproxyd 解析域名、用系统证书库。普通 Linux 上不起作用。/ Running as a plain program on
+	// Android: apps get no netlink or /proc/net (no interface list) and no /etc/resolv.conf; this package supplies the
+	// interface list, resolves through the system's dnsproxyd and uses the system certificate store. Inert on regular
+	// Linux.
+	_ "tailscale.com/feature/androidbin"
 	"tailscale.com/tsnet"
 )
 
@@ -77,24 +81,6 @@ func proxy(target *url.URL) http.Handler {
 	})
 }
 
-// 安卓上 Go 找不到系统的 DNS 设置：给了 TOS_DNS 就都问它。/ On Android Go finds no system DNS settings: with
-// TOS_DNS set, every lookup asks it.
-func useDNS(server string) {
-	if server == "" {
-		return
-	}
-	if !strings.Contains(server, ":") {
-		server += ":53"
-	}
-	net.DefaultResolver = &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, network, server)
-		},
-	}
-}
-
 func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
 		fmt.Println("tos-funnel " + version)
@@ -105,7 +91,6 @@ func main() {
 		emit(map[string]any{"state": "error", "error": "TS_STATE_DIR is not set"})
 		os.Exit(2)
 	}
-	useDNS(os.Getenv("TOS_DNS"))
 	targetStr := os.Getenv("TOS_TARGET")
 	if targetStr == "" {
 		targetStr = "http://127.0.0.1:8090"
