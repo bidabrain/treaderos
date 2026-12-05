@@ -50,6 +50,7 @@ import (
 	// interface list, resolves through the system's dnsproxyd and uses the system certificate store. Inert on regular
 	// Linux.
 	_ "tailscale.com/feature/androidbin"
+	"tailscale.com/net/dnscache"
 	"tailscale.com/tsnet"
 )
 
@@ -102,7 +103,13 @@ func setupDNS() {
 		d := net.Dialer{Timeout: 3 * time.Second}
 		return d.DialContext(ctx, network, s)
 	}
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial}
+	// 改默认解析器本身（不换对象，先拿了它的代码也跟着变），再把 Tailscale 自己的 dnscache 指过来：它启动时就建了
+	// 一个不看默认解析器的，安卓上照样去问 [::1]:53。/ Change the default resolver in place (not a new object, so
+	// code holding it follows), and point Tailscale's own dnscache here: it builds one at start that ignores the
+	// default resolver and still asks [::1]:53 on Android.
+	net.DefaultResolver.PreferGo = true
+	net.DefaultResolver.Dial = dial
+	dnscache.Get().Forward = &net.Resolver{PreferGo: true, Dial: dial}
 	logf := log.New(os.Stderr, "", 0).Printf
 	logf("dns: no system resolver; using %s", strings.Join(servers, " "))
 	// 自检：每个服务器单独查一次控制服务器。/ Self-check: each server looks up the control server once.
@@ -168,6 +175,10 @@ func main() {
 		emit(map[string]any{"state": "error", "error": "TS_STATE_DIR is not set"})
 		os.Exit(2)
 	}
+	// 不往 Tailscale 上传运行日志（log.tailscale.com）：只是诊断用，在国内常常连不上、白白重试。/ No runtime log
+	// upload to Tailscale (log.tailscale.com): diagnostics only, often unreachable from mainland China and retried for
+	// nothing.
+	os.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
 	setupDNS()
 	targetStr := os.Getenv("TOS_TARGET")
 	if targetStr == "" {
