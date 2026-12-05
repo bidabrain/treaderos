@@ -135,6 +135,9 @@ class HostService : Service() {
                 // Tailscale Funnel: tos-funnel sits in nativeLibraryDir (its androidbin handles interfaces, DNS and
                 // certificates).
                 "TSFUNNEL=${File(applicationInfo.nativeLibraryDir, "libtsfunnel.so").absolutePath}",
+                // 手机当前网络的 DNS：tos-funnel 接不上系统解析服务时先问它们。/ The phone's current DNS servers,
+                // asked first when tos-funnel cannot reach the system resolver.
+                "TOS_DNS=${HostFiles.dnsServers(this)}",
                 "PYTHON=/nonexistent/python3",
                 "TZ=${java.util.TimeZone.getDefault().id}",
                 // 宿主自己的日志在面板里看；不再逐行写进 host.log，免得一直变大。/ The host's own logs are in the panel;

@@ -144,6 +144,18 @@ object HostFiles {
         -1
     }
 
+    /// 当前网络的 DNS 服务器（逗号分隔，只要 IPv4），拿不到就是空串。/ The current network's DNS servers
+    /// (comma-separated, IPv4 only), or an empty string.
+    fun dnsServers(c: Context): String {
+        return try {
+            val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+            val lp = cm.getLinkProperties(cm.activeNetwork)
+            lp?.dnsServers?.filterIsInstance<Inet4Address>()?.mapNotNull { it.hostAddress }?.joinToString(",") ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
     data class Address(val label: String, val ip: String) {
         val url get() = "http://$ip:$PORT"
     }

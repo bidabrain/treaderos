@@ -18,6 +18,8 @@
 //	TS_HOSTNAME   在 tailnet 里的名字，默认 treaderos-host / name on the tailnet, default treaderos-host
 //	TS_AUTHKEY    可选的授权密钥；没有就走登录链接 / optional auth key; the login link otherwise
 //	TOS_TARGET    宿主地址，默认 http://127.0.0.1:8090 / the host, default http://127.0.0.1:8090
+//	TOS_DNS       可选，逗号分隔的 DNS 服务器（安卓宿主传手机当前网络的）/ optional comma-separated DNS servers (the
+//	              Android host passes the phone's current ones)
 package main
 
 import (
@@ -63,6 +65,44 @@ func emit(v map[string]any) {
 	fmt.Println(string(b))
 }
 
+// 安卓上没有 /etc/resolv.conf，Go 默认去问 [::1]:53（不存在）。androidbin 的 androiddns 能接上系统的 dnsproxyd 时
+// 由它解析；接不上（实测在宿主 App 的子进程里就接不上）时用这里：先问 TOS_DNS 给的手机当前 DNS，再依次问几个
+// 公共 DNS，每次查询换下一个，一个不通就换。/ Android has no /etc/resolv.conf and Go asks [::1]:53 (nothing there) by
+// default. When androidbin's androiddns reaches the system dnsproxyd it resolves; when it cannot (as observed in the
+// host app's child process) this takes over: the phone's current DNS from TOS_DNS first, then a few public resolvers,
+// moving to the next on each query so one that does not answer is skipped.
+func setupDNS() {
+	if net.DefaultResolver.Dial != nil {
+		return // androiddns 已经接管 / androiddns took over
+	}
+	if _, err := os.Stat("/etc/resolv.conf"); err == nil {
+		return
+	}
+	var servers []string
+	for _, s := range strings.Split(os.Getenv("TOS_DNS")+",223.5.5.5,119.29.29.29,1.1.1.1,8.8.8.8", ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if net.ParseIP(s) != nil {
+			s = net.JoinHostPort(s, "53")
+		}
+		servers = append(servers, s)
+	}
+	var mu sync.Mutex
+	next := 0
+	net.DefaultResolver.PreferGo = true
+	net.DefaultResolver.Dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		mu.Lock()
+		s := servers[next%len(servers)]
+		next++
+		mu.Unlock()
+		d := net.Dialer{Timeout: 3 * time.Second}
+		return d.DialContext(ctx, network, s)
+	}
+	log.New(os.Stderr, "", 0).Printf("dns: no system resolver; using %s", strings.Join(servers, " "))
+}
+
 // 只放行设备接口。先规范化：带 .. 或规范化后变了样的（/v1/../panel/ 这种）一律不放。/ Only the device API passes.
 // Normalised first: anything with .. or that changes under normalisation (such as /v1/../panel/) is refused.
 func allowed(p string) bool {
@@ -105,6 +145,7 @@ func main() {
 		emit(map[string]any{"state": "error", "error": "TS_STATE_DIR is not set"})
 		os.Exit(2)
 	}
+	setupDNS()
 	targetStr := os.Getenv("TOS_TARGET")
 	if targetStr == "" {
 		targetStr = "http://127.0.0.1:8090"
