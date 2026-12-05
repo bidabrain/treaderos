@@ -5,13 +5,13 @@
 // client trusting that certificate gets through.
 
 import assert from "node:assert/strict";
-import { X509Certificate } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { X509Certificate, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Lan } from "../src/lan.js";
+import { Lan, selfSigned } from "../src/lan.js";
 
 const logs = { add() {} };
 
@@ -47,6 +47,30 @@ test("lan: pinned certificate, device API only, kept across restarts", async () 
 
     // 重启后还是同一张证书（设备不用重新拿）。/ The same certificate after a restart (devices need not refetch).
     assert.equal(new Lan(dir, logs, { port }).info().cert, info.cert);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 序列号首字节永不为 0（DER 不许多余的前导 0），每张都能被 OpenSSL 读；以前存下的坏证书开机时换掉。/ The serial
+// never starts with a zero byte (DER forbids a redundant one), so OpenSSL reads every certificate; a bad one saved
+// earlier is replaced on start.
+test("lan: every certificate parses, and an unreadable saved one is replaced", () => {
+  for (let i = 0; i < 500; i++) {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    new X509Certificate(selfSigned(privateKey));
+  }
+  const dir = mkdtempSync(join(tmpdir(), "tos-lan-"));
+  try {
+    const first = new Lan(dir, logs, { port: 0 }).info().cert;
+    const saved = JSON.parse(readFileSync(join(dir, "lan.json"), "utf8"));
+    const bad = { ...saved, cert: "-----BEGIN CERTIFICATE-----\nMAMCAQA=\n-----END CERTIFICATE-----\n" };
+    writeFileSync(join(dir, "lan.json"), JSON.stringify(bad));
+    const again = new Lan(dir, logs, { port: 0 }).info().cert;
+    assert.notEqual(again, bad.cert);
+    assert.notEqual(again, first);
+    new X509Certificate(again);
+    assert.equal(JSON.parse(readFileSync(join(dir, "lan.json"), "utf8")).cert, again, "the new one is saved");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

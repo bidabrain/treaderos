@@ -14,7 +14,7 @@
 // Docker those are the container's own and meaningless, so Docker needs LAN_ADDRESS.
 
 import { createServer } from "node:https";
-import { createPublicKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { X509Certificate, createPublicKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
@@ -56,7 +56,9 @@ export function selfSigned(privateKey) {
   const spki = createPublicKey(privateKey).export({ type: "spki", format: "der" });
   const name = seq(set(seq(oid("2.5.4.3"), utf8("TreaderOS host"))));
   const serial = randomBytes(12);
-  serial[0] &= 0x7f;
+  // 首字节 0x40–0x7f：正数，且不会以 0 开头（DER 不许多余的前导 0，OpenSSL 会报 illegal padding）。/ First byte
+  // 0x40-0x7f: positive and never a leading zero (DER forbids a redundant one and OpenSSL rejects it as illegal padding).
+  serial[0] = (serial[0] & 0x3f) | 0x40;
   const basic = seq(oid("2.5.29.19"), tlv(0x01, Buffer.from([0xff])), tlv(0x04, seq(tlv(0x01, Buffer.from([0xff])))));
   const tbs = seq(
     tlv(0xa0, int(Buffer.from([2]))),
@@ -91,7 +93,14 @@ export class Lan {
   load() {
     try {
       const c = JSON.parse(readFileSync(this.file, "utf8"));
-      if (c.key && c.cert) return c;
+      // 旧版大约两百分之一会生成序列号以 0 开头的证书，OpenSSL 不认、局域网服务开不起来：读不了就重新生成，设备
+      // 下次取 /v1/lan 时拿新证书。/ Older versions made a certificate with a zero-led serial about once in two
+      // hundred, which OpenSSL rejects so the LAN listener never starts: if it does not parse, make a new one and
+      // devices pick it up from /v1/lan next time.
+      if (c.key && c.cert) {
+        new X509Certificate(c.cert);
+        return c;
+      }
     } catch {}
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const c = { key: privateKey.export({ type: "pkcs8", format: "pem" }), cert: selfSigned(privateKey) };
