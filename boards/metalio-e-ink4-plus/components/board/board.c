@@ -21,10 +21,12 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include "metalio_sleep.h"
 #include "metalio_keys.h"
 #include "metalio_power.h"
 #include "metalio_sound.h"
+#include "metalio_wake_snapshot.h"
 #include "tos_net.h"
 
 #include "bq27220.h"
@@ -164,6 +166,7 @@ static RTC_NOINIT_ATTR struct {
     uint32_t uptime_ms;
     int irq;
 } s_deep_trace;
+static char s_wake_snapshot[240],s_deep_previous[200];
 
 static SemaphoreHandle_t s_key_sem;
 static metalio_keys_t s_keys;
@@ -435,13 +438,13 @@ static esp_err_t init_expander(void) {
     // rails. Reading both inputs acknowledges INT only after its level is saved.
     const int irq_before=gpio_get_level(PIN_EXP_INT);
     fca9555_map_t raw={0};
-    const esp_err_t sampled=fca9555_read_all(s_exp,&raw);
+    const esp_err_t sampled=metalio_wake_snapshot(s_exp,&raw);
     const uint32_t causes=esp_sleep_get_wakeup_causes();
-    ESP_LOGI(TAG,"wake snapshot: causes=0x%lx ext1=0x%llx irq=%d raw=%s in=0x%04x out=0x%04x cfg=0x%04x",
+    snprintf(s_wake_snapshot,sizeof(s_wake_snapshot),"wake snapshot: causes=0x%lx ext1=0x%llx irq=%d raw=%s in=0x%04x out=0x%04x cfg=0x%04x",
              (unsigned long)causes,(unsigned long long)esp_sleep_get_ext1_wakeup_status(),irq_before,
              sampled==ESP_OK ? "ok" : esp_err_to_name(sampled),raw.input,raw.output,raw.config);
     if((causes&(1u<<ESP_SLEEP_WAKEUP_EXT1)) && s_deep_trace.magic==DEEP_TRACE_MAGIC) {
-        ESP_LOGI(TAG,"deep retained: in=0x%04x out=0x%04x irq=%d uptime=%lu ms changed_inputs=0x%04x",
+        snprintf(s_deep_previous,sizeof(s_deep_previous),"deep retained: in=0x%04x out=0x%04x irq=%d uptime=%lu ms changed_inputs=0x%04x",
                  s_deep_trace.input,s_deep_trace.output,s_deep_trace.irq,(unsigned long)s_deep_trace.uptime_ms,
                  sampled==ESP_OK ? (raw.input^s_deep_trace.input)&X_INPUT_MASK : 0);
     }
@@ -582,6 +585,20 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     if(metalio_sound_vcom(&factory_vcom)) epd_set_vcom((int)factory_vcom);
     ESP_LOGI(TAG,"peripherals: touch=%d motion=%d gauge=%d charger=%d rtc=%d frontlight=%d sd=%d",
              s_touch!=NULL,s_acc!=NULL,s_gauge!=NULL,s_charger!=NULL,s_rtc!=NULL,s_light.ready,s_card!=NULL);
+    // USB can enumerate after the early snapshot was taken. Emit it only now,
+    // and keep a bounded card log so wake evidence survives a missed USB window.
+    ESP_LOGI(TAG,"%s",s_wake_snapshot);
+    if(s_deep_previous[0]) ESP_LOGI(TAG,"%s",s_deep_previous);
+    if(s_card) {
+        struct stat trace_file;
+        if(stat("/sdcard/TreaderOS/deep-wake.log",&trace_file)!=0 || trace_file.st_size<16384) {
+            FILE* trace=fopen("/sdcard/TreaderOS/deep-wake.log","ab");
+            if(trace) {
+                fprintf(trace,"%s\n%s\n",s_wake_snapshot,s_deep_previous);
+                fclose(trace);
+            }
+        }
+    }
     // Read the independent clock even on warm boots, when ESP system time may survive reset.
     if (s_rtc) {
         int64_t utc=0;
