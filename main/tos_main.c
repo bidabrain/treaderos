@@ -350,6 +350,7 @@ static void do_system(tos_sys_t what) {
         esp_restart();
     }
     system_face("已关机", "长按电源键约 1 秒开机");
+    tos_crash_note_stage("power off");
     if(tos_board_power_off()==ESP_ERR_TIMEOUT) { power_down_busy();return; }
     // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
     esp_restart();
@@ -601,6 +602,7 @@ static void deep_sleep(void) {
     xfer_stop();
     app_touch_pause();
     tos_js_stop();
+    tos_crash_note_stage("deep lock face");
     draw_lock_face(true);
     if (card_ready()) deep_mark_set(true);
     epd_poweron();
@@ -608,7 +610,9 @@ static void deep_sleep(void) {
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
     // 锁屏已经在屏上：这时候画好唤醒用的桌面，看不出多花的时间。/ The lock face is up: draw the wake desktop now,
     // where the extra time goes unseen.
+    tos_crash_note_stage("save wake face");
     wake_face_save();
+    tos_crash_note_stage("deep sleep");
     const esp_err_t result=tos_board_deep_sleep();
     deep_mark_set(false);
     remove(WAKE_FACE);
@@ -622,6 +626,7 @@ static void lock_and_sleep(void) {
     // 锁屏会关 Wi-Fi，传文件先停掉。/ Locking turns Wi-Fi off, so stop a transfer first.
     xfer_stop();
     app_touch_pause();
+    tos_crash_note_stage("light lock face");
     draw_lock_face(false);
     epd_poweron();
     epd_clear();
@@ -629,8 +634,10 @@ static void lock_and_sleep(void) {
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
+        tos_crash_note_stage("light sleep");
         tos_board_light_sleep(ns.pickup_wake, tos_internal_call);
     }
+    tos_crash_note_stage("wake redraw");
     const int64_t woke = esp_timer_get_time();
     // 浅睡不重启，屏幕驱动还记得屏上是锁屏画面：不先清屏，直接全像素 GC16 刷回原来的页面，醒来没有白屏。
     // Light sleep does not restart and the driver still knows the screen shows the lock face: no clear first, a
@@ -644,6 +651,7 @@ static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "time wake redraw: %lld ms after waking", (long long)((esp_timer_get_time() - woke) / 1000));
     app_touch_flush();
     app_touch_resume();
+    tos_crash_note_stage(NULL);
 }
 
 // 锁屏照设置（照 Treader 三选一）：浅睡（短按回到当前页）、深睡（断电，短按开机）、关机（断电，长按约 1 秒开机）。
@@ -803,7 +811,8 @@ static void ui_run(void) {
             // 屏上的现状已经在 back 里（存下的桌面或锁屏）。/ What is on screen is already in back (the saved
             // desktop or the lock face).
         } else {
-            draw_lock_face(true);
+            tos_crash_note_stage("deep lock face");
+    draw_lock_face(true);
             memcpy(s_hl.back_fb, s_hl.front_fb, fb_bytes());
         }
     }

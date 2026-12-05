@@ -15,7 +15,7 @@ for test in sorted(HERE.glob("test_*.c")):
     cmd = ["cc", "-std=gnu11", "-g", "-Wall", "-Wextra", "-Werror",
            "-Wno-unused-parameter", "-Wno-unused-variable",
            "-I" + str(HERE / "stubs"), "-I" + str(ROOT / "tools/render/stubs")]
-    if test.stem in ("test_audio_native", "test_net_jobs", "test_download"):
+    if test.stem in ("test_audio_native", "test_net_jobs", "test_download", "test_crash"):
         cmd.insert(1, "-I" + str(HERE / "audio_stubs"))
     cmd += ["-I" + str(p) for p in (ROOT / "drivers").glob("*/include")]
     cmd += ["-I" + str(ROOT / "components/tos_json/include"), "-I" + str(ROOT / "components/tos_net/include"),
