@@ -164,6 +164,54 @@ static tos_present_t tap(int handler, int index) {
 
 void ticon_flush_thumbs(void);
 
+// 小字号底栏保留抗锯齿；取消按压应逐像素恢复，修改过灰阶时需灰阶刷。
+// Small dock labels retain antialiasing; cancelling a press restores every pixel and any altered gray needs GL16.
+static void dock_labels(void) {
+    const char* labels[]={"Wi-Fi","应用","设置"};
+    uint8_t* before=malloc(sizeof(s_fb));
+    if (!before) { s_bad++;return; }
+    for (int depth=0;depth<3;depth++) {
+        tos_ui_set_text_depth(depth);
+        tos_tree_t* t=tos_tree_new();
+        tos_node_t* page=tos_add(t,NULL,TOS_PAGE,"Dock text");
+        tos_node_t* dock=tos_add(t,page,TOS_DOCK,NULL);
+        for (int i=0;i<3;i++) {
+            tos_node_t* n=tos_add(t,dock,TOS_BUTTON,labels[i]);
+            n->on_tap=100+i; // No pictogram: the current dock renders the fallback label.
+        }
+        tos_ui_commit(t,TOS_COMMIT_ENTER);
+        char name[32];snprintf(name,sizeof(name),"dock_depth_%d",depth);shot(name);
+        for (int i=0;i<3;i++) {
+            int x,y;
+            if (!tos_ui_find_text(labels[i],&x,&y)) { s_bad++;continue; }
+            const int dx=(40*tos_ui_scale()+50)/100,dy=(16*tos_ui_scale()+50)/100;
+            unsigned gray=0,black=0;
+            for (int yy=y-dy;yy<y+dy;yy++) for (int xx=x-dx;xx<x+dx;xx++) {
+                const uint8_t v=px_get(s_fb,xx,yy);
+                gray+=v>0 && v<0xf0;black+=v==0;
+            }
+            const bool smooth=gray>0 && black>0;
+            printf("%-5s %3d%% dock %s depth %d: %u gray edge, %u black pixels\n",
+                   smooth?"ok":"CHECK",tos_ui_scale(),labels[i],depth,gray,black);
+            s_bad+=!smooth;
+            memcpy(before,s_fb,sizeof(s_fb));
+            tos_ui_press(x,y);
+            bool changed_gray=false;
+            for (size_t p=0;p<sizeof(s_fb);p++) for (int shift=0;shift<8;shift+=4) {
+                const uint8_t old=(before[p]>>shift)&15,now=(s_fb[p]>>shift)&15;
+                changed_gray|=old>0 && old<15 && old!=now;
+            }
+            tos_present_t out;
+            tos_ui_release(false,&out);
+            if (memcmp(before,s_fb,sizeof(s_fb)) || (changed_gray && out.mode!=TOS_REFRESH_GL16)) {
+                printf("CHECK dock label press must restore coverage with the right refresh\n");s_bad++;
+            }
+        }
+    }
+    free(before);
+    tos_ui_set_text_depth(0);
+}
+
 static void scenes(void) {
     demo_init();
     expect("enter home", commit(TOS_COMMIT_ENTER), TOS_REFRESH_GC16);
@@ -336,6 +384,7 @@ int main(int argc, char** argv) {
     static const int scales[] = {100, 115, 130};
     for (int i = 0; i < 3; i++) {
         tos_ui_set_scale(scales[i]);
+        dock_labels();
         scenes();
     }
     printf("%d shots, %d need a look\n", s_shots, s_bad);
