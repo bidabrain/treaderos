@@ -12,15 +12,24 @@
 // reach the panel (blocked in main.js).
 
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const QUICK_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
-const MODES = ["off", "quick", "token"];
+// funnel：Tailscale Funnel，由 tos-funnel（host/tsfunnel，tsnet 写的小程序）在进程里加入 tailnet，公网 443 只转设备
+// 接口，登录状态在 data/host/tailscale/。Docker 和安卓宿主都有（安卓上不占 VPN）。/ funnel: Tailscale Funnel; tos-funnel
+// (host/tsfunnel, a small tsnet program) joins the tailnet in-process and forwards only the device API on public port
+// 443, with its login state in data/host/tailscale/. Both the Docker and the Android host have it (no VPN slot on
+// Android).
+const MODES = ["off", "quick", "token", "funnel"];
 
 export class Tunnel {
-  constructor(hostDir, port, logs, { binary = process.env.CLOUDFLARED || "cloudflared", envToken = "" } = {}) {
+  constructor(hostDir, port, logs, { binary = process.env.CLOUDFLARED || "cloudflared", envToken = "",
+    funnelBinary = process.env.TSFUNNEL || "tos-funnel", funnelArgs = [] } = {}) {
     this.file = join(hostDir, "tunnel.json");
+    this.funnelBinary = funnelBinary;
+    this.funnelArgs = funnelArgs;   // 测试用：前面多加的参数 / For tests: arguments placed first
+    this.funnelDir = join(hostDir, "tailscale");
     this.port = port;
     this.logs = logs;
     this.binary = binary;
@@ -50,7 +59,28 @@ export class Tunnel {
   // 给面板看的：不带令牌，只说有没有。/ For the panel: never the token, only whether one is set.
   status() {
     const c = this.load();
-    return { ...this.state, mode: c.mode, hasToken: !!c.token, available: this.available() };
+    return { ...this.state, mode: c.mode, hasToken: !!c.token, available: this.available(),
+      funnelAvailable: this.funnelAvailable(), funnelLoggedIn: existsSync(join(this.funnelDir, "tailscaled.state")) };
+  }
+
+  funnelAvailable() {
+    if (this._funnelAvailable === undefined) {
+      try {
+        this._funnelAvailable = spawnSync(this.funnelBinary, [...this.funnelArgs, "--version"], { timeout: 5000 }).status === 0;
+      } catch {
+        this._funnelAvailable = false;
+      }
+    }
+    return this._funnelAvailable;
+  }
+
+  // 退出 Tailscale 登录：停掉、删登录状态，再按设置重开（Funnel 模式下会重新给登录链接）。/ Log out of Tailscale:
+  // stop, delete the login state and restart per settings (Funnel mode gives a new login link).
+  logoutFunnel() {
+    this.stop();
+    rmSync(this.funnelDir, { recursive: true, force: true });
+    this.apply();
+    return this.status();
   }
 
   available() {
@@ -67,7 +97,7 @@ export class Tunnel {
   // 改设置：token 为 undefined 时留着原来的，"" 清掉。/ Change settings: an undefined token keeps the old one, ""
   // clears it.
   configure({ mode, token }) {
-    if (!MODES.includes(mode)) throw Object.assign(new Error("mode 只能是 off、quick 或 token"), { status: 400 });
+    if (!MODES.includes(mode)) throw Object.assign(new Error("mode 只能是 off、quick、token 或 funnel"), { status: 400 });
     const c = this.load();
     if (token !== undefined) c.token = String(token).trim();
     if (c.token && !/^[A-Za-z0-9_\-=.+/]{20,4096}$/.test(c.token))
@@ -85,11 +115,58 @@ export class Tunnel {
     this.state = { mode: "off", status: "已关闭", url: "", error: "" };
   }
 
+  // Funnel：起 tos-funnel，读它每行一条的 JSON 状态。/ Funnel: start tos-funnel and read its JSON status lines.
+  applyFunnel() {
+    if (!this.funnelAvailable()) {
+      this.state = { mode: "funnel", status: "这个宿主里没有 tos-funnel", url: "", error: "", authURL: "" };
+      return;
+    }
+    mkdirSync(this.funnelDir, { recursive: true });
+    this.state = { mode: "funnel", status: "正在连接 Tailscale…", url: "", error: "", authURL: "" };
+    const env = { ...process.env, TS_STATE_DIR: this.funnelDir, TOS_TARGET: `http://127.0.0.1:${this.port}` };
+    const proc = spawn(this.funnelBinary, this.funnelArgs, { stdio: ["ignore", "pipe", "pipe"], env });
+    this.proc = proc;
+    let buf = "";
+    proc.stdout.on("data", (d) => {
+      buf = (buf + d.toString("utf8")).slice(-8000);
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        let m;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (m.state === "NeedsLogin") Object.assign(this.state, { status: "等待登录：在下面打开登录链接批准", authURL: m.authURL || "" });
+        else if (m.state === "Running") Object.assign(this.state, { status: "已登录，正在打开 Funnel…", authURL: "", error: "" });
+        else if (m.state === "Funnel") Object.assign(this.state, { status: "已连接", url: m.url || "", error: "", authURL: "" });
+        else if (m.state === "error") this.state.error = String(m.error || "").slice(0, 300);
+        else if (m.state) this.state.status = "Tailscale：" + m.state;
+      }
+    });
+    let err = "";
+    proc.stderr.on("data", (d) => {
+      err = (err + d.toString("utf8")).slice(-2000);
+    });
+    proc.on("exit", (code) => {
+      if (this.proc !== proc) return;
+      this.state.status = `tos-funnel 退出了（${code}）`;
+      this.logs.add("_host", "warn", `tos-funnel exited with ${code}: ${err.trim().split("\n").pop() || ""}`);
+    });
+    proc.on("error", (e) => {
+      if (this.proc !== proc) return;
+      this.state.status = "tos-funnel 跑不起来：" + e.message;
+    });
+    this.logs.add("_host", "info", "tunnel funnel starting");
+  }
+
   // 按设置启动或停止。/ Start or stop per settings.
   apply() {
     this.stop();
     const c = this.load();
     if (c.mode === "off") return;
+    if (c.mode === "funnel") return this.applyFunnel();
     if (!this.available()) {
       this.state = { mode: c.mode, status: "镜像里没有 cloudflared", url: "", error: "" };
       return;
@@ -126,6 +203,7 @@ export class Tunnel {
   }
 }
 
-// 这个请求是从 Cloudflare 隧道进来的吗（cloudflared 会加 CF-Connecting-IP）。/ Did this request come through the
-// Cloudflare tunnel (cloudflared adds CF-Connecting-IP)?
-export const viaTunnel = (req) => !!req.headers["cf-connecting-ip"];
+// 这个请求是从外网隧道进来的吗：Cloudflare 隧道会加 CF-Connecting-IP，tos-funnel 会加 X-Tos-Funnel。本机进程伪造它们
+// 只会把自己挡在面板外面。/ Did this request come through an outside tunnel: the Cloudflare tunnel adds
+// CF-Connecting-IP and tos-funnel adds X-Tos-Funnel. A local process faking them only locks itself out of the panel.
+export const viaTunnel = (req) => !!req.headers["cf-connecting-ip"] || !!req.headers["x-tos-funnel"];

@@ -144,6 +144,18 @@ object HostFiles {
         -1
     }
 
+    /// 当前网络的第一个 IPv4 DNS（给 tos-funnel 用），拿不到就用公共 DNS。/ The current network's first IPv4 DNS
+    /// server (for tos-funnel), or a public one when there is none.
+    fun dnsServer(c: android.content.Context): String {
+        return try {
+            val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+            val lp = cm.getLinkProperties(cm.activeNetwork)
+            lp?.dnsServers?.firstOrNull { it is Inet4Address }?.hostAddress ?: "223.5.5.5"
+        } catch (e: Exception) {
+            "223.5.5.5"
+        }
+    }
+
     data class Address(val label: String, val ip: String) {
         val url get() = "http://$ip:$PORT"
     }

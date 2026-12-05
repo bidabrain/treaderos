@@ -68,6 +68,34 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 - 以前在 `.env` 里填过 `TUNNEL_TOKEN` 的，升级后第一次启动会自动变成“我的隧道”；原来的 `cloudflared` 容器可以删掉（新的 compose 文件里已经没有）。
 - 设备上的“宿主地址”换成外网地址后要重新配对一次（配对和地址绑在一起）。
 
+## Tailscale Funnel（可选）/ Tailscale Funnel (optional)
+
+不需要公网 IP、域名、frp 或 Cloudflare：宿主用你的 Tailscale 账号（免费）加入 tailnet，经 Tailscale Funnel 得到一个固定的公网地址 `https://treaderos-host.<你的 tailnet>.ts.net`。Docker 宿主和安卓宿主都有。
+
+1. Tailscale 后台：DNS 页打开 MagicDNS 和 “HTTPS Certificates”；Access controls 的策略文件里加：
+
+   ```json
+   "nodeAttrs": [
+     { "target": ["autogroup:member"], "attr": ["funnel"] },
+   ],
+   ```
+
+2. 面板“外网”页选 “Tailscale Funnel”，保存，点状态里的登录链接用你的账号批准。没开好上面两项时状态里会说缺什么，开好后十几秒内自己连上，不用重启。
+3. 状态里出现外网地址后，在设备的“设置 › 宿主地址”里填它，重新配对。
+
+- 宿主里的 `tos-funnel`（`host/tsfunnel`，用 Tailscale 的 tsnet 库写的小程序）在进程里加入 tailnet，不要 TUN、不要 root，安卓上不占 VPN，不影响手机上的 Tailscale App。登录状态存在 `data/host/tailscale/`，面板上可以退出登录。
+- Funnel 只放行设备接口 `/v1/` 和 `/healthz`，面板等其它路径一律 404；宿主也认得 Funnel 来的请求（`X-Tos-Funnel`），面板照旧只能在局域网打开。
+- 第一次访问要等 Tailscale 签发 HTTPS 证书（半分钟左右）。设备名和 tailnet 名会出现在公开的证书透明度日志里（只有名字，不是地址）。Funnel 的流量有 Tailscale 不公开的带宽限制。
+- 装了 Tailscale 的电脑访问这个地址会走 tailnet 内部、连不上（Funnel 只收公网来的），用手机流量或没装 Tailscale 的网络测。
+
+The host joins your tailnet with your (free) Tailscale account and gets a fixed public address
+`https://treaderos-host.<tailnet>.ts.net` through Tailscale Funnel: no public IP, domain, frp or Cloudflare. In the admin
+console enable MagicDNS and HTTPS Certificates and add the `funnel` node attribute; then pick Tailscale Funnel in the
+panel's 外网 tab and approve the login link. `tos-funnel` (host/tsfunnel, built on tsnet) joins in-process (no TUN, no
+root, no VPN slot on Android), keeps its state in `data/host/tailscale/` and forwards only `/v1/` and `/healthz`. The
+first request waits for the certificate; machine and tailnet names appear in public certificate transparency logs.
+Both the Docker and the Android host have it.
+
 ## 局域网直连（可选）/ LAN direct (optional)
 
 设备和宿主在同一个 Wi-Fi 时，设备直接连宿主的局域网地址，不绕外网隧道：每个请求从几百毫秒降到几十毫秒，看图、刷缩略图快很多。设备的“宿主地址”照旧填外网地址，不用改。

@@ -99,6 +99,34 @@ val tomatoBinary = tasks.register("tomatoBinary") {
     }
 }
 
+// Tailscale Funnel 的 tos-funnel（host/tsfunnel，Go）：编成静态的 Linux 程序，起名 libtsfunnel.so 放进 nativeLibraryDir
+// 才能执行（和番茄下载器一样）。arm64 给真机，x86_64 给模拟器。机器上没有 Go 就跳过，宿主面板会说“没有 tos-funnel”。
+// tos-funnel for Tailscale Funnel (host/tsfunnel, Go): built as a static Linux program named libtsfunnel.so in
+// nativeLibraryDir so it may execute (like the Tomato downloader); arm64 for phones, x86_64 for the emulator. Skipped
+// without Go on the machine; the host panel then says there is no tos-funnel.
+val tsfunnelBinary = tasks.register("tsfunnelBinary") {
+    val src = rootProject.file("../tsfunnel")
+    inputs.dir(src)
+    outputs.dir(jniDir.map { it.dir("tsfunnel") })
+    doLast {
+        val go = listOf("go", "go.exe").firstOrNull { name ->
+            System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, name).canExecute() }
+        }
+        if (go == null) {
+            logger.warn("Go not found: the APK ships without tos-funnel (Tailscale Funnel)")
+            return@doLast
+        }
+        for ((abi, arch) in listOf("arm64-v8a" to "arm64", "x86_64" to "amd64")) {
+            val target = jniDir.get().file("tsfunnel/$abi/libtsfunnel.so").asFile
+            target.parentFile.mkdirs()
+            val pb = ProcessBuilder(go, "build", "-trimpath", "-ldflags", "-s -w", "-o", target.absolutePath, ".")
+                .directory(src).inheritIO()
+            pb.environment().putAll(mapOf("GOOS" to "linux", "GOARCH" to arch, "CGO_ENABLED" to "0"))
+            check(pb.start().waitFor() == 0) { "go build tos-funnel ($arch) failed" }
+        }
+    }
+}
+
 /* ---- 宿主代码 / Host code ---- */
 
 // host/src、panel 和只装安卓要的 npm 依赖（sharp 的 WebAssembly 版、控制 WebView 用的 playwright-core；不要 noVNC）打成
@@ -208,6 +236,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += "**/libtomato.so"
+            keepDebugSymbols += "**/libtsfunnel.so"
         }
     }
 
@@ -219,13 +248,14 @@ android {
     sourceSets["main"].assets.srcDir(hostAssets)
     // libnode.so 由 CMake 作为导入库一起打包。/ libnode.so is packaged by CMake as an imported library.
     sourceSets["main"].jniLibs.srcDir(jniDir.map { it.dir("tomato") })
+    sourceSets["main"].jniLibs.srcDir(jniDir.map { it.dir("tsfunnel") })
     buildFeatures {
         compose = true
         buildConfig = true
     }
 }
 
-tasks.named("preBuild") { dependsOn(nodeMobile, tomatoBinary, hostZip) }
+tasks.named("preBuild") { dependsOn(nodeMobile, tomatoBinary, tsfunnelBinary, hostZip) }
 tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { dependsOn(nodeMobile) }
 
 dependencies {

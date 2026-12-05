@@ -15,7 +15,7 @@ name: host android
 on:
   push:
     branches: [main]
-    paths: ["host/src/**", "host/panel/**", "host/package.json", "host/package-lock.json", "host/android/**", ".github/workflows/host-android.yml"]
+    paths: ["host/src/**", "host/panel/**", "host/package.json", "host/package-lock.json", "host/android/**", "host/tsfunnel/**", ".github/workflows/host-android.yml"]
     tags: ["host-android-v*"]
   workflow_dispatch:
 
@@ -41,6 +41,12 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+
+      # Tailscale Funnel 的 tos-funnel 是 Go 写的。/ tos-funnel for Tailscale Funnel is written in Go.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: host/tsfunnel/go.mod
+          cache-dependency-path: host/tsfunnel/go.sum
 
       # 打包宿主代码时要用 npm。/ npm is needed to bundle the host code.
       - uses: actions/setup-node@v4

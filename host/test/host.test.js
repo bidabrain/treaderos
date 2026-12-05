@@ -113,6 +113,21 @@ test("tunnel: settings keep the token private; tunnel requests reach only the de
   assert.equal((await fetch(base + "/panel/api/me", { headers: { ...cf, cookie } })).status, 403);
   assert.equal((await fetch(base + "/v1/catalog", { headers: cf })).status, 401, "device API reachable (needs a token)");
   assert.equal((await fetch(base + "/healthz", { headers: cf })).status, 200);
+  // Tailscale Funnel：测试机没有 tos-funnel，说清楚不崩；从 Funnel 进来的（X-Tos-Funnel）面板一样 403。/ Tailscale
+  // Funnel: no tos-funnel on the test machine, said plainly without crashing; requests through Funnel (X-Tos-Funnel)
+  // get 403 on the panel too.
+  t = await panel("PUT", "/panel/api/tunnel", { mode: "funnel" });
+  assert.equal(t.status, 200);
+  assert.equal(t.body.mode, "funnel");
+  assert.equal(t.body.funnelAvailable, false);
+  assert.match(t.body.status, /tos-funnel/);
+  const tf = { "x-tos-funnel": "1" };
+  assert.equal((await fetch(base + "/panel/", { headers: tf })).status, 403);
+  assert.equal((await fetch(base + "/v1/catalog", { headers: tf })).status, 401, "device API reachable through Funnel");
+  t = await panel("POST", "/panel/api/tunnel/logout");
+  assert.equal(t.status, 200);
+  t = await panel("PUT", "/panel/api/tunnel", { mode: "off" });
+  assert.equal(t.body.mode, "off");
 });
 
 test("upload installs, bad packages are refused with a reason", async () => {

@@ -39,7 +39,7 @@ Runs the TreaderOS host on an Android phone. The app runs the same host code as 
 | 共享浏览器（小红书、微博、X）/ Shared browser | 手机自带的 WebView，见下文 / The phone's own WebView, see below |
 | 远程画面 / Remote screen | 没有，登录在手机上进行 / None; sign-in happens on the phone |
 | Python（`ctx.python`）| 没有 / None |
-| 外网隧道 / Outside access tunnel | 没有，只在局域网和热点里用 / None; LAN and hotspot only |
+| 外网访问 / Outside access | Tailscale Funnel（0.1.5 起，面板“外网”页，见宿主 README）；没有 Cloudflare 隧道 / Tailscale Funnel (from 0.1.5, the panel's 外网 tab, see the host README); no Cloudflare tunnel |
 
 用到 Python 的功能会返回“跑不起来”的错误，应用不会卡住。/ Features that need Python return a "cannot run" error instead of hanging.
 

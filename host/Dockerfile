@@ -9,6 +9,17 @@
 # packages: Chromium, Xvfb, x11vnc and CJK fonts (browser and remote screen), python3 and venv (apps' Python scripts,
 # each in its own environment). It starts as root; docker-entrypoint.sh fixes the data directory's owner and then runs
 # as PUID:PGID.
+# Tailscale Funnel 的 tos-funnel（host/tsfunnel，Go）：在构建机的架构上交叉编译成目标架构的静态程序，不用在 QEMU 里编。
+# tos-funnel for Tailscale Funnel (host/tsfunnel, Go): cross-compiled on the build machine's architecture into a static
+# program for the target architecture, instead of compiling under QEMU.
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS tsfunnel
+ARG TARGETARCH
+WORKDIR /src
+COPY tsfunnel/go.mod tsfunnel/go.sum ./
+RUN go mod download
+COPY tsfunnel/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/tos-funnel .
+
 FROM node:22-slim
 LABEL org.opencontainers.image.source="https://github.com/bidabrain/treaderos"
 
@@ -34,6 +45,9 @@ RUN arch="$(dpkg --print-architecture)" \
  && python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/usr/local/bin/cloudflared')" \
       "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${arch}" \
  && chmod 0755 /usr/local/bin/cloudflared && cloudflared --version
+
+COPY --from=tsfunnel /out/tos-funnel /usr/local/bin/tos-funnel
+RUN tos-funnel --version
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force

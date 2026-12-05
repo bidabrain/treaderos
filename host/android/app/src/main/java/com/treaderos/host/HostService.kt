@@ -131,6 +131,12 @@ class HostService : Service() {
                 // 手机上没有这些程序：对应的功能报“这个宿主没有”。/ The phone lacks these programs: those features
                 // report that this host has none.
                 "CLOUDFLARED=/nonexistent/cloudflared",
+                // Tailscale Funnel：tos-funnel 在 nativeLibraryDir；安卓上 Go 找不到系统 DNS 和证书目录，给它当前网络的
+                // DNS 和系统证书目录。/ Tailscale Funnel: tos-funnel sits in nativeLibraryDir; Go on Android finds no
+                // system DNS or certificate folder, so it gets the current network's DNS and the system certificates.
+                "TSFUNNEL=${File(applicationInfo.nativeLibraryDir, "libtsfunnel.so").absolutePath}",
+                "TOS_DNS=${HostFiles.dnsServer(this)}",
+                "SSL_CERT_DIR=/system/etc/security/cacerts",
                 "PYTHON=/nonexistent/python3",
                 "TZ=${java.util.TimeZone.getDefault().id}",
                 // 宿主自己的日志在面板里看；不再逐行写进 host.log，免得一直变大。/ The host's own logs are in the panel;

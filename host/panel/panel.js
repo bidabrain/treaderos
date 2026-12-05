@@ -109,6 +109,7 @@ let tunnelMode = "off";
 function showTokenRow() {
   const m = document.querySelector("input[name=tmode]:checked")?.value || "off";
   $("token-row").hidden = $("token-help").hidden = m !== "token";
+  $("funnel-help").hidden = m !== "funnel";
 }
 
 async function loadTunnel(first) {
@@ -120,9 +121,24 @@ async function loadTunnel(first) {
     $("tunnel-token").placeholder = t.hasToken ? "已保存令牌（要换就重新贴）" : "隧道令牌（Cloudflare 后台“安装连接器”里那一长串）";
     showTokenRow();
   }
-  $("tunnel-status").textContent = (t.available ? "" : "这个镜像里没有 cloudflared。") + "状态：" + t.status;
+  const missing = t.mode === "funnel" ? (t.funnelAvailable ? "" : "这个宿主里没有 tos-funnel。") : t.available ? "" : "这个镜像里没有 cloudflared。";
+  $("tunnel-status").textContent = missing + "状态：" + t.status;
   $("tunnel-url").textContent = t.url ? "外网地址：" + t.url : "";
+  const login = $("tunnel-login");
+  login.textContent = "";
+  if (t.authURL) {
+    const a = document.createElement("a");
+    a.href = t.authURL;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = "打开登录链接，用你的 Tailscale 账号批准";
+    login.append(a);
+  }
+  $("funnel-logout").hidden = !t.funnelLoggedIn;
   $("tunnel-error").textContent = t.error || "";
+  // 等登录、正在连接时每 3 秒刷新一次。/ Refresh every 3 seconds while waiting for login or connecting.
+  clearTimeout(loadTunnel.timer);
+  if (current === "tunnel" && t.mode !== "off" && !t.url) loadTunnel.timer = setTimeout(() => loadTunnel(false), 3000);
 }
 
 for (const r of document.querySelectorAll("input[name=tmode]")) r.addEventListener("change", showTokenRow);
@@ -132,6 +148,16 @@ $("tunnel-save").addEventListener("click", async () => {
   const token = $("tunnel-token").value.trim();
   try {
     await api("PUT", "/tunnel", token ? { mode, token } : { mode });
+    loadTunnel(true);
+  } catch (e) {
+    $("tunnel-error").textContent = e.message;
+  }
+});
+
+$("funnel-logout").addEventListener("click", async () => {
+  if (!confirm("退出 Tailscale 登录？外网地址会失效，要重新登录。")) return;
+  try {
+    await api("POST", "/tunnel/logout");
     loadTunnel(true);
   } catch (e) {
     $("tunnel-error").textContent = e.message;

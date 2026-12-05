@@ -90,23 +90,26 @@
 
     <section id="tab-tunnel" hidden>
       <div class="card">
-        <h2>外网访问（Cloudflare 隧道）</h2>
+        <h2>外网访问</h2>
         <p class="muted">不在家时设备也能连宿主。隧道只放行设备接口，这个面板仍然只能在局域网打开。</p>
         <div class="row">
           <label><input type="radio" name="tmode" value="off"> 关闭</label>
           <label><input type="radio" name="tmode" value="quick"> 快速隧道（不用账号，地址是临时的，宿主重启会变）</label>
           <label><input type="radio" name="tmode" value="token"> 我的隧道（地址固定）</label>
+          <label><input type="radio" name="tmode" value="funnel"> Tailscale Funnel（地址固定，不用域名和公网 IP）</label>
         </div>
         <div id="token-row" class="row">
           <input id="tunnel-token" type="password" autocomplete="off" placeholder="隧道令牌（Cloudflare 后台“安装连接器”里那一长串）">
         </div>
         <p class="muted" id="token-help">在 Cloudflare Zero Trust › 网络 › 隧道 新建一个隧道，加一个公网主机名，服务填 http://localhost:8090，再把令牌贴在上面。令牌只存在宿主上，不会再显示出来。</p>
-        <div class="row end"><button id="tunnel-save" class="primary">保存并应用</button></div>
+        <p class="muted" id="funnel-help">用你的 Tailscale 账号（免费）。第一次先在 Tailscale 后台打开 DNS › HTTPS Certificates，再在 Access controls 里点 “Add Funnel to policy”。保存后下面会出现登录链接，点开批准；宿主在 tailnet 里叫 treaderos-host，外网地址是 https://treaderos-host.你的tailnet.ts.net。</p>
+        <div class="row end"><button id="funnel-logout" class="danger">退出 Tailscale 登录</button><button id="tunnel-save" class="primary">保存并应用</button></div>
       </div>
       <div class="card">
         <h2>状态</h2>
         <p id="tunnel-status"></p>
         <p id="tunnel-url"></p>
+        <p id="tunnel-login"></p>
         <p id="tunnel-error" class="muted"></p>
         <p class="muted">有了外网地址后，在设备的“设置 › 宿主地址”里填它（快速隧道的地址重启会变，每次都要改）。</p>
       </div>

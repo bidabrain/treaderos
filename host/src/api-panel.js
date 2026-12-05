@@ -52,6 +52,11 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
         throw new HttpError(e.status || 500, e.message);
       }
     }],
+    // 退出 Tailscale 登录（Funnel 用的那台）。/ Log out of Tailscale (the node Funnel uses).
+    ["POST", /^\/panel\/api\/tunnel\/logout$/, async (req, res) => {
+      auth(req);
+      json(res, 200, tunnel.logoutFunnel());
+    }],
     // 共享浏览器：状态、启动、关闭。/ The shared browser: status, start and stop.
     ["GET", /^\/panel\/api\/browser$/, async (req, res) => {
       auth(req);
