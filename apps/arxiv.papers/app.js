@@ -92,7 +92,7 @@ async function loadList(fresh) {
     const r = await remote.call("list", { fresh });
     const had = new Set(list.items.map((p) => p.id));
     const added = list.items.length ? r.items.filter((p) => !had.has(p.id)).length : 0;
-    list = { items: r.items, at: r.at || os.now() };
+    list = { items: r.items, at: r.at || Date.now() };
     fs.writeText(LIST, JSON.stringify(list));
     note = r.note || (fresh ? (added ? "新到 " + added + " 篇" : "没有新的（arXiv 每天公布一次，周末不公布）") : "");
   } catch (e) {
@@ -557,4 +557,4 @@ app.onBack(goBack);
 
 draw();
 if (seg === 1) loadFavs();
-else if (!list.items.length || os.now() - list.at > 30 * 60e3) loadList(false);
+else if (!list.items.length || Date.now() - list.at > 30 * 60e3) loadList(false);

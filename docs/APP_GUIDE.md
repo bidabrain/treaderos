@@ -156,7 +156,7 @@ let manage = false;
 async function add() {
   const t = await ui.keyboard({ title: "加一条", placeholder: "写点什么" });
   if (t && t.trim()) {
-    items.unshift({ text: t.trim(), at: os.now() });
+    items.unshift({ text: t.trim(), at: Date.now() });
     storage.set("items", items);
   }
   draw();

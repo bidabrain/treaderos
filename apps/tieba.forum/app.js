@@ -58,7 +58,7 @@ function save() {
 // 今天的写时分，别的写月日。/ Today shows hours and minutes; other days show month and day.
 function when(s) {
   if (!s || s < 1e9) return "";
-  const t = new Date(s > 1e11 ? s : s * 1000), now = new Date(os.now());
+  const t = new Date(s > 1e11 ? s : s * 1000), now = new Date(Date.now());
   const p = (n) => String(n).padStart(2, "0");
   return t.toDateString() === now.toDateString() ? p(t.getHours()) + ":" + p(t.getMinutes()) : p(t.getMonth() + 1) + "-" + p(t.getDate());
 }
@@ -240,12 +240,12 @@ async function openPost(b) {
   const file = postPath(b.id);
   const have = !!fs.stat(file);
   const page = { kind: "post", post: b, tab: 1, d: null };
-  if (have && os.now() - (cachedAt[b.id] || 0) < POST_FRESH) {
+  if (have && Date.now() - (cachedAt[b.id] || 0) < POST_FRESH) {
     stack.push(page);
     return readBody(page);
   }
   // 纯文字的帖子两小时内直接显示卡上存的。/ A text-only thread kept within two hours shows straight from the card.
-  const k = !have && os.now() - (textAt[b.id] || 0) < POST_FRESH && kept(b.id);
+  const k = !have && Date.now() - (textAt[b.id] || 0) < POST_FRESH && kept(b.id);
   if (k && Array.isArray(k.body)) {
     page.d = k;
     page.tab = 0;
@@ -273,7 +273,7 @@ async function openPost(b) {
       page.d = { list: r.list || [], replies: r.replies || 0, more: !!r.more, page: 1, body: r.body };
       page.tab = 0;
       fs.writeText(replyPath(b.id), JSON.stringify(page.d));
-      textAt[b.id] = os.now();
+      textAt[b.id] = Date.now();
       trimCache();
       save();
       stack.pop();
@@ -288,7 +288,7 @@ async function openPost(b) {
     await remote.call("release", { id: b.id }).catch(() => {});
     fs.remove(replyPath(b.id));
     cached = [b.id, ...cached.filter((x) => x !== b.id)];
-    cachedAt[b.id] = os.now();
+    cachedAt[b.id] = Date.now();
     trimCache();
     save();
   } catch (e) {

@@ -102,7 +102,7 @@ function when(ms) {
     if (whenMemo.size > 2000) whenMemo.clear();
     whenMemo.set(ms, w);
   }
-  const now = os.now();
+  const now = Date.now();
   if (now - todayAt > 60000) {
     today = new Date(now).toDateString();
     todayAt = now;

@@ -5,7 +5,7 @@
     "en": "Hupu"
   },
   "description": { "zh": "虎扑推荐、关注的专区、帖子和回复，比赛比分和球员评分", "en": "Hupu recommendations, followed zones, posts and replies, scores and player ratings" },
-  "version": "0.1.10",
+  "version": "0.1.11",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [

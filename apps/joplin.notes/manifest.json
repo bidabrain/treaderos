@@ -2,7 +2,7 @@
   "id": "joplin.notes",
   "name": { "zh": "Joplin", "en": "Joplin" },
   "description": { "zh": "只读看自己的 Joplin 笔记：笔记本、最近、搜索，支持端到端加密", "en": "Read your own Joplin notes: notebooks, recent, search, end-to-end encryption supported" },
-  "version": "0.1.3",
+  "version": "0.1.4",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],
