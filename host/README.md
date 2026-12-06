@@ -13,8 +13,8 @@ The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`
 The same tags carry x86_64 (amd64) and arm64 builds and Docker picks the one for the machine (64-bit Raspberry Pi 4/5,
 ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is not supported.
 
-1. 在 NAS 上建一个文件夹，比如 `/volume1/docker/treaderos-host/`，只需要放两个文件：`docker-compose.yml` 和 `.env.example`（从本仓库 `host/` 下载）。/ Make a folder on the NAS holding just `docker-compose.yml` and `.env.example` from `host/`.
-2. 在这个文件夹里建 `data` 文件夹，再把 `.env.example` 复制一份，**名字改成 `.env`**（点开头、没有 `.txt` 后缀，和 `docker-compose.yml` 放在一起；宿主从它读设置）：/ In that folder make a `data` folder and copy `.env.example` to a file **named exactly `.env`** (leading dot, no `.txt`, next to `docker-compose.yml`; the host reads its settings from it):
+1. 在 NAS 上建一个专门放宿主的空文件夹（下文叫“宿主文件夹”），位置和名字自己定：群晖一般在 `docker` 共享文件夹下，比如 `/volume1/docker/treaderos-host`（这只是例子，实际路径在 File Station 右键 → 属性里看）；威联通比如 `/share/Container/treaderos-host`；Linux 机器放用户目录下就行。从本仓库 `host/` 下载 `docker-compose.yml` 和 `.env.example` 放进去。/ Make an empty folder on the NAS just for the host (the host folder), wherever you like: on Synology usually under the `docker` shared folder, e.g. `/volume1/docker/treaderos-host` (only an example; File Station → Properties shows the real path); on QNAP e.g. `/share/Container/treaderos-host`; on Linux anywhere in your home directory. Put `docker-compose.yml` and `.env.example` from `host/` in it.
+2. 在宿主文件夹里（SSH 先 `cd` 进去，以后的 `docker compose` 命令也都在这里执行）建 `data` 文件夹，再把 `.env.example` 复制一份，**名字改成 `.env`**（点开头、没有 `.txt` 后缀，和 `docker-compose.yml` 放在一起；宿主从它读设置）：/ In the host folder (over SSH `cd` into it first; run every later `docker compose` command there too) make a `data` folder and copy `.env.example` to a file **named exactly `.env`** (leading dot, no `.txt`, next to `docker-compose.yml`; the host reads its settings from it):
 
    ```bash
    mkdir data
@@ -48,7 +48,7 @@ ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is no
    docker compose up -d
    ```
 
-   群晖也可以用 Container Manager → 项目 → 新增 → 选这个文件夹（会读到 `docker-compose.yml`）。/ On Synology, Container Manager → Project → Create → pick this folder.
+   群晖也可以用 Container Manager → 项目 → 新增 → 选宿主文件夹（会读到 `docker-compose.yml`）。/ On Synology, Container Manager → Project → Create → pick the host folder.
 
 5. 浏览器打开 `http://<NAS 地址>:8090/panel/`，用 `ADMIN_PASSWORD` 登录。/ Open the panel and sign in.
 

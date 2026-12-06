@@ -101,15 +101,27 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
   <div class="num">01</div>
   <div>
     <h2><span lang="zh">准备文件夹和两个文件</span><span lang="en">A folder and two files</span></h2>
-    <p lang="zh">在 NAS 上建一个文件夹，比如 <code>/volume1/docker/treaderos-host/</code>，从仓库下载两个文件放进去：</p>
-    <p lang="en">Make a folder on the NAS, say <code>/volume1/docker/treaderos-host/</code>, and put two files from the repository in it:</p>
+    <p lang="zh">先在 NAS 上建一个专门放宿主的空文件夹，下文叫它<b>“宿主文件夹”</b>。名字随意（比如 <code>treaderos-host</code>），放在哪儿也随你，只要是 NAS 硬盘上你有权限写的地方。<b>本页命令里的 <code>/volume1/docker/treaderos-host</code> 只是群晖上的一个例子，不要照抄</b>，换成你自己文件夹的路径。各家 NAS 常见的位置：</p>
+    <p lang="en">First make an empty folder on the NAS just for the host, called <b>the host folder</b> below. Name it anything (say <code>treaderos-host</code>) and put it anywhere on the NAS disks you can write to. <b>The <code>/volume1/docker/treaderos-host</code> in this page's commands is only a Synology example; do not copy it as is</b>, use your own folder's path. Common places:</p>
+    <ul>
+      <li lang="zh"><b>群晖</b>：在 File Station 的 <code>docker</code> 共享文件夹下新建（装 Container Manager 时一般会自动建好 <code>docker</code>）。路径多半是 <code>/volume1/docker/treaderos-host</code>，硬盘不在存储空间 1 上就是 <code>/volume2/…</code>；不确定时右键文件夹 → 属性，看“位置”。</li>
+      <li lang="en"><b>Synology</b>: create it under the <code>docker</code> shared folder in File Station (Container Manager usually creates <code>docker</code> when installed). The path is usually <code>/volume1/docker/treaderos-host</code>, or <code>/volume2/…</code> on another volume; if unsure, right-click the folder → Properties and read Location.</li>
+      <li lang="zh"><b>威联通</b>：比如 <code>/share/Container/treaderos-host</code>，同样在 File Station 的属性里看实际路径。</li>
+      <li lang="en"><b>QNAP</b>: for example <code>/share/Container/treaderos-host</code>; check the real path in File Station's properties as well.</li>
+      <li lang="zh"><b>Linux 服务器、电脑</b>：自己用户目录下就行，比如 <code>~/treaderos-host</code>。</li>
+      <li lang="en"><b>A Linux server or computer</b>: anywhere in your home directory, such as <code>~/treaderos-host</code>.</li>
+    </ul>
+    <p lang="zh">然后从仓库下载两个文件，放进宿主文件夹（不用命令行的话，浏览器点下面的链接下载，再用 File Station 上传，并在宿主文件夹里新建一个空的 <code>data</code> 文件夹）：</p>
+    <p lang="en">Then download two files from the repository into the host folder (without a terminal, download them with the links below, upload them with File Station and make an empty <code>data</code> folder inside the host folder):</p>
     <ul>
       <li><a href="https://raw.githubusercontent.com/bidabrain/treaderos/main/host/docker-compose.yml" target="_blank" rel="noreferrer"><code>docker-compose.yml</code></a></li>
       <li><a href="https://raw.githubusercontent.com/bidabrain/treaderos/main/host/.env.example" target="_blank" rel="noreferrer"><code>.env.example</code></a></li>
     </ul>
-    <p lang="zh">能用 SSH 登录 NAS 的话，也可以直接下载：</p>
-    <p lang="en">With SSH on the NAS you can fetch them directly:</p>
-<pre><code>mkdir -p /volume1/docker/treaderos-host && cd /volume1/docker/treaderos-host
+    <p lang="zh">能用 SSH 登录 NAS 的话，也可以用命令建文件夹并下载。<b>前两行的路径先换成你自己的宿主文件夹</b>：</p>
+    <p lang="en">With SSH on the NAS you can make the folder and fetch them with commands. <b>Change the path on the first two lines to your own host folder first</b>:</p>
+<pre><code># 换成你自己的宿主文件夹 / your own host folder
+mkdir -p /volume1/docker/treaderos-host
+cd /volume1/docker/treaderos-host
 curl -fsSLO https://raw.githubusercontent.com/bidabrain/treaderos/main/host/docker-compose.yml
 curl -fsSL -o .env.example https://raw.githubusercontent.com/bidabrain/treaderos/main/host/.env.example
 mkdir data</code></pre>
@@ -118,7 +130,9 @@ mkdir data</code></pre>
     <h3 id="cn"><span lang="zh">在中国大陆</span><span lang="en">In mainland China</span></h3>
     <p lang="zh">国内直连 GitHub 拉镜像很慢，用<b>国内版</b> <a href="host/docker-compose.cn.yml" target="_blank" rel="noreferrer"><code>docker-compose.cn.yml</code></a>，<b>下载后存成 <code>docker-compose.yml</code></b>，其余步骤完全一样。它和官方版只差镜像地址：宿主通过南京大学开源镜像站拉，番茄下载器通过 dockerproxy.cool（Docker Hub 代理）拉。两个文件也可以从本站下载，不用访问 raw.githubusercontent.com：</p>
     <p lang="en">Pulling from GitHub is slow in mainland China. Use the <b>China edition</b> <a href="host/docker-compose.cn.yml" target="_blank" rel="noreferrer"><code>docker-compose.cn.yml</code></a>, <b>saved as <code>docker-compose.yml</code></b>; every other step is the same. It differs from the official file only in image addresses: the host is pulled through Nanjing University's open-source mirror and the Tomato downloader through dockerproxy.cool (a Docker Hub mirror). Both files can also be fetched from this site instead of raw.githubusercontent.com:</p>
-<pre><code>mkdir -p /volume1/docker/treaderos-host && cd /volume1/docker/treaderos-host
+<pre><code># 换成你自己的宿主文件夹 / your own host folder
+mkdir -p /volume1/docker/treaderos-host
+cd /volume1/docker/treaderos-host
 curl -fsSL -o docker-compose.yml https://bidabrain.github.io/treaderos/host/docker-compose.cn.yml
 curl -fsSL -o .env.example https://bidabrain.github.io/treaderos/host/.env.example
 mkdir data</code></pre>
@@ -135,13 +149,13 @@ mkdir data</code></pre>
     <p lang="en"><code>.env</code> is a plain text file <b>named exactly <code>.env</code></b> (a leading dot, no .txt or other extension), kept in <b>the same folder</b> as <code>docker-compose.yml</code>. The host reads the admin password, port and other settings from it on start. The <code>.env.example</code> you downloaded is its template: copy it, rename the copy, then edit it.</p>
 
     <h3><span lang="zh">怎么建</span><span lang="en">How to create it</span></h3>
-    <p lang="zh"><b>用 SSH 命令行</b>：在这个文件夹里复制一份，再用 <code>vi</code> 改（会用 <code>nano</code> 也行）：</p>
-    <p lang="en"><b>Over SSH</b>: copy it in the folder, then edit with <code>vi</code> (or <code>nano</code>):</p>
-<pre><code>cd /volume1/docker/treaderos-host
+    <p lang="zh"><b>用 SSH 命令行</b>：进到宿主文件夹，复制一份，再用 <code>vi</code> 改（会用 <code>nano</code> 也行）：</p>
+    <p lang="en"><b>Over SSH</b>: go into the host folder, copy it, then edit with <code>vi</code> (or <code>nano</code>):</p>
+<pre><code>cd /volume1/docker/treaderos-host   # 换成你自己的宿主文件夹 / your own host folder
 cp .env.example .env
 vi .env</code></pre>
-    <p lang="zh"><b>不用命令行（比如群晖）</b>：在电脑上用记事本打开 <code>.env.example</code>，按下面改好，“另存为”时文件名写 <code>.env</code>、保存类型选“所有文件”，再用 File Station 上传到这个文件夹。也可以在 File Station 里把 <code>.env.example</code> 复制一份、重命名成 <code>.env</code>，再右键用文本编辑器打开改。</p>
-    <p lang="en"><b>Without a terminal (Synology, say)</b>: open <code>.env.example</code> in Notepad on your computer, edit it as below, choose Save As with the file name <code>.env</code> and the type "All files", then upload it to the folder with File Station. Or copy <code>.env.example</code> in File Station, rename the copy to <code>.env</code> and open it in a text editor there.</p>
+    <p lang="zh"><b>不用命令行（比如群晖）</b>：在电脑上用记事本打开 <code>.env.example</code>，按下面改好，“另存为”时文件名写 <code>.env</code>、保存类型选“所有文件”，再用 File Station 上传到宿主文件夹。也可以在 File Station 里把 <code>.env.example</code> 复制一份、重命名成 <code>.env</code>，再右键用文本编辑器打开改。</p>
+    <p lang="en"><b>Without a terminal (Synology, say)</b>: open <code>.env.example</code> in Notepad on your computer, edit it as below, choose Save As with the file name <code>.env</code> and the type "All files", then upload it to the host folder with File Station. Or copy <code>.env.example</code> in File Station, rename the copy to <code>.env</code> and open it in a text editor there.</p>
     <p class="note warn" lang="zh">名字开头的点不能少，后面也不能多出 <code>.txt</code>。Windows 默认不显示后缀，存完在文件夹里看一眼“类型”一栏；NAS 上点开头的文件可能被当成隐藏文件，看不见时打开“显示隐藏文件”。</p>
     <p class="note warn" lang="en">Keep the leading dot and no trailing <code>.txt</code>. Windows hides extensions by default, so check the Type column after saving; on the NAS, dot files may be hidden, so turn on "show hidden files" if you cannot see it.</p>
 
@@ -180,10 +194,12 @@ TZ=Asia/Shanghai</code></pre>
   <div class="num">03</div>
   <div>
     <h2><span lang="zh">拉镜像并启动</span><span lang="en">Pull and start</span></h2>
+    <p lang="zh">SSH 里先 <code>cd</code> 进宿主文件夹再执行（<code>docker compose</code> 只认当前文件夹里的 <code>docker-compose.yml</code> 和 <code>.env</code>）。群晖上提示没权限的话，前面加 <code>sudo</code>。</p>
+    <p lang="en">Over SSH, <code>cd</code> into the host folder first (<code>docker compose</code> reads <code>docker-compose.yml</code> and <code>.env</code> from the current folder). If Synology says permission denied, put <code>sudo</code> in front.</p>
 <pre><code>docker compose pull
 docker compose up -d</code></pre>
-    <p lang="zh">群晖也可以不用命令行：Container Manager → 项目 → 新增 → 路径选这个文件夹，它会读到 <code>docker-compose.yml</code>，一路下一步就行。</p>
-    <p lang="en">On Synology without a terminal: Container Manager → Project → Create → pick this folder; it reads <code>docker-compose.yml</code>, then just follow the wizard.</p>
+    <p lang="zh">群晖也可以不用命令行：Container Manager → 项目 → 新增 → 路径选宿主文件夹，它会读到 <code>docker-compose.yml</code>，一路下一步就行。</p>
+    <p lang="en">On Synology without a terminal: Container Manager → Project → Create → pick the host folder; it reads <code>docker-compose.yml</code>, then just follow the wizard.</p>
     <p class="note" lang="zh">要“番茄书库”的话，可以让番茄下载器跟宿主一起起：<code>.env</code> 里加一行 <code>COMPOSE_PROFILES=tomato</code> 再 <code>docker compose up -d</code>。已经有番茄下载器的，在第 07 步填它的地址就行。</p>
     <p class="note" lang="en">For the Tomato library, start the Tomato downloader with the host: add <code>COMPOSE_PROFILES=tomato</code> to <code>.env</code>, then <code>docker compose up -d</code>. If you already run one, just set its address in step 07.</p>
   </div>
@@ -323,8 +339,8 @@ docker compose up -d</code></pre>
   <div class="num">09</div>
   <div>
     <h2><span lang="zh">升级和备份</span><span lang="en">Upgrade and back up</span></h2>
-    <p lang="zh">升级宿主：在文件夹里再执行一次下面两行，<code>data</code> 和 <code>.env</code> 都不动。群晖 Container Manager 里也可以对项目点“构建”或重新拉取镜像。</p>
-    <p lang="en">Upgrade the host by running these two again in the folder; <code>data</code> and <code>.env</code> stay. In Synology's Container Manager, rebuild the project or pull the image again.</p>
+    <p lang="zh">升级宿主：<code>cd</code> 进宿主文件夹，再执行一次下面两行，<code>data</code> 和 <code>.env</code> 都不动。群晖 Container Manager 里也可以对项目点“构建”或重新拉取镜像。</p>
+    <p lang="en">Upgrade the host by running these two again inside the host folder; <code>data</code> and <code>.env</code> stay. In Synology's Container Manager, rebuild the project or pull the image again.</p>
 <pre><code>docker compose pull
 docker compose up -d</code></pre>
     <p lang="zh">备份就是备份整个 <code>data</code> 文件夹。里面有宿主的签名钥匙、各应用的设置和登录状态，不要放到公开的地方。每个应用一个文件夹（<code>data/Apps/&lt;应用 id&gt;/</code>），搬家或彻底删掉某个应用只动它自己的那个。</p>
