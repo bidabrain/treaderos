@@ -237,6 +237,13 @@ static const char* weather_host(const char* path) {
 // 航班用的宿主回答：一班已起飞的航班（机场名故意长，看截短）。/ Host answer for the flights app: one departed flight
 // (airport names deliberately long to exercise shortening).
 static const char* flight_host(const char* path) {
+    if (strstr(path, "/call/route"))
+        return "{\"result\":{\"at\":0,\"flights\":[{\"id\":\"MU5137_2026-12-06_SHA_PEK\",\"number\":\"MU 5137\",\"airline\":\"China Eastern\","
+               "\"status\":\"Expected\",\"statusText\":\"计划\",\"final\":false,\"codeshare\":false,\"aircraft\":\"\",\"reg\":\"\",\"km\":null,"
+               "\"dep\":{\"code\":\"SHA\",\"city\":\"Shanghai\",\"name\":\"Shanghai Hongqiao International\",\"date\":\"2026-12-06\",\"sched\":\"07:00\",\"schedUtc\":0,"
+               "\"time\":\"\",\"timeDate\":\"\",\"kind\":\"\",\"late\":null,\"terminal\":\"2\",\"gate\":\"\",\"desk\":\"\",\"belt\":\"\"},"
+               "\"arr\":{\"code\":\"PEK\",\"city\":\"Beijing\",\"name\":\"Beijing Capital\",\"date\":\"2026-12-06\",\"sched\":\"09:15\",\"schedUtc\":0,"
+               "\"time\":\"\",\"timeDate\":\"\",\"kind\":\"\",\"late\":null,\"terminal\":\"2\",\"gate\":\"\",\"desk\":\"\",\"belt\":\"\"},\"updated\":\"\"}]}}";
     if (strstr(path, "/call/lookup"))
         return "{\"result\":{\"at\":0,\"flights\":[{\"id\":\"MU5101_2026-12-06_SHA_PEK\",\"number\":\"MU 5101\",\"airline\":\"China Eastern Airlines\","
                "\"status\":\"Departed\",\"statusText\":\"已起飞\",\"final\":false,\"codeshare\":false,\"aircraft\":\"Airbus A330-300\",\"reg\":\"B-6123\",\"km\":1088,"
@@ -1766,6 +1773,9 @@ int main(int argc, char** argv) {
         settle_net();
         check("flights open with a hint", on("flight.status") && tos_ui_has_text("还没有记下的航班"));
         tap_text("添加");
+        shot("flight_add");
+        check("adding asks how", tos_ui_has_text("按航班号") && tos_ui_has_text("按航线"));
+        tap_text("按航班号");
         check("adding asks for the number", tos_ui_kbd_active());
         type_keys("mu\n");  // 测试只按字母层的键 / The test presses letter-layer keys only
         pump();
@@ -1784,6 +1794,27 @@ int main(int argc, char** argv) {
         tap_text("切换");
         shot("flight_list");
         check("the switch page lists the flight", tos_ui_has_text("MU 5101  SHA → PEK"));
+        // 按航线：两头机场、日期、时段，再挑一班。/ By route: both airports, a date, a part of the day, then a flight.
+        tap_text("添加");
+        tap_text("按航线");
+        check("a route asks for the departure airport", tos_ui_kbd_active());
+        type_keys("sha\n");
+        pump();
+        check("then the arrival airport", tos_ui_kbd_active());
+        type_keys("pek\n");
+        pump();
+        check("a route asks for a date", tos_ui_has_text("SHA → PEK 哪天出发") && !tos_ui_has_text("离现在最近的一班"));
+        tap_text("今天");
+        pump();
+        shot("flight_part");
+        check("then a part of the day", tos_ui_has_text("上午") && tos_ui_has_text("全天"));
+        tap_text("上午");
+        settle_net();
+        shot("flight_route");
+        check("the route lists flights by time", tos_ui_has_text("07:00  MU 5137"));
+        tap_text("07:00  MU 5137");
+        settle_net();
+        check("the picked flight is the boarding pass", tos_ui_has_text("计划") && tos_ui_canvas_rect(&cx, &cy, &cw, &ch));
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         tos_js_event((tos_event_t){TOS_H_BACK, 0});

@@ -1,14 +1,14 @@
 {
   "id": "flight.status",
   "name": { "zh": "航班", "en": "Flights" },
-  "description": { "zh": "按航班号和日期查航班状态，画成登机牌：起降时间、延误、航站楼、登机口、行李转盘；记下的航班存在设备上，没联网也能看。数据来自 AeroDataBox，要在宿主面板填自己的 API Key（有免费档）", "en": "Flight status by number and date, drawn as a boarding pass; saved flights stay on the device for offline viewing. Data from AeroDataBox with your own API key (free plan available)" },
-  "version": "0.1.0",
+  "description": { "zh": "按航班号或航线查航班状态，画成登机牌：起降时间、延误、航站楼、登机口、行李转盘；记下的航班存在设备上，没联网也能看。数据来自 AeroDataBox，要在宿主面板填自己的 API Key（有免费档）", "en": "Flight status by number or route, drawn as a boarding pass; saved flights stay on the device for offline viewing. Data from AeroDataBox with your own API key (free plan available)" },
+  "version": "0.1.4",
   "icon": "assets/icon.png",
   "runtime": 2,
   "permissions": ["storage", "remote"],
   "memory": "1M",
   "remote": {
-    "functions": ["lookup"]
+    "functions": ["lookup", "route"]
   },
   "server": {
     "hosts": ["rapidapi.com", "api.market", "aerodatabox.com"]

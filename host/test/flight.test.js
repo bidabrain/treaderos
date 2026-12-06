@@ -41,7 +41,7 @@ function fake(status = 200, body = [MU5101]) {
   const fetch = async (url, opts) => {
     seen.push({ url, headers: opts.headers });
     if (status === 204) return new Response(null, { status: 204 });
-    return status === 200 ? Response.json(body) : new Response("{}", { status });
+    return status === 200 ? Response.json(body) : new Response(JSON.stringify(status === 400 && !Array.isArray(body) ? body : {}), { status });
   };
   return { fetch, seen };
 }
@@ -112,6 +112,7 @@ test("the other sources use their own address and header", async () => {
 test("bad keys, missing keys and bad input give readable errors", async () => {
   await assert.rejects(fl.lookup(makeCtx(fake(401)), { number: "MU5101" }), /API Key/);
   await assert.rejects(fl.lookup(makeCtx(fake(429)), { number: "MU5101" }), /额度/);
+  await assert.rejects(fl.lookup(makeCtx(fake(400, { message: "Range is too wide" })), { number: "MU5101" }), /航班服务说：Range is too wide/);
   await assert.rejects(fl.lookup(makeCtx(fake(), {}, ""), { number: "MU5101" }), /还没填/);
   await assert.rejects(fl.lookup(makeCtx(fake()), { number: "nope" }), /航班号/);
   await assert.rejects(fl.lookup(makeCtx(fake()), { number: "MU5101", date: "12/06" }), /日期/);
@@ -123,4 +124,80 @@ test("a cancelled flight is final and keeps scheduled times only", () => {
   assert.equal(v.statusText, "已取消");
   assert.equal(v.dep.time, "");
   assert.equal(v.arr.time, "", "no prediction for a final flight");
+});
+
+// 出发航班表（withLeg=true）：出发一侧不带机场（就是查的那个），到达一侧带。/ The departures board with legs: the
+// departure side leaves out the airport (the one asked about), the arrival side has it.
+function boardItem(number, hm, utcHm, toIata, status = "Expected") {
+  return {
+    number, status, codeshareStatus: "IsOperator", isCargo: false,
+    airline: { name: "China Eastern" },
+    departure: { scheduledTime: { utc: "2026-12-06 " + utcHm + "Z", local: "2026-12-06 " + hm + "+08:00" }, terminal: "2", quality: ["Basic"] },
+    arrival: { airport: { iata: toIata, name: toIata + " Airport", municipalityName: toIata + " City" }, scheduledTime: { utc: "2026-12-06 05:00Z", local: "2026-12-06 13:00+08:00" }, quality: ["Basic"] },
+  };
+}
+
+function fakeBoard() {
+  const seen = [];
+  const fetch = async (url) => {
+    seen.push(url);
+    if (url.includes("/airports/iata/SHA") && !url.includes("/flights/")) {
+      return Response.json({ iata: "SHA", icao: "ZSSS", fullName: "Shanghai Hongqiao International", shortName: "Hongqiao", municipalityName: "Shanghai", timeZone: "Asia/Shanghai" });
+    }
+    const am = url.includes("T00:00/");
+    const deps = am
+      ? [boardItem("MU 5105", "09:00", "01:00", "PEK"), boardItem("MU 5101", "08:00", "00:00", "PEK"), boardItem("MU 5401", "08:30", "00:30", "CTU")]
+      : [boardItem("CA 1520", "14:00", "06:00", "PEK", "Canceled")];
+    return Response.json({ departures: deps });
+  };
+  return { fetch, seen };
+}
+
+test("a route reads the departures board and keeps flights to the other airport", async () => {
+  const f = fakeBoard();
+  const ctx = makeCtx(f);
+  const r = await fl.route(ctx, { from: "sha", to: "pek", date: "2026-12-06", part: "am" });
+  assert.equal(f.seen[0], "https://aerodatabox.p.rapidapi.com/flights/airports/iata/SHA/2026-12-06T00:00/2026-12-06T11:59?direction=Departure&withLeg=true&withCodeshared=false&withCargo=false&withPrivate=false&withLocation=false");
+  assert.deepEqual(r.flights.map((v) => v.number), ["MU 5101", "MU 5105"], "only PEK, by departure time");
+  const v = r.flights[0];
+  assert.deepEqual([v.dep.code, v.dep.city, v.dep.name, v.dep.sched, v.arr.code, v.arr.sched], ["SHA", "Shanghai", "Shanghai Hongqiao International", "08:00", "PEK", "13:00"]);
+  assert.equal(v.id, "MU5101_2026-12-06_SHA_PEK", "same id as a lookup by number");
+  // 出发机场名查一次就记住；同一条航线 10 分钟内不再请求。/ The airport is looked up once; the route is cached.
+  assert.equal(f.seen.filter((u) => !u.includes("/flights/")).length, 1);
+  const n = f.seen.length;
+  await fl.route(ctx, { from: "SHA", to: "PEK", date: "2026-12-06", part: "am" });
+  assert.equal(f.seen.length, n);
+  await fl.route(ctx, { from: "SHA", to: "PEK", date: "2026-12-06", part: "pm" });
+  assert.equal(f.seen.filter((u) => !u.includes("/flights/")).length, 1, "airport kept for good");
+});
+
+test("a whole day is two requests, and bad codes are refused", async () => {
+  const f = fakeBoard();
+  const r = await fl.route(makeCtx(f), { from: "SHA", to: "PEK", date: "2026-12-06", part: "day" });
+  assert.equal(f.seen.filter((u) => u.includes("/flights/")).length, 2);
+  assert.deepEqual(r.flights.map((v) => v.number), ["MU 5101", "MU 5105", "CA 1520"]);
+  assert.equal(r.flights[2].statusText, "已取消");
+  await assert.rejects(fl.route(makeCtx(f), { from: "SH", to: "PEK", date: "2026-12-06" }), /三字码/);
+  await assert.rejects(fl.route(makeCtx(f), { from: "SHA", to: "sha", date: "2026-12-06" }), /同一个机场/);
+  await assert.rejects(fl.route(makeCtx(f), { from: "SHA", to: "PEK", date: "" }), /日期/);
+});
+
+test("relative days are worked out on the host, in the departure airport's time zone", async () => {
+  // 2026-12-06 20:00Z：上海已经是 7 号，伦敦还是 6 号。/ Already the 7th in Shanghai, still the 6th in London.
+  const t = Date.UTC(2026, 11, 6, 20, 0);
+  assert.equal(fl.dayDate(0, "Asia/Shanghai", t), "2026-12-07");
+  assert.equal(fl.dayDate(1, "Asia/Shanghai", t), "2026-12-08");
+  assert.equal(fl.dayDate(0, "Europe/London", t), "2026-12-06");
+  const f = fakeBoard();
+  const r = await fl.route(makeCtx(f), { from: "SHA", to: "PEK", day: 1, part: "am" });
+  assert.equal(r.date, fl.dayDate(1, "Asia/Shanghai"));
+  assert.ok(f.seen.some((u) => u.includes("/SHA/" + r.date + "T00:00/")));
+  const g = fake();
+  await fl.lookup(makeCtx(g), { number: "MU5101", day: 0 });
+  assert.match(g.seen[0].url, /\/MU5101\/\d{4}-\d{2}-\d{2}\?dateLocalRole=Departure$/);
+});
+
+test("a date from an unset device clock is refused", async () => {
+  await assert.rejects(fl.route(makeCtx(fakeBoard()), { from: "ICN", to: "PVG", date: "1970-01-03" }), /时钟/);
+  await assert.rejects(fl.lookup(makeCtx(fake()), { number: "MU5101", date: "1970-01-03" }), /时钟/);
 });
