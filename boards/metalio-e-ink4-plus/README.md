@@ -2,15 +2,17 @@
 
 [Metalio E-Ink4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus)：ESP32-S31，和小纸 Pico 同尺寸的 4.7 寸屏（684×1216）。
 
-**状态：实机调试中，桌面、触摸、前光、RTC、拿起唤醒及睡眠/开关机已确认，完整验收未完成。** CI 编出来的是测试用的构建产物（文件名带 `untested`），不发布。实物上要确认的项目见文末。
+**状态（2026-12-06）：按用户要求暂停实机调试。桌面、触摸、前光、基础声音、阅读、浅睡和关机已确认；深睡仍有未定位的偶发自行唤醒，完整验收未完成。** CI 编出来的是测试用的构建产物（文件名带 `untested`），不发布。实物上要确认的项目见文末。
 
 本轮实现、主机回归和测试包校验见 [验证记录](../../docs/METALIO_VALIDATION.md)。
+当前镜像、验收边界与后续顺序见 [阶段交接](../../docs/METALIO_ADAPTATION_HANDOFF.md)。
 
 2026-12-04 字体修复：静态 TTF 的“文字深浅”现在补足抗锯齿笔画，字宽测量与绘制同步；
 同时修正灰色小字混合后的灰阶取位错误。用户已确认正常界面主文字和设置说明均清楚。
 
-Status: desktop, touch, frontlight, RTC, pickup wake, sleep and power cycling confirmed; full hardware acceptance pending. CI produces test artifacts (with `untested` in the name) and
-publishes nothing. What to check on hardware is listed at the end.
+Status (2026-12-06): hardware testing paused at the user's request. Basic UI, sound, reading, light sleep and shutdown
+are confirmed; intermittent uncommanded deep-sleep wake remains unresolved. Full hardware acceptance is pending.
+CI produces test artifacts (with `untested` in the name) and publishes nothing. The handoff and remaining checks are linked above.
 
 | 部件 / Part | 芯片 / Chip | 组件 / Component |
 | --- | --- | --- |
@@ -120,7 +122,7 @@ download mode and write the backup back from 0x0.
 - 屏幕：每行开头的占位字节（现在 0 个，与官方和当前 CrossMux 的 S31 路径一致）、4 像素一组的位序（看 1 像素宽的竖线）、
   SPV 之后的延时（看顶部几行）、实际像素钟 20 MHz、刷新有没有供数不足、DU / GL16 的残影。
 - VCOM：启动时复用音频 UART 只读查询 `AT+RDATA=470`，严格校验版本、负毫伏值、10 mV 步进和屏幕标识；
-  有效时在首次屏幕上电前应用，读取失败沿用 1200 mV。实现与主机回归已完成，实物读取/光学验收待做。
+  有效时在首次屏幕上电前应用，读取失败沿用 1200 mV。本机已观察到默认回退；有效记录实物读取与光学验收待做。
 - 触摸坐标方向、边框虚拟键位置。
 - 电源键短按、音量键翻页、浅睡电源键/拿起唤醒、深睡、关机脉冲。
 - 电量曲线和充电标志。
@@ -136,7 +138,7 @@ download mode and write the backup back from 0x0.
   ghosting.
 - VCOM: the audio UART owner reads factory slot 470 at boot, validates the version, negative millivolts, 10 mV step
   and panel ID, then applies it before first panel power-on. Unsupported/invalid records retain 1200 mV. Host tests
-  pass; device readback and optical checks remain pending.
+  pass and fallback is observed on this device; a valid factory-record readback and optical checks remain pending.
 - Touch orientation and the bezel key positions.
 - Power-key short press, volume-key paging, light-sleep power/pickup wake, deep sleep, the power-off pulses.
 - Deep sleep keeps TPS status and volume pins as inputs; changes on these shared-IRQ sources may also wake the device.

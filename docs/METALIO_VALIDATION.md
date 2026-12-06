@@ -3,6 +3,10 @@
 更新日期：2026-12-06。参考硬件：Metalio E-Ink4-Plus V1.4 / ESP32-S31NRV16，16 MB Flash 与 16 MB PSRAM。
 本板仍处于完整验收前，构建产物保留 `untested`，不提供小纸 Pico 的正式网页升级入口。
 
+**2026-12-06 阶段状态：按用户要求暂停实机调试，当前成果保存到 `codex/metalio-native-adaptation`。**
+当前镜像、已通过范围、遗留问题及恢复顺序见 [阶段交接](METALIO_ADAPTATION_HANDOFF.md)。
+下一项原定 A02“取回到 SD 卡时休眠”，尚未开始；深睡偶发共享中断唤醒及历史单次 WDT 仍未定位。
+
 ## 已实现与故障恢复
 
 - 原生 ESP-IDF 6.1、EPDiy S31、LEDC 冷暖前光、PCF8563 UTC 时钟及 SC7A20H 拿起唤醒。
