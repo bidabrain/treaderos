@@ -79,6 +79,8 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 
 ## 外网访问（可选）/ Outside access (optional)
 
+怎么选：Cloudflare 隧道在中国大陆可能连接不稳定；Tailscale Funnel（见下一节）需要自己有 Tailscale 账号（用 Google、Microsoft、GitHub 等账号登录 tailscale.com 注册），免费账号就够用。/ Which one: a Cloudflare tunnel may be unstable in mainland China; Tailscale Funnel (next section) needs your own Tailscale account (sign up at tailscale.com with Google, Microsoft, GitHub and the like), and the free plan is enough.
+
 宿主镜像自带 `cloudflared`（固定版本），在面板的“外网”页里设置，不用另起容器：
 
 - **快速隧道**：不用 Cloudflare 账号，马上给一个 `https://…trycloudflare.com` 的临时地址；宿主重启地址就变。

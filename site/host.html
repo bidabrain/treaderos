@@ -305,6 +305,8 @@ docker compose up -d</code></pre>
     <h2><span lang="zh">外网访问（可选）</span><span lang="en">Outside access (optional)</span></h2>
     <p lang="zh">想在家以外也连宿主，在面板“外网”页选一种方式，宿主镜像里都已经带了，不用另起容器：Cloudflare 隧道，或者 Tailscale Funnel（见下面）。</p>
     <p lang="en">To reach the host away from home, pick a way on the panel's 外网 tab; both are built into the image, no extra container: a Cloudflare tunnel, or Tailscale Funnel (below).</p>
+    <p class="note warn" lang="zh"><b>怎么选</b>：Cloudflare 隧道在中国大陆可能连接不稳定，时好时坏；Tailscale Funnel 需要你自己有一个 Tailscale 账号（用 Google、Microsoft、GitHub 等账号登录 tailscale.com 就能注册），<b>免费账号就够用</b>，不用付费。</p>
+    <p class="note warn" lang="en"><b>Which one</b>: a Cloudflare tunnel may be unstable in mainland China; Tailscale Funnel needs your own Tailscale account (sign up at tailscale.com with a Google, Microsoft, GitHub or similar account), and <b>the free plan is enough</b>.</p>
     <ul>
       <li lang="zh"><b>快速隧道</b>：不用账号，马上给一个 <code>https://…trycloudflare.com</code> 地址；宿主一重启地址就变。</li>
       <li lang="en"><b>Quick tunnel</b>: no account, an instant <code>https://…trycloudflare.com</code> address that changes whenever the host restarts.</li>
