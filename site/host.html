@@ -106,13 +106,15 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
     <ul>
       <li lang="zh"><b>群晖</b>：在 File Station 的 <code>docker</code> 共享文件夹下新建（装 Container Manager 时一般会自动建好 <code>docker</code>）。路径多半是 <code>/volume1/docker/treaderos-host</code>，硬盘不在存储空间 1 上就是 <code>/volume2/…</code>；不确定时右键文件夹 → 属性，看“位置”。</li>
       <li lang="en"><b>Synology</b>: create it under the <code>docker</code> shared folder in File Station (Container Manager usually creates <code>docker</code> when installed). The path is usually <code>/volume1/docker/treaderos-host</code>, or <code>/volume2/…</code> on another volume; if unsure, right-click the folder → Properties and read Location.</li>
+      <li lang="zh"><b>飞牛 fnOS</b>：在“文件管理”里建，比如存储空间 1 上就是 <code>/vol1/1000/docker/treaderos-host</code>（<code>vol1</code> 是存储空间 1，<code>1000</code> 是你账号的个人目录，以你自己 NAS 上的为准）。不要建在已经放了别的 <code>docker-compose.yml</code> 的文件夹里，飞牛会把它当成别的项目。</li>
+      <li lang="en"><b>fnOS (Feiniu)</b>: create it in 文件管理 (Files), e.g. <code>/vol1/1000/docker/treaderos-host</code> on storage space 1 (<code>vol1</code> is storage space 1 and <code>1000</code> your account's personal folder; go by what your NAS shows). Do not put it inside a folder that already holds another <code>docker-compose.yml</code>, which fnOS takes as a different project.</li>
       <li lang="zh"><b>威联通</b>：比如 <code>/share/Container/treaderos-host</code>，同样在 File Station 的属性里看实际路径。</li>
       <li lang="en"><b>QNAP</b>: for example <code>/share/Container/treaderos-host</code>; check the real path in File Station's properties as well.</li>
       <li lang="zh"><b>Linux 服务器、电脑</b>：自己用户目录下就行，比如 <code>~/treaderos-host</code>。</li>
       <li lang="en"><b>A Linux server or computer</b>: anywhere in your home directory, such as <code>~/treaderos-host</code>.</li>
     </ul>
-    <p lang="zh">然后从仓库下载两个文件，放进宿主文件夹（不用命令行的话，浏览器点下面的链接下载，再用 File Station 上传，并在宿主文件夹里新建一个空的 <code>data</code> 文件夹）：</p>
-    <p lang="en">Then download two files from the repository into the host folder (without a terminal, download them with the links below, upload them with File Station and make an empty <code>data</code> folder inside the host folder):</p>
+    <p lang="zh">然后从仓库下载两个文件，放进宿主文件夹（不用命令行的话，浏览器点下面的链接下载，再用群晖 File Station 或飞牛“文件管理”上传，并在宿主文件夹里新建一个空的 <code>data</code> 文件夹）：</p>
+    <p lang="en">Then download two files from the repository into the host folder (without a terminal, download them with the links below, upload them with Synology File Station or fnOS 文件管理 and make an empty <code>data</code> folder inside the host folder):</p>
     <ul>
       <li><a href="https://raw.githubusercontent.com/bidabrain/treaderos/main/host/docker-compose.yml" target="_blank" rel="noreferrer"><code>docker-compose.yml</code></a></li>
       <li><a href="https://raw.githubusercontent.com/bidabrain/treaderos/main/host/.env.example" target="_blank" rel="noreferrer"><code>.env.example</code></a></li>
@@ -154,8 +156,8 @@ mkdir data</code></pre>
 <pre><code>cd /volume1/docker/treaderos-host   # 换成你自己的宿主文件夹 / your own host folder
 cp .env.example .env
 vi .env</code></pre>
-    <p lang="zh"><b>不用命令行（比如群晖）</b>：在电脑上用记事本打开 <code>.env.example</code>，按下面改好，“另存为”时文件名写 <code>.env</code>、保存类型选“所有文件”，再用 File Station 上传到宿主文件夹。也可以在 File Station 里把 <code>.env.example</code> 复制一份、重命名成 <code>.env</code>，再右键用文本编辑器打开改。</p>
-    <p lang="en"><b>Without a terminal (Synology, say)</b>: open <code>.env.example</code> in Notepad on your computer, edit it as below, choose Save As with the file name <code>.env</code> and the type "All files", then upload it to the host folder with File Station. Or copy <code>.env.example</code> in File Station, rename the copy to <code>.env</code> and open it in a text editor there.</p>
+    <p lang="zh"><b>不用命令行（群晖、飞牛）</b>：在电脑上用记事本打开 <code>.env.example</code>，按下面改好，“另存为”时文件名写 <code>.env</code>、保存类型选“所有文件”，再用群晖 File Station 或飞牛“文件管理”上传到宿主文件夹。也可以在 File Station 里把 <code>.env.example</code> 复制一份、重命名成 <code>.env</code>，再右键用文本编辑器打开改。</p>
+    <p lang="en"><b>Without a terminal (Synology, fnOS)</b>: open <code>.env.example</code> in Notepad on your computer, edit it as below, choose Save As with the file name <code>.env</code> and the type "All files", then upload it to the host folder with Synology File Station or fnOS 文件管理. Or copy <code>.env.example</code> in File Station, rename the copy to <code>.env</code> and open it in a text editor there.</p>
     <p class="note warn" lang="zh">名字开头的点不能少，后面也不能多出 <code>.txt</code>。Windows 默认不显示后缀，存完在文件夹里看一眼“类型”一栏；NAS 上点开头的文件可能被当成隐藏文件，看不见时打开“显示隐藏文件”。</p>
     <p class="note warn" lang="en">Keep the leading dot and no trailing <code>.txt</code>. Windows hides extensions by default, so check the Type column after saving; on the NAS, dot files may be hidden, so turn on "show hidden files" if you cannot see it.</p>
 
@@ -172,8 +174,8 @@ TZ=Asia/Shanghai</code></pre>
       <li lang="en"><code>ADMIN_PASSWORD</code> (<b>required</b>): the panel password. Pick your own, 12+ characters of letters and digits (no spaces, <code>$</code> or <code>#</code>). The host will not start without it.</li>
       <li lang="zh"><code>HOST_PORT</code>（可不改）：打开面板用的端口，默认 8090；NAS 上这个端口已经被别的程序占了才换一个，第 04 步的地址跟着换。</li>
       <li lang="en"><code>HOST_PORT</code> (optional): the port for the panel, 8090 by default; change it only if something on the NAS already uses it, and use the new port in step 04.</li>
-      <li lang="zh"><code>PUID</code> / <code>PGID</code>（可不改）：宿主用哪个用户身份运行，启动时会自动把 <code>data</code> 文件夹交给它，不用手动改权限。想在 NAS 上直接打开、删改 <code>data</code> 里的文件，就填你自己账号的：SSH 里运行 <code>id</code>，<code>uid=</code> 后面的数字填 <code>PUID</code>，<code>gid=</code> 后面的填 <code>PGID</code>（群晖一般是 1026 和 100）。</li>
-      <li lang="en"><code>PUID</code> / <code>PGID</code> (optional): the user the host runs as; the <code>data</code> folder is handed to it on start, no manual permissions. To open or edit the files in <code>data</code> directly on the NAS, use your own account: run <code>id</code> over SSH and put the number after <code>uid=</code> in <code>PUID</code> and after <code>gid=</code> in <code>PGID</code> (usually 1026 and 100 on Synology).</li>
+      <li lang="zh"><code>PUID</code> / <code>PGID</code>（可不改）：宿主用哪个用户身份运行，启动时会自动把 <code>data</code> 文件夹交给它，不用手动改权限。想在 NAS 上直接打开、删改 <code>data</code> 里的文件，就填你自己账号的：SSH 里运行 <code>id</code>，<code>uid=</code> 后面的数字填 <code>PUID</code>，<code>gid=</code> 后面的填 <code>PGID</code>（群晖一般是 1026 和 100，飞牛第一个账号一般是 1000 和 100，以 <code>id</code> 显示的为准）。</li>
+      <li lang="en"><code>PUID</code> / <code>PGID</code> (optional): the user the host runs as; the <code>data</code> folder is handed to it on start, no manual permissions. To open or edit the files in <code>data</code> directly on the NAS, use your own account: run <code>id</code> over SSH and put the number after <code>uid=</code> in <code>PUID</code> and after <code>gid=</code> in <code>PGID</code> (usually 1026 and 100 on Synology and 1000 and 100 for the first fnOS account; trust what <code>id</code> shows).</li>
       <li lang="zh"><code>TZ</code>（可不改）：时区，定时拉内容和睡眠时段按它算；在国内保持 <code>Asia/Shanghai</code>。</li>
       <li lang="en"><code>TZ</code> (optional): the time zone that schedules and sleep windows follow, such as <code>Asia/Shanghai</code> or <code>Europe/London</code>.</li>
     </ul>
@@ -200,6 +202,21 @@ TZ=Asia/Shanghai</code></pre>
 docker compose up -d</code></pre>
     <p lang="zh">群晖也可以不用命令行：Container Manager → 项目 → 新增 → 路径选宿主文件夹，它会读到 <code>docker-compose.yml</code>，一路下一步就行。</p>
     <p lang="en">On Synology without a terminal: Container Manager → Project → Create → pick the host folder; it reads <code>docker-compose.yml</code>, then just follow the wizard.</p>
+    <h3><span lang="zh">在飞牛 fnOS 上</span><span lang="en">On fnOS (Feiniu)</span></h3>
+    <p lang="zh">飞牛也可以全程不用命令行，用应用中心里的“Docker”应用（没装的先在应用中心装上）：</p>
+    <p lang="en">fnOS needs no terminal either; use the Docker app from the app center (install it there first if missing):</p>
+    <ol>
+      <li lang="zh">确认第 01、02 步做好了：宿主文件夹里有 <code>docker-compose.yml</code>、<code>.env</code> 和空的 <code>data</code> 文件夹。国内网络用第 01 步的国内版 compose 文件。</li>
+      <li lang="en">Check steps 01 and 02 are done: the host folder holds <code>docker-compose.yml</code>, <code>.env</code> and an empty <code>data</code> folder. In mainland China use the China edition from step 01.</li>
+      <li lang="zh">打开 Docker → Compose → 新增项目。项目名称填 <code>treaderos-host</code>，路径点选宿主文件夹（不用手打路径）。</li>
+      <li lang="en">Open Docker → Compose → 新增项目 (new project). Name it <code>treaderos-host</code> and browse to the host folder for the path (no typing).</li>
+      <li lang="zh">飞牛读到文件夹里已有的 <code>docker-compose.yml</code> 时直接用它，不要再贴一份新的；勾上“创建项目后立即启动”（有这个选项的话），确定。第一次要下载镜像，等几分钟。</li>
+      <li lang="en">When fnOS finds the <code>docker-compose.yml</code> already in the folder, use it rather than pasting a new one; tick start after creating if offered, and confirm. The first start downloads the image, so allow a few minutes.</li>
+      <li lang="zh">项目状态变成运行中后，接着做第 04 步。以后改了 <code>.env</code> 或要升级，在这个项目上点“构建”（或先停止再启动）。</li>
+      <li lang="en">Once the project is running, go on to step 04. After changing <code>.env</code> or to upgrade, use 构建 (build) on the project, or stop and start it.</li>
+    </ol>
+    <p class="note" lang="zh">飞牛上 <code>docker compose</code> 读的是项目文件夹里的 <code>.env</code>，所以它一定要和 <code>docker-compose.yml</code> 在同一个文件夹。习惯命令行的话，在“系统设置”里打开 SSH，登录后照上面的命令做，效果一样（需要时在命令前加 <code>sudo</code>）。</p>
+    <p class="note" lang="en">On fnOS, <code>docker compose</code> reads <code>.env</code> from the project folder, so keep it next to <code>docker-compose.yml</code>. If you prefer a terminal, turn on SSH in system settings and run the commands above (with <code>sudo</code> if needed); the result is the same.</p>
     <p class="note" lang="zh">要“番茄书库”的话，可以让番茄下载器跟宿主一起起：<code>.env</code> 里加一行 <code>COMPOSE_PROFILES=tomato</code> 再 <code>docker compose up -d</code>。已经有番茄下载器的，在第 07 步填它的地址就行。</p>
     <p class="note" lang="en">For the Tomato library, start the Tomato downloader with the host: add <code>COMPOSE_PROFILES=tomato</code> to <code>.env</code>, then <code>docker compose up -d</code>. If you already run one, just set its address in step 07.</p>
   </div>
@@ -339,8 +356,8 @@ docker compose up -d</code></pre>
   <div class="num">09</div>
   <div>
     <h2><span lang="zh">升级和备份</span><span lang="en">Upgrade and back up</span></h2>
-    <p lang="zh">升级宿主：<code>cd</code> 进宿主文件夹，再执行一次下面两行，<code>data</code> 和 <code>.env</code> 都不动。群晖 Container Manager 里也可以对项目点“构建”或重新拉取镜像。</p>
-    <p lang="en">Upgrade the host by running these two again inside the host folder; <code>data</code> and <code>.env</code> stay. In Synology's Container Manager, rebuild the project or pull the image again.</p>
+    <p lang="zh">升级宿主：<code>cd</code> 进宿主文件夹，再执行一次下面两行，<code>data</code> 和 <code>.env</code> 都不动。群晖 Container Manager 里也可以对项目点“构建”或重新拉取镜像；飞牛在 Docker → Compose 里对项目点“构建”。</p>
+    <p lang="en">Upgrade the host by running these two again inside the host folder; <code>data</code> and <code>.env</code> stay. In Synology's Container Manager, rebuild the project or pull the image again; on fnOS use 构建 on the project under Docker → Compose.</p>
 <pre><code>docker compose pull
 docker compose up -d</code></pre>
     <p lang="zh">备份就是备份整个 <code>data</code> 文件夹。里面有宿主的签名钥匙、各应用的设置和登录状态，不要放到公开的地方。每个应用一个文件夹（<code>data/Apps/&lt;应用 id&gt;/</code>），搬家或彻底删掉某个应用只动它自己的那个。</p>
