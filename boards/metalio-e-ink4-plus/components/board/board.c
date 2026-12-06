@@ -324,6 +324,10 @@ static bool epd_power_on_once(epd_ctrl_state_t* state) {
         return false;
     }
     if (tps65185_set_enable(s_tps, TPS65185_ENABLE_ALL) != ESP_OK) return false;
+    // The UART worker only caches calibration. Adopt it at a full power-on,
+    // before panel output, never in the middle of a refresh or warm resume.
+    unsigned factory_vcom;
+    if(metalio_sound_vcom(&factory_vcom)) s_vcom_mv=(int)factory_vcom;
     if (tps65185_set_vcom_mv(s_tps, (unsigned)s_vcom_mv) != ESP_OK) return false;
     if (!wait_rails_good(200)) {
         ESP_LOGE(TAG, "TPS65185 rails not good");
@@ -549,6 +553,9 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
         return ESP_FAIL;
     }
 
+    // UART settling/handshake overlaps the remaining peripheral bring-up.
+    const esp_err_t sound=metalio_sound_init(sound_amplifier);
+    if(sound!=ESP_OK) ESP_LOGW(TAG,"sound unavailable: %s",esp_err_to_name(sound));
     epd_init(&METALIO_EPD_BOARD, &METALIO_DISPLAY, EPD_LUT_64K);
     epd_set_rotation(EPD_ROT_INVERTED_PORTRAIT);
     esp_log_level_set("epdiy", ESP_LOG_WARN);
@@ -579,10 +586,6 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     if (frontlight_pwm_init(&s_light, GPIO_NUM_6, GPIO_NUM_7) != ESP_OK) ESP_LOGW(TAG, "frontlight unavailable");
     init_keys();
     (void)mount_card();
-    const esp_err_t sound=metalio_sound_init(sound_amplifier);
-    if(sound!=ESP_OK) ESP_LOGW(TAG,"sound unavailable: %s",esp_err_to_name(sound));
-    unsigned factory_vcom;
-    if(metalio_sound_vcom(&factory_vcom)) epd_set_vcom((int)factory_vcom);
     ESP_LOGI(TAG,"peripherals: touch=%d motion=%d gauge=%d charger=%d rtc=%d frontlight=%d sd=%d",
              s_touch!=NULL,s_acc!=NULL,s_gauge!=NULL,s_charger!=NULL,s_rtc!=NULL,s_light.ready,s_card!=NULL);
     // USB can enumerate after the early snapshot was taken. Emit it only now,
@@ -762,6 +765,15 @@ static bool sleep_once(void* arg) {
 static void sleep_delay(void* arg, unsigned ms) { (void)arg; vTaskDelay(pdMS_TO_TICKS(ms)); }
 static bool locked_read(void* context,uint16_t* input) { (void)context;return exp_read(input); }
 static int64_t locked_now(void* context) { (void)context;return esp_timer_get_time()/1000; }
+static bool audio_suspend(void* context) { (void)context;return metalio_sound_suspend()==ESP_OK; }
+static bool audio_force_mute(void* context) { (void)context;return sound_amplifier(false); }
+static bool park_audio(void) {
+    const metalio_audio_park_io_t io={NULL,audio_suspend,audio_force_mute};
+    bool clean;
+    const bool muted=metalio_power_park_audio(&io,&clean);
+    if(!clean) ESP_LOGW(TAG,"audio cleanup incomplete; forced PA off=%d",muted);
+    return muted;
+}
 
 bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
     const bool network_parked=tos_net_suspend(2000);
@@ -774,7 +786,7 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     const tos_frontlight_t saved={s_light.enabled,s_light.brightness,s_light.warmth};
     sleep_context_t ctx={.call=internal_call};
     metalio_wake_t reason=METALIO_SLEEP_ERROR;
-    const bool audio_parked=metalio_sound_suspend()==ESP_OK;
+    const bool audio_parked=park_audio();
     // Light sleep keeps SD powered; writers own their stream flush/close.
     // S31 picolibc fflush(NULL) dereferences NULL instead of flushing all streams.
     bool ready=network_parked && audio_parked && internal_call && wait_power_key_up(3000);
@@ -822,7 +834,7 @@ static esp_err_t prepare_power_down(void) {
     s_keys_paused=true;
     portEXIT_CRITICAL(&s_event_lock);
     gpio_isr_handler_remove(PIN_EXP_INT);
-    if(metalio_sound_suspend()!=ESP_OK) return ESP_FAIL;
+    (void)park_audio(); // Best effort: audio must not veto deep sleep/power-off.
     if (!wait_power_key_up(3000)) return ESP_FAIL;
     if (s_light.ready && frontlight_pwm_set(&s_light,false,s_light.brightness,s_light.warmth)!=ESP_OK) return ESP_FAIL;
     if (s_acc && (sc7a20h_disable_motion(s_acc)!=ESP_OK || sc7a20h_power_down(s_acc)!=ESP_OK)) return ESP_FAIL;

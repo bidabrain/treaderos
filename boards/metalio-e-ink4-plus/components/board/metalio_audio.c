@@ -65,7 +65,8 @@ static const int32_t PEAK[3]={1024,4096,12288};
 
 static metalio_audio_result_t send_pcm(const metalio_audio_stream_t* io,const int32_t* pcm,size_t frames) {
     if(io->cancelled(io->ctx)) return METALIO_AUDIO_CANCELLED;
-    return io->write(io->ctx,pcm,frames) ? METALIO_AUDIO_OK : METALIO_AUDIO_ERROR;
+    if(io->write(io->ctx,pcm,frames)) return METALIO_AUDIO_OK;
+    return io->cancelled(io->ctx) ? METALIO_AUDIO_CANCELLED : METALIO_AUDIO_ERROR;
 }
 static metalio_audio_result_t silence(const metalio_audio_stream_t* io,int32_t* pcm,unsigned blocks) {
     memset(pcm,0,160*2*sizeof(*pcm));
@@ -77,7 +78,7 @@ static metalio_audio_result_t silence(const metalio_audio_stream_t* io,int32_t* 
     }
     return METALIO_AUDIO_OK;
 }
-metalio_audio_result_t metalio_audio_play(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume) {
+static metalio_audio_result_t play_pcm(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume, bool warm, bool keep_open) {
     if(!notes || count<=0) return METALIO_AUDIO_ERROR;
     if(count>METALIO_AUDIO_NOTES) count=METALIO_AUDIO_NOTES;
     for(int i=0;i<count;i++) if(notes[i].hz>=METALIO_AUDIO_RATE/2) return METALIO_AUDIO_ERROR;
@@ -85,16 +86,21 @@ metalio_audio_result_t metalio_audio_play(const metalio_audio_stream_t* io, cons
     if(volume>3) volume=3;
     int32_t pcm[160*2];
     metalio_audio_result_t result=METALIO_AUDIO_ERROR;
-    if(!io->amp(io->ctx,false) || !io->open(io->ctx)) goto done;
-    result=silence(io,pcm,4);
-    if(result!=METALIO_AUDIO_OK) goto done;
-    if(io->cancelled(io->ctx)) { result=METALIO_AUDIO_CANCELLED;goto done; }
-    if(!io->amp(io->ctx,true)) { result=METALIO_AUDIO_ERROR;goto done; }
+    if(!warm) {
+        if(!io->amp(io->ctx,false) || !io->open(io->ctx)) {
+            if(io->cancelled(io->ctx)) result=METALIO_AUDIO_CANCELLED;
+            goto done;
+        }
+        result=silence(io,pcm,4);
+        if(result!=METALIO_AUDIO_OK) goto done;
+        if(io->cancelled(io->ctx)) { result=METALIO_AUDIO_CANCELLED;goto done; }
+        if(!io->amp(io->ctx,true)) { result=METALIO_AUDIO_ERROR;goto done; }
     // NS4150B specifies 120 ms typical startup (Nsiway Mar.2021 V1.1).
     // Leave a conservative 300 ms of silence with PA enabled, not PA disabled:
     // otherwise short feedback finishes before the analog amplifier wakes.
-    result=silence(io,pcm,30);
-    if(result!=METALIO_AUDIO_OK) goto done;
+        result=silence(io,pcm,30);
+        if(result!=METALIO_AUDIO_OK) goto done;
+    }
     for(int i=0;i<count;i++) {
         const unsigned ms=notes[i].ms>2000 ? 2000 : notes[i].ms;
         const unsigned frames=ms*(METALIO_AUDIO_RATE/1000);
@@ -117,11 +123,18 @@ metalio_audio_result_t metalio_audio_play(const metalio_audio_stream_t* io, cons
     }
     result=silence(io,pcm,4);
 done:
+    if(keep_open && result==METALIO_AUDIO_OK) return result;
     // Close partial initialization too. A cancellation is clean only if both
     // amplifier and DMA/PM resources have actually stopped.
     if(!io->amp(io->ctx,false)) result=METALIO_AUDIO_ERROR;
     if(!io->close(io->ctx)) result=METALIO_AUDIO_ERROR;
     return result;
+}
+metalio_audio_result_t metalio_audio_play(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume) {
+    return play_pcm(io,notes,count,volume,false,false);
+}
+metalio_audio_result_t metalio_audio_play_session(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume, bool warm) {
+    return play_pcm(io,notes,count,volume,warm,true);
 }
 
 bool metalio_audio_enqueue(metalio_audio_queue_t* q,const tos_note_t* notes,int count) {

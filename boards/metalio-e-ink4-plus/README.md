@@ -60,11 +60,15 @@ CI produces test artifacts (with `untested` in the name) and publishes nothing. 
 和[官方音频协议](https://github.com/CloudZao/Metalio-E-INK4-Plus/blob/2742932aa324ee3b08280068e1be2b961400969e/docs/ble_chip-audio-protocol.md)：
 UART1 TX39/RX38，115200 8N1；发送 `AT+RX=2` 后等 700 ms，再发送 `AT+MODE=1`，必须收到完整 `SET MODE 1`。
 I2S0 是 16 kHz、Philips 32 位立体声从机，BCLK42/WS43/DOUT44，左右槽输出相同 PCM；首轮只申请 TX，不开放录音。
-开机只确认模块模式并准备播放任务，不在 NVS/缓存初始化前试跑 I2S。
-I2S 在片内栈播放任务中按需申请；每次先在功放关闭时确认静音写入能推进，缺少外部时钟时有界失败。
+开机只配置 UART、关闭功放并创建片内栈任务，模块等待、握手和只读 VCOM 查询均在后台串行完成；
+确认模式前 `os.sound.available()` 为假，不阻塞桌面启动。I2S 在播放任务中按需申请，
+冷启动先在功放关闭时写入 40 ms 静音，缺少外部时钟时有界失败。
 
-功放只操作 TCA P0.4，完成、停止、取消和错误时关闭并释放 I2S。休眠前排空后台操作、将音频通信脚置为无上下拉输入，
-浅睡唤醒恢复 UART 引脚；清理失败时拒绝进入睡眠。音频不切断共享 P1.4，也不发送尚未验证的模块低功耗/复位命令。
+功放只操作 TCA P0.4，成功播放后保留 PA/I2S 三秒，连续点击跳过冷启动等待；到期、停止、取消和错误时关闭并释放。
+单次写入错误在静音/释放成功后允许重试，连续三次错误或无法清理时暂停声音，浅睡恢复时可重试初始化。
+休眠前取消队列并有界等待后台操作、清理成功后将通信脚置为无上下拉输入，浅睡唤醒恢复 UART 引脚。
+声音清理失败时尽力强制关闭功放；确认静音后允许尝试浅睡，深睡/关机继续外围断电，不由声音错误阻止。
+网络排空和 SD 安全屏障仍是断电的硬条件。音频不单独切断共享 P1.4，也不发送尚未验证的模块低功耗/复位命令。
 功放从关闭状态启动时，先保持 300 ms 静音再输出音符；这段等待也可取消，避免短音在模拟功放就绪前结束。
 模块低功耗、录音、蓝牙配对及耳机路由不在本轮范围，待机电流仍需仪器测量。
 
@@ -122,7 +126,7 @@ download mode and write the backup back from 0x0.
 - 屏幕：每行开头的占位字节（现在 0 个，与官方和当前 CrossMux 的 S31 路径一致）、4 像素一组的位序（看 1 像素宽的竖线）、
   SPV 之后的延时（看顶部几行）、实际像素钟 20 MHz、刷新有没有供数不足、DU / GL16 的残影。
 - VCOM：启动时复用音频 UART 只读查询 `AT+RDATA=470`，严格校验版本、负毫伏值、10 mV 步进和屏幕标识；
-  有效时在首次屏幕上电前应用，读取失败沿用 1200 mV。本机已观察到默认回退；有效记录实物读取与光学验收待做。
+  后台读取有效值后在完整屏幕上电前采用缓存，不在显示中途修改；首屏来不及时暂用 1200 mV，后续完整上电再采用。本机已观察到默认回退；有效记录实物读取与光学验收待做。
 - 触摸坐标方向、边框虚拟键位置。
 - 电源键短按、音量键翻页、浅睡电源键/拿起唤醒、深睡、关机脉冲。
 - 电量曲线和充电标志。
@@ -137,7 +141,8 @@ download mode and write the backup back from 0x0.
   (draw 1-pixel vertical lines), the delay after SPV (top rows), the real 20 MHz pixel clock, underruns, DU / GL16
   ghosting.
 - VCOM: the audio UART owner reads factory slot 470 at boot, validates the version, negative millivolts, 10 mV step
-  and panel ID, then applies it before first panel power-on. Unsupported/invalid records retain 1200 mV. Host tests
+  and panel ID, then caches it for a full panel power-on, never during a refresh. If the first power-on precedes the
+  background query, it uses 1200 mV; a later full power-on adopts the validated value. Unsupported/invalid records retain 1200 mV. Host tests
   pass and fallback is observed on this device; a valid factory-record readback and optical checks remain pending.
 - Touch orientation and the bezel key positions.
 - Power-key short press, volume-key paging, light-sleep power/pickup wake, deep sleep, the power-off pulses.

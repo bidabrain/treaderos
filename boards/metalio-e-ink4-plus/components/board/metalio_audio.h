@@ -29,6 +29,9 @@ bool metalio_audio_mode(const metalio_audio_control_t* io);
 // Strict read-only factory record; leaves *mv unchanged on failure.
 bool metalio_audio_read_vcom(const metalio_audio_control_t* io, unsigned* mv);
 metalio_audio_result_t metalio_audio_play(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume);
+// A successful session stays open for the adapter's bounded warm interval.
+// Cancellation/error always mutes and closes, including partial initialization.
+metalio_audio_result_t metalio_audio_play_session(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume, bool warm);
 
 typedef struct { tos_note_t notes[METALIO_AUDIO_NOTES]; int count; uint32_t generation; } metalio_audio_job_t;
 // All queue access is serialized by the adapter's short critical section.

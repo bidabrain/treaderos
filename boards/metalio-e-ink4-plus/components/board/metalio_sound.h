@@ -4,6 +4,7 @@
 #include "esp_err.h"
 #include <stdbool.h>
 
+// Configures UART and starts a worker; ready stays false until its handshake.
 // The callback changes only PA_EN, through the board's existing expander lock.
 esp_err_t metalio_sound_init(bool (*amplifier)(bool enabled));
 // Cached, validated factory value read through the same UART owner at boot.

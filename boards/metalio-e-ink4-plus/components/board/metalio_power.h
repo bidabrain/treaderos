@@ -5,6 +5,17 @@
 #define METALIO_INPUT_MASK 0xE3C0u
 typedef struct {
     void* context;
+    bool (*suspend)(void*);
+    bool (*force_mute)(void*);
+} metalio_audio_park_io_t;
+// Light sleep can continue once PA is confirmed off. Deep sleep/power-off
+// additionally remove the peripheral rail and must not be vetoed by audio.
+static inline bool metalio_power_park_audio(const metalio_audio_park_io_t* io,bool* clean) {
+    *clean=io->suspend(io->context);
+    return *clean || io->force_mute(io->context);
+}
+typedef struct {
+    void* context;
     bool (*enable_shared)(void*);
     bool (*enable_screen)(void*);
     void (*settle)(void*, unsigned ms);
