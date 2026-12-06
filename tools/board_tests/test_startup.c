@@ -48,5 +48,11 @@ int main(void) {
         passed &= ok;
     }
     assert(passed);
+    assert(tos_startup_deep_wake(true,ESP_RST_POWERON));
+    assert(tos_startup_deep_wake(true,ESP_RST_DEEPSLEEP));
+    assert(!tos_startup_deep_wake(false,ESP_RST_DEEPSLEEP));
+    assert(!tos_startup_deep_wake(true,ESP_RST_SW));
+    assert(!tos_startup_deep_wake(true,ESP_RST_INT_WDT));
+    assert(!tos_startup_deep_wake(true,ESP_RST_BROWNOUT));
     puts("Startup allocation failures restart without running UI on the main stack");
 }

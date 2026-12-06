@@ -61,7 +61,7 @@ See the header for details. It covers:
 
 | 能力 / Capability | 小纸 Pico / Read Pico | Metalio E-Ink4-Plus |
 | --- | --- | --- |
-| 声音 / Sound | 蜂鸣器（GPIO2），音量靠占空比 / Buzzer (GPIO2), volume by PWM duty | 还没接 / Not wired up yet |
+| 声音 / Sound | 蜂鸣器（GPIO2），音量靠占空比 / Buzzer (GPIO2), volume by PWM duty | UART1 确认模式、I2S0 从机 + PA_EN，三档音量 / UART1 mode handshake, I2S0 slave + PA_EN, three volume levels |
 
 A missing capability is never an error: no key area always answers -1, no gauge answers false, without pickup
 sensing light sleep waits for the power key only, and without sound hardware `tos_board_sound_ready()` is false and
