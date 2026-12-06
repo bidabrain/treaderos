@@ -13,6 +13,8 @@
  * namespace tos is written.
  */
 #include "tos_net.h"
+#include "tos_net_job.h"
+#include "tos_net_download.h"
 #include "tos_time.h"
 #include "tos_frontlight_config.h"
 
@@ -749,19 +751,6 @@ static void run_scan(tos_net_result_t* r) {
 
 /* ---- HTTP ---- */
 
-typedef struct {
-    int job;
-    char method[8];
-    char* path;
-    char* body;
-    char app_hash[24];
-    char inm[40];
-    char* save_to;
-    size_t max_body;
-    uint32_t gen;       // 排进来时的代数；cancel_all 之后旧代数的作废 / Generation when queued; older ones void after cancel_all
-    bool cancellable;   // 宿主请求可以取消，传文件连接和扫描不行 / Host requests cancel; links and scans do not
-} job_t;
-
 // 取消：代数加一，旧代数的请求不再发、正在下的停下。/ Cancelling bumps the generation: older requests are not sent
 // and the one under way stops.
 static volatile uint32_t s_gen;
@@ -779,26 +768,10 @@ bool tos_net_progress(int job, size_t* done, size_t* total) {
 }
 
 static bool cancelled(const job_t* j) { return j->cancellable && j->gen != s_gen; }
+static bool cancelled_cb(const void* j) { return cancelled(j); }
 
 static QueueHandle_t s_jobs, s_done;
 static int s_seq;
-
-static char* dup_psram(const char* s) {
-    if (!s) return NULL;
-    const size_t n = strlen(s) + 1;
-    char* p = heap_caps_malloc(n, PSRAM);
-    if (p) memcpy(p, s, n);
-    return p;
-}
-
-static void job_free(job_t* j) {
-    heap_caps_free(j->path);
-    if (j->body) {
-        memset(j->body, 0, strlen(j->body));
-        heap_caps_free(j->body);
-    }
-    heap_caps_free(j->save_to);
-}
 
 static void mkdirs_for(const char* file) {
     char tmp[256];
@@ -1151,7 +1124,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
 
     FILE* out = NULL;
     char tmp[260] = "";
-    if (j->save_to && r->status == 200) {
+    if (j->save_to && r->status == 200 && !cancelled(j)) {
         snprintf(tmp, sizeof(tmp), "%s.part", j->save_to);
         mkdirs_for(tmp);
         errno = 0;
@@ -1175,7 +1148,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     size_t room = out ? 8192 : (max < 64 * 1024 ? max : 64 * 1024);
     char* buf = heap_caps_malloc(room + 1, PSRAM);
     size_t len = 0;
-    bool too_big = false, stopped = false;
+    bool too_big = false, stopped = false, unsaved = false;
     if (out) {
         // 写文件的请求记进度给应用看。/ Requests writing a file record progress for the app.
         const int64_t total = esp_http_client_get_content_length(c);
@@ -1207,6 +1180,13 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
                 break;
             }
             const int n = esp_http_client_read(c, out ? buf : buf + len, cap);
+            // 读的时候被取消（应用退出）：不再往下写，也不提交。/ Cancelled during the read (the app quit): stop
+            // writing and do not commit.
+            if (cancelled(j)) {
+                stopped = true;
+                r->err = ESP_ERR_INVALID_STATE;
+                break;
+            }
             if (n < 0) {
                 r->err = ESP_FAIL;
                 break;
@@ -1224,6 +1204,9 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     } else {
         r->err = ESP_ERR_NO_MEM;
     }
+    // 连接中途断了，收到的比说好的少：算失败，不把残缺的内容当成功。/ The connection dropped and less arrived than
+    // announced: a failure, never a truncated body reported as success.
+    if (r->err == ESP_OK && !esp_http_client_is_complete_data_received(c)) r->err = ESP_FAIL;
     if (out) s_prog_job = 0;
     // 读完整、服务器允许 keep-alive 就留着连接，否则关掉只留 TLS 会话。/ Keep the connection when the body was read
     // whole and the server allows keep-alive; otherwise close it and keep only the TLS session.
@@ -1234,15 +1217,17 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     s_keep_live = live;
     snprintf(s_keep_host, sizeof(s_keep_host), "%s", host);
     if (out) {
-        const bool ok = fclose(out) == 0 && r->err == ESP_OK;
+        // 关文件失败（卡满、写坏）、不完整、被取消都不换上；换的时候旧文件留到新文件到位。/ Not put in place when
+        // the close failed (card full, write error), the body is incomplete or it was cancelled; the old file stays
+        // until the new one is in place.
+        const bool ok = tos_net_download_finish(out, tmp, j->save_to, r->err == ESP_OK, cancelled_cb, j);
+        stopped = stopped || cancelled(j);
+        if (!ok && r->err == ESP_OK) {
+            r->err = ESP_FAIL;
+            unsaved = true;
+        }
         heap_caps_free(buf);
         buf = NULL;
-        if (ok) {
-            remove(j->save_to);
-            if (rename(tmp, j->save_to) != 0) r->err = ESP_FAIL;
-        } else {
-            remove(tmp);
-        }
     } else if (buf) {
         buf[len] = 0;
         r->body = buf;
@@ -1255,6 +1240,8 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
         snprintf(r->error, sizeof(r->error), "回复太大");
     } else if (r->err == ESP_ERR_NO_MEM) {
         snprintf(r->error, sizeof(r->error), "内存不足");
+    } else if (unsaved) {
+        snprintf(r->error, sizeof(r->error), "存不进卡");
     } else if (r->err != ESP_OK) {
         snprintf(r->error, sizeof(r->error), "传到一半断了");
     }
@@ -1330,16 +1317,9 @@ int tos_net_submit(const tos_net_req_t* req) {
     if (!s_jobs || !req || !req->path) return 0;
     job_t j = {0};
     j.job = ++s_seq;
-    snprintf(j.method, sizeof(j.method), "%s", req->body ? "POST" : "GET");
-    j.path = dup_psram(req->path);
-    j.body = dup_psram(req->body);
-    j.save_to = dup_psram(req->save_to);
-    if (req->app_hash) snprintf(j.app_hash, sizeof(j.app_hash), "%s", req->app_hash);
-    if (req->if_none_match) snprintf(j.inm, sizeof(j.inm), "%s", req->if_none_match);
-    j.max_body = req->max_body;
+    if (!job_copy(&j, req)) return 0;
     j.gen = s_gen;
-    j.cancellable = true;
-    if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
+    if (xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;
     }
@@ -1352,6 +1332,7 @@ int tos_net_submit_link(int mode) {
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "LINK%d", mode);
     j.path = dup_psram("link");
+    j.path_owned = true;
     if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;
@@ -1365,6 +1346,7 @@ int tos_net_submit_scan(void) {
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "SCAN");
     j.path = dup_psram("scan");
+    j.path_owned = true;
     if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;
@@ -1378,6 +1360,7 @@ int tos_net_submit_release(void) {
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "RELS");
     j.path = dup_psram("release");
+    j.path_owned = true;
     if (!j.path || xQueueSend(s_jobs, &j, 0) != pdTRUE) {
         job_free(&j);
         return 0;
