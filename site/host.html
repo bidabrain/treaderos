@@ -80,7 +80,7 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
   <p class="note" lang="en"><b>No NAS or server?</b> One app turns an Android phone into the host, no command line: <a href="android.html">see the Android guide →</a></p>
   <ul class="toc">
     <li><a href="#s1">01 <span lang="zh">准备文件</span><span lang="en">Files</span></a></li>
-    <li><a href="#s2">02 <span lang="zh">设密码</span><span lang="en">Password</span></a></li>
+    <li><a href="#s2">02 <span lang="zh">配置文件 .env</span><span lang="en">The .env file</span></a></li>
     <li><a href="#s3">03 <span lang="zh">启动</span><span lang="en">Start</span></a></li>
     <li><a href="#s4">04 <span lang="zh">登录面板</span><span lang="en">Panel</span></a></li>
     <li><a href="#s5">05 <span lang="zh">装应用</span><span lang="en">Apps</span></a></li>
@@ -130,24 +130,49 @@ mkdir data</code></pre>
 <section class="step" id="s2">
   <div class="num">02</div>
   <div>
-    <h2><span lang="zh">设管理密码</span><span lang="en">Set the admin password</span></h2>
-    <p lang="zh">把 <code>.env.example</code> 复制成 <code>.env</code>，填上 <code>ADMIN_PASSWORD</code>（登录面板用，换一个只有你知道的）：</p>
-    <p lang="en">Copy <code>.env.example</code> to <code>.env</code> and fill in <code>ADMIN_PASSWORD</code> (for signing in to the panel; pick your own):</p>
-<pre><code>cp .env.example .env
-# 编辑 .env / edit .env
-ADMIN_PASSWORD=换成你自己的密码
+    <h2><span lang="zh">建配置文件 .env</span><span lang="en">Create the settings file .env</span></h2>
+    <p lang="zh"><code>.env</code> 是一个普通的文本文件，<b>文件名就叫 <code>.env</code></b>（点开头，没有 .txt 之类的后缀），和 <code>docker-compose.yml</code> 放在<b>同一个文件夹</b>里。宿主启动时从它读管理密码、端口这些设置。下载的 <code>.env.example</code> 就是它的模板，复制一份改个名再改内容就行。</p>
+    <p lang="en"><code>.env</code> is a plain text file <b>named exactly <code>.env</code></b> (a leading dot, no .txt or other extension), kept in <b>the same folder</b> as <code>docker-compose.yml</code>. The host reads the admin password, port and other settings from it on start. The <code>.env.example</code> you downloaded is its template: copy it, rename the copy, then edit it.</p>
+
+    <h3><span lang="zh">怎么建</span><span lang="en">How to create it</span></h3>
+    <p lang="zh"><b>用 SSH 命令行</b>：在这个文件夹里复制一份，再用 <code>vi</code> 改（会用 <code>nano</code> 也行）：</p>
+    <p lang="en"><b>Over SSH</b>: copy it in the folder, then edit with <code>vi</code> (or <code>nano</code>):</p>
+<pre><code>cd /volume1/docker/treaderos-host
+cp .env.example .env
+vi .env</code></pre>
+    <p lang="zh"><b>不用命令行（比如群晖）</b>：在电脑上用记事本打开 <code>.env.example</code>，按下面改好，“另存为”时文件名写 <code>.env</code>、保存类型选“所有文件”，再用 File Station 上传到这个文件夹。也可以在 File Station 里把 <code>.env.example</code> 复制一份、重命名成 <code>.env</code>，再右键用文本编辑器打开改。</p>
+    <p lang="en"><b>Without a terminal (Synology, say)</b>: open <code>.env.example</code> in Notepad on your computer, edit it as below, choose Save As with the file name <code>.env</code> and the type "All files", then upload it to the folder with File Station. Or copy <code>.env.example</code> in File Station, rename the copy to <code>.env</code> and open it in a text editor there.</p>
+    <p class="note warn" lang="zh">名字开头的点不能少，后面也不能多出 <code>.txt</code>。Windows 默认不显示后缀，存完在文件夹里看一眼“类型”一栏；NAS 上点开头的文件可能被当成隐藏文件，看不见时打开“显示隐藏文件”。</p>
+    <p class="note warn" lang="en">Keep the leading dot and no trailing <code>.txt</code>. Windows hides extensions by default, so check the Type column after saving; on the NAS, dot files may be hidden, so turn on "show hidden files" if you cannot see it.</p>
+
+    <h3><span lang="zh">里面填什么</span><span lang="en">What goes in it</span></h3>
+    <p lang="zh">一行一项，格式是 <code>名字=值</code>，等号两边不要加空格，值不用加引号；<code>#</code> 开头的行是说明，不起作用。<b>大多数人只需要改第一行的密码</b>，其余保持模板里的样子就能用。改好后大致是这样：</p>
+    <p lang="en">One setting per line as <code>NAME=value</code>, with no spaces around the equals sign and no quotes; lines starting with <code>#</code> are comments. <b>Most people only change the password on the first line</b> and keep the rest as in the template. It ends up roughly like this:</p>
+<pre><code>ADMIN_PASSWORD=MyHost2026pass
 HOST_PORT=8090
 PUID=1000
 PGID=1000
 TZ=Asia/Shanghai</code></pre>
     <ul>
-      <li lang="zh"><code>HOST_PORT</code>：面板和设备接口用的端口，默认 8090，被占用了就换一个。</li>
-      <li lang="en"><code>HOST_PORT</code>: the port for the panel and the device API, 8090 by default; change it if taken.</li>
-      <li lang="zh"><code>PUID</code> / <code>PGID</code>：宿主运行用的用户，启动时会自动把 <code>data</code> 交给它，不用手动改权限。群晖上可以用 <code>id</code> 命令查自己的。</li>
-      <li lang="en"><code>PUID</code> / <code>PGID</code>: the user the host runs as; <code>data</code> is handed to it on start, no manual permissions. On Synology, <code>id</code> shows yours.</li>
-      <li lang="zh"><code>TZ</code>：时区，定时任务和睡眠时段按它算。</li>
-      <li lang="en"><code>TZ</code>: the time zone that schedules and sleep windows follow.</li>
+      <li lang="zh"><code>ADMIN_PASSWORD</code>（<b>必填</b>）：登录面板的密码，换成只有你知道的，建议 12 位以上，用字母和数字（别用空格、<code>$</code>、<code>#</code>）。不填的话宿主起不来。</li>
+      <li lang="en"><code>ADMIN_PASSWORD</code> (<b>required</b>): the panel password. Pick your own, 12+ characters of letters and digits (no spaces, <code>$</code> or <code>#</code>). The host will not start without it.</li>
+      <li lang="zh"><code>HOST_PORT</code>（可不改）：打开面板用的端口，默认 8090；NAS 上这个端口已经被别的程序占了才换一个，第 04 步的地址跟着换。</li>
+      <li lang="en"><code>HOST_PORT</code> (optional): the port for the panel, 8090 by default; change it only if something on the NAS already uses it, and use the new port in step 04.</li>
+      <li lang="zh"><code>PUID</code> / <code>PGID</code>（可不改）：宿主用哪个用户身份运行，启动时会自动把 <code>data</code> 文件夹交给它，不用手动改权限。想在 NAS 上直接打开、删改 <code>data</code> 里的文件，就填你自己账号的：SSH 里运行 <code>id</code>，<code>uid=</code> 后面的数字填 <code>PUID</code>，<code>gid=</code> 后面的填 <code>PGID</code>（群晖一般是 1026 和 100）。</li>
+      <li lang="en"><code>PUID</code> / <code>PGID</code> (optional): the user the host runs as; the <code>data</code> folder is handed to it on start, no manual permissions. To open or edit the files in <code>data</code> directly on the NAS, use your own account: run <code>id</code> over SSH and put the number after <code>uid=</code> in <code>PUID</code> and after <code>gid=</code> in <code>PGID</code> (usually 1026 and 100 on Synology).</li>
+      <li lang="zh"><code>TZ</code>（可不改）：时区，定时拉内容和睡眠时段按它算；在国内保持 <code>Asia/Shanghai</code>。</li>
+      <li lang="en"><code>TZ</code> (optional): the time zone that schedules and sleep windows follow, such as <code>Asia/Shanghai</code> or <code>Europe/London</code>.</li>
     </ul>
+    <p lang="zh">下面两项默认没有，用到时再加一行：</p>
+    <p lang="en">Two more are absent by default; add a line when you need them:</p>
+    <ul>
+      <li lang="zh"><code>LAN_ADDRESS=192.168.1.20</code>：换成 NAS 的局域网 IP，设备和 NAS 在同一个 Wi-Fi 时直接连过来，比走外网快很多。不填也能用，只是慢一些。</li>
+      <li lang="en"><code>LAN_ADDRESS=192.168.1.20</code>: the NAS's LAN IP, so devices on the same Wi-Fi connect directly, much faster than going outside. Without it everything still works, only slower.</li>
+      <li lang="zh"><code>COMPOSE_PROFILES=tomato</code>：顺带启动番茄下载器（见下一步的说明）。</li>
+      <li lang="en"><code>COMPOSE_PROFILES=tomato</code>: also start the Tomato downloader (see the next step).</li>
+    </ul>
+    <p class="note" lang="zh">以后改了 <code>.env</code>，再执行一次 <code>docker compose up -d</code> 才会生效。</p>
+    <p class="note" lang="en">After changing <code>.env</code> later, run <code>docker compose up -d</code> again for it to take effect.</p>
   </div>
 </section>
 
