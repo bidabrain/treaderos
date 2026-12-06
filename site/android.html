@@ -116,8 +116,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
   <div>
     <h2><span lang="zh">安装 App 并启动</span><span lang="en">Install and start</span></h2>
     <ol>
-      <li lang="zh">在手机上打开 <a href="https://github.com/bidabrain/treaderos/releases?q=host-android&amp;expanded=true" target="_blank" rel="noreferrer">Releases 里的安卓宿主</a>，下载最新的 <code>treaderos-host-android-&lt;版本&gt;.apk</code> 安装（系统会问是否允许安装未知来源的应用，选允许）。</li>
-      <li lang="en">On the phone open <a href="https://github.com/bidabrain/treaderos/releases?q=host-android&amp;expanded=true" target="_blank" rel="noreferrer">the Android host in Releases</a>, download the latest <code>treaderos-host-android-&lt;version&gt;.apk</code> and install it (allow installing from unknown sources when asked).</li>
+      <li lang="zh">在手机上打开 <a href="https://github.com/bidabrain/treaderos/releases?q=host-android&amp;expanded=true" target="_blank" rel="noreferrer">Releases 里的安卓宿主</a>，找最上面（最新）的那个版本，在它的 Assets 里点 <code>treaderos-host-android-0.1.13.apk</code> 这样的文件下载安装（数字是版本号，以页面上的为准；不要点 Source code）。系统会问是否允许安装未知来源的应用，选允许。</li>
+      <li lang="en">On the phone open <a href="https://github.com/bidabrain/treaderos/releases?q=host-android&amp;expanded=true" target="_blank" rel="noreferrer">the Android host in Releases</a>, take the topmost (newest) release and, under its Assets, download and install the file named like <code>treaderos-host-android-0.1.13.apk</code> (the number is the version, whatever the page shows; not Source code). Allow installing from unknown sources when asked.</li>
       <li lang="zh">打开“TreaderOS 宿主”，点“启动”。通知栏会常驻“TreaderOS 宿主运行中”。第一次会问能不能发通知，选允许（要登录时靠通知提醒你）。</li>
       <li lang="en">Open "TreaderOS 宿主" and tap 启动 (Start). A persistent notification shows while it runs. Allow notifications when asked; sign-in prompts arrive that way.</li>
       <li lang="zh">点“允许后台运行”，关掉电池优化。小米、华为、OPPO、vivo 等手机还要在系统设置里给它开“自启动”和“后台运行”，否则熄屏后会被系统停掉。</li>
@@ -141,8 +141,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
       <li lang="zh"><b>同一个 Wi-Fi</b>：手机和设备连家里同一个 Wi-Fi。</li>
       <li lang="en"><b>One Wi-Fi</b>: the phone and the device on the same home Wi-Fi.</li>
     </ul>
-    <p lang="zh">App 主界面的“宿主地址”会列出手机在热点或 Wi-Fi 上的地址，比如 <code>http://192.168.43.1:8090</code>，下一步要用。</p>
-    <p lang="en">"宿主地址" on the main screen lists the phone's address on the hotspot or Wi-Fi, such as <code>http://192.168.43.1:8090</code>; you need it next.</p>
+    <p lang="zh">连好后看 App 主界面的“宿主地址”，后面几步都用它。它会分“热点”“Wi-Fi”列出手机的地址，样子像 <code>http://192.168.43.1:8090</code>。<b>每台手机、每个网络的地址都不一样，以 App 上显示的为准，不要抄本页的例子</b>；设备连的是手机热点就用“热点”那一条，连的是家里 Wi-Fi 就用“Wi-Fi”那一条。一条都没有的话，说明热点没开、Wi-Fi 也没连上。</p>
+    <p lang="en">Once connected, look at "宿主地址" (host address) on the app's main screen; the next steps use it. It lists the phone's addresses by 热点 (hotspot) and Wi-Fi, looking like <code>http://192.168.43.1:8090</code>. <b>The address differs for every phone and network, so use the one the app shows, not this page's example</b>: the 热点 line when the device is on the phone's hotspot, the Wi-Fi line when it is on your home Wi-Fi. No line at all means the hotspot is off and Wi-Fi is not connected.</p>
   </div>
 </section>
 
@@ -152,8 +152,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
     <h2><span lang="zh">打开面板</span><span lang="en">Open the panel</span></h2>
     <p lang="zh">在 App 里点“打开面板”，会自动登录，不用输密码。面板和 Docker 版是同一个网页。</p>
     <p lang="en">Tap 打开面板 (Open panel) in the app; it signs in by itself. It is the same panel as the Docker host's.</p>
-    <p lang="zh">想用电脑操作，在同一个网络的电脑浏览器里打开 <code>http://手机地址:8090/panel/</code>，用 App 主界面上的面板密码登录。</p>
-    <p lang="en">To use a computer, open <code>http://&lt;phone address&gt;:8090/panel/</code> on the same network and sign in with the panel password on the app's main screen.</p>
+    <p lang="zh">想用电脑操作：电脑也要连在同一个网络上（手机热点或同一个 Wi-Fi），浏览器里打开 App 上的宿主地址再在后面加 <code>/panel/</code>。比如 App 上显示 <code>http://192.168.1.5:8090</code>，就打开 <code>http://192.168.1.5:8090/panel/</code>。密码是 App 主界面“面板密码”下面那一串。</p>
+    <p lang="en">To use a computer: put it on the same network (the phone's hotspot or the same Wi-Fi) and open the app's host address with <code>/panel/</code> added. If the app shows <code>http://192.168.1.5:8090</code>, open <code>http://192.168.1.5:8090/panel/</code>. The password is the string under "面板密码" on the app's main screen.</p>
   </div>
 </section>
 
@@ -179,8 +179,8 @@ figcaption{font:12px var(--mono);color:var(--muted);margin-top:8px;letter-spacin
     <p lang="zh">和 NAS 版一样（<a href="host.html#s6">看 NAS 教程第 06 步的截图</a>）：</p>
     <p lang="en">The same as with a NAS (<a href="host.html#s6">screenshots in step 06 of the NAS guide</a>):</p>
     <ol>
-      <li lang="zh">设备桌面底栏右边“设置”→“宿主地址”，输入 App 上显示的地址，比如 <code>192.168.43.1:8090</code>，点“确定”。</li>
-      <li lang="en">Settings (bottom right) → "宿主地址": enter the address shown in the app, such as <code>192.168.43.1:8090</code>, and confirm.</li>
+      <li lang="zh">设备桌面底栏右边“设置”→“宿主地址”，输入第 03 步在 App 上看到的那条地址（照 App 上的填，前面的 <code>http://</code> 写不写都行），点“确定”。</li>
+      <li lang="en">Settings (bottom right) → "宿主地址": enter the address you found in the app in step 03 (exactly as the app shows it; the leading <code>http://</code> is optional) and confirm.</li>
       <li lang="zh">点“配对”，设备上显示 6 位配对码；在面板“设备”页核对一致后点“批准”。</li>
       <li lang="en">Press "配对"; the device shows a 6-digit code. On the panel's Devices tab check it matches and press "批准".</li>
       <li lang="zh">设备上点“从宿主同步应用”，应用就装到设备上了。</li>
