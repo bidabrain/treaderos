@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.23
+
+- 下载更可靠：网络中途断开时提示失败、可以重试，不再把只收到一半的文件存成正式文件（以前会留下打不开的应用包、书或缓存图）；卡满或写入出错会提示“存不进卡”，不再当成成功；下载途中退出应用不会再在后台存下文件。
+- 覆盖已有文件（应用更新、重新下载一本书）时，新文件到位前旧文件一直保留，中途断电也不会两头都没了；断电后下次下载会自动接回旧文件。
+- 底栏没有图标的按钮，文字边缘改成灰阶平滑，不再发毛。
+
 ## 0.0.22
 
 - 内置字体换成思源宋体（Noto Serif CJK SC）的中日韩常用字版本：卡上 `fonts/` 不放字体也能显示绝大多数中文、日文、韩文，字重和“文字深浅”照常可用；缺的字显示方框（以前的内置字体只有一千多个字）。
