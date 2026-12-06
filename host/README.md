@@ -13,15 +13,34 @@ The image is built by GitHub and published as `ghcr.io/bidabrain/treaderos-host`
 The same tags carry x86_64 (amd64) and arm64 builds and Docker picks the one for the machine (64-bit Raspberry Pi 4/5,
 ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is not supported.
 
-1. 在 NAS 上建一个文件夹，比如 `/volume1/docker/treaderos-host/`，只需要放两个文件：`docker-compose.yml` 和 `.env.example`（从本仓库 `host/` 下载）。/ Make a folder on the NAS holding just `docker-compose.yml` and `.env.example` from `host/`.
-2. 在这个文件夹里：/ In that folder:
+1. 在 NAS 上建一个专门放宿主的空文件夹（下文叫“宿主文件夹”），位置和名字自己定：群晖一般在 `docker` 共享文件夹下，比如 `/volume1/docker/treaderos-host`（这只是例子，实际路径在 File Station 右键 → 属性里看）；飞牛 fnOS 比如 `/vol1/1000/docker/treaderos-host`（别建在已有别的 `docker-compose.yml` 的文件夹里）；威联通比如 `/share/Container/treaderos-host`；Linux 机器放用户目录下就行。从本仓库 `host/` 下载 `docker-compose.yml` 和 `.env.example` 放进去。/ Make an empty folder on the NAS just for the host (the host folder), wherever you like: on Synology usually under the `docker` shared folder, e.g. `/volume1/docker/treaderos-host` (only an example; File Station → Properties shows the real path); on fnOS e.g. `/vol1/1000/docker/treaderos-host` (not inside a folder holding another `docker-compose.yml`); on QNAP e.g. `/share/Container/treaderos-host`; on Linux anywhere in your home directory. Put `docker-compose.yml` and `.env.example` from `host/` in it.
+2. 在宿主文件夹里（SSH 先 `cd` 进去，以后的 `docker compose` 命令也都在这里执行）建 `data` 文件夹，再把 `.env.example` 复制一份，**名字改成 `.env`**（点开头、没有 `.txt` 后缀，和 `docker-compose.yml` 放在一起；宿主从它读设置）：/ In the host folder (over SSH `cd` into it first; run every later `docker compose` command there too) make a `data` folder and copy `.env.example` to a file **named exactly `.env`** (leading dot, no `.txt`, next to `docker-compose.yml`; the host reads its settings from it):
 
    ```bash
    mkdir data
    cp .env.example .env
    ```
 
-3. 编辑 `.env`：填 `ADMIN_PASSWORD`。`PUID`、`PGID` 是宿主运行用的用户，启动时会自动把 `data` 的属主改成它，不用手动改权限。/ Edit `.env`: set `ADMIN_PASSWORD`. `PUID`/`PGID` is the user the host runs as; `data` is handed to it automatically on start.
+   不用命令行的话：电脑上用记事本打开 `.env.example`，改好后“另存为” `.env`、保存类型选“所有文件”，再用 File Station 传上去；或者在 File Station 里复制、重命名。/ Without a terminal: edit `.env.example` in Notepad, Save As `.env` with the type "All files" and upload it with File Station, or copy and rename it in File Station.
+
+3. 编辑 `.env`，一行一项 `名字=值`，等号两边不加空格、值不加引号。大多数人只改密码：/ Edit `.env`, one `NAME=value` per line with no spaces around `=` and no quotes. Most people only change the password:
+
+   ```ini
+   ADMIN_PASSWORD=MyHost2026pass
+   HOST_PORT=8090
+   PUID=1000
+   PGID=1000
+   TZ=Asia/Shanghai
+   ```
+
+   - `ADMIN_PASSWORD`（必填）：面板密码，建议 12 位以上字母和数字，别用空格、`$`、`#`。/ (required) the panel password; 12+ letters and digits, no spaces, `$` or `#`.
+   - `HOST_PORT`：面板端口，默认 8090，被占用才换。/ The panel port, 8090 unless taken.
+   - `PUID` / `PGID`：宿主运行用的用户，启动时自动把 `data` 的属主改成它，不用手动改权限；想在 NAS 上直接改 `data` 里的文件就填 `id` 命令显示的 `uid`、`gid`（群晖一般 1026 和 100）。/ The user the host runs as; `data` is handed to it on start. To edit `data` on the NAS yourself, use the `uid` and `gid` from `id` (usually 1026 and 100 on Synology).
+   - `TZ`：时区，定时任务和睡眠时段按它算。/ The time zone for schedules and sleep windows.
+   - 可选再加：`LAN_ADDRESS=<NAS 局域网 IP>`（局域网直连，见下文）、`COMPOSE_PROFILES=tomato`（番茄下载器）。/ Optional extras: `LAN_ADDRESS=<NAS LAN IP>` (LAN direct, below) and `COMPOSE_PROFILES=tomato` (the Tomato downloader).
+
+   以后改了 `.env` 要再执行 `docker compose up -d` 才生效。/ After editing `.env` later, run `docker compose up -d` again.
+
 4. 拉镜像并启动：/ Pull and start:
 
    ```bash
@@ -29,7 +48,7 @@ ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is no
    docker compose up -d
    ```
 
-   群晖也可以用 Container Manager → 项目 → 新增 → 选这个文件夹（会读到 `docker-compose.yml`）。/ On Synology, Container Manager → Project → Create → pick this folder.
+   群晖也可以用 Container Manager → 项目 → 新增 → 选宿主文件夹（会读到 `docker-compose.yml`）。飞牛 fnOS 用 Docker 应用 → Compose → 新增项目，路径选宿主文件夹，用文件夹里已有的 `docker-compose.yml`；以后改 `.env` 或升级在项目上点“构建”。/ On Synology, Container Manager → Project → Create → pick the host folder. On fnOS, Docker app → Compose → 新增项目, choose the host folder and keep its `docker-compose.yml`; later, after editing `.env` or to upgrade, use 构建 (build) on the project.
 
 5. 浏览器打开 `http://<NAS 地址>:8090/panel/`，用 `ADMIN_PASSWORD` 登录。/ Open the panel and sign in.
 
@@ -59,6 +78,8 @@ Both are third-party public mirrors and may be slow or down at times; if a pull 
 **Without a NAS or server, one app turns an Android phone (arm64, Android 8+) into the host**: it runs the same host code with the Tomato downloader built in, and the device joins the phone's hotspot. Xiaohongshu, Weibo and X use the phone's own WebView as the browser with sign-in on the phone, and X signs in there only by importing cookies; there is no Python, remote screen or tunnel. See [android/README.md](android/README.md) and the [Android host](https://bidabrain.github.io/treaderos/android.html) guide.
 
 ## 外网访问（可选）/ Outside access (optional)
+
+怎么选：Cloudflare 隧道在中国大陆可能连接不稳定；Tailscale Funnel（见下一节）需要自己有 Tailscale 账号（用 Google、Microsoft、GitHub 等账号登录 tailscale.com 注册），免费账号就够用。/ Which one: a Cloudflare tunnel may be unstable in mainland China; Tailscale Funnel (next section) needs your own Tailscale account (sign up at tailscale.com with Google, Microsoft, GitHub and the like), and the free plan is enough.
 
 宿主镜像自带 `cloudflared`（固定版本），在面板的“外网”页里设置，不用另起容器：
 
