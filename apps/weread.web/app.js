@@ -39,6 +39,7 @@ let store = { q: "", tab: storage.get("storeTab", 1), rank: storage.get("storeRa
 let current = null;
 let detail = null;
 let login = null;
+let loginSequence = 0;
 let busy = "";
 let note = "";
 let taking = false;
@@ -409,7 +410,14 @@ function jumpDialog() {
 
 /* ---- 登录（可选）/ Sign-in (optional) ---- */
 
+function cancelQr(uid) {
+  if (uid) remote.call("loginCancel", { uid }).catch(() => {});
+}
+
 async function startLogin() {
+  const sequence = ++loginSequence;
+  const active = () => sequence === loginSequence && page === "login";
+  cancelQr(login?.uid);
   page = "login";
   login = null;
   busy = "正在要登录码…";
@@ -417,13 +425,16 @@ async function startLogin() {
   draw();
   try {
     const r = await remote.call("loginStart", {});
-    login = { url: r.url, uid: r.uid, until: Date.now() + 240000 };
+    if (!active()) { cancelQr(r.uid); return; }
+    const flow = { url: r.url, uid: r.uid, until: Date.now() + 240000 };
+    login = flow;
     busy = "";
     draw();
-    while (page === "login" && login && Date.now() < login.until) {
+    while (active() && login === flow && Date.now() < flow.until) {
       await sleep(2000);
-      if (page !== "login" || !login) return;
-      const p = await remote.call("loginPoll", { uid: login.uid });
+      if (!active() || login !== flow) return;
+      const p = await remote.call("loginPoll", { uid: flow.uid });
+      if (!active() || login !== flow) return;
       if (p.state === "ok") {
         signedIn = true;
         save();
@@ -434,10 +445,13 @@ async function startLogin() {
       }
       if (p.state === "failed") throw new Error(p.error || "登录没成功");
     }
-    if (page === "login") note = "二维码过期了，再点一次“扫码登录”";
+    if (active()) note = "二维码过期了，再点一次“扫码登录”";
   } catch (e) {
+    if (!active()) return;
     note = "登录失败：" + e.message;
   }
+  if (!active()) return;
+  cancelQr(login?.uid);
   busy = "";
   login = null;
   draw();
@@ -781,6 +795,8 @@ app.onBack(() => {
   } else if (page === "store" && store.tab === 2 && store.cat >= 0) store.cat = -1;
   else if (manage) manage = false;
   else if (page === "login") {
+    ++loginSequence;
+    cancelQr(login?.uid);
     page = "online";
     login = null;
     busy = "";

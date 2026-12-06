@@ -91,7 +91,7 @@ async function absorb(ctx, r) {
   if (changed) await ctx.kv.set("session", s);
 }
 
-async function request(ctx, method, path, { body, auth = true } = {}) {
+async function request(ctx, method, path, { body, auth = true, signal, attempts = 3 } = {}) {
   const s = await session(ctx);
   const headers = { "user-agent": UA, origin: HOST, referer: HOST + "/" };
   if (auth && s.wr_vid) headers.cookie = COOKIES.filter((k) => s[k]).map((k) => `${k}=${s[k]}`).join("; ");
@@ -104,11 +104,11 @@ async function request(ctx, method, path, { body, auth = true } = {}) {
         method,
         headers,
         body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_MS),
+        signal: signal || AbortSignal.timeout(REQUEST_MS),
       });
       break;
     } catch (e) {
-      if (attempt >= 3) throw fail("连不上微信读书：" + (e.cause?.code || e.message));
+      if (attempt >= attempts || signal?.aborted) throw fail("连不上微信读书：" + (e.cause?.code || e.message));
       await sleep(1000 * attempt);
     }
   }
@@ -188,25 +188,104 @@ async function authed(ctx, fn) {
 
 /* ---- 登录（可选）/ Sign-in (optional) ---- */
 
+// 微信读书的 getLoginInfo 是长查询：没扫码时挂约 55 秒才回 LOGIN_TIMEOUT，比设备等宿主的 20 秒和宿主单次请求的
+// 30 秒都长，以前直接在设备的轮询里查，查不完就一直“等待”，扫完码也进不去。现在宿主在后台一次接一次地查，直到登录
+// 成功、出错或者 4 分钟到；设备每 2 秒问一次，只读宿主手里的结果，马上就回。查询回 2xx 以外的状态或者回复不完整，
+// 都明确算失败，不再当成还在等。
+// 一个二维码只有一个后台查询：再要新码、退出登录或者设备上按返回（loginCancel），旧的查询就停下。
+// 思路和最初的实现来自 PR #3（lfxyl）。
+// WeRead's getLoginInfo is a long query: unscanned it hangs about 55 s before LOGIN_TIMEOUT, longer than the device's
+// 20 s wait on the host and the host's 30 s per request. It used to run inside the device's poll, which never finished,
+// so the page kept "waiting" even after the scan. Now the host queries in the background, one after another, until the
+// sign-in succeeds, fails or four minutes pass; the device asks every 2 s and only reads the host's result, which
+// returns at once. A non-2xx status or an incomplete reply counts as a failure, never as still waiting. One QR code has
+// one background query: a new code, signing out or Back on the device (loginCancel) stops the old one. The approach and
+// the first implementation come from PR #3 (lfxyl).
+// 时长放在一起，测试里能调短。/ Timings in one place so tests can shorten them.
+export const LOGIN = { ms: 240e3, quick: 20e3, query: 70e3 };
+const logins = new WeakMap();     // ctx.kv → 正在等的那次登录 / The sign-in being waited for
+let loginSeq = 0;
+
+function cancelLogin(ctx) {
+  const flow = logins.get(ctx.kv);
+  logins.delete(ctx.kv);
+  flow?.controller.abort();
+}
+
+async function loginQuery(ctx, flow, path, ms) {
+  const timer = setTimeout(() => flow.controller.abort(), ms);
+  try {
+    return await request(ctx, "GET", path, { auth: false, signal: flow.controller.signal, attempts: 1 });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 后台一直查到有结果。LOGIN_TIMEOUT 是这一次长查询到点了，二维码可能还有效，接着查；回得太快（不到 20 秒）说明
+// 二维码本身失效了，停下。/ Query in the background until there is an outcome. LOGIN_TIMEOUT means this long query
+// ran out and the code may still be valid, so ask again; one that comes back quickly (under 20 s) means the code itself
+// expired, so stop.
+async function waitForLogin(ctx, flow) {
+  const live = () => logins.get(ctx.kv) === flow;
+  try {
+    while (live()) {
+      if (Date.now() >= flow.until) throw fail("二维码过期了，再点一次“扫码登录”");
+      const t0 = Date.now();
+      const d = await loginQuery(ctx, flow, `/api/auth/getLoginInfo?uid=${encodeURIComponent(flow.uid)}&otp=`, LOGIN.query);
+      if (!live()) return;
+      if (d && d.succeed === true) {
+        const vid = d.webLoginVid || d.vid || d.userVid;
+        if (!vid || typeof d.accessToken !== "string" || !d.accessToken) throw fail("登录回复里没有凭证");
+        const old = await session(ctx);
+        if (!live()) return;
+        if (String(old.wr_vid) !== String(vid)) await ctx.kv.set("shelf", null);
+        await ctx.kv.set("session", { wr_vid: String(vid), wr_skey: d.accessToken, wr_rt: str(d.refreshToken || "") });
+        flow.result = { state: "ok" };
+        return;
+      }
+      if (d?.logicCode === "LOGIN_TIMEOUT" && Date.now() - t0 >= LOGIN.quick) continue;
+      if (d?.logicCode === "LOGIN_TIMEOUT") throw fail("二维码过期了，再点一次“扫码登录”");
+      if (d?.logicCode === "NEED_OTP") throw fail("微信读书要额外验证：在手机上验证完再扫一次码");
+      throw fail("微信读书没确认登录" + (d?.logicCode ? "（" + str(d.logicCode) + "）" : "") + "，再扫一次码试试");
+    }
+  } catch (e) {
+    if (live()) flow.result = { state: "failed", error: flow.controller.signal.aborted && Date.now() >= flow.until ? "二维码过期了，再点一次“扫码登录”" : str(e.message) };
+  }
+}
+
 export async function loginStart(ctx) {
-  const d = await request(ctx, "GET", "/api/auth/getLoginUid", { auth: false });
-  if (!d.uid) throw fail("微信读书没给登录码");
-  return { uid: d.uid, url: `${HOST}/web/confirm?uid=${encodeURIComponent(d.uid)}` };
+  cancelLogin(ctx);
+  const flow = { controller: new AbortController(), uid: "", until: Date.now() + LOGIN.ms, result: { state: "waiting" } };
+  logins.set(ctx.kv, flow);
+  try {
+    const d = await loginQuery(ctx, flow, "/api/auth/getLoginUid", 15e3);
+    if (typeof d?.uid !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(d.uid)) throw fail("微信读书没给登录码");
+    if (logins.get(ctx.kv) !== flow) throw fail("这次登录已经取消了");
+    flow.uid = d.uid;
+    const run = () => waitForLogin(ctx, flow);
+    if (ctx.background) ctx.background("login:" + ++loginSeq, run);
+    else run();
+    return { uid: d.uid, url: `${HOST}/web/confirm?uid=${encodeURIComponent(d.uid)}` };
+  } catch (e) {
+    if (logins.get(ctx.kv) === flow) cancelLogin(ctx);
+    throw e;
+  }
 }
 
 export async function loginPoll(ctx, { uid } = {}) {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(uid))) throw fail("登录码不对", 400);
-  const d = await request(ctx, "GET", `/api/auth/getLoginInfo?uid=${encodeURIComponent(uid)}&otp=`, { auth: false });
-  if (!d.succeed) {
-    if (d.logicCode && d.logicCode !== "LOGIN_TIMEOUT") return { state: "failed", error: str(d.logicCode) };
-    return { state: "waiting" };
+  const flow = logins.get(ctx.kv);
+  if (!flow || flow.uid !== uid) return { state: "failed", error: "这个二维码已经失效了（可能在别处开始了新的登录），再点一次“扫码登录”" };
+  if (flow.result.state === "waiting" && Date.now() >= flow.until) {
+    flow.controller.abort();
+    flow.result = { state: "failed", error: "二维码过期了，再点一次“扫码登录”" };
   }
-  const vid = d.webLoginVid || d.vid || d.userVid;
-  if (!vid || !d.accessToken) return { state: "failed", error: "登录回复里没有凭证" };
-  const old = await session(ctx);
-  if (String(old.wr_vid) !== String(vid)) await ctx.kv.set("shelf", null);
-  await ctx.kv.set("session", { wr_vid: String(vid), wr_skey: String(d.accessToken), wr_rt: str(d.refreshToken || "") });
-  return { state: "ok" };
+  return flow.result;
+}
+
+export async function loginCancel(ctx, { uid } = {}) {
+  if (typeof uid === "string" && logins.get(ctx.kv)?.uid === uid) cancelLogin(ctx);
+  return { ok: true };
 }
 
 export async function status(ctx) {
@@ -214,6 +293,7 @@ export async function status(ctx) {
 }
 
 export async function logout(ctx) {
+  cancelLogin(ctx);
   await ctx.kv.set("session", {});
   await ctx.kv.set("shelf", null);
   return { ok: true };
