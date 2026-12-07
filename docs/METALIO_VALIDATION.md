@@ -1,7 +1,7 @@
 # Metalio E-Ink4-Plus 验证与复现
 
 更新日期：2026-12-04。参考硬件：Metalio E-Ink4-Plus V1.4 / ESP32-S31NRV16，16 MB Flash 与 16 MB PSRAM。
-本板仍处于完整验收前，构建产物保留 `untested`，不提供小纸 Pico 的正式网页升级入口。
+本板和小纸 Pico 用同一个版本号一起发布，网页刷机可选；下文“后续实物验收”里的项目仍待确认。
 
 ## 已实现与故障恢复
 
@@ -15,7 +15,7 @@
   TCA9555 没有逐引脚中断屏蔽，深睡时音量/状态输入变化也可能唤醒，不能保证只有电源键能唤醒。
 - 按键空闲等待中断，在消抖、按住、读失败或共享 IRQ 卡低时轮询；恢复时通知按键任务重新采样，
   其他端口读取也记录按键电平，避免清中断导致漏键。
-- 已有设置文件损坏、超出 4096 字节或读取失败时拒绝编辑，保留原文件；启动读取失败时前光使用关闭的安全默认值。
+- 设置文件宽松读取：手改坏了、带 BOM 或超出 4096 字节时照样逐项读，保存时先把原文件备份成 `config.json.bak`；只有读卡出错才拒绝编辑。前光三项要整份文件合规才认，不然按关灯处理。
   非预设前光百分比仍显示实际值，档位选中最近预设，显示时不修改设置。
 
 ## 此前实物调试结果
@@ -65,17 +65,17 @@ bash tools/render/run.sh
 从仓库根目录复现与 CI 一致的全量合成（输出文件名不影响布局）：
 
 ```sh
-python -m esptool --chip esp32s31 merge-bin -o metalio-untested-full.bin \
+python -m esptool --chip esp32s31 merge-bin -o metalio-full.bin \
   --target-offset 0x0 --flash-mode keep --flash-freq keep --flash-size 16MB \
   0x2000 build-metalio-e-ink4-plus/bootloader/bootloader.bin \
   0x8000 build-metalio-e-ink4-plus/partition_table/partition-table.bin \
   0x10000 build-metalio-e-ink4-plus/TreaderOS.bin
 python -m esptool --chip esp32s31 image-info build-metalio-e-ink4-plus/TreaderOS.bin
 python -m esptool --chip esp32s31 -p COMx read-flash 0 0x1000000 metalio-backup.bin
-python -m esptool --chip esp32s31 -p COMx write-flash 0x0 metalio-untested-full.bin
+python -m esptool --chip esp32s31 -p COMx write-flash 0x0 metalio-full.bin
 ```
 
-将 `COMx` 换成实际串口。CI 文件名为 `treaderos-metalio-e-ink4-plus-<版本>-untested-full.bin`，同样写到 0x0。
+将 `COMx` 换成实际串口。发布的文件名为 `treaderos-metalio-e-ink4-plus-<版本>-full.bin`，同样写到 0x0。
 仅已安装本仓库分区布局后，应用升级包才写到 0x10000；不可写到 CrossMux 的旧应用槽 0x220000。
 完整安装与恢复步骤见 [板级说明](../boards/metalio-e-ink4-plus/README.md)。
 

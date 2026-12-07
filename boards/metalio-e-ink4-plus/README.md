@@ -2,15 +2,16 @@
 
 [Metalio E-Ink4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus)：ESP32-S31，和小纸 Pico 同尺寸的 4.7 寸屏（684×1216）。
 
-**状态：实机调试中，桌面、触摸、前光、RTC、拿起唤醒及睡眠/开关机已确认，完整验收未完成。** CI 编出来的是测试用的构建产物（文件名带 `untested`），不发布。实物上要确认的项目见文末。
+**状态：和小纸 Pico 用同一个版本号一起发布**（文件名 `treaderos-metalio-e-ink4-plus-<版本>-full.bin` / `-upgrade.bin`），网页刷机里选“Metalio E-Ink4-Plus”。桌面、触摸、前光、RTC、拿起唤醒及睡眠/开关机已在实物上确认，其余项目仍在验收，见文末。
 
 本轮实现、主机回归和测试包校验见 [验证记录](../../docs/METALIO_VALIDATION.md)。
 
 2026-12-04 字体修复：静态 TTF 的“文字深浅”现在补足抗锯齿笔画，字宽测量与绘制同步；
 同时修正灰色小字混合后的灰阶取位错误。用户已确认正常界面主文字和设置说明均清楚。
 
-Status: desktop, touch, frontlight, RTC, pickup wake, sleep and power cycling confirmed; full hardware acceptance pending. CI produces test artifacts (with `untested` in the name) and
-publishes nothing. What to check on hardware is listed at the end.
+Status: published together with Read Pico under one version (`treaderos-metalio-e-ink4-plus-<version>-full.bin` /
+`-upgrade.bin`); pick "Metalio E-Ink4-Plus" in the web flasher. Desktop, touch, frontlight, RTC, pickup wake, sleep and
+power cycling are confirmed on hardware; the rest is still being checked, listed at the end.
 
 | 部件 / Part | 芯片 / Chip | 组件 / Component |
 | --- | --- | --- |
@@ -85,12 +86,15 @@ first (the stock partition table differs and only this backup restores it):
 
 ```
 python -m esptool --chip esp32s31 -p COMx read-flash 0 0x1000000 metalio-backup.bin
-python -m esptool --chip esp32s31 -p COMx write-flash 0x0 treaderos-metalio-e-ink4-plus-<版本>-untested-full.bin
+python -m esptool --chip esp32s31 -p COMx write-flash 0x0 treaderos-metalio-e-ink4-plus-<版本>-full.bin
 ```
 
-之后只换程序：`write-flash 0x10000 …-untested-upgrade.bin`。恢复原厂：按住 BOOT 进下载模式，把备份从 0x0 整个写回。
+网页刷机做的是同样的事：先点“先备份整片”，再选“完整安装”并勾“擦除设备”（从 0x0 写入整个全量包，不整片擦除）。
+之后只换程序：`write-flash 0x10000 …-upgrade.bin`，或网页刷机选“升级”。恢复原厂：按住 BOOT 进下载模式，把备份从 0x0 整个写回。
 
-Later app-only updates: `write-flash 0x10000 …-untested-upgrade.bin`. To restore the stock firmware, hold BOOT for
+The web flasher does the same: Back up first, then Full install with Erase the device ticked (the whole full image
+from 0x0, no whole-chip erase). Later app-only updates: `write-flash 0x10000 …-upgrade.bin`, or Upgrade in the web
+flasher. To restore the stock firmware, hold BOOT for
 download mode and write the backup back from 0x0.
 
 ## 实物上要确认 / To check on hardware

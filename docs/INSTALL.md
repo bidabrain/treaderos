@@ -1,12 +1,18 @@
 # 安装与刷机 / Install and flash
 
-本文的正式发布包和网页刷机面向小纸 Pico。**Metalio E-Ink4-Plus 请使用[该板型的测试安装说明](../boards/metalio-e-ink4-plus/README.md)**，
-两者芯片、引导地址和安装包不同；从 CrossMux 迁移还涉及分区布局变更。
+TreaderOS 跑在小纸 Pico（Read Pico，ESP32-S3）和 Metalio E-Ink4-Plus（ESP32-S31）上，两种设备用同一个版本号一起发布，
+但全量包和升级包各是各的（文件名带 `metalio-e-ink4-plus` 的是 Metalio 的）。网页刷机先选设备，会核对文件和连上的芯片。
+Metalio 的引导程序在 0x2000、全量包从 0x0 写、不要整片擦除，细节和 esptool 命令见[它的说明](../boards/metalio-e-ink4-plus/README.md)；
+从 CrossMux 迁移还涉及分区布局变更。
 
-TreaderOS 跑在小纸 Pico（Read Pico）上。装好需要三样东西：**固件**、**TF 卡**，以及可选的**宿主**（番茄、微信读书、小红书、
+装好需要三样东西：**固件**、**TF 卡**，以及可选的**宿主**（番茄、微信读书、小红书、
 微博、X、WEBTOON 这些联网应用要它）。
 
-TreaderOS runs on Read Pico. You need the **firmware**, a **TF card** and, optionally, the **host** (needed by the
+TreaderOS runs on Read Pico (ESP32-S3) and Metalio E-Ink4-Plus (ESP32-S31), published together under one version
+with separate full and upgrade images (Metalio's have `metalio-e-ink4-plus` in the name). The web flasher asks for the
+device and checks the file and the connected chip. Metalio's bootloader is at 0x2000, its full image is written from
+0x0 and the chip must not be erased whole; see [its notes](../boards/metalio-e-ink4-plus/README.md) for esptool
+commands. You need the **firmware**, a **TF card** and, optionally, the **host** (needed by the
 online apps: Tomato, WeRead, Xiaohongshu, Weibo, X and WEBTOON).
 
 ## 1. 下载 / Download
@@ -34,7 +40,11 @@ lists the changes and a QR code for the web flasher. Use the upgrade to keep set
 
 ### 网页刷机（推荐）/ In the browser (recommended)
 
-用电脑上的 Chrome 或 Edge 打开 [项目主页](https://bidabrain.github.io/treaderos/#flash)，拖入下载的固件，选一种方式：
+用电脑上的 Chrome 或 Edge 打开 [项目主页](https://bidabrain.github.io/treaderos/#flash)，先选设备，拖入下载的固件，选一种方式
+（下表是小纸 Pico；Metalio 的“擦除设备”不整片擦除，而是从 0x0 写入整个全量包，设置区一起清空）：
+/ Open the [project page](https://bidabrain.github.io/treaderos/#flash) in desktop Chrome or Edge, pick the device, drop
+the firmware and choose a mode (the table is for Read Pico; on Metalio, Erase writes the whole full image from 0x0,
+clearing the settings area, instead of erasing the whole chip):
 
 | 方式 / Mode | 写什么 / Writes | 设置 / Settings | 用全量包还是升级包 / File |
 | --- | --- | --- | --- |

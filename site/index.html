@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#eeeee8">
-<meta name="description" content="TreaderOS — 小纸 Pico 墨水屏阅读器的嵌入式开放应用系统，在线刷机。">
+<meta name="description" content="TreaderOS — 小纸 Pico 和 Metalio E-Ink4-Plus 墨水屏阅读器的嵌入式开放应用系统，在线刷机。">
 <link rel="icon" href="img/icon.png">
 <title>TreaderOS — A quieter kind of OS</title>
 <style>
@@ -13,6 +13,8 @@
 html{scroll-behavior:smooth}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
 html[data-lang=zh] [lang=en],html[data-lang=en] [lang=zh]{display:none!important}
+/* 刷机区按所选设备显示对应的说明。/ The flasher shows the notes for the chosen device. */
+html[data-dev=pico] .only-metalio,html[data-dev=metalio] .only-pico{display:none!important}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;cursor:pointer}
 .wrap{width:min(1180px,calc(100% - 48px));margin:auto}
@@ -42,8 +44,20 @@ h1 em{font-style:normal;color:#69775b}
 .meta-line{display:flex;gap:20px;align-items:center;margin-top:30px;font:10px var(--mono);color:#777c73;letter-spacing:.08em;flex-wrap:wrap}
 .hero-art{position:relative;min-height:520px;display:grid;place-items:center}
 .halo{position:absolute;width:min(480px,100%);aspect-ratio:1;border-radius:50%;background:#e3e4dc}
-.device{position:relative;width:280px;padding:13px 13px 18px;border-radius:28px;background:#242624;box-shadow:0 30px 70px #25282124,0 4px 10px #0002;transform:rotate(5deg);transition:transform .5s}
-.device:hover{transform:rotate(0deg) translateY(-5px)}
+/* 两台设备错开摆：后面是小纸 Pico（深色），前面是 Metalio E-Ink4-Plus（白色机身、宽下巴、右侧橙色按键），都用 CSS 画。
+   Two devices, staggered: Read Pico (dark) behind, Metalio E-Ink4-Plus (white body, wide chin, orange side keys) in
+   front, both drawn in CSS. */
+.devices{position:relative;width:min(480px,100%);height:540px}
+.device{position:absolute;width:250px;padding:13px 13px 18px;border-radius:28px;background:#242624;box-shadow:0 30px 70px #25282124,0 4px 10px #0002;transition:transform .5s}
+.device.pico{right:2%;top:10px;transform:rotate(7deg)}
+.device.pico:hover{transform:rotate(2deg) translateY(-5px)}
+.device.metalio{left:2%;top:64px;z-index:1;padding:11px 11px 50px;border-radius:20px;background:#fbfbf8;border:1px solid #d6d7cf;transform:rotate(-5deg)}
+.device.metalio:hover{transform:rotate(-1deg) translateY(-5px)}
+.device.metalio .screen{border:6px solid #e2e3dc;border-radius:6px}
+.metalio .m-dot{position:absolute;left:15px;bottom:15px;width:20px;height:20px;border-radius:50%;background:#e8892b}
+.metalio .m-keys{position:absolute;right:15px;bottom:17px;display:flex;gap:8px}
+.metalio .m-keys i{width:36px;height:16px;border-radius:8px;background:#dcddd6}
+.metalio .m-side{position:absolute;right:-5px;width:5px;border-radius:0 3px 3px 0;background:#e8892b}
 .screen{aspect-ratio:684/1216;background:#e6e6df;border-radius:15px;overflow:hidden;border:1px solid #555}
 .screen img{width:100%;height:100%;object-fit:cover;display:block;filter:contrast(.96) sepia(.06)}
 .device-key{height:7px;width:7px;border-radius:50%;background:#555;margin:8px auto 0;box-shadow:0 0 0 2px #333}
@@ -134,6 +148,8 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .step h3{font:26px var(--serif);margin:14px 0 10px;letter-spacing:-.03em}
 .step p,.step li{font-size:13px;line-height:1.7;color:var(--muted)}
 .step.dark p,.step.dark li{color:#bfc2b9}
+.devpick{display:flex;flex-direction:column;gap:6px;margin-top:14px;font:11px var(--mono);color:#78806f;letter-spacing:.06em}
+.devpick select{font:14px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--white);border:1px solid var(--ink);border-radius:2px;padding:10px 12px;letter-spacing:0;cursor:pointer}
 .dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
 .dl a{border:1px solid var(--ink);padding:12px 12px;font-size:12px;display:flex;flex-direction:column;gap:4px;transition:.2s}
 .dl a:hover{background:#e1e2d9}
@@ -178,8 +194,8 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .reveal{opacity:0;transform:translateY(18px);transition:opacity .65s ease,transform .65s ease}
 .reveal.visible{opacity:1;transform:none}
 @media(max-width:900px){.philosophy,.shots,.apps{grid-template-columns:1fr 1fr}.flash{grid-template-columns:1fr}}
-@media(max-width:800px){.hero{grid-template-columns:1fr;padding:60px 0 45px;min-height:auto}.hero-art{min-height:420px}.section-head{align-items:flex-start;flex-direction:column}.arch-grid{grid-template-columns:1fr 1fr}.offline{grid-template-columns:1fr;gap:32px}.navlinks{display:none;position:absolute;top:76px;left:24px;right:24px;background:var(--paper);border:1px solid var(--line);padding:18px;flex-direction:column;align-items:flex-start;z-index:10}.navlinks.open{display:flex}.menu-btn{display:block}}
-@media(max-width:460px){.wrap{width:calc(100% - 32px)}h1{font-size:56px}.hero-art{min-height:380px}.device{width:240px}.arch{padding:42px 22px}.arch-grid,.philosophy,.apps,.dl{grid-template-columns:1fr}.shots{grid-template-columns:1fr 1fr}.footer-top{align-items:flex-start;flex-direction:column}.footer-bottom{flex-direction:column}}
+@media(max-width:800px){.hero{grid-template-columns:1fr;padding:60px 0 45px;min-height:auto}.hero-art{min-height:420px}.devices{height:470px}.device{width:215px}.section-head{align-items:flex-start;flex-direction:column}.arch-grid{grid-template-columns:1fr 1fr}.offline{grid-template-columns:1fr;gap:32px}.navlinks{display:none;position:absolute;top:76px;left:24px;right:24px;background:var(--paper);border:1px solid var(--line);padding:18px;flex-direction:column;align-items:flex-start;z-index:10}.navlinks.open{display:flex}.menu-btn{display:block}}
+@media(max-width:460px){.wrap{width:calc(100% - 32px)}h1{font-size:56px}.hero-art{min-height:380px}.devices{height:400px}.device{width:175px}.device.metalio{padding-bottom:40px;left:6%;top:40px}.device-caption{display:none}.arch{padding:42px 22px}.arch-grid,.philosophy,.apps,.dl{grid-template-columns:1fr}.shots{grid-template-columns:1fr 1fr}.footer-top{align-items:flex-start;flex-direction:column}.footer-bottom{flex-direction:column}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal{transition:none}.device{transition:none}}
 </style>
 </head>
@@ -203,22 +219,27 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 <main>
 <section class="hero">
   <div class="hero-text reveal">
-    <div class="eyebrow">OPEN SOURCE · E-INK · ESP32-S3</div>
+    <div class="eyebrow">OPEN SOURCE · E-INK · ESP32-S3 / S31</div>
     <h1>A quieter<br>kind of <em>OS.</em></h1>
-    <p class="hero-copy" lang="zh">运行在小纸 Pico 上的嵌入式开放应用系统。系统只管显示、触摸和阅读这些底层能力，书、漫画、番茄、微信读书、小红书、微博……每个功能都是能单独安装、更新、卸载的应用。</p>
-    <p class="hero-copy" lang="en">An embedded open app system for Read Pico. The system handles the display, touch and reading; books, comics, Tomato, WeRead, Xiaohongshu, Weibo and the rest are apps you install, update and remove on their own.</p>
+    <p class="hero-copy" lang="zh">运行在小纸 Pico 和 Metalio E-Ink4-Plus 上的嵌入式开放应用系统。系统只管显示、触摸和阅读这些底层能力，书、漫画、番茄、微信读书、小红书、微博……每个功能都是能单独安装、更新、卸载的应用。</p>
+    <p class="hero-copy" lang="en">An embedded open app system for Read Pico and Metalio E-Ink4-Plus. The system handles the display, touch and reading; books, comics, Tomato, WeRead, Xiaohongshu, Weibo and the rest are apps you install, update and remove on their own.</p>
     <p class="hero-note" lang="zh">番茄、微信读书、小红书、微博、X、WEBTOON、虎扑这些联网应用要一个宿主替设备联网：有 NAS 或服务器，用 Docker 一键部署（<a class="guide-link" href="host.html">NAS 部署教程</a>）；<b>没有 NAS 或服务器，装一个 App 就能把一台安卓手机变成宿主</b>（<a class="guide-link" href="android.html">安卓宿主教程</a>）。只看本地书和漫画不需要。</p>
     <p class="hero-note" lang="en">The online apps (Tomato, WeRead, Xiaohongshu, Weibo, X, WEBTOON, Hupu) need a host to go online for the device: with a NAS or server, one Docker deploy (<a class="guide-link" href="host.html">NAS guide</a>); <b>without one, a single app turns an Android phone into the host</b> (<a class="guide-link" href="android.html">Android guide</a>). Local books and comics need none.</p>
     <div class="actions">
       <a class="btn primary" href="#flash"><span lang="zh">在线刷机</span><span lang="en">Flash in your browser</span> <span>↓</span></a>
       <a class="btn secondary" href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer"><span lang="zh">查看源码</span><span lang="en">Explore the source</span> <span>↗</span></a>
     </div>
-    <div class="meta-line"><span>MADE FOR READ PICO</span><span>684 × 1216 E-PAPER</span><span id="verLine">LATEST BUILD</span></div>
+    <div class="meta-line"><span>READ PICO · METALIO E-INK4-PLUS</span><span>684 × 1216 E-PAPER</span><span id="verLine">LATEST BUILD</span></div>
   </div>
-  <div class="hero-art reveal" aria-label="TreaderOS on Read Pico">
+  <div class="hero-art reveal" aria-label="TreaderOS on Read Pico and Metalio E-Ink4-Plus">
     <div class="halo"></div>
-    <div class="device"><div class="screen"><img src="img/home.png" alt="TreaderOS launcher"></div><div class="device-key"></div></div>
-    <div class="device-caption">TREADEROS / LAUNCHER</div>
+    <div class="devices">
+      <div class="device pico" title="小纸 Pico / Read Pico"><div class="screen"><img src="img/home.png" alt="TreaderOS on Read Pico"></div><div class="device-key"></div></div>
+      <div class="device metalio" title="Metalio E-Ink4-Plus"><div class="screen"><img src="img/reader.png" alt="TreaderOS on Metalio E-Ink4-Plus"></div>
+        <i class="m-side" style="top:20%;height:8%"></i><i class="m-side" style="top:33%;height:21%"></i><i class="m-side" style="top:60%;height:7%"></i>
+        <span class="m-dot"></span><span class="m-keys"><i></i><i></i></span></div>
+    </div>
+    <div class="device-caption">TREADEROS / READ PICO · METALIO E-INK4-PLUS</div>
   </div>
 </section>
 
@@ -227,8 +248,8 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
     <div class="poster-text">
       <div class="section-num">POSTER</div>
       <h2>One reader.<br>Your own host.</h2>
-      <p lang="zh">小纸 Pico 读书，宿主放在 NAS 上，或者一台安卓手机上。欢迎转发这张海报，介绍给同样用小纸 Pico 的朋友。</p>
-      <p lang="en">Read Pico reads; the host runs on your NAS or on an Android phone. Feel free to share this poster with other Read Pico owners.</p>
+      <p lang="zh">小纸 Pico 或 Metalio E-Ink4-Plus 读书，宿主放在 NAS 上，或者一台安卓手机上。欢迎转发这张海报，介绍给同样用这两款阅读器的朋友。</p>
+      <p lang="en">Read Pico or Metalio E-Ink4-Plus reads; the host runs on your NAS or on an Android phone. Feel free to share this poster with other owners of either reader.</p>
       <div class="actions">
         <a class="btn primary" lang="zh" href="img/poster-zh.png" download>下载高清海报 <span>↓</span></a>
         <a class="btn primary" lang="en" href="img/poster-en.png" download>Download the poster <span>↓</span></a>
@@ -377,22 +398,30 @@ Please work like this:
 <section id="flash" class="reveal">
   <div class="section-head">
     <div><div class="section-num">07 — FLASH</div><h2>Flash in<br>your browser.</h2></div>
-    <p class="section-intro" lang="zh">用电脑上的 Chrome 或 Edge，通过 USB 直接把 TreaderOS 刷进小纸 Pico，不用装任何软件。</p>
-    <p class="section-intro" lang="en">Use Chrome or Edge on a computer to flash TreaderOS over USB, with nothing to install.</p>
+    <p class="section-intro" lang="zh">用电脑上的 Chrome 或 Edge，通过 USB 直接把 TreaderOS 刷进小纸 Pico 或 Metalio E-Ink4-Plus，不用装任何软件。</p>
+    <p class="section-intro" lang="en">Use Chrome or Edge on a computer to flash TreaderOS onto Read Pico or Metalio E-Ink4-Plus over USB, with nothing to install.</p>
   </div>
   <div class="flash">
     <div class="step">
-      <span class="num">STEP 01 — DOWNLOAD</span>
-      <h3 lang="zh">下载固件</h3><h3 lang="en">Download</h3>
-      <p lang="zh">从最新构建下载。第一次装用全量包，之后用升级包；TF 卡文件第一次要解压到卡的根目录。</p>
-      <p lang="en">From the latest build. Use the full image the first time and the upgrade afterwards; unzip the card files to the card root on a first install.</p>
-      <p class="first" lang="zh"><b>第一次刷 TreaderOS：</b>必须用全量包，选“完整安装”并勾选“擦除设备”。TreaderOS 有自己的分区表，和 Treader 等其他固件不一样，不擦除直接刷可能起不来。以后升级只用升级包。</p>
-      <p class="first" lang="en"><b>First time flashing TreaderOS:</b> use the full image, choose Full install and tick Erase the device. TreaderOS has its own partition table, different from Treader and other firmware, and may not boot without erasing. Later upgrades use the upgrade file only.</p>
+      <span class="num">STEP 01 — DEVICE &amp; DOWNLOAD</span>
+      <h3 lang="zh">选设备，下载固件</h3><h3 lang="en">Pick the device, download</h3>
+      <label class="devpick"><span lang="zh">设备</span><span lang="en">DEVICE</span>
+        <select id="device">
+          <option value="pico">小纸 Pico / Read Pico（ESP32-S3）</option>
+          <option value="metalio">Metalio E-Ink4-Plus（ESP32-S31）</option>
+        </select>
+      </label>
+      <p lang="zh">下面的链接是所选设备的固件，从最新构建下载。第一次装用全量包，之后用升级包；TF 卡文件和官方应用包两种设备通用，第一次要把 TF 卡文件解压到卡的根目录。刷写前页面会核对文件和连上的芯片是不是这台设备的。</p>
+      <p lang="en">The links below are for the chosen device, from the latest build. Use the full image the first time and the upgrade afterwards; the card files and official apps are the same for both devices, and the card files go to the card root on a first install. Before flashing, the page checks that the file and the connected chip match this device.</p>
+      <p class="first only-pico" lang="zh"><b>第一次刷 TreaderOS：</b>必须用全量包，选“完整安装”并勾选“擦除设备”。TreaderOS 有自己的分区表，和 Treader 等其他固件不一样，不擦除直接刷可能起不来。以后升级只用升级包。</p>
+      <p class="first only-pico" lang="en"><b>First time flashing TreaderOS:</b> use the full image, choose Full install and tick Erase the device. TreaderOS has its own partition table, different from Treader and other firmware, and may not boot without erasing. Later upgrades use the upgrade file only.</p>
+      <p class="first only-metalio" lang="zh"><b>第一次刷 TreaderOS：</b>先点第 4 步的“先备份整片”留一份原厂固件（只有它能恢复原厂）。然后用全量包，选“完整安装”并勾选“擦除设备”：会从 0x0 写入整个全量包，清掉原厂留下的设置，但不会整片擦除。以后升级只用升级包。</p>
+      <p class="first only-metalio" lang="en"><b>First time flashing TreaderOS:</b> first use Back up first in step 4 to keep the stock firmware (the only way back to it). Then use the full image, choose Full install and tick Erase the device: the whole full image is written from 0x0, clearing the stock settings, without erasing the whole chip. Later upgrades use the upgrade file only.</p>
       <div class="dl" id="dl">
-        <a class="main" data-suffix="-full.bin" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">全量包</span><span lang="en">Full image</span><small>-full.bin</small></a>
-        <a data-suffix="-upgrade.bin" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">升级包</span><span lang="en">Upgrade</span><small>-upgrade.bin</small></a>
-        <a data-suffix="-sdcard.zip" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">TF 卡文件</span><span lang="en">Card files</span><small>-sdcard.zip</small></a>
-        <a data-suffix="-apps.zip" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">官方应用包</span><span lang="en">Official apps</span><small>-apps.zip</small></a>
+        <a class="main" data-kind="full" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">全量包</span><span lang="en">Full image</span><small>-full.bin</small></a>
+        <a data-kind="upgrade" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">升级包</span><span lang="en">Upgrade</span><small>-upgrade.bin</small></a>
+        <a data-kind="sdcard" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">TF 卡文件</span><span lang="en">Card files</span><small>-sdcard.zip</small></a>
+        <a data-kind="apps" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">官方应用包</span><span lang="en">Official apps</span><small>-apps.zip</small></a>
       </div>
       <p class="note" lang="zh">固件 0.0.15 起拼音词库已内置，TF 卡上的 ime 文件夹不再需要，删掉也不影响；更早的版本仍然需要它。</p>
       <p class="note" lang="en">From firmware 0.0.15 the pinyin lexicon is built in, so the ime folder on the TF card is no longer needed and can be deleted; earlier versions still need it.</p>
@@ -406,7 +435,7 @@ Please work like this:
         <label class="mode on"><input type="radio" name="mode" value="upgrade" checked><div><b lang="zh">升级（推荐）</b><b lang="en">Upgrade (recommended)</b><span lang="zh">只写主程序，最快。设置、Wi-Fi、配对都保留。升级包和全量包都能用。</span><span lang="en">Writes the app only, fastest; settings, Wi-Fi and pairing stay. Works with either file.</span></div></label>
         <label class="mode"><input type="radio" name="mode" value="full"><div><b lang="zh">完整安装</b><b lang="en">Full install</b><span lang="zh">写入引导程序、分区表和主程序，跳过设置区，设置仍保留。用全量包。第一次刷 TreaderOS 要同时勾选下面的“擦除设备”。</span><span lang="en">Writes the bootloader, partition table and app, skipping the settings area, so settings stay. Needs the full image. The first time, also tick Erase the device below.</span></div></label>
       </div>
-      <label class="mode" id="eraseRow" style="margin-top:8px"><input type="checkbox" id="erase"><div><b lang="zh">擦除设备</b><b lang="en">Erase the device</b><span lang="zh">先清空整片 Flash 再写全量包，Wi-Fi、配对等所有设置和原来的固件都会删掉（TF 卡不受影响）。第一次刷 TreaderOS 必须勾选；系统出问题时也可以用。</span><span lang="en">Clears the whole flash, then writes the full image: all settings and the old firmware are removed (the TF card is untouched). Required the first time you flash TreaderOS; also fixes a broken system.</span></div></label>
+      <label class="mode" id="eraseRow" style="margin-top:8px"><input type="checkbox" id="erase"><div><b lang="zh">擦除设备</b><b lang="en">Erase the device</b><span class="only-pico" lang="zh">先清空整片 Flash 再写全量包，Wi-Fi、配对等所有设置和原来的固件都会删掉（TF 卡不受影响）。第一次刷 TreaderOS 必须勾选；系统出问题时也可以用。</span><span class="only-pico" lang="en">Clears the whole flash, then writes the full image: all settings and the old firmware are removed (the TF card is untouched). Required the first time you flash TreaderOS; also fixes a broken system.</span><span class="only-metalio" lang="zh">从 0x0 写入整个全量包（不整片擦除），设置区一起清空：Wi-Fi、配对等所有设置和原来的固件都会被覆盖（TF 卡不受影响）。第一次刷 TreaderOS 必须勾选；系统出问题时也可以用。</span><span class="only-metalio" lang="en">Writes the whole full image from 0x0 (no whole-chip erase), clearing the settings area too: all settings and the old firmware are overwritten (the TF card is untouched). Required the first time you flash TreaderOS; also fixes a broken system.</span></div></label>
       <label class="confirm" id="confirm"><input type="checkbox" id="confirmBox"><span lang="zh">我知道擦除后设备上的设置都找不回来，建议先在下面备份。</span><span lang="en">I understand erased settings cannot be recovered; back up first below.</span></label>
     </div>
     <div class="step">
@@ -437,7 +466,7 @@ Please work like this:
 
 <footer class="footer">
   <div class="footer-top"><a class="footer-brand" href="#">TreaderOS<span style="color:#73845c">.</span></a><div class="footer-links"><a href="#idea">Philosophy</a><a href="store.html">App store</a><a href="#flash">Flash</a><a href="https://github.com/bidabrain/treaderos/blob/main/docs/INSTALL.md" target="_blank" rel="noreferrer">Docs ↗</a><a href="https://github.com/bidabrain/treaderos" target="_blank" rel="noreferrer">GitHub ↗</a></div></div>
-  <div class="footer-bottom"><span>OPEN SOURCE FIRMWARE FOR READ PICO · APACHE-2.0</span><span lang="zh">刷写由 Espressif esptool-js 完成</span><span lang="en">FLASHING BY ESPRESSIF ESPTOOL-JS</span></div>
+  <div class="footer-bottom"><span>OPEN SOURCE FIRMWARE FOR READ PICO AND METALIO E-INK4-PLUS · APACHE-2.0</span><span lang="zh">刷写由 Espressif esptool-js 完成</span><span lang="en">FLASHING BY ESPRESSIF ESPTOOL-JS</span></div>
 </footer>
 </div>
 <script type="module">
@@ -481,15 +510,54 @@ fetch("store/apps.json", { cache: "no-cache" })
   })
   .catch(() => {});
 
+/* ---- 设备 / Devices ---- */
+// 每种设备：芯片名（esptool-js 报的 CHIP_NAME）、镜像头里的芯片 ID、全量包里引导程序的位置、发布文件名的前缀，和
+// “擦除设备”是不是整片擦除。Metalio（ESP32-S31）的引导程序在 0x2000，全量包前 8 KB 是 0xFF；不整片擦除，改为从 0x0
+// 写入整个全量包（照它的安装说明）。/ Per device: the chip name (esptool-js CHIP_NAME), the chip ID in image headers,
+// the bootloader offset in the full image, the release file prefix, and whether Erase wipes the whole chip. Metalio
+// (ESP32-S31) has its bootloader at 0x2000 with 8 KB of 0xFF before it; it is never chip-erased, the whole full image
+// is written from 0x0 instead (per its install notes).
+const DEVICES = {
+  pico: { label: ["小纸 Pico", "Read Pico"], chip: "ESP32-S3", chipId: 9, boot: 0x0, eraseChip: true,
+    files: /^treaderos-\d[\w.]*-(full|upgrade)\.bin$/, backup: "read-pico-backup-" },
+  metalio: { label: ["Metalio E-Ink4-Plus", "Metalio E-Ink4-Plus"], chip: "ESP32-S31", chipId: 32, boot: 0x2000, eraseChip: false,
+    files: /^treaderos-metalio-e-ink4-plus-\d[\w.]*-(full|upgrade)\.bin$/, backup: "metalio-e-ink4-plus-backup-" },
+};
+const CHIPS = { 9: "ESP32-S3", 32: "ESP32-S31" };
+const dev = () => DEVICES[$("device").value] || DEVICES.pico;
+const devName = (d = dev()) => T(d.label[0], d.label[1]);
+let release = null;
+
+// 下载链接换成所选设备的文件；TF 卡文件和应用包两种设备通用。/ Point the download links at the chosen device's files;
+// the card files and app packages are shared by both devices.
+function showLinks() {
+  document.querySelectorAll("#dl a").forEach((a) => {
+    const kind = a.dataset.kind;
+    const f = release && release.assets.find((x) => kind === "full" || kind === "upgrade"
+      ? dev().files.test(x.name) && x.name.endsWith("-" + kind + ".bin") : x.name.endsWith("-" + kind + ".zip"));
+    a.href = f ? f.browser_download_url : "https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest";
+    a.querySelector("small").textContent = f ? f.name : kind === "full" || kind === "upgrade" ? "-" + kind + ".bin" : "-" + kind + ".zip";
+  });
+}
+
+function setDevice(v) {
+  if (!DEVICES[v]) v = "pico";
+  $("device").value = v;
+  document.documentElement.dataset.dev = v;
+  try { localStorage.setItem("tos-device", v); } catch {}
+  showLinks();
+}
+let savedDev = null;
+try { savedDev = localStorage.getItem("tos-device"); } catch {}
+setDevice(savedDev || "pico");
+
 /* ---- 最新构建 / Latest build ---- */
 fetch("https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-latest")
   .then((r) => (r.ok ? r.json() : null))
   .then((rel) => {
     if (!rel) return;
-    document.querySelectorAll("#dl a").forEach((a) => {
-      const f = rel.assets.find((x) => x.name.endsWith(a.dataset.suffix));
-      if (f) { a.href = f.browser_download_url; a.querySelector("small").textContent = f.name; }
-    });
+    release = rel;
+    showLinks();
     const m = /TreaderOS ([\w.]+)/.exec(rel.name || "");
     if (m) $("verLine").textContent = "LATEST " + m[1];
   })
@@ -549,10 +617,19 @@ function trimFF(b) {
   return b.subarray(0, n);
 }
 
+// 全量包里引导程序的位置：ESP32-S3 在 0x0；ESP32-S31 在 0x2000，前面 8 KB 是 0xFF。/ Where the full image keeps the
+// bootloader: 0x0 on the ESP32-S3; 0x2000 on the ESP32-S31, after 8 KB of 0xFF.
+function bootOffset(b) {
+  if (b[0] === 0xe9) return 0;
+  if (b.length > 0x2000 && b[0x2000] === 0xe9 && b.subarray(0, 0x2000).every((x) => x === 0xff)) return 0x2000;
+  return -1;
+}
+
 function analyse(bytes) {
   const appOnly = readApp(bytes, 0);
   if (appOnly) return { kind: "app", app: appOnly, appBytes: bytes };
-  if (bytes[0] !== 0xe9) throw new Error(T("不是 ESP32 固件文件。", "Not an ESP32 firmware file."));
+  const boot = bootOffset(bytes);
+  if (boot < 0) throw new Error(T("不是 ESP32 固件文件。", "Not an ESP32 firmware file."));
   const parts = readPartitions(bytes);
   if (!parts.length) throw new Error(T("没找到分区表，请选 -full.bin 或 -upgrade.bin。", "No partition table; pick -full.bin or -upgrade.bin."));
   const nvs = parts.find((p) => p.type === 1 && p.subtype === 2);
@@ -561,7 +638,24 @@ function analyse(bytes) {
     throw new Error(T("分区布局和 TreaderOS 不一样，为安全起见不刷。", "The partition layout differs from TreaderOS; not flashing to be safe."));
   const desc = readApp(bytes, APP_OFFSET);
   if (!desc) throw new Error(T("0x10000 处不是有效的主程序。", "No valid app at 0x10000."));
-  return { kind: "full", app: desc, appBytes: trimFF(bytes.subarray(APP_OFFSET, APP_OFFSET + app.size)) };
+  const bootChip = bytes[boot + 12] | (bytes[boot + 13] << 8);
+  if (bootChip !== desc.chipId)
+    throw new Error(T("引导程序和主程序不是同一种芯片，为安全起见不刷。", "The bootloader and the app are for different chips; not flashing to be safe."));
+  return { kind: "full", boot, app: desc, appBytes: trimFF(bytes.subarray(APP_OFFSET, APP_OFFSET + app.size)) };
+}
+
+// 文件和所选设备对不对得上：芯片 ID，全量包还要看引导程序的位置。对得上返回 null，否则返回原因。/ Whether the file
+// fits the chosen device: the chip ID, and for a full image the bootloader offset. null when it fits, else the reason.
+function mismatch() {
+  const d = dev();
+  if (image.app.chipId !== d.chipId) {
+    const chip = CHIPS[image.app.chipId] || T("未知芯片（ID " + image.app.chipId + "）", "an unknown chip (ID " + image.app.chipId + ")");
+    return T(`这个文件是给 ${chip} 的，所选设备“${devName()}”是 ${d.chip}，不能刷。请换成这台设备的文件，或改选设备。`,
+      `This file is for the ${chip}, but ${devName()} is an ${d.chip}; not flashing. Use this device's file or pick the other device.`);
+  }
+  if (image.kind === "full" && image.boot !== d.boot)
+    return T("全量包里引导程序的位置不对，不是这台设备的全量包。", "The bootloader is in the wrong place for this device's full image.");
+  return null;
 }
 
 /* ---- 方式和文件 / Mode and file ---- */
@@ -572,9 +666,10 @@ function want() { return $("erase").checked ? "erase" : mode; }
 function refresh() {
   document.querySelectorAll(".mode").forEach((m) => m.classList.toggle("on", m.querySelector("input").checked));
   $("confirm").classList.toggle("show", $("erase").checked);
-  const ok = image && !image.error && (want() === "upgrade" || image.kind === "full") && image.app.chipId === 9;
+  const ok = image && !image.error && (want() === "upgrade" || image.kind === "full") && !mismatch();
   $("flashBtn").disabled = busy || !ok || !("serial" in navigator) || ($("erase").checked && !$("confirmBox").checked);
   $("backupBtn").disabled = busy || !("serial" in navigator);
+  $("device").disabled = busy;
 }
 
 function describe() {
@@ -583,7 +678,7 @@ function describe() {
   if (!image) return;
   let msg, ok = false;
   if (image.error) msg = image.error;
-  else if (image.app.chipId !== 9) msg = T("这个文件不是给 ESP32-S3 的，不能刷。", "This file is not for the ESP32-S3.");
+  else if (mismatch()) msg = mismatch();
   else if (want() !== "upgrade" && image.kind !== "full") msg = T("完整安装和擦除设备要用全量包（-full.bin）。", "Full install and erasing need the full image (-full.bin).");
   else {
     ok = true;
@@ -591,7 +686,7 @@ function describe() {
       : want() === "full" ? T("完整安装，保留设置", "full install, settings kept")
       : image.kind === "full" ? T("升级：从全量包里只取主程序", "upgrade: the app from the full image") : T("升级主程序", "upgrade the app");
     const proj = image.app.project && image.app.project !== "TreaderOS" ? T("  ⚠ 工程名不是 TreaderOS", "  ⚠ not a TreaderOS build") : "";
-    msg = `${image.name} · ${image.app.version || "?"} · ${how}${proj}`;
+    msg = `${image.name} · ${devName()} · ${image.app.version || "?"} · ${how}${proj}`;
   }
   d.classList.add(ok ? "ok" : "bad");
   d.textContent = msg;
@@ -619,6 +714,13 @@ $("erase").addEventListener("change", () => {
   describe(); refresh();
 });
 $("confirmBox").addEventListener("change", refresh);
+// 换设备：下载链接、说明和已选文件的核对都跟着变。/ Switching devices updates the links, the notes and the check of the
+// chosen file.
+$("device").addEventListener("change", () => {
+  setDevice($("device").value);
+  describe(); refresh();
+  if (image && !image.error) log((mismatch() ? "× " : "✓ ") + $("drop").textContent);
+});
 const drop = $("drop");
 drop.addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", (e) => e.target.files[0] && loadFile(e.target.files[0]));
@@ -630,10 +732,16 @@ drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove
 // 按方式切出要写的段；除了擦除设备，绝不碰 0x9000～0x10000 的设置区。只有一个程序分区，没有启动记录要清。
 // Slice what to write; only erasing touches the settings area at 0x9000-0x10000. There is one app partition and no boot
 // record to blank.
+// 完整安装从引导程序的位置写起（Metalio 不碰前 8 KB）；Metalio 的“擦除设备”不整片擦除，从 0x0 写入整个全量包。
+// A full install starts at the bootloader (Metalio's first 8 KB stay untouched); Metalio's Erase never wipes the whole
+// chip, it writes the whole full image from 0x0.
 function plan() {
-  if (want() === "erase") return { erase: true, files: [{ data: image.bytes, address: 0 }], label: T("擦除后写入全量包", "Erasing, then writing the full image") };
+  const d = dev();
+  if (want() === "erase") return d.eraseChip
+    ? { erase: true, files: [{ data: image.bytes, address: 0 }], label: T("擦除后写入全量包", "Erasing, then writing the full image") }
+    : { erase: false, files: [{ data: image.bytes, address: 0 }], label: T("从 0x0 写入整个全量包（清空设置区）", "Writing the whole full image from 0x0 (settings area cleared)") };
   if (want() === "full") return { erase: false, label: T("完整安装（保留设置）", "Full install (settings kept)"),
-    files: [{ data: image.bytes.subarray(0, NVS_OFFSET), address: 0 }, { data: image.appBytes, address: APP_OFFSET }] };
+    files: [{ data: image.bytes.subarray(d.boot, NVS_OFFSET), address: d.boot }, { data: image.appBytes, address: APP_OFFSET }] };
   return { erase: false, label: T("升级主程序", "Upgrading the app"), files: [{ data: image.appBytes, address: APP_OFFSET }] };
 }
 
@@ -644,7 +752,15 @@ async function connect() {
   const loader = new ESPLoader({ transport, baudrate: 921600, terminal });
   const chip = await loader.main();
   log(T("芯片：", "Chip: ") + chip);
-  if (!/ESP32-S3/i.test(chip)) throw new Error(T("连接的不是 ESP32-S3（" + chip + "），已停止。", "Not an ESP32-S3 (" + chip + "); stopped."));
+  // 按芯片名精确比对（“ESP32-S3” 不能把 “ESP32-S31” 当成自己）。/ Compare the exact chip name ("ESP32-S3" must not
+  // accept "ESP32-S31").
+  const name = (loader.chip && loader.chip.CHIP_NAME) || String(chip).split(" ")[0];
+  const d = dev();
+  if (name !== d.chip) {
+    try { await transport.disconnect(); } catch {}
+    throw new Error(T(`连接的芯片是 ${name}，所选设备“${devName()}”应该是 ${d.chip}，已停止，什么都没写。请确认设备选对了。`,
+      `The connected chip is ${name}, but ${devName()} should be ${d.chip}; stopped without writing anything. Check the device choice.`));
+  }
   return { transport, loader };
 }
 
@@ -663,7 +779,8 @@ function failed(e) {
 
 $("flashBtn").addEventListener("click", async () => {
   const p = plan();
-  if (p.erase && !confirm(T("会清空设备上的所有设置和原来的 Treader，确定继续？", "This removes all settings and any Treader on the device. Continue?"))) return;
+  if (want() === "erase" && !confirm(T(`会清空“${devName()}”上的所有设置和原来的固件，确定继续？`,
+    `This removes all settings and the existing firmware on ${devName()}. Continue?`))) return;
   busy = true; refresh();
   $("log").textContent = "";
   $("barFill").style.width = "0";
@@ -709,7 +826,7 @@ $("backupBtn").addEventListener("click", async () => {
     }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([out], { type: "application/octet-stream" }));
-    a.download = "read-pico-backup-" + new Date().toISOString().slice(0, 10) + ".bin";
+    a.download = dev().backup + new Date().toISOString().slice(0, 10) + ".bin";
     a.click();
     log(T("备份好了：" + a.download + "。要恢复时用 esptool 从 0x0 写回。", "Saved " + a.download + ". Restore by writing it from 0x0 with esptool."));
     await reboot(link.loader);

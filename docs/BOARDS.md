@@ -100,4 +100,4 @@ firmware.
 | 板型 / Board | 芯片 / Chip | 说明 / Notes |
 | --- | --- | --- |
 | [`read-pico`](../boards/read-pico/README.md) | ESP32-S3 | 小纸 Pico / Read Pico |
-| [`metalio-e-ink4-plus`](../boards/metalio-e-ink4-plus/README.md) | ESP32-S31 | Metalio E-Ink4-Plus；含前光、RTC、浅睡拿起唤醒；桌面/触摸实机确认，完整验收中，不发布 / frontlight, RTC, pickup; desktop/touch confirmed, hardware acceptance in progress |
+| [`metalio-e-ink4-plus`](../boards/metalio-e-ink4-plus/README.md) | ESP32-S31 | Metalio E-Ink4-Plus；含前光、RTC、浅睡拿起唤醒；和小纸 Pico 同版本一起发布，其余实机验收中 / frontlight, RTC, pickup; published with Read Pico under one version, remaining hardware checks in progress |

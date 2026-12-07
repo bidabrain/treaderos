@@ -30,16 +30,27 @@ def changelog():
 def main():
     ver, sha, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
-    latest = f"""main 上最新的 TreaderOS（{ver}，提交 {sha}），一有改动就自动替换。刷机方法见 docs/INSTALL.md。
+    latest = f"""main 上最新的 TreaderOS（{ver}，提交 {sha}），一有改动就自动替换。网页刷机（https://bidabrain.github.io/treaderos/#flash）先选设备，会核对文件和连上的芯片；刷机方法见 docs/INSTALL.md。
 
+**小纸 Pico（ESP32-S3）**
 - `treaderos-{ver}-full.bin`：全量包。**第一次装 TreaderOS 必须擦除设备后写全量包**（网页刷机选“完整安装”并勾“擦除设备”），TreaderOS 的分区表和其他固件不同。
 - `treaderos-{ver}-upgrade.bin`：升级包，写到 0x10000；设置、Wi-Fi 和卡上数据都保留。
+
+**Metalio E-Ink4-Plus（ESP32-S31）**
+- `treaderos-metalio-e-ink4-plus-{ver}-full.bin`：全量包，**从 0x0 写**（引导程序在包里 0x2000 处）。第一次装先备份整片 Flash，网页刷机选“完整安装”并勾“擦除设备”；不要整片擦除。
+- `treaderos-metalio-e-ink4-plus-{ver}-upgrade.bin`：升级包，写到 0x10000；设置、Wi-Fi 和卡上数据都保留。
+
+**两块板通用**
 - `treaderos-{ver}-sdcard.zip`：TF 卡文件（字体、拼音词库、自带应用）。第一次装解压到 FAT32 TF 卡根目录。
 - `treaderos-{ver}-apps.zip`：官方应用包，每个应用最新的 `.tpk`（宿主和设备用同一个包）：在宿主面板上传，或拷进 TF 卡 `Apps/.inbox/`。
 
-The latest TreaderOS on main, replaced on every change; see docs/INSTALL.md. `-full.bin`: the first install must
-erase the device, then write the full image (TreaderOS has its own partition table). `-upgrade.bin` at
-0x10000: upgrade, keeping settings and data. `-sdcard.zip`: unzip to the root of a FAT32 TF card on first install. `-apps.zip`: the
+The latest TreaderOS on main, replaced on every change. The web flasher (https://bidabrain.github.io/treaderos/#flash)
+asks for the device first and checks the file and the connected chip; see docs/INSTALL.md. Read Pico (ESP32-S3):
+`treaderos-{ver}-full.bin` (the first install must erase the device, then write the full image; TreaderOS has its own
+partition table) and `treaderos-{ver}-upgrade.bin` (at 0x10000, settings and data kept). Metalio E-Ink4-Plus
+(ESP32-S31): `treaderos-metalio-e-ink4-plus-{ver}-full.bin`, written from 0x0 (the bootloader sits at 0x2000 inside it;
+back up the whole flash first and do not erase the whole chip) and `treaderos-metalio-e-ink4-plus-{ver}-upgrade.bin`
+(at 0x10000). For both: `-sdcard.zip`, unzipped to the root of a FAT32 TF card on first install, and `-apps.zip`, the
 official app packages (one `.tpk` serves host and device), uploaded in the host panel or copied into Apps/.inbox/."""
     fixed = f"""TreaderOS {ver} 第一次构建。之后同一版本号上的修改只更新“最新构建”（treaderos-latest）。刷机方法见 docs/INSTALL.md。
 First build of TreaderOS {ver}; later changes under the same version only update
