@@ -6,10 +6,10 @@
 Status: in use. This file covers the system design and trade-offs; see [INSTALL.md](INSTALL.md) to install and
 [BUILD.md](BUILD.md) to build and test. Section 15 shows where each phase stands.
 
-TreaderOS 是给小纸 Pico（Read Pico）做的全新固件：系统只提供硬件、渲染和运行时，所有功能都是 JS 应用。
+TreaderOS 是给小纸 Pico（Read Pico）做的全新固件，后来也支持 Metalio E-Ink4-Plus（板级差异见 [BOARDS.md](BOARDS.md)）：系统只提供硬件、渲染和运行时，所有功能都是 JS 应用。
 同一个应用包同时放在服务器和设备上：设备跑界面和本地逻辑，服务器跑重活；包版本一样时只传内容，不一样时自动更新；离线时用设备上已装的版本继续跑。
 
-TreaderOS is a new firmware for Read Pico: the system provides hardware, rendering and a runtime, and every feature is
+TreaderOS is a new firmware for Read Pico, later also Metalio E-Ink4-Plus (board differences in [BOARDS.md](BOARDS.md)): the system provides hardware, rendering and a runtime, and every feature is
 a JS app. One app package lives on both the server and the device: the device runs the UI and local logic, the server
 does the heavy work; with matching versions only content travels, otherwise the app updates itself; offline, the
 installed version keeps running.
@@ -790,4 +790,4 @@ P0–P2 是可行性验证：如果 P2 实测 JS 堆和原生组件在 8 MB PSRA
 4. **语言**：Treader 是中英文两版固件；TreaderOS 建议做成一个固件、设置里切换语言（内置字体已覆盖中英文），应用用 `i18n/` 自带翻译。
 5. **验证器这类需要硬件密钥的应用**：是否开放 `keystore` 权限，还是做成系统功能。
 6. **许可证**：系统代码和官方应用 Apache-2.0；社区应用随仓库也用 Apache-2.0（见 CONTRIBUTING.md）。
-7. **项目名**：TreaderOS 暂作仓库名；对外产品文案仍用“小纸 Pico / Read Pico”。
+7. **项目名**：TreaderOS 暂作仓库名；对外产品文案写“小纸 Pico / Read Pico 和 Metalio E-Ink4-Plus”。

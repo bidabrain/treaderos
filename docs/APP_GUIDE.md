@@ -1,8 +1,8 @@
 # TreaderOS 应用开发指南 / App developer guide
 
-这份文档写给想给 小纸 Pico（Read Pico）上的 TreaderOS 做应用的人：从零开始，做一个应用要写什么、设备上能用哪些界面积木和接口、宿主（NAS 上的 Docker）能提供哪些能力、TF 卡和宿主上的文件放在哪、怎么读写、怎么打包安装。设计背后的理由见 [DESIGN.md](DESIGN.md)。
+这份文档写给想给 TreaderOS（跑在小纸 Pico / Read Pico 和 Metalio E-Ink4-Plus 上）做应用的人：从零开始，做一个应用要写什么、设备上能用哪些界面积木和接口、宿主（NAS 上的 Docker）能提供哪些能力、TF 卡和宿主上的文件放在哪、怎么读写、怎么打包安装。设计背后的理由见 [DESIGN.md](DESIGN.md)。
 
-This guide is for anyone building apps for TreaderOS on Read Pico, from scratch: what an app consists of, the UI blocks and device APIs, what the host (Docker on a NAS) provides, where files live on the TF card and the host and how to read and write them, and how to package and install. The reasoning behind the design is in [DESIGN.md](DESIGN.md). The guide is written in Chinese; the code samples and API names read the same in any language.
+This guide is for anyone building apps for TreaderOS on Read Pico and Metalio E-Ink4-Plus, from scratch: what an app consists of, the UI blocks and device APIs, what the host (Docker on a NAS) provides, where files live on the TF card and the host and how to read and write them, and how to package and install. The reasoning behind the design is in [DESIGN.md](DESIGN.md). The guide is written in Chinese; the code samples and API names read the same in any language.
 
 完整的例子看 [官方应用](../apps/README.md)（每个都标了适合参考哪方面）；写好了想放进仓库，见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 

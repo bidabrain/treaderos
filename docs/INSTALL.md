@@ -21,10 +21,12 @@ online apps: Tomato, WeRead, Xiaohongshu, Weibo, X and WEBTOON).
 
 | 文件 / File | 用途 / Use |
 | --- | --- |
-| `treaderos-<版本>-full.bin` | 全量包，第一次装用 / Full image for a first install |
-| `treaderos-<版本>-upgrade.bin` | 升级包 / Upgrade |
-| `treaderos-<版本>-sdcard.zip` | TF 卡文件 / TF card files |
-| `treaderos-<版本>-apps.zip` | 官方应用包（宿主和设备用同一个 `.tpk`）/ Official app packages (one `.tpk` serves host and device) |
+| `treaderos-<版本>-full.bin` | 小纸 Pico 的全量包，第一次装用 / Read Pico full image for a first install |
+| `treaderos-<版本>-upgrade.bin` | 小纸 Pico 的升级包 / Read Pico upgrade |
+| `treaderos-metalio-e-ink4-plus-<版本>-full.bin` | Metalio 的全量包，第一次装用，从 0x0 写 / Metalio full image for a first install, written from 0x0 |
+| `treaderos-metalio-e-ink4-plus-<版本>-upgrade.bin` | Metalio 的升级包 / Metalio upgrade |
+| `treaderos-<版本>-sdcard.zip` | TF 卡文件，两种设备通用 / TF card files, for both devices |
+| `treaderos-<版本>-apps.zip` | 官方应用包（宿主和设备用同一个 `.tpk`），两种设备通用 / Official app packages (one `.tpk` serves host and device), for both devices |
 
 ## 2. 刷固件 / Flash the firmware
 
@@ -40,17 +42,15 @@ lists the changes and a QR code for the web flasher. Use the upgrade to keep set
 
 ### 网页刷机（推荐）/ In the browser (recommended)
 
-用电脑上的 Chrome 或 Edge 打开 [项目主页](https://bidabrain.github.io/treaderos/#flash)，先选设备，拖入下载的固件，选一种方式
-（下表是小纸 Pico；Metalio 的“擦除设备”不整片擦除，而是从 0x0 写入整个全量包，设置区一起清空）：
+用电脑上的 Chrome 或 Edge 打开 [项目主页](https://bidabrain.github.io/treaderos/#flash)，先选设备，拖入下载的固件，选一种方式：
 / Open the [project page](https://bidabrain.github.io/treaderos/#flash) in desktop Chrome or Edge, pick the device, drop
-the firmware and choose a mode (the table is for Read Pico; on Metalio, Erase writes the whole full image from 0x0,
-clearing the settings area, instead of erasing the whole chip):
+the firmware and choose a mode:
 
 | 方式 / Mode | 写什么 / Writes | 设置 / Settings | 用全量包还是升级包 / File |
 | --- | --- | --- | --- |
 | 升级 / Upgrade | 只有主程序 / The app only | 保留 / Kept | 两个都行 / Either |
 | 完整安装 / Full install | 引导程序、分区表、主程序，跳过设置区 / Bootloader, partition table, app; skips settings | 保留 / Kept | 全量包 / Full image |
-| 擦除设备 / Erase the device | 先清空整片 Flash，再写全量包 / Clears the whole flash, then the full image | **全部删除** / **All removed** | 全量包 / Full image |
+| 擦除设备 / Erase the device | 小纸 Pico：先清空整片 Flash，再写全量包；Metalio：从 0x0 写入整个全量包，设置区一起清空 / Read Pico: clears the whole flash, then the full image; Metalio: the whole full image from 0x0, clearing the settings area | **全部删除** / **All removed** | 全量包 / Full image |
 
 **第一次刷 TreaderOS 必须用全量包、选“完整安装”并勾选“擦除设备”。** TreaderOS 有自己的分区表（见下），和 Treader 等其他
 固件不一样，不擦除直接刷可能起不来。以后升级只用升级包；系统出问题时也可以再擦除重装。TF 卡上的文件都不受影响。
@@ -62,7 +62,7 @@ card are never touched.
 
 | 地址 / Offset | 大小 / Size | 内容 / Contents |
 | --- | --- | --- |
-| 0x0 | 32 KB | 引导程序 / Bootloader |
+| 0x0（Metalio 是 0x2000）/ 0x0 (0x2000 on Metalio) | 到 0x8000 / up to 0x8000 | 引导程序 / Bootloader |
 | 0x8000 | 4 KB | 分区表 / Partition table |
 | 0x9000 | 28 KB | NVS：配对令牌、Wi-Fi 钥匙等设置 / NVS: settings such as the pairing token and Wi-Fi key |
 | 0x10000 | 到 16 MB 末尾 / to the end | 主程序（唯一的程序分区）/ The app (the only app partition) |
@@ -74,6 +74,8 @@ card are never touched.
 
 With [esptool](https://docs.espressif.com/projects/esptool/) (`pip install esptool`); replace `COM6` with your port.
 **Back up the whole flash first** (16 MB, a few minutes):
+
+**小纸 Pico / Read Pico：**
 
 ```
 python -m esptool --chip esp32s3 -p COM6 read-flash 0 0x1000000 backup.bin
@@ -91,10 +93,23 @@ python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash --erase-all 0x0 t
 python -m esptool --chip esp32s3 -p COM6 -b 460800 write-flash 0x10000 treaderos-<版本>-upgrade.bin
 ```
 
-用 esptool 时不要把全量包当升级写：全量包里设置区是空白，从 0x0 整个写进去等于清空设置。
+**Metalio E-Ink4-Plus：** 芯片写 `esp32s31`；全量包写到 0x0，**不要加 `--erase-all`**（引导程序在包里 0x2000 处，包里的设置区
+是空白，写进去就清空了原厂设置）。先备份，原厂分区表不同，只有这份备份能恢复原厂固件。/ Use chip `esp32s31`; write the
+full image to 0x0 **without `--erase-all`** (the bootloader sits at 0x2000 inside it, and its blank settings area clears
+the stock settings). Back up first: the stock partition table differs and only this backup restores the stock firmware.
+
+```
+python -m esptool --chip esp32s31 -p COM6 read-flash 0 0x1000000 metalio-backup.bin
+python -m esptool --chip esp32s31 -p COM6 -b 460800 write-flash 0x0 treaderos-metalio-e-ink4-plus-<版本>-full.bin
+python -m esptool --chip esp32s31 -p COM6 -b 460800 write-flash 0x10000 treaderos-metalio-e-ink4-plus-<版本>-upgrade.bin
+```
+
+（第二条是第一次安装，第三条是以后升级。/ The second line is the first install, the third a later upgrade.）
+
+用 esptool 时不要把全量包当升级写：全量包里设置区是空白，从 0x0 整个写进去等于清空设置。两种设备的文件不能混用。
 
 Do not write the full image from 0x0 to upgrade with esptool: its settings area is blank, so writing it whole clears
-the settings.
+the settings. Never mix the two devices' files.
 
 > 想换回 Treader：用 Treader 自己的刷机方式擦除后重装，它的分区表会一起写回。
 > To go back to Treader, erase and reinstall with Treader's own flasher, which writes its partition table back.
@@ -129,5 +144,9 @@ address under **Settings › Host** on the device, pair and approve it in the ho
   desktop first; try a data-capable cable.
 - **刷完起不来或还是旧固件**：第一次安装没擦除。用全量包、勾“擦除设备”重刷一次。/ Does not boot, or still the old
   firmware: the first install was not erased. Flash the full image again with "Erase the device" ticked.
+- **网页提示文件或芯片对不上**：设备选错了，或者下载的是另一种设备的固件（Metalio 的文件名带 `metalio-e-ink4-plus`）。
+  改选设备或换对应的文件；两种设备的固件不能混刷。/ The web flasher says the file or chip does not match: the wrong
+  device is chosen, or the firmware is for the other device (Metalio's files have `metalio-e-ink4-plus` in the name).
+  Pick the right device or file; the two devices' firmware must never be mixed.
 - **缺字、不能输入中文**：TF 卡文件没复制，或复制的是 `sdcard` 文件夹本身而不是里面的内容。/ Missing glyphs or no
   Chinese input: the card files are missing or nested one folder too deep.

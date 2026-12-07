@@ -4,18 +4,25 @@
 
 <p align="center"><b>墨水屏阅读器的嵌入式开放应用系统 · An embedded open app system for e-ink readers</b></p>
 
-TreaderOS 是运行在小纸 Pico（Read Pico）上的嵌入式开放应用系统：直接跑在 ESP32-S3 微控制器上，系统本身只管硬件、显示和
-应用运行，**看书、漫画、番茄、微信读书、小红书、微博、X……每个功能都是一个可以单独安装、更新、卸载的应用**。
+TreaderOS 是运行在小纸 Pico（Read Pico）和 Metalio E-Ink4-Plus 上的嵌入式开放应用系统：直接跑在 ESP32-S3 / ESP32-S31
+微控制器上，系统本身只管硬件、显示和应用运行，**看书、漫画、番茄、微信读书、小红书、微博、X……每个功能都是一个可以单独安装、更新、卸载的应用**。
 
-TreaderOS is an embedded open app system for Read Pico, running directly on its ESP32-S3 microcontroller. The system
+TreaderOS is an embedded open app system for Read Pico and Metalio E-Ink4-Plus, running directly on their ESP32-S3 /
+ESP32-S31 microcontrollers. The system
 only handles the hardware, the display and running apps; **books, comics, Tomato, WeRead, Xiaohongshu, Weibo, X and
 everything else are apps you install, update and remove on their own**.
 
-另提供 [Metalio E-Ink4-Plus 的实验性适配](boards/metalio-e-ink4-plus/README.md)，含前光、RTC 与拿起唤醒；
-目前通过编译和主机检查，桌面与触摸已实机确认，完整硬件验收中；测试包与小纸 Pico 固件不能混刷。
+| 设备 / Device | 芯片 / Chip | 说明 / Notes |
+| --- | --- | --- |
+| 小纸 Pico（Read Pico） | ESP32-S3 | [板型说明 / Board notes](boards/read-pico/README.md) |
+| Metalio E-Ink4-Plus | ESP32-S31 | 含前光、RTC、拿起唤醒；部分项目仍在实机验收 / Frontlight, RTC, pickup wake; some hardware checks still in progress — [板型说明 / Board notes](boards/metalio-e-ink4-plus/README.md) |
 
-An experimental Metalio E-Ink4-Plus port includes frontlight, RTC and pickup wake. Builds and host checks pass;
-hardware validation is pending. Its test images are separate from Read Pico firmware.
+两种设备用同一个版本号一起发布，但固件文件各是各的，不能混刷（文件名带 `metalio-e-ink4-plus` 的是 Metalio 的）。
+[网页刷机](https://bidabrain.github.io/treaderos/#flash)先选设备，会核对文件和连上的芯片。
+
+Both devices are released together under one version, but each has its own firmware files and they must not be mixed
+(Metalio's have `metalio-e-ink4-plus` in the name). The [web flasher](https://bidabrain.github.io/treaderos/#flash) asks
+for the device and checks the file and the connected chip.
 
 ## 设计理念 / Design
 
