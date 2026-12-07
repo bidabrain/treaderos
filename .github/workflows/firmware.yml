@@ -27,6 +27,15 @@ on:
 permissions:
   contents: write
 
+# 同一分支一次只跑一个：几次推送挨得很近时后来的排队，不会两次同时删建 treaderos-latest 撞在一起（排着的又来一个新的，
+# 旧的那个排队的会被替掉，反正最新的那次会发布）。正在跑的不取消，免得发布到一半停下。/ One run per branch at a time:
+# pushes close together queue instead of two runs deleting and recreating treaderos-latest at once (a newer queued run
+# replaces an older queued one, and the newest publishes anyway). A running one is never cancelled, so a publish is not
+# cut off halfway.
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   board-tests:
     runs-on: ubuntu-latest
