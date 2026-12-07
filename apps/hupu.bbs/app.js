@@ -201,12 +201,12 @@ async function openPost(b) {
   const file = postPath(b.id);
   const have = !!fs.stat(file);
   const page = { kind: "post", post: b, tab: 1, replies: null };
-  if (have && os.now() - (cachedAt[b.id] || 0) < POST_FRESH) {
+  if (have && Date.now() - (cachedAt[b.id] || 0) < POST_FRESH) {
     stack.push(page);
     return readBody(page);
   }
   // 纯文字的帖子两小时内直接显示卡上存的。/ A text-only post kept within two hours shows straight from the card.
-  const keptText = !have && os.now() - (textAt[b.id] || 0) < POST_FRESH && keptReplies(b.id);
+  const keptText = !have && Date.now() - (textAt[b.id] || 0) < POST_FRESH && keptReplies(b.id);
   if (keptText && Array.isArray(keptText.body)) {
     page.replies = keptText;
     page.tab = 0;
@@ -235,7 +235,7 @@ async function openPost(b) {
       page.replies = { lights: r.lights || [], list: r.list || [], replies: r.replies || 0, body: r.body };
       page.tab = 0;
       fs.writeText(replyPath(b.id), JSON.stringify(page.replies));
-      textAt[b.id] = os.now();
+      textAt[b.id] = Date.now();
       const ids = Object.keys(textAt).sort((x, y) => textAt[y] - textAt[x]);
       for (const id of ids.slice(100)) delete textAt[id];
       save();
@@ -253,7 +253,7 @@ async function openPost(b) {
     // 帖子重新取了，回复也换新的。/ A refetched post gets fresh replies too.
     fs.remove(replyPath(b.id));
     cached = [b.id, ...cached.filter((x) => x !== b.id)];
-    cachedAt[b.id] = os.now();
+    cachedAt[b.id] = Date.now();
     trimCache();
     save();
   } catch (e) {

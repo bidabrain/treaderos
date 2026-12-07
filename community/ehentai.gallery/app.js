@@ -130,7 +130,7 @@ const coverOf = (g) => (fs.stat(coverPath(g.gid)) ? coverPath(g.gid) : undefined
 function addToShelf(g) {
   let s = shelfOf(g.gid);
   if (!s) {
-    s = { gid: g.gid, token: g.token, site, title: titleOf(g), pages: g.pages, thumb: g.thumb, got: [], read: { vol: 0, offset: 0 }, last: 0, at: os.now() };
+    s = { gid: g.gid, token: g.token, site, title: titleOf(g), pages: g.pages, thumb: g.thumb, got: [], read: { vol: 0, offset: 0 }, last: 0, at: Date.now() };
     shelf.unshift(s);
   }
   for (let v = 0; v < vols(s.pages); v++) if (!s.got.includes(v) && !queue.some((q) => q.gid === s.gid && q.vol === v)) queue.push({ gid: s.gid, vol: v });
@@ -202,7 +202,7 @@ function resume() {
 /* ---- 阅读和删除 / Reading and deleting ---- */
 
 async function readVol(s, vol, offset) {
-  s.last = os.now();
+  s.last = Date.now();
   save();
   const r = await ui.read({
     src: volPath(s.gid, vol),

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#eeeee8">
-<meta name="description" content="在 NAS 上用 Docker 部署 TreaderOS 宿主，装应用、和小纸 Pico 配对、开外网访问。">
+<meta name="description" content="在 NAS 上用 Docker 部署 TreaderOS 宿主，装应用、和设备（小纸 Pico 或 Metalio E-Ink4-Plus）配对、开外网访问。">
 <link rel="icon" href="img/icon.png">
 <title>部署宿主 — TreaderOS</title>
 <style>
@@ -340,8 +340,8 @@ docker compose up -d</code></pre>
       <li lang="en">The status turns to 已连接 and shows the public address. If either admin step is missing the status says which; once fixed it connects by itself within seconds, no restart.</li>
       <li lang="zh">回到后台 <b>Machines</b>，找到 <code>treaderos-host</code>，点 <b>⋯ › Disable key expiry</b>，不然 180 天后要重新登录。</li>
       <li lang="en">Back in the admin console, open <b>Machines</b>, find <code>treaderos-host</code> and click <b>⋯ › Disable key expiry</b>, or you will have to log in again after 180 days.</li>
-      <li lang="zh">用手机流量（别开 Tailscale App）打开 <code>https://treaderos-host.xxx.ts.net/healthz</code>，看到 <code>{"ok":true,...}</code> 就通了（第一次要等证书签发，可能要一两分钟，超时就过一会儿再刷新）。再把这个地址填到小纸 Pico 的 <b>设置 › 宿主</b>，重新配对。</li>
-      <li lang="en">On mobile data (with the Tailscale app off) open <code>https://treaderos-host.xxx.ts.net/healthz</code>; <code>{"ok":true,...}</code> means it works (the first request waits for the certificate, which can take a minute or two; refresh a little later if it times out). Then put the address in Read Pico's <b>Settings › Host</b> and pair again.</li>
+      <li lang="zh">用手机流量（别开 Tailscale App）打开 <code>https://treaderos-host.xxx.ts.net/healthz</code>，看到 <code>{"ok":true,...}</code> 就通了（第一次要等证书签发，可能要一两分钟，超时就过一会儿再刷新）。再把这个地址填到设备的 <b>设置 › 宿主</b>，重新配对。</li>
+      <li lang="en">On mobile data (with the Tailscale app off) open <code>https://treaderos-host.xxx.ts.net/healthz</code>; <code>{"ok":true,...}</code> means it works (the first request waits for the certificate, which can take a minute or two; refresh a little later if it times out). Then put the address in the device's <b>Settings › Host</b> and pair again.</li>
     </ol>
     <ul>
       <li lang="zh">地址固定。暂停：面板选“关闭”（以后再开地址不变）；退出登录：面板“退出 Tailscale 登录”；彻底删除：后台 Machines 里删掉 <code>treaderos-host</code>（重新登录前先删旧的，不然新的会叫 <code>treaderos-host-1</code>，地址也变）。</li>

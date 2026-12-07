@@ -5,11 +5,13 @@ idf_component_register(
         "metalio_sleep.c"
         "metalio_audio.c"
         "metalio_vcom.c"
+        "metalio_vcom_cache.c"
         "metalio_sound.c"
     REQUIRES
         tos_board
     PRIV_REQUIRES
         tos_net
+        nvs_flash
         epdiy
         e0470_epaper_waveform
         tps65185

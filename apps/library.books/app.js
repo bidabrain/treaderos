@@ -150,13 +150,13 @@ async function open(b) {
     offset: p.offset || 0,
     px: storage.get("px", 40),
     onProgress(x) {
-      pos[b.file] = { ...x, t: os.now() };
+      pos[b.file] = { ...x, t: Date.now() };
       save();
     },
   }).catch((e) => ({ error: /bad path/.test(e.message) ? "文件名太长，打不开（固件限制路径 160 字节，约 50 个汉字）。把文件夹或文件名改短一点再试" : e.message }));
   if (r.error) note = "打不开《" + b.title + "》：" + r.error;
   else {
-    pos[b.file] = { ...r, t: os.now() };
+    pos[b.file] = { ...r, t: Date.now() };
     storage.set("px", r.px);
     save();
     note = "";

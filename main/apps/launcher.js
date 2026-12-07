@@ -753,7 +753,7 @@ function updatePage() {
     body.push({ type: "button", text: "再查一次", onTap: checkUpdate });
   } else {
     body.push({ type: "row", text: "最新版本", value: update.version });
-    body.push({ type: "text", text: "有新版本。请在电脑上打开下面的网页，用“升级”刷机（设置、Wi-Fi 和卡上数据都保留）；也可以用手机扫码打开。" });
+    body.push({ type: "text", text: "有新版本。请在电脑上打开下面的网页，" + (info.device ? "设备选“" + info.device + "”，" : "") + "用“升级”刷机（设置、Wi-Fi 和卡上数据都保留）；也可以用手机扫码打开。" });
     body.push({ type: "qr", value: FLASH_URL, size: 300 });
     body.push({ type: "text", text: "bidabrain.github.io/treaderos" });
     if (update.notes.length) {

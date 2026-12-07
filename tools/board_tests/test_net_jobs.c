@@ -31,26 +31,46 @@ int main(void) {
     assert(!tos_net_jobs_cancelled(next,true));
     tos_net_jobs_finish(); // failed queue-send rollback uses same release
     assert(tos_net_suspend(0));
-    tos_net_jobs_reap();tos_net_jobs_reap();tos_net_jobs_reap();
+    tos_net_jobs_reap(false);tos_net_jobs_reap(false);tos_net_jobs_reap(false);
     tos_net_resume();
     // Reserving result slots must prevent a full done queue from blocking the
     // only worker while additional cancelled jobs still need draining.
-    tos_net_epoch_t generations[8];
-    for(int i=0;i<8;i++) assert(tos_net_jobs_acquire(&generations[i],false));
-    for(int i=0;i<7;i++) tos_net_jobs_finish(); // seven unconsumed results
-    assert(!tos_net_jobs_acquire(&next,false)); // the eighth result slot is reserved
+    // JS can simultaneously own eight promises and four frame fetches; transfer
+    // setup needs a thirteenth ordinary slot without borrowing teardown's slot.
+    tos_net_epoch_t generations[13];
+    for (int i = 0; i < 8; i++) assert(tos_net_jobs_acquire(&generations[i], false));
+    for (int i = 8; i < 12; i++) assert(tos_net_jobs_acquire(&generations[i], false));
+    assert(tos_net_jobs_acquire(&generations[12], false));
+    for (int i = 0; i < 12; i++) tos_net_jobs_finish(); // twelve unconsumed results
+    assert(!tos_net_jobs_acquire(&next,false)); // each accepted job owns a result slot
     tos_net_epoch_t cleanup;
     assert(tos_net_jobs_acquire(&cleanup,true)); // mandatory LINK0 reserved slot
     assert(!tos_net_jobs_acquire(&next,true));
-    tos_net_jobs_finish();tos_net_jobs_reap(); // teardown completed
+    tos_net_jobs_finish();tos_net_jobs_reap(true); // teardown completed
     finish_on_delay=true;assert(tos_net_suspend(20));
     tos_net_resume();
     assert(tos_net_jobs_cancelled(first,false)); // stale scans/links stay cancelled
-    job_t stop={.method="LINK0",.gen=first},start={.method="LINK2",.gen=first};
+    job_t stop={.method="LINK0",.gen=first,.cleanup=true},start={.method="LINK2",.gen=first};
     assert(!job_cancelled(&stop) && job_cancelled(&start));
-    for(int i=0;i<8;i++) tos_net_jobs_reap();
+    // An operation name is not authority to ignore sleep cancellation.
+    job_t ordinary = {.method = "LINK0", .gen = first};
+    assert(job_cancelled(&ordinary));
+    for(int i=0;i<13;i++) tos_net_jobs_reap(false);
     assert(tos_net_jobs_acquire(&next,false));
-    tos_net_jobs_rollback(); // failed enqueue releases pending AND result slot
+    tos_net_jobs_rollback(false); // failed enqueue releases pending AND result slot
     assert(tos_net_suspend(0));tos_net_resume();
+    // Teardown may arrive first. It must not consume any of the thirteen
+    // ordinary slots, and there is exactly one cleanup slot in either order.
+    assert(tos_net_jobs_acquire(&cleanup, true));
+    assert(!tos_net_jobs_acquire(&next, true));
+    for (int i = 0; i < 13; i++) assert(tos_net_jobs_acquire(&generations[i], false));
+    assert(!tos_net_jobs_acquire(&next, false));
+    assert(!tos_net_jobs_acquire(&next, true));
+    tos_net_jobs_finish(); tos_net_jobs_reap(true); // first result belongs to cleanup
+    assert(!tos_net_jobs_acquire(&next, false)); // reaping cleanup creates no ordinary slot
+    assert(tos_net_jobs_acquire(&cleanup, true));
+    tos_net_jobs_rollback(true);
+    for (int i = 0; i < 13; i++) { tos_net_jobs_finish(); tos_net_jobs_reap(false); }
+    assert(tos_net_suspend(0)); tos_net_resume();
     puts("Network admission, cancellation, drain timeout and resume passed");
 }

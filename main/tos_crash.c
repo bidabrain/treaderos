@@ -78,6 +78,18 @@ static const char* reason_name(esp_reset_reason_t r) {
     }
 }
 
+static void clear_crumb(void) {
+    memset(&s_crumb,0,sizeof(s_crumb));
+    s_crumb.magic=CRUMB_MAGIC;
+}
+
+void tos_crash_boot_begin(void) {
+    // Run before board/display/helper bring-up. A failure in this new boot
+    // must not inherit the previous normal shutdown's app or sleep phase.
+    // An abnormal reset retains its original evidence for the later SD report.
+    if(!reason_name(esp_reset_reason())) clear_crumb();
+}
+
 // 文件太大：只留后一半。/ Too large: keep the newer half.
 static void trim(void) {
     struct stat st;
@@ -110,7 +122,9 @@ void tos_crash_report(bool card) {
     const char* why = reason_name(r);
     const bool have = s_crumb.magic == CRUMB_MAGIC;
     if (!why) {
-        if (have) s_crumb.boots = 0;
+        // A normal reboot/deep wake begins a new lifetime. Until the first
+        // launch there is no current app or phase, even if RTC RAM survived.
+        clear_crumb();
         ESP_LOGI(TAG, "reset reason %d", (int)r);
         return;
     }

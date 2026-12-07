@@ -8,26 +8,48 @@
 
 static portMUX_TYPE s_gate=portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_generation,s_sleep_generation;
-static unsigned s_pending,s_outstanding;
+static unsigned s_pending,s_outstanding,s_regular_outstanding;
 static bool s_paused;
 
-bool tos_net_jobs_acquire(tos_net_epoch_t* generation,bool cleanup) {
+static bool jobs_acquire(tos_net_epoch_t* generation, bool cleanup, bool setup) {
     portENTER_CRITICAL(&s_gate);
-    const bool ok=!s_paused && s_outstanding<(cleanup ? TOS_NET_RESULT_CAPACITY : TOS_NET_JOB_LIMIT);
-    if(ok) { ++s_pending;++s_outstanding;*generation=(tos_net_epoch_t){s_generation,s_sleep_generation}; }
+    const bool no_cleanup = s_outstanding == s_regular_outstanding;
+    const bool class_available = cleanup ? no_cleanup : s_regular_outstanding < TOS_NET_JOB_LIMIT;
+    // A teardown queued before a new setup cannot release that new session.
+    // Keep its result slot free before admitting any new link setup.
+    const bool ok = !s_paused && s_outstanding < TOS_NET_RESULT_CAPACITY && class_available && (!setup || no_cleanup);
+    if (ok) {
+        ++s_pending;
+        ++s_outstanding;
+        if (!cleanup) ++s_regular_outstanding;
+        *generation = (tos_net_epoch_t){s_generation, s_sleep_generation};
+    }
     portEXIT_CRITICAL(&s_gate);
     return ok;
+}
+bool tos_net_jobs_acquire(tos_net_epoch_t* generation, bool cleanup) {
+    return jobs_acquire(generation, cleanup, false);
+}
+bool tos_net_jobs_acquire_setup(tos_net_epoch_t* generation) {
+    return jobs_acquire(generation, false, true);
 }
 void tos_net_jobs_finish(void) {
     portENTER_CRITICAL(&s_gate);
     --s_pending;
     portEXIT_CRITICAL(&s_gate);
 }
-void tos_net_jobs_reap(void) {
-    portENTER_CRITICAL(&s_gate);--s_outstanding;portEXIT_CRITICAL(&s_gate);
+void tos_net_jobs_reap(bool cleanup) {
+    portENTER_CRITICAL(&s_gate);
+    --s_outstanding;
+    if (!cleanup) --s_regular_outstanding;
+    portEXIT_CRITICAL(&s_gate);
 }
-void tos_net_jobs_rollback(void) {
-    portENTER_CRITICAL(&s_gate);--s_pending;--s_outstanding;portEXIT_CRITICAL(&s_gate);
+void tos_net_jobs_rollback(bool cleanup) {
+    portENTER_CRITICAL(&s_gate);
+    --s_pending;
+    --s_outstanding;
+    if (!cleanup) --s_regular_outstanding;
+    portEXIT_CRITICAL(&s_gate);
 }
 bool tos_net_jobs_cancelled(tos_net_epoch_t generation,bool cancellable) {
     portENTER_CRITICAL(&s_gate);

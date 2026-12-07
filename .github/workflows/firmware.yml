@@ -3,13 +3,16 @@
 # 编译 TreaderOS 固件并发布（照 Treader 的做法）：用真机的产品配置（sdkconfig.defaults）编译，main 上有改动就发布：
 #   - “最新构建”（tag treaderos-latest）每次替换成这次的；
 #   - 版本号（CMakeLists.txt 的 PROJECT_VER）第一次出现时，另外发布一个固定的 treaderos-v<版本号>。
-# 发布的文件：全量包（bootloader、分区表、主程序合成一个，约 3 MB，第一次安装擦除后写）、升级包（只有主程序，
-# 写到 0x10000，设置和数据保留）、TF 卡文件包、官方应用包。PR 只编译、上传构建产物。
+# 两块板（小纸 Pico、Metalio E-Ink4-Plus）用同一个版本号一起发布。发布的文件：每块板的全量包（bootloader、分区表、
+# 主程序合成一个，从 0x0 写）和升级包（只有主程序，写到 0x10000，设置和数据保留），两块板共用的 TF 卡文件包、
+# 官方应用包。PR 只编译、上传构建产物。
 # Build and publish the TreaderOS firmware (as Treader does) with the product configuration (sdkconfig.defaults).
 # Every change on main publishes: the rolling "latest build" (tag treaderos-latest) is replaced each time, and a
-# permanent treaderos-v<version> release is added the first time a PROJECT_VER appears. Files: the full image
-# (bootloader, partition table and app merged, about 3 MB, written after erasing on a first install),
-# the upgrade (app only, written at 0x10000, settings and data kept), the TF card pack and the official app packages. Pull requests only build and upload the artifacts.
+# permanent treaderos-v<version> release is added the first time a PROJECT_VER appears. Both boards (Read Pico and
+# Metalio E-Ink4-Plus) are published together under one version. Files: per board, the full image (bootloader,
+# partition table and app merged, written from 0x0) and the upgrade (app only, written at 0x10000, settings and data
+# kept); shared by both, the TF card pack and the official app packages. Pull requests only build and upload the
+# artifacts.
 name: firmware
 
 on:
@@ -36,9 +39,8 @@ jobs:
           python3 tools/wifi_tests/run.py
           node tools/board_tests/test_launcher.js
 
-  # Metalio E-Ink4-Plus（ESP32-S31）：完整实机验收未完成，只编译、上传构建产物给测试用，不发布。
-  # Metalio E-Ink4-Plus (ESP32-S31): full hardware acceptance pending, so build and upload the artifacts for testing only;
-  # nothing is published.
+  # Metalio E-Ink4-Plus（ESP32-S31）：和小纸 Pico 并行编译，打好的两个文件交给 build 一起发布。/ Metalio
+  # E-Ink4-Plus (ESP32-S31): built alongside Read Pico; its two files are handed to the build job, which publishes both.
   metalio:
     runs-on: ubuntu-latest
     container: espressif/idf:v6.1
@@ -61,19 +63,19 @@ jobs:
           # and is written to 0x0: the first 8 KB are 0xFF and the S31 bootloader sits at 0x2000 inside it; 0x9000-0x10000
           # is 0xFF too, clearing the stock NVS, boot record and calibration left there.
           cd build-metalio-e-ink4-plus
-          python -m esptool --chip esp32s31 merge-bin -o "../out/treaderos-metalio-e-ink4-plus-${ver}-untested-full.bin" \
+          python -m esptool --chip esp32s31 merge-bin -o "../out/treaderos-metalio-e-ink4-plus-${ver}-full.bin" \
             --flash-mode keep --flash-freq keep --flash-size 16MB \
             0x2000 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x10000 TreaderOS.bin
           cd ..
-          cp build-metalio-e-ink4-plus/TreaderOS.bin "out/treaderos-metalio-e-ink4-plus-${ver}-untested-upgrade.bin"
-          echo "version=$ver" >> "$GITHUB_ENV"
+          cp build-metalio-e-ink4-plus/TreaderOS.bin "out/treaderos-metalio-e-ink4-plus-${ver}-upgrade.bin"
       - uses: actions/upload-artifact@v4
         with:
-          name: treaderos-metalio-e-ink4-plus-untested-${{ env.version }}
+          name: metalio-out
           path: out/*
           if-no-files-found: error
 
   build:
+    needs: metalio
     runs-on: ubuntu-latest
     # 钉在 v6.1 发布点，和本地构建一致。/ Pinned to the v6.1 release, matching local builds.
     container: espressif/idf:v6.1
@@ -89,8 +91,8 @@ jobs:
             echo "main/ must use tos_board.h, not board or chip headers"; exit 1
           fi
 
-      # 每块板一个构建目录（tools/build_board.py）。第 1 步只有小纸 Pico，发布文件名不变。/ One build directory per board
-      # (tools/build_board.py). Only Read Pico for now; release file names are unchanged.
+      # 每块板一个构建目录（tools/build_board.py）。这里编小纸 Pico，Metalio 在上面的 metalio 任务里编。/ One build
+      # directory per board (tools/build_board.py). Read Pico is built here, Metalio in the metalio job above.
       - name: build
         shell: bash
         run: |
@@ -140,8 +142,22 @@ jobs:
           mkdir -p build/apps
           for d in apps/*/; do python tools/tpk.py pack "${d%/}" -o build/apps; done
           (cd build/apps && python3 -c "import zipfile,glob; z=zipfile.ZipFile('../../out/treaderos-${ver}-apps.zip','w'); [z.write(f) for f in sorted(glob.glob('*.tpk'))]")
-          ls -l out
           echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+      # 拿上 Metalio 的全量包和升级包，和小纸 Pico 的放在一起发布。/ Bring in Metalio's full image and upgrade, published
+      # next to Read Pico's.
+      - uses: actions/download-artifact@v4
+        with:
+          name: metalio-out
+          path: out
+
+      # 两块板的文件都在、版本号相同、芯片对得上，才往下发布。/ Publish only when both boards' files are present, share
+      # one version and carry the right chip.
+      - name: check files
+        shell: bash
+        run: |
+          ls -l out
+          python3 tools/check_release_files.py out "${{ steps.pkg.outputs.version }}"
 
       - uses: actions/upload-artifact@v4
         with:

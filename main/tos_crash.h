@@ -19,6 +19,10 @@ void tos_crash_note_app(const char* id);
 /// Diagnostic only; no allocation, filesystem or NVS I/O. Call from the UI task.
 void tos_crash_note_stage(const char* stage);
 
+/// First action in app_main, before board bring-up. Clear stale normal-boot
+/// evidence without touching storage; preserve abnormal evidence for report.
+void tos_crash_boot_begin(void);
+
 /// 开机时调一次：上次是异常重启就写一行到串口，card 为真时也追加到 TF 卡。/ Call once at boot: an abnormal last
 /// restart is written to the serial log, and appended on the TF card when card is true.
 void tos_crash_report(bool card);

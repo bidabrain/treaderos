@@ -2,22 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // 航班（设备部分）：照天气应用的样子。上面是当前航班画成的登机牌（画布：航空公司、状态、两头机场三字码和城市、计划
 // 和实际 / 预计时间、晚了几分钟、航站楼、登机口、行李转盘，底下一条按航班号画的装饰条码），下面几行细节；底栏
-// “添加 | 更新 | 切换”：添加输入航班号再选日期，更新联网取最新的，切换在记下的航班之间换（也能删）。每个航班存在
-// 设备上，没联网也能看上次的；只在点“更新”时联网，打开、切换都不自动查（免费额度每月约 200 次）。
+// “添加 | 更新 | 切换”：添加按航班号（再选日期）或按航线（两头机场、日期、上午 / 下午 / 全天，再挑一班），更新联网
+// 取最新的，切换在记下的航班之间换（也能删）。每个航班存在设备上，没联网也能看上次的；只在点“更新”时联网，打开、
+// 切换都不自动查（免费额度每月约 200 次）。
 // Flights (device half), shaped like the weather app. The current flight is a boarding pass on a canvas (airline,
 // status, both airport codes and cities, scheduled and actual / expected times, minutes late, terminals, gate, baggage
 // belt and a decorative barcode from the flight number) with a few detail rows below; the dock is "添加 | 更新 | 切换":
-// add asks for a flight number and a date, update fetches the latest, switch moves between saved flights (and deletes
-// them). Each flight is kept on the device and readable offline; it goes online only when 更新 is tapped, never on
-// opening or switching (the free plan has about 200 calls a month).
+// add goes by flight number (then a date) or by route (both airports, a date and morning / afternoon / all day, then
+// pick a flight), update fetches the latest, switch moves between saved flights (and deletes them). Each flight is
+// kept on the device and readable offline; it goes online only when 更新 is tapped, never on opening or switching (the
+// free plan has about 200 calls a month).
 
 const MAX_FLIGHTS = 20;
 const W = 600, H = 610;      // 登机牌画布 / Boarding-pass canvas
 
 let flights = storage.get("flights", []);    // [{v, t, number, date}]
 let cur = storage.get("cur", 0);
-let page = "main";                           // main | date | results | list
+let page = "main";                           // main | add | date | part | results | list
+let mode = "number";                         // 怎么添加：number 按航班号、route 按航线 / How to add: by number or route
 let pending = "";                            // 正在添加的航班号 / Number being added
+let from = "", to = "", routeDate = "";     // 按航线：两头机场和日期 / By route: both airports and the date
+let routeDay = null, dayLabel = "";          // 相对的日子（宿主换成日期）和它的叫法 / A relative day and its label
 let results = [];
 let busy = "";
 let note = "";
@@ -31,6 +36,11 @@ function save() {
 const flight = () => flights[cur] || null;
 const p2 = (n) => String(n).padStart(2, "0");
 const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+// 墙上时间用 Date.now()：设备上的 os.now() 是开机以来的毫秒数，不是日期。时钟还没对上时 Date.now() 也在 1970 年，
+// 今天、明天交给宿主算。/ Wall time comes from Date.now(): on the device os.now() counts milliseconds since boot and
+// is no date. Before the clock is set Date.now() is in 1970 too, and the host works out today and tomorrow.
+const clockOk = () => new Date(Date.now()).getFullYear() >= 2025;
 
 function ymd(ms) {
   const t = new Date(ms);
@@ -46,7 +56,7 @@ function dayText(s) {
 }
 
 function when(ms) {
-  const t = new Date(ms), now = new Date(os.now());
+  const t = new Date(ms), now = new Date(Date.now());
   const hm = p2(t.getHours()) + ":" + p2(t.getMinutes());
   return t.toDateString() === now.toDateString() ? "今天 " + hm : p2(t.getMonth() + 1) + "-" + p2(t.getDate()) + " " + hm;
 }
@@ -63,20 +73,35 @@ function lateText(m) {
 
 // 画布不量字宽：照字体估一个偏大的宽度，放不下就截短，免得整行不画。/ The canvas has no text measuring: estimate a
 // generous width and shorten what does not fit, since a line that overflows is not drawn at all.
+// 设备上的 JS 引擎遍历字符串（for…of、Array.from）会停不下来，这里只用下标和 charCodeAt。/ On the device, iterating a
+// string (for…of, Array.from) never ends, so only indexes and charCodeAt are used here.
+function charW(c) {
+  return c > 0x2e80 ? 1.02 : c === 32 ? 0.28 : (c >= 65 && c <= 90) || (c >= 48 && c <= 57) ? 0.66 : 0.5;
+}
 function textW(s, size) {
+  s = String(s);
   let w = 0;
-  for (const ch of String(s)) {
-    const c = ch.codePointAt(0);
-    w += c > 0x2e80 ? 1.02 : c === 32 ? 0.28 : (c >= 65 && c <= 90) || (c >= 48 && c <= 57) ? 0.66 : 0.5;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xdc00 && c <= 0xdfff) continue;   // 代理对的后半 / Second half of a surrogate pair
+    w += charW(c);
   }
   return Math.ceil(w * size) + 2;
 }
 function fit(s, size, max) {
   s = String(s || "");
   if (textW(s, size) <= max) return s;
-  const chars = Array.from(s);
-  while (chars.length && textW(chars.join("") + "…", size) > max) chars.pop();
-  return chars.join("") + "…";
+  // 从头加字，加到放不下为止；不拆代理对。/ Add characters from the start until the next would not fit; never split a
+  // surrogate pair.
+  let w = textW("…", size) - 2, i = 0;
+  while (i < s.length) {
+    const c = s.charCodeAt(i), n = c >= 0xd800 && c <= 0xdbff ? 2 : 1;
+    const cw = charW(c) * size;
+    if (w + cw + 2 > max) break;
+    w += cw;
+    i += n;
+  }
+  return s.slice(0, i) + "…";
 }
 
 function pass(f) {
@@ -141,7 +166,7 @@ function pass(f) {
 
   // 装饰条码：按航班号和日期算，同一个航班每次一样。/ A decorative barcode from the number and date, stable per flight.
   let h = 2166136261;
-  for (const ch of v.id) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+  for (let i = 0; i < v.id.length; i++) h = Math.imul(h ^ v.id.charCodeAt(i), 16777619) >>> 0;
   let x = 28;
   while (x < W - 32) {
     h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
@@ -167,7 +192,7 @@ async function update() {
     const got = r.flights.find((x) => x.dep.code === f.v.dep.code && x.arr.code === f.v.arr.code) || (r.flights.length === 1 && r.flights[0]);
     if (got) {
       f.v = got;
-      f.t = os.now();
+      f.t = Date.now();
       save();
       note = "已更新";
     } else note = "这次没查到这一班，显示的是上次的";
@@ -178,23 +203,77 @@ async function update() {
   draw();
 }
 
-async function doAdd() {
+function doAdd() {
+  page = "add";
+  note = "";
+  draw();
+}
+
+async function byNumber() {
   const q = await ui.keyboard({ title: "航班号", placeholder: "比如 MU5101、CA1501", chinese: false });
   if (q === null || !q.trim()) return draw();
   pending = q.trim().toUpperCase().replace(/\s+/g, "");
+  mode = "number";
   page = "date";
   note = "";
   draw();
 }
 
-async function find(date) {
+// 机场三字码（也认四个字母的 ICAO）。/ An airport code (3-letter IATA, or 4-letter ICAO).
+async function askAirport(title, value) {
+  const q = await ui.keyboard({ title, placeholder: "三字码，比如 SHA、PVG、PEK、PKX", value, chinese: false });
+  if (q === null) return null;
+  const c = q.trim().toUpperCase().replace(/\s+/g, "");
+  if (!/^[A-Z]{3,4}$/.test(c)) {
+    note = "机场写三字码，比如 SHA（虹桥）、PVG（浦东）、PEK（首都）、PKX（大兴）";
+    return "";
+  }
+  return c;
+}
+
+async function byRoute() {
+  note = "";
+  const a = await askAirport("出发机场", from);
+  if (!a) return draw();
+  const b = await askAirport("到达机场", to);
+  if (!b) return draw();
+  if (a === b) { note = "出发和到达是同一个机场"; return draw(); }
+  from = a;
+  to = b;
+  mode = "route";
+  page = "date";
+  draw();
+}
+
+const PART_TEXT = { am: "上午", pm: "下午", day: "全天" };
+
+async function findRoute(part) {
   page = "results";
   results = [];
-  busy = "正在查 " + pending + (date ? " " + dayText(date) : "") + "…";
+  busy = "正在查 " + from + " → " + to + " " + (dayText(routeDate) || dayLabel) + PART_TEXT[part] + "的航班…";
   note = "";
   draw();
   try {
-    results = (await remote.call("lookup", { number: pending, date })).flights;
+    const args = routeDay !== null ? { from, to, day: routeDay, part } : { from, to, date: routeDate, part };
+    const r = await remote.call("route", args);
+    results = r.flights;
+    if (r.date) routeDate = r.date;
+    if (!results.length) note = "这段时间没查到 " + from + " → " + to + " 的航班。看看机场代码对不对（一个城市常有两个机场），或者换个时段。";
+  } catch (e) {
+    note = "查询失败：" + e.message;
+  }
+  busy = "";
+  draw();
+}
+
+async function find(date, day, label) {
+  page = "results";
+  results = [];
+  busy = "正在查 " + pending + (date ? " " + dayText(date) : label ? " " + label : "") + "…";
+  note = "";
+  draw();
+  try {
+    results = (await remote.call("lookup", date ? { number: pending, date } : { number: pending, day })).flights;
     if (!results.length) note = "没查到这一班。看看航班号和日期对不对；换成“离现在最近的一班”试试。";
   } catch (e) {
     note = "查询失败：" + e.message;
@@ -205,7 +284,7 @@ async function find(date) {
 
 function addFlight(v) {
   const i = flights.findIndex((x) => x.v.id === v.id);
-  const entry = { v, t: os.now(), number: v.number.replace(/\s+/g, "") || pending, date: v.dep.date };
+  const entry = { v, t: Date.now(), number: v.number.replace(/\s+/g, "") || pending, date: v.dep.date };
   if (i >= 0) {
     flights[i] = entry;
     cur = i;
@@ -234,7 +313,7 @@ function mainPage() {
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   if (!f) {
-    body.push({ type: "text", text: "还没有记下的航班。点下面的“添加”，输入航班号（比如 MU5101），再选出发日期。" });
+    body.push({ type: "text", text: "还没有记下的航班。点下面的“添加”，按航班号（比如 MU5101）或者按航线（比如 SHA → PEK）查，再选出发日期。" });
     body.push({ type: "text", text: "要先在宿主面板“应用 › 航班 › 设置”里填 AeroDataBox 的 API Key（有免费档，每月约 200 次查询）。" });
     return ui.render({ title: "航班", back: true, body, dock: dock() });
   }
@@ -244,33 +323,78 @@ function mainPage() {
   if (v.km) body.push({ type: "row", text: "航程", value: v.km + " 公里" });
   if (v.dep.desk) body.push({ type: "row", text: "值机柜台", value: v.dep.desk });
   if (v.codeshare) body.push({ type: "row", text: "代码共享", value: "由别的航班号实际承运" });
-  body.push({ type: "text", text: "更新于 " + when(f.t) + " · 时间都是当地时间 · 数据来自 AeroDataBox" });
+  const at = new Date(f.t).getFullYear() >= 2025 ? "更新于 " + when(f.t) + " · " : "";
+  body.push({ type: "text", text: at + "时间都是当地时间 · 数据来自 AeroDataBox" });
   ui.render({ title: v.number || "航班", back: true, body, dock: dock() }, { keepPage: "main-" + v.id });
 }
 
-function datePage() {
-  const now = os.now();
-  const pick = (label, date) => ({ type: "row", text: label, value: date ? dayText(date) : "", chevron: true, onTap() { find(date); } });
+function addPage() {
   const body = [
-    { type: "section", text: pending + " 哪天出发（出发地的日期）" },
-    pick("今天", ymd(now)),
-    pick("明天", ymd(now + 864e5)),
-    pick("后天", ymd(now + 2 * 864e5)),
-    pick("昨天", ymd(now - 864e5)),
-    pick("离现在最近的一班", ""),
+    { type: "section", text: "怎么查" },
+    { type: "row", text: "按航班号", sub: "知道航班号，比如 MU5101", chevron: true, onTap: byNumber },
+    { type: "row", text: "按航线", sub: "从哪个机场到哪个机场，比如 SHA → PEK，再挑一班", chevron: true, onTap: byRoute },
+  ];
+  if (note) body.unshift({ type: "text", text: note });
+  ui.render({ title: "添加航班", back: true, body, dock: dock() });
+}
+
+function datePage() {
+  const now = Date.now(), ok = clockOk();
+  // 具体日期，或者离今天几天（按航线一律交给宿主按出发机场当地算；按航班号时设备时钟没对上才交给宿主）。/ A date, or
+  // an offset from today (by route always worked out by the host in the departure airport's time zone; by number only
+  // when the device clock is not set).
+  const go = (date, day, label) => {
+    if (mode === "number") return find(ok || !label ? date : "", day, label);
+    routeDay = label ? day : null;
+    routeDate = label ? "" : date;
+    dayLabel = label || "";
+    page = "part";
+    note = "";
+    draw();
+  };
+  const rel = (label, day) => ({
+    type: "row", text: label, value: ok ? dayText(ymd(now + day * 864e5)) : "", chevron: true,
+    onTap() { go(ok ? ymd(now + day * 864e5) : "", day, label); },
+  });
+  const body = [
+    { type: "section", text: (mode === "route" ? from + " → " + to : pending) + " 哪天出发（出发地的日期）" },
+    rel("今天", 0),
+    rel("明天", 1),
+    rel("后天", 2),
+    rel("昨天", -1),
+  ];
+  if (mode === "number") body.push({ type: "row", text: "离现在最近的一班", chevron: true, onTap() { find(""); } });
+  body.push(
     {
       type: "row", text: "别的日期…", chevron: true,
       async onTap() {
-        const s = await ui.keyboard({ title: "出发日期", placeholder: "比如 2026-12-24", value: ymd(now), chinese: false });
+        const s = await ui.keyboard({ title: "出发日期", placeholder: "比如 2026-12-24", value: ok ? ymd(now) : "", chinese: false });
         if (s === null) return draw();
         const m = /^(\d{4})\D?(\d{1,2})\D?(\d{1,2})$/.exec(s.trim());
         if (!m) { note = "日期写成 2026-12-24 这样"; return draw(); }
-        find(m[1] + "-" + p2(m[2]) + "-" + p2(m[3]));
+        go(m[1] + "-" + p2(m[2]) + "-" + p2(m[3]));
       },
     },
-  ];
+  );
   if (note) body.unshift({ type: "text", text: note });
   ui.render({ title: "选日期", back: true, body, dock: dock() });
+}
+
+// 按航线：免费档一次最多查 12 小时，全天要请求两次。/ By route: the free plan covers 12 hours per request, so the whole
+// day takes two.
+function partPage() {
+  const pick = (label, sub, part) => ({ type: "row", text: label, sub, chevron: true, onTap() { findRoute(part); } });
+  ui.render({
+    title: "选时段",
+    back: true,
+    body: [
+      { type: "section", text: from + " → " + to + " · " + (dayText(routeDate) || dayLabel) + " · 按起飞时间" },
+      pick("上午", "0 点到 12 点起飞", "am"),
+      pick("下午", "12 点到 24 点起飞", "pm"),
+      pick("全天", "要查两次，多用一次额度", "day"),
+    ],
+    dock: dock(),
+  });
 }
 
 function resultsPage() {
@@ -279,7 +403,14 @@ function resultsPage() {
   if (note) body.push({ type: "text", text: note });
   for (const r of results) {
     const saved = flights.some((x) => x.v.id === r.id);
-    body.push({
+    body.push(mode === "route" ? {
+      type: "row",
+      text: r.dep.sched + "  " + r.number,
+      sub: [r.airline, "到达 " + r.arr.sched, r.statusText].filter(Boolean).join(" · "),
+      value: saved ? "已记下" : "记下",
+      chevron: true,
+      onTap() { addFlight(r); },
+    } : {
       type: "row",
       text: r.number + "  " + r.dep.code + " → " + r.arr.code,
       sub: [dayText(r.dep.date), r.dep.sched + " - " + r.arr.sched, r.statusText].filter(Boolean).join(" · "),
@@ -341,7 +472,9 @@ function listPage() {
 }
 
 function draw() {
-  if (page === "date") datePage();
+  if (page === "add") addPage();
+  else if (page === "date") datePage();
+  else if (page === "part") partPage();
   else if (page === "results") resultsPage();
   else if (page === "list") listPage();
   else mainPage();
@@ -349,7 +482,9 @@ function draw() {
 
 app.onBack(() => {
   if (picking !== null) picking = null;
-  else if (page === "results") page = "date";
+  else if (page === "results") page = mode === "route" ? "part" : "date";
+  else if (page === "part") page = "date";
+  else if (page === "date") page = "add";
   else if (page !== "main") page = "main";
   else return app.exit();
   note = "";

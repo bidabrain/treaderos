@@ -207,7 +207,7 @@ function trimCache() {
 }
 
 function keptText(id) {
-  if (os.now() - (textAt[id] || 0) > POST_FRESH) return null;
+  if (Date.now() - (textAt[id] || 0) > POST_FRESH) return null;
   try {
     return JSON.parse(fs.readText(textPath(id)) || "null");
   } catch {
@@ -220,7 +220,7 @@ async function openArticle(b) {
   const page = { post: b, tab: 0, body: null, comments: null };
   const file = postPath(b.id);
   const have = !!fs.stat(file);
-  if (have && os.now() - (cachedAt[b.id] || 0) < POST_FRESH) return readArticle(page);
+  if (have && Date.now() - (cachedAt[b.id] || 0) < POST_FRESH) return readArticle(page);
   const text = keptText(b.id);
   if (text) {
     page.body = text.body;
@@ -247,7 +247,7 @@ async function openArticle(b) {
     if (r.state === "done" && r.text && Array.isArray(r.body)) {
       // 纯文字：不下载，直接显示在文章页。/ Text only: nothing to download; shown on the article page.
       fs.writeText(textPath(b.id), JSON.stringify({ body: r.body }));
-      textAt[b.id] = os.now();
+      textAt[b.id] = Date.now();
       for (const id of Object.keys(textAt).sort((x, y) => textAt[y] - textAt[x]).slice(100)) delete textAt[id];
       save();
       loading = null;
@@ -263,7 +263,7 @@ async function openArticle(b) {
     await remote.save(r.blob, file);
     await remote.call("release", { id: b.id }).catch(() => {});
     cached = [b.id, ...cached.filter((x) => x !== b.id)];
-    cachedAt[b.id] = os.now();
+    cachedAt[b.id] = Date.now();
     trimCache();
     save();
   } catch (e) {

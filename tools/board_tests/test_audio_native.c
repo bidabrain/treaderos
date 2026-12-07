@@ -11,8 +11,18 @@
 BaseType_t xTaskCreateWithCaps(void (*f)(void*),const char*,uint32_t,void*,UBaseType_t,TaskHandle_t*,uint32_t);
 #include "../../boards/metalio-e-ink4-plus/components/board/metalio_audio.c"
 #include "../../boards/metalio-e-ink4-plus/components/board/metalio_vcom.c"
+#include "../../boards/metalio-e-ink4-plus/components/board/metalio_vcom_cache.c"
 #include "../../boards/metalio-e-ink4-plus/components/board/metalio_sound.c"
 
+static uint32_t nvs_value;
+static unsigned nvs_writes,nvs_commits,factory_queries;
+esp_reset_reason_t esp_reset_reason(void) { return ESP_RST_POWERON; }
+esp_err_t nvs_flash_init(void) { return ESP_OK; }
+esp_err_t nvs_open(const char* ns,int mode,nvs_handle_t* h) { *h=1;return ESP_OK; }
+esp_err_t nvs_get_u32(nvs_handle_t h,const char* key,uint32_t* value) { *value=nvs_value;return nvs_value ? ESP_OK : ESP_ERR_NVS_NOT_FOUND; }
+esp_err_t nvs_set_u32(nvs_handle_t h,const char* key,uint32_t value) { nvs_writes++;nvs_value=value;return ESP_OK; }
+esp_err_t nvs_commit(nvs_handle_t h) { nvs_commits++;return ESP_OK; }
+void nvs_close(nvs_handle_t h) { }
 static int64_t ticks;
 static const char* reply="";
 static bool pa,ever_played,fail_mute,fail_all_mutes;
@@ -25,10 +35,15 @@ static void (*worker)(void*);
 static jmp_buf scheduler;
 static bool fail_write_once,mode_ack=true;
 static TickType_t waiting;
-static int64_t pause_at,first_audible;
+static int64_t pause_at,stop_at,first_audible;
 int64_t esp_timer_get_time(void) { return ticks*1000; }
 void vTaskDelay(TickType_t t) {
     ticks+=t;
+    if(stop_at && ticks>=stop_at) {
+        stop_at=0;const int64_t before=ticks;
+        for(int i=0;i<5;i++) tos_board_sound_stop();
+        assert(ticks-before<50); // ordinary stop must not wait for initialization
+    }
     if(pause_at && ticks>=pause_at) {
         pause_at=0;
         // Other-core suspend while this worker is in a bounded driver call.
@@ -48,7 +63,7 @@ BaseType_t xTaskCreateWithCaps(void (*f)(void*),const char* n,uint32_t size,void
 static void run_worker(void) { if(!setjmp(scheduler)) worker(NULL); }
 esp_err_t gpio_reset_pin(gpio_num_t pin) { return ESP_OK; }
 esp_err_t gpio_set_direction(gpio_num_t pin,int dir) { assert(dir==GPIO_MODE_INPUT);return ESP_OK; }
-esp_err_t gpio_set_pull_mode(gpio_num_t pin,int mode) { assert(mode==GPIO_FLOATING);return ESP_OK; }
+esp_err_t gpio_set_pull_mode(gpio_num_t pin,int mode) { assert(mode==(pin==39 ? GPIO_PULLUP_ONLY : GPIO_FLOATING));return ESP_OK; }
 esp_err_t i2s_new_channel(const i2s_chan_config_t* c,i2s_chan_handle_t* tx,i2s_chan_handle_t* rx) {
     assert(!s_queue.paused);
     channel_creations++;
@@ -93,7 +108,7 @@ int uart_write_bytes(int uart,const void* data,size_t n) {
     assert(uart==1);
     assert(!s_queue.paused);commands++;
     if(mode_ack && n==11 && memcmp(data,"AT+MODE=1\r\n",11)==0) reply="SET MODE 1\r\n";
-    if(n==14 && memcmp(data,"AT+RDATA=470\r\n",14)==0) reply=factory_reply;
+    if(n==14 && memcmp(data,"AT+RDATA=470\r\n",14)==0) { factory_queries++;reply=factory_reply; }
     return (int)n;
 }
 esp_err_t uart_wait_tx_done(int uart,unsigned ms) { return ESP_OK; }
@@ -118,11 +133,11 @@ static bool pa_set(bool on) {
 }
 static void reset_test(void) {
     s_control=NULL;s_amp_gate=NULL;s_task=NULL;s_ready=false;s_muted=false;s_stream_closed=true;s_uart=false;
-    s_factory_vcom=0;
+    s_factory_vcom=0;nvs_value=0;nvs_writes=nvs_commits=factory_queries=0;
     s_tx=NULL;s_enabled=false;memset(&s_queue,0,sizeof(s_queue));
     pa=false;ever_played=false;fail_mute=false;fail_all_mutes=false;
     ticks=0;notifications=commands=pa_starts=channel_creations=replace_on_open=0;worker=NULL;
-    fail_write_once=false;mode_ack=true;pause_at=0;first_audible=-1;waiting=0;reply="";
+    fail_write_once=false;mode_ack=true;pause_at=stop_at=0;first_audible=-1;waiting=0;reply="";
     fail_release_once=enqueue_on_delete=fail_restore=false;
 }
 int main(void) {
@@ -130,8 +145,8 @@ int main(void) {
     assert(metalio_sound_init(pa_set)==ESP_OK && !tos_board_sound_ready());
     assert(ticks==0 && commands==0 && channel_creations==0); // No handshake in board init.
     run_worker();assert(tos_board_sound_ready());
-    // Board init precedes NVS/cache setup on a PSRAM stack. No DMA transport may
-    // be started there; the internal-stack playback worker owns first use.
+    // UI init uses a PSRAM stack. No DMA transport may be started there;
+    // the internal-stack playback worker owns first use.
     unsigned factory=0;
     assert(metalio_sound_vcom(&factory) && factory==1380);
     assert(channel_creations==0);
@@ -152,7 +167,11 @@ int main(void) {
     factory_reply="AT+RDATA=470,V1|-1381|BAD\r\n";
     assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();assert(tos_board_sound_ready());
     factory=1200;assert(!metalio_sound_vcom(&factory) && factory==1200);
-    reset_test();factory_reply=""; // Old modules without RDATA still provide sound.
+    reset_test();nvs_value=1460;metalio_sound_load_vcom(NULL);
+    factory=0;assert(metalio_sound_vcom(&factory) && factory==1460 && !commands);
+    assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();
+    factory=0;assert(metalio_sound_vcom(&factory) && factory==1460); // invalid UART cannot erase cache
+    reset_test();factory=1200;factory_reply=""; // Old modules without RDATA still provide sound.
     assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();assert(tos_board_sound_ready());
     assert(!metalio_sound_vcom(&factory) && factory==1200);
     reset_test();
@@ -210,9 +229,46 @@ int main(void) {
     assert(!commands && s_queue.paused && !tos_board_sound_ready());
     fail_restore=false;metalio_sound_resume();run_worker();assert(tos_board_sound_ready());
 
-    reset_test();mode_ack=false;
+    reset_test();stop_at=100;
+    assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();
+    assert(tos_board_sound_ready() && commands==3); // one RX/MODE/query, no restart
+
+    reset_test();mode_ack=false;factory_reply="AT+RDATA=470,V1|-1420|FACTORY\r\n";
     assert(metalio_sound_init(pa_set)==ESP_OK && ticks==0);
     run_worker();assert(!tos_board_sound_ready() && !pa && !s_tx);
+    factory=0;assert(metalio_sound_vcom(&factory) && factory==1420);
+    const unsigned failed_commands=commands;
+    ticks+=2999;run_worker();assert(commands==failed_commands);
+    ticks++;run_worker();assert(commands==failed_commands+4 && !tos_board_sound_ready());
+    ticks+=10000;run_worker();assert(commands==failed_commands+4); // one delayed retry, no loop
+    assert(factory_queries==1); // a successful query is not repeated for mode recovery
+
+    // A slow module may miss both first-round commands. The one delayed retry
+    // must recover calibration as well as sound, and persist the valid record.
+    reset_test();mode_ack=false;factory_reply="";metalio_sound_load_vcom(NULL);
+    assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();
+    factory=1200;assert(!tos_board_sound_ready() && !metalio_sound_vcom(&factory));
+    assert(factory_queries==1 && !nvs_writes);
+    mode_ack=true;factory_reply="AT+RDATA=470,V1|-1420|SLOW_MODULE\r\n";
+    ticks+=3000;run_worker();assert(tos_board_sound_ready());
+    assert(metalio_sound_vcom(&factory) && factory==1420);
+    assert(factory_queries==2 && nvs_value==1420 && nvs_writes==1 && nvs_commits==1);
+    ticks+=10000;run_worker();assert(factory_queries==2 && nvs_writes==1);
+
+    reset_test();mode_ack=false;factory_reply="";metalio_sound_load_vcom(NULL);
+    assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();
+    ticks+=3000;run_worker();assert(!tos_board_sound_ready() && factory_queries==2);
+    ticks+=10000;run_worker();assert(factory_queries==2 && !nvs_writes); // no retry loop
+
+    reset_test();mode_ack=false;factory_reply="AT+RDATA=470,V1|-1420|FACTORY\r\n";
+    assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();
+    mode_ack=true;ticks+=3000;run_worker();assert(tos_board_sound_ready());
+
+    reset_test();mode_ack=false;
+    assert(metalio_sound_init(pa_set)==ESP_OK);run_worker();
+    assert(metalio_sound_suspend()==ESP_OK);ticks+=10000;run_worker();
+    assert(commands==5); // sleep cancels delayed work
+    metalio_sound_resume();mode_ack=true;run_worker();assert(tos_board_sound_ready());
     reset_test();pause_at=100;
     assert(metalio_sound_init(pa_set)==ESP_OK);
     run_worker();assert(s_queue.paused && !tos_board_sound_ready() && !commands && !pa);

@@ -67,20 +67,6 @@ function slow(ctx, what, t0) {
 /* ---- 会话 / Session ---- */
 
 const COOKIES = ["wr_vid", "wr_skey", "wr_rt"];
-const sessionEpochs = new WeakMap();
-const sessionEpoch = (ctx) => sessionEpochs.get(ctx.kv) || 0;
-function checkSession(ctx, epoch) {
-  if (sessionEpoch(ctx) !== epoch) throw fail("微信读书账号已变化，请重试");
-}
-async function replaceSession(ctx, value) {
-  const epoch = sessionEpoch(ctx) + 1;
-  sessionEpochs.set(ctx.kv, epoch);
-  await ctx.kv.set("session", value);
-  for (const [key, empty] of [["shelf", null], ["shelfAdds", {}], ["uploads", {}]]) {
-    if (sessionEpoch(ctx) !== epoch) return;
-    await ctx.kv.set(key, empty);
-  }
-}
 
 async function session(ctx) {
   return (await ctx.kv.get("session")) || {};
@@ -91,13 +77,9 @@ async function signedIn(ctx) {
   return !!(s.wr_vid && s.wr_skey);
 }
 
-async function absorb(ctx, r, original, epoch) {
+async function absorb(ctx, r) {
   const set = r.headers.getSetCookie?.() || [];
-  const s = { ...await session(ctx) };
-  checkSession(ctx, epoch);
-  if (s.wr_vid !== original.wr_vid || s.wr_skey !== original.wr_skey) return;
-  const account = set.map((line) => /^wr_vid=([^;]+)/.exec(line)?.[1]).find(Boolean);
-  if (account && account !== String(s.wr_vid)) return;
+  const s = await session(ctx);
   let changed = false;
   for (const line of set) {
     const m = /^(wr_[a-z]+)=([^;]*)/.exec(line);
@@ -110,9 +92,7 @@ async function absorb(ctx, r, original, epoch) {
 }
 
 async function request(ctx, method, path, { body, auth = true, signal, attempts = 3 } = {}) {
-  const epoch = sessionEpoch(ctx);
-  const s = { ...await session(ctx) };
-  if (auth) checkSession(ctx, epoch);
+  const s = await session(ctx);
   const headers = { "user-agent": UA, origin: HOST, referer: HOST + "/" };
   if (auth && s.wr_vid) headers.cookie = COOKIES.filter((k) => s[k]).map((k) => `${k}=${s[k]}`).join("; ");
   if (body !== undefined) headers["content-type"] = "application/json;charset=UTF-8";
@@ -132,10 +112,7 @@ async function request(ctx, method, path, { body, auth = true, signal, attempts 
       await sleep(1000 * attempt);
     }
   }
-  if (auth) {
-    checkSession(ctx, epoch);
-    await absorb(ctx, r, s, epoch);
-  }
+  await absorb(ctx, r);
   let data;
   try {
     data = JSON.parse(await r.text());
@@ -143,11 +120,8 @@ async function request(ctx, method, path, { body, auth = true, signal, attempts 
     throw fail(`微信读书回复看不懂（HTTP ${r.status}）`);
   }
   slow(ctx, path.split("?")[0], t0);
-  if (auth) checkSession(ctx, epoch);
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw fail(`微信读书回复格式不完整（HTTP ${r.status}）`);
   if (data.errCode === -2012 || data.errcode === -2012) throw Object.assign(fail("微信读书登录过期了，请重新扫码登录", 401), { expired: true });
   if (data.errCode === -2010) throw Object.assign(fail("这一步要先扫码登录微信读书", 401), { anon: true });
-  if (r.status < 200 || r.status >= 300) throw fail(`微信读书拒绝了请求（HTTP ${r.status}），请稍后重试`);
   return data;
 }
 
@@ -195,96 +169,102 @@ async function api(ctx, name, params = {}) {
 // 登录过期先用 wr_rt 续一次，续不上就清掉登录，回到不登录（免费章节照样能下）。/ An expired sign-in is renewed once
 // with wr_rt; failing that it is cleared and the app falls back to signed out (free chapters still download).
 async function authed(ctx, fn) {
-  const epoch = sessionEpoch(ctx);
-  const check = () => checkSession(ctx, epoch);
   try {
-    const result = await fn(check);
-    check();
-    return result;
+    return await fn();
   } catch (e) {
-    check();
     if (!e.expired) throw e;
     const s = await session(ctx);
-    check();
     let ok = false;
     if (s.wr_rt) {
       try {
         ok = !!(await request(ctx, "POST", "/web/login/renewal", { body: '{"rq":"%2Fweb%2Fbook%2Fread","ql":false}' })).succeed;
       } catch {}
     }
-    check();
-    if (ok) { const result = await fn(check); check(); return result; }
-    await replaceSession(ctx, {});
+    if (ok) return fn();
+    await ctx.kv.set("session", {});
     throw e;
   }
 }
 
 /* ---- 登录（可选）/ Sign-in (optional) ---- */
 
-// getLoginInfo holds a request for about a minute; a device call only waits 20 s.
-// Keep one query in the host background and let device polls read its cached outcome.
-const logins = new WeakMap();
-let loginSequence = 0;
-function currentLogin(ctx, flow) {
-  if (logins.get(ctx.kv) !== flow) return false;
-  if (flow.controller.signal.aborted) throw fail("登录等待已超时，请重新获取二维码");
-  return true;
-}
+// 微信读书的 getLoginInfo 是长查询：没扫码时挂约 55 秒才回 LOGIN_TIMEOUT，比设备等宿主的 20 秒和宿主单次请求的
+// 30 秒都长，以前直接在设备的轮询里查，查不完就一直“等待”，扫完码也进不去。现在宿主在后台一次接一次地查，直到登录
+// 成功、出错或者 4 分钟到；设备每 2 秒问一次，只读宿主手里的结果，马上就回。查询回 2xx 以外的状态或者回复不完整，
+// 都明确算失败，不再当成还在等。
+// 一个二维码只有一个后台查询：再要新码、退出登录或者设备上按返回（loginCancel），旧的查询就停下。
+// 思路和最初的实现来自 PR #3（lfxyl）。
+// WeRead's getLoginInfo is a long query: unscanned it hangs about 55 s before LOGIN_TIMEOUT, longer than the device's
+// 20 s wait on the host and the host's 30 s per request. It used to run inside the device's poll, which never finished,
+// so the page kept "waiting" even after the scan. Now the host queries in the background, one after another, until the
+// sign-in succeeds, fails or four minutes pass; the device asks every 2 s and only reads the host's result, which
+// returns at once. A non-2xx status or an incomplete reply counts as a failure, never as still waiting. One QR code has
+// one background query: a new code, signing out or Back on the device (loginCancel) stops the old one. The approach and
+// the first implementation come from PR #3 (lfxyl).
+// 时长放在一起，测试里能调短。/ Timings in one place so tests can shorten them.
+export const LOGIN = { ms: 240e3, quick: 20e3, query: 70e3 };
+const logins = new WeakMap();     // ctx.kv → 正在等的那次登录 / The sign-in being waited for
+let loginSeq = 0;
 
 function cancelLogin(ctx) {
   const flow = logins.get(ctx.kv);
   logins.delete(ctx.kv);
-  if (flow) { clearTimeout(flow.expiry); delete flow.credentials; }
   flow?.controller.abort();
 }
 
-function expireLogin(flow) {
-  if (flow.result.state !== "waiting") return;
-  delete flow.credentials;
-  flow.controller.abort();
-  flow.result = { state: "failed", error: "二维码已过期，请重新获取二维码" };
-}
-
-async function loginRequest(ctx, flow, path, timeout) {
-  const timer = setTimeout(() => flow.controller.abort(), timeout);
+async function loginQuery(ctx, flow, path, ms) {
+  const timer = setTimeout(() => flow.controller.abort(), ms);
   try {
     return await request(ctx, "GET", path, { auth: false, signal: flow.controller.signal, attempts: 1 });
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
+// 后台一直查到有结果。LOGIN_TIMEOUT 是这一次长查询到点了，二维码可能还有效，接着查；回得太快（不到 20 秒）说明
+// 二维码本身失效了，停下。/ Query in the background until there is an outcome. LOGIN_TIMEOUT means this long query
+// ran out and the code may still be valid, so ask again; one that comes back quickly (under 20 s) means the code itself
+// expired, so stop.
 async function waitForLogin(ctx, flow) {
+  const live = () => logins.get(ctx.kv) === flow;
   try {
-    const d = await loginRequest(ctx, flow, `/api/auth/getLoginInfo?uid=${encodeURIComponent(flow.uid)}&otp=`, 65000);
-    if (!currentLogin(ctx, flow)) return;
-    if (d.succeed !== true) {
-      if (d.logicCode === "LOGIN_TIMEOUT") throw fail("二维码已过期，请重新获取二维码");
-      if (d.logicCode === "NEED_OTP") throw fail("微信读书要求额外验证，请在手机上完成验证后重新扫码");
-      throw fail("微信读书没有确认登录，请重新获取二维码");
+    while (live()) {
+      if (Date.now() >= flow.until) throw fail("二维码过期了，再点一次“扫码登录”");
+      const t0 = Date.now();
+      const d = await loginQuery(ctx, flow, `/api/auth/getLoginInfo?uid=${encodeURIComponent(flow.uid)}&otp=`, LOGIN.query);
+      if (!live()) return;
+      if (d && d.succeed === true) {
+        const vid = d.webLoginVid || d.vid || d.userVid;
+        if (!vid || typeof d.accessToken !== "string" || !d.accessToken) throw fail("登录回复里没有凭证");
+        const old = await session(ctx);
+        if (!live()) return;
+        if (String(old.wr_vid) !== String(vid)) await ctx.kv.set("shelf", null);
+        await ctx.kv.set("session", { wr_vid: String(vid), wr_skey: d.accessToken, wr_rt: str(d.refreshToken || "") });
+        flow.result = { state: "ok" };
+        return;
+      }
+      if (d?.logicCode === "LOGIN_TIMEOUT" && Date.now() - t0 >= LOGIN.quick) continue;
+      if (d?.logicCode === "LOGIN_TIMEOUT") throw fail("二维码过期了，再点一次“扫码登录”");
+      if (d?.logicCode === "NEED_OTP") throw fail("微信读书要额外验证：在手机上验证完再扫一次码");
+      throw fail("微信读书没确认登录" + (d?.logicCode ? "（" + str(d.logicCode) + "）" : "") + "，再扫一次码试试");
     }
-    const vid = d.webLoginVid || d.vid || d.userVid;
-    const validVid = typeof vid === "string" ? !!vid.trim() : Number.isSafeInteger(vid) && vid > 0;
-    if (!validVid || typeof d.accessToken !== "string" || !d.accessToken.trim()) throw fail("登录回复里没有有效凭证");
-    flow.credentials = { wr_vid: String(vid), wr_skey: String(d.accessToken), wr_rt: str(d.refreshToken || "") };
   } catch (e) {
-    if (logins.get(ctx.kv) === flow) {
-      clearTimeout(flow.expiry);
-      flow.result = { state: "failed", error: str(e.message) };
-    }
+    if (live()) flow.result = { state: "failed", error: flow.controller.signal.aborted && Date.now() >= flow.until ? "二维码过期了，再点一次“扫码登录”" : str(e.message) };
   }
 }
 
 export async function loginStart(ctx) {
   cancelLogin(ctx);
-  const flow = { controller: new AbortController(), uid: "", until: Date.now() + 240000, result: { state: "waiting" } };
-  flow.expiry = setTimeout(() => expireLogin(flow), 240000);
-  flow.expiry.unref?.();
+  const flow = { controller: new AbortController(), uid: "", until: Date.now() + LOGIN.ms, result: { state: "waiting" } };
   logins.set(ctx.kv, flow);
   try {
-    const d = await loginRequest(ctx, flow, "/api/auth/getLoginUid", 15000);
-    if (!currentLogin(ctx, flow)) throw fail("这次登录已取消，请使用新的二维码");
-    if (typeof d.uid !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(d.uid)) throw fail("微信读书没给有效登录码");
+    const d = await loginQuery(ctx, flow, "/api/auth/getLoginUid", 15e3);
+    if (typeof d?.uid !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(d.uid)) throw fail("微信读书没给登录码");
+    if (logins.get(ctx.kv) !== flow) throw fail("这次登录已经取消了");
     flow.uid = d.uid;
-    ctx.background("login:" + ++loginSequence, () => waitForLogin(ctx, flow));
+    const run = () => waitForLogin(ctx, flow);
+    if (ctx.background) ctx.background("login:" + ++loginSeq, run);
+    else run();
     return { uid: d.uid, url: `${HOST}/web/confirm?uid=${encodeURIComponent(d.uid)}` };
   } catch (e) {
     if (logins.get(ctx.kv) === flow) cancelLogin(ctx);
@@ -295,21 +275,10 @@ export async function loginStart(ctx) {
 export async function loginPoll(ctx, { uid } = {}) {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(uid))) throw fail("登录码不对", 400);
   const flow = logins.get(ctx.kv);
-  if (!flow || flow.uid !== uid) return { state: "failed", error: "登录码已失效，请重新获取二维码" };
+  if (!flow || flow.uid !== uid) return { state: "failed", error: "这个二维码已经失效了（可能在别处开始了新的登录），再点一次“扫码登录”" };
   if (flow.result.state === "waiting" && Date.now() >= flow.until) {
-    expireLogin(flow);
-  }
-  if (flow.credentials) {
-    flow.commit ||= (async () => {
-      try {
-        if (!currentLogin(ctx, flow)) return;
-        await replaceSession(ctx, flow.credentials);
-        if (currentLogin(ctx, flow)) flow.result = { state: "ok" };
-      } catch (e) {
-        if (logins.get(ctx.kv) === flow) flow.result = { state: "failed", error: str(e.message) };
-      } finally { clearTimeout(flow.expiry); delete flow.credentials; }
-    })();
-    await flow.commit;
+    flow.controller.abort();
+    flow.result = { state: "failed", error: "二维码过期了，再点一次“扫码登录”" };
   }
   return flow.result;
 }
@@ -325,36 +294,23 @@ export async function status(ctx) {
 
 export async function logout(ctx) {
   cancelLogin(ctx);
-  await replaceSession(ctx, {});
+  await ctx.kv.set("session", {});
+  await ctx.kv.set("shelf", null);
   return { ok: true };
 }
 
 // 浏览器里用的登录 Cookie（没登录就空）。/ The sign-in cookies for the browser (none when signed out).
-const browserSessions = new WeakMap();
-async function browserCookies(ctx, epoch = sessionEpoch(ctx)) {
-  const s = { ...await session(ctx) };
-  checkSession(ctx, epoch);
-  const cookies = s.wr_vid ? COOKIES.filter((k) => s[k]).map((name) => ({ name, value: String(s[name]), domain: ".weread.qq.com", path: "/", secure: true, sameSite: "Lax" })) : [];
-  browserSessions.set(cookies, { epoch, vid: s.wr_vid, skey: s.wr_skey });
-  return cookies;
-}
-
-async function checkBrowserSession(ctx, cookies) {
-  const mark = browserSessions.get(cookies);
-  checkSession(ctx, mark.epoch);
+async function browserCookies(ctx) {
   const s = await session(ctx);
-  checkSession(ctx, mark.epoch);
-  if (s.wr_vid !== mark.vid || s.wr_skey !== mark.skey) throw fail("微信读书会话已更新，请重试");
+  if (!s.wr_vid) return [];
+  return COOKIES.filter((k) => s[k]).map((name) => ({ name, value: String(s[name]), domain: ".weread.qq.com", path: "/", secure: true, sameSite: "Lax" }));
 }
 
 // 网页自己续了期：把浏览器里新的 Cookie 存回来。/ The page renewed the sign-in itself: keep the browser's new cookies.
-async function keepCookies(ctx, context, cookies) {
-  const mark = browserSessions.get(cookies);
-  if (sessionEpoch(ctx) !== mark.epoch) return;
+async function keepCookies(ctx, context) {
+  const s = await session(ctx);
+  if (!s.wr_vid) return;
   const got = await context.cookies(HOST).catch(() => []);
-  const s = { ...await session(ctx) };
-  if (sessionEpoch(ctx) !== mark.epoch || !s.wr_vid || s.wr_vid !== mark.vid || s.wr_skey !== mark.skey) return;
-  if (got.some((c) => c.name === "wr_vid" && c.value && c.value !== String(s.wr_vid))) return;
   let changed = false;
   for (const c of got) {
     if (COOKIES.includes(c.name) && c.value && s[c.name] !== c.value) {
@@ -703,42 +659,36 @@ export function chooseBack({ pending, held, origin, now, captured = [], from }) 
 // 官方接口只能读书架；加书用网页版：宿主在浏览器里打开这本书点“加入书架”，和你在网页上点一样。要扫码登录。
 // The official interface only reads the shelf; adding goes through the web: the host opens the book in the browser
 // and clicks "加入书架", as you would on the web. Needs the QR sign-in.
-async function setShelfAdd(ctx, bookId, v, epoch = sessionEpoch(ctx)) {
-  const all = { ...(await ctx.kv.get("shelfAdds")) || {} };
-  if (sessionEpoch(ctx) !== epoch) return;
+async function setShelfAdd(ctx, bookId, v) {
+  const all = (await ctx.kv.get("shelfAdds")) || {};
   all[bookId] = v;
   await ctx.kv.set("shelfAdds", all);
 }
 
 export async function shelfAdd(ctx, { bookId } = {}) {
-  const epoch = sessionEpoch(ctx);
   if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
   bookId = String(bookId);
   if (!(await signedIn(ctx))) throw fail("加入书架要先扫码登录微信读书（在线书架底下）", 401);
   const meta = await linkOf(ctx, bookId);
-  checkSession(ctx, epoch);
   const v = { state: "pending", t: Date.now(), error: "" };
-  await setShelfAdd(ctx, bookId, v, epoch);
-  ctx.background("shelf:" + epoch + ":" + bookId, async () => {
+  await setShelfAdd(ctx, bookId, v);
+  ctx.background("shelf:" + bookId, async () => {
     try {
-      const cookies = await browserCookies(ctx, epoch);
+      const cookies = await browserCookies(ctx);
       if (!cookies.length) throw fail("扫码登录已经退出了");
       const how = await ctx.browser.use(async (page, context) => {
-        await checkBrowserSession(ctx, cookies);
         try {
           return await addToShelf(page, { link: meta.link, cookies });
         } finally {
-          await keepCookies(ctx, context, cookies);
+          await keepCookies(ctx, context);
         }
       }, { timeoutMs: 120e3 });
       const ids = (await ctx.kv.get("shelf")) || [];
-      checkSession(ctx, epoch);
       if (!ids.includes(bookId)) await ctx.kv.set("shelf", [bookId, ...ids]);
-      await setShelfAdd(ctx, bookId, { state: "done", t: Date.now(), error: "" }, epoch);
+      await setShelfAdd(ctx, bookId, { state: "done", t: Date.now(), error: "" });
       ctx.log?.(`《${meta.title}》${how === "already" ? "本来就在" : "加进了"}微信读书书架`);
     } catch (e) {
-      if (sessionEpoch(ctx) !== epoch) return;
-      await setShelfAdd(ctx, bookId, { state: "failed", t: Date.now(), error: e.message }, epoch);
+      await setShelfAdd(ctx, bookId, { state: "failed", t: Date.now(), error: e.message });
       ctx.log?.(`《${meta.title}》加入书架失败：${e.message}`);
     }
   });
@@ -755,9 +705,8 @@ async function uploads(ctx) {
   return (await ctx.kv.get("uploads")) || {};
 }
 
-async function markUpload(ctx, bookId, patch, epoch = sessionEpoch(ctx)) {
-  const all = { ...await uploads(ctx) };
-  if (sessionEpoch(ctx) !== epoch) return;
+async function markUpload(ctx, bookId, patch) {
+  const all = await uploads(ctx);
   if (!all[bookId]) return;
   all[bookId] = { ...all[bookId], ...patch };
   await ctx.kv.set("uploads", all);
@@ -769,7 +718,6 @@ async function markUpload(ctx, bookId, patch, epoch = sessionEpoch(ctx)) {
 // chapter and rests there so the page reports it, just as reading up to there on the web. Needs the QR sign-in. If
 // this book is downloading, the batch returns here when it ends (so the jump back does not undo it).
 export async function uploadProgress(ctx, { bookId, chapter = 0, offset = 0 } = {}) {
-  const epoch = sessionEpoch(ctx);
   if (!BOOK_ID.test(String(bookId))) throw fail("书号不对", 400);
   bookId = String(bookId);
   if (!(await signedIn(ctx))) throw fail("上传进度要先扫码登录微信读书（在线书架底下）", 401);
@@ -778,33 +726,29 @@ export async function uploadProgress(ctx, { bookId, chapter = 0, offset = 0 } = 
   if (!(index >= 0 && index < list.length)) throw fail("这一章不在微信读书的目录里", 400);
   const words = list[index].words || 0;
   const frac = words ? Math.max(0, Math.min(0.95, (Number(offset) || 0) / (words * 2.7))) : 0;
-  const all = { ...await uploads(ctx) };
-  checkSession(ctx, epoch);
+  const all = await uploads(ctx);
   all[bookId] = { index, frac, title: list[index].title, t: Date.now(), state: "pending", error: "" };
   await ctx.kv.set("uploads", all);
-  ctx.background("upload:" + epoch + ":" + bookId, async () => {
+  ctx.background("upload:" + bookId, async () => {
     // 排到浏览器时先看一眼：下载那一批可能已经替它回到这里了。/ Look again once the browser is ours: a download batch
     // may already have returned here for it.
     try {
       const meta = await linkOf(ctx, bookId);
-      const cookies = await browserCookies(ctx, epoch);
+      const cookies = await browserCookies(ctx);
       if (!cookies.length) throw fail("扫码登录已经退出了");
       await ctx.browser.use(async (page, context) => {
-        await checkBrowserSession(ctx, cookies);
         const u = (await uploads(ctx))[bookId];
         if (!u || u.state !== "pending") return;
         try {
           await moveTo(page, { link: meta.link, chapters: list, index: u.index, frac: u.frac, cookies });
         } finally {
-          await keepCookies(ctx, context, cookies);
+          await keepCookies(ctx, context);
         }
-        checkSession(ctx, epoch);
-        await markUpload(ctx, bookId, { state: "done", t: Date.now() }, epoch);
+        await markUpload(ctx, bookId, { state: "done", t: Date.now() });
       }, { timeoutMs: 180e3 });
       ctx.log?.(`《${(await uploads(ctx))[bookId]?.title || bookId}》小纸的进度传到了微信读书`);
     } catch (e) {
-      if (sessionEpoch(ctx) !== epoch) return;
-      await markUpload(ctx, bookId, { state: "failed", error: e.message }, epoch);
+      await markUpload(ctx, bookId, { state: "failed", error: e.message });
       ctx.log?.(`上传进度失败：${e.message}`);
     }
   });
@@ -827,7 +771,7 @@ export async function shelf(ctx) {
     return { books: books.map(({ bookId, title, author }) => ({ bookId, title, author })) };
   }
   if (!(await signedIn(ctx))) throw fail("书架要扫码登录，或者在宿主面板设置里填微信读书 API Key", 401);
-  return authed(ctx, async (check) => {
+  return authed(ctx, async () => {
     const d = await request(ctx, "GET", "/web/shelf/sync");
     const books = (d.books || [])
       .filter((b) => BOOK_ID.test(String(b.bookId || "")))
@@ -835,7 +779,6 @@ export async function shelf(ctx) {
       .sort((a, b) => b.updated - a.updated)
       .slice(0, 300);
     await remember(ctx, books.map(({ updated, ...b }) => b));
-    check();
     await ctx.kv.set("shelf", books.map((b) => b.bookId));
     return { books: books.map(({ bookId, title, author }) => ({ bookId, title, author })) };
   });
@@ -1071,7 +1014,6 @@ async function runBatch(ctx, job) {
   let chosen = null;
   const back = cookies.length
     ? async (r) => {
-        checkSession(ctx, browserSessions.get(cookies).epoch);
         let now = null;
         if (held) {
           try {
@@ -1085,13 +1027,10 @@ async function runBatch(ctx, job) {
   let r;
   try {
     r = await ctx.browser.use(async (page, context) => {
-      await checkBrowserSession(ctx, cookies);
       try {
-        const result = await captureBatch(page, { link: meta.link, chapters: list, from: job.next, maxMs: BATCH_MS, maxChapters, pace: paceOf(ctx), cookies, back });
-        checkSession(ctx, browserSessions.get(cookies).epoch);
-        return result;
+        return await captureBatch(page, { link: meta.link, chapters: list, from: job.next, maxMs: BATCH_MS, maxChapters, pace: paceOf(ctx), cookies, back });
       } finally {
-        await keepCookies(ctx, context, cookies);
+        await keepCookies(ctx, context);
       }
     }, { timeoutMs: BATCH_MS + 150e3 });
   } finally {
@@ -1099,7 +1038,7 @@ async function runBatch(ctx, job) {
   }
   if (r.back != null) {
     ctx.log?.(`《${job.title}》这一批下完，微信读书进度回到“${list[r.back].title}”`);
-    if (chosen?.upload) await markUpload(ctx, job.bookId, { state: "done", t: Date.now() }, browserSessions.get(cookies).epoch);
+    if (chosen?.upload) await markUpload(ctx, job.bookId, { state: "done", t: Date.now() });
   } else if (cookies.length) ctx.log?.(`《${job.title}》这一批下完，没有跳回（${chosen ? "原来那章打不开" : "不知道原来读到哪，或者你在别处读过"}）`);
   for (const c of r.out) {
     // 付费章节字数远不到目录里的字数：只是试读片段，当成没购买。/ A paid chapter far shorter than its listed word

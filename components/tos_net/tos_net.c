@@ -14,8 +14,8 @@
  */
 #include "tos_net.h"
 #include "tos_net_jobs.h"
-#include "tos_net_download.h"
 #include "tos_net_job.h"
+#include "tos_net_download.h"
 #include "tos_time.h"
 #include "tos_frontlight_config.h"
 
@@ -765,8 +765,22 @@ bool tos_net_progress(int job, size_t* done, size_t* total) {
 }
 
 static bool cancelled(const job_t* j) { return job_cancelled(j); }
+static bool cancelled_cb(const void* j) { return cancelled(j); }
+
+static bool cancelled_result(const job_t* j, tos_net_result_t* r) {
+    if (!cancelled(j)) return false;
+    r->err = ESP_ERR_INVALID_STATE;
+    snprintf(r->error, sizeof(r->error), "已取消");
+    return true;
+}
+
+typedef struct {
+    tos_net_result_t result;
+    bool cleanup;
+} net_done_t;
 
 static QueueHandle_t s_jobs, s_done;
+static bool s_started;
 static int s_seq;
 
 static void mkdirs_for(const char* file) {
@@ -796,14 +810,18 @@ static bool use_public_dns(void) {
 
 // 打开连接；域名解析失败换公共 DNS 再试一次。tls_err 收最后的 TLS 错误。/ Open the connection; on a DNS failure retry
 // once with public DNS. tls_err receives the last TLS error.
-static esp_err_t open_conn(esp_http_client_handle_t c, int len, esp_err_t* tls_err) {
+static esp_err_t open_conn(const job_t* j, esp_http_client_handle_t c, int len, esp_err_t* tls_err) {
     *tls_err = ESP_OK;
+    if (cancelled(j)) return ESP_ERR_INVALID_STATE;
     esp_err_t err = esp_http_client_open(c, len);
+    if (cancelled(j)) return ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) return ESP_OK;
     int code = 0, flags = 0;
     *tls_err = esp_http_client_get_and_clear_last_tls_error(c, &code, &flags);
-    if (*tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME && use_public_dns()) {
+    if (*tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME && !cancelled(j) && use_public_dns()) {
+        if (cancelled(j)) return ESP_ERR_INVALID_STATE;
         err = esp_http_client_open(c, len);
+        if (cancelled(j)) return ESP_ERR_INVALID_STATE;
         *tls_err = err == ESP_OK ? ESP_OK : esp_http_client_get_and_clear_last_tls_error(c, &code, &flags);
     }
     return err;
@@ -833,13 +851,16 @@ static const char* card_why(int e, char* buf, size_t cap) {
 #define RELEASE_URL "https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-latest"
 #define RELEASE_MAX (128 * 1024)
 
-static void run_release(tos_net_result_t* r) {
+static void run_release(const job_t* j, tos_net_result_t* r) {
+    if (cancelled_result(j, r)) return;
     if (s_ap) {
         r->err = ESP_ERR_INVALID_STATE;
         snprintf(r->error, sizeof(r->error), "设备热点开着，先停掉传文件");
         return;
     }
-    if ((r->err = wifi_up()) != ESP_OK) {
+    r->err = wifi_up();
+    if (cancelled_result(j, r)) return;
+    if (r->err != ESP_OK) {
         tos_net_status_t st;
         tos_net_status(&st);
         snprintf(r->error, sizeof(r->error), "%s", st.last_error);
@@ -867,14 +888,18 @@ static void run_release(tos_net_result_t* r) {
     esp_http_client_set_header(c, "Accept", "application/vnd.github+json");
     char* buf = NULL;
     size_t len = 0;
-    esp_err_t err = esp_http_client_open(c, 0);
+    esp_err_t err = cancelled(j) ? ESP_ERR_INVALID_STATE : esp_http_client_open(c, 0);
+    if (cancelled(j)) err = ESP_ERR_INVALID_STATE;
     if (err == ESP_OK && esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+    if (cancelled(j)) err = ESP_ERR_INVALID_STATE;
     if (err == ESP_OK) {
         r->status = esp_http_client_get_status_code(c);
         buf = heap_caps_malloc(RELEASE_MAX + 1, PSRAM);
         if (!buf) err = ESP_ERR_NO_MEM;
         while (err == ESP_OK && len < RELEASE_MAX) {
+            if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
             const int n = esp_http_client_read(c, buf + len, (int)(RELEASE_MAX - len));
+            if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
             if (n < 0) err = ESP_FAIL;
             if (n <= 0) break;
             len += (size_t)n;
@@ -886,6 +911,7 @@ static void run_release(tos_net_result_t* r) {
         heap_caps_free(buf);
         r->err = err;
         r->status = 0;
+        if (cancelled_result(j, r)) return;
         snprintf(r->error, sizeof(r->error), "连不上 GitHub，稍后再试");
         return;
     }
@@ -922,19 +948,20 @@ static void lan_forget(void) {
 }
 
 static void lan_check(const job_t* parent) {
-    if (s_lan_base[0] || esp_timer_get_time() < s_lan_next_us || s_ap) return;
+    // Internal probes ignore only app cancellation; sleep cancels the session.
+    job_t q = {.method = "GET", .path = "/v1/lan", .max_body = 8192, .gen = parent->gen};
+    if (job_cancelled(&q) || s_lan_base[0] || esp_timer_get_time() < s_lan_next_us || s_ap) return;
     s_lan_next_us = esp_timer_get_time() + LAN_RECHECK_US;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool ready = s_host[0] && s_token[0];
     xSemaphoreGive(s_lock);
-    if (!ready || wifi_up() != ESP_OK) return;
+    if (!ready || wifi_up() != ESP_OK || job_cancelled(&q)) return;
     esp_netif_ip_info_t me;
     esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (!sta || esp_netif_get_ip_info(sta, &me) != ESP_OK || !me.ip.addr) return;
-    char path[16] = "/v1/lan";
-    job_t q = {.method = "GET", .path = path, .max_body = 8192, .gen=parent->gen, .cancellable=parent->cancellable};
     tos_net_result_t res = {0};
     run_http(&q, &res, NULL, NULL, HTTP_TIMEOUT_MS);
+    if (job_cancelled(&q)) { tos_net_free(&res); return; }
     char addrs[96] = "";
     char* cert = heap_caps_malloc(2048, PSRAM);
     const char* pv = res.body ? tos_json_find(res.body, "port") : NULL;
@@ -950,6 +977,7 @@ static void lan_check(const job_t* parent) {
     heap_caps_free(s_lan_cert);
     s_lan_cert = cert;
     for (char* a = strtok(addrs, ","); a; a = strtok(NULL, ",")) {
+        if (job_cancelled(&q)) return;
         esp_ip4_addr_t ip;
         if (esp_netif_str_to_ip4(a, &ip) != ESP_OK) continue;
         // 不在同一网段（在外面、别人的 Wi-Fi）就不试。/ Not on this subnet (away, someone else's Wi-Fi): skip.
@@ -957,11 +985,12 @@ static void lan_check(const job_t* parent) {
         char base[sizeof(s_lan_base)];
         snprintf(base, sizeof(base), "https://%s:%d", a, port);
         char ping[20] = "/v1/lan/ping";
-        job_t pq = {.method = "GET", .path = ping, .max_body = 1024, .gen=parent->gen, .cancellable=parent->cancellable};
+        job_t pq = {.method = "GET", .path = ping, .max_body = 1024, .gen = parent->gen};
         tos_net_result_t pr = {0};
         run_http(&pq, &pr, base, s_lan_cert, LAN_PROBE_MS);
-        const bool good = pr.status == 200;
+        const bool good = pr.err == ESP_OK && pr.status == 200;
         tos_net_free(&pr);
+        if (job_cancelled(&pq)) return;
         if (good) {
             snprintf(s_lan_base, sizeof(s_lan_base), "%s", base);
             ESP_LOGI(TAG, "LAN direct to %s", base);
@@ -974,6 +1003,7 @@ static void lan_check(const job_t* parent) {
 static void run(job_t* j, tos_net_result_t* r) {
     memset(r, 0, sizeof(*r));
     r->job = j->job;
+    if (cancelled_result(j, r)) return;
     if (!strcmp(j->method, "SCAN")) {
         run_scan(r);
         return;
@@ -983,13 +1013,14 @@ static void run(job_t* j, tos_net_result_t* r) {
         return;
     }
     if (!strcmp(j->method, "RELS")) {
-        run_release(r);
+        run_release(j, r);
         return;
     }
     // 在家：先走局域网直连；连不上（换了网络、宿主关了局域网端口）马上改走公网重发这一次，以后十分钟内都走公网。
     // At home: LAN direct first; when it cannot connect (another network, the host closed its LAN port) this request
     // goes again over the public route at once, and the public route is used for the next ten minutes.
     lan_check(j);
+    if (cancelled_result(j, r)) return;
     char lan[sizeof(s_lan_base)];
     snprintf(lan, sizeof(lan), "%s", s_lan_base);
     if (lan[0]) {
@@ -1009,6 +1040,7 @@ static void run(job_t* j, tos_net_result_t* r) {
 // host address from the settings (the public certificate bundle).
 static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char* cert, int timeout_ms) {
     s_conn_failed = false;
+    if (cancelled_result(j, r)) return;
     // 开着热点时连不了外网。/ No internet while the hotspot is on.
     if (s_ap) {
         r->err = ESP_ERR_INVALID_STATE;
@@ -1028,7 +1060,9 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
         snprintf(r->error, sizeof(r->error), "没有填宿主地址");
         return;
     }
-    if ((r->err = wifi_up()) != ESP_OK) {
+    r->err = wifi_up();
+    if (cancelled_result(j, r)) return;
+    if (r->err != ESP_OK) {
         tos_net_status_t st;
         tos_net_status(&st);
         snprintf(r->error, sizeof(r->error), "%s", st.last_error);
@@ -1085,10 +1119,20 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     esp_err_t err = ESP_FAIL, tls_err = ESP_OK;
     const int64_t t0 = esp_timer_get_time();
     for (int attempt = 0; attempt < 2; attempt++) {
-        err = open_conn(c, body_len, &tls_err);
+        if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
+        err = open_conn(j, c, body_len, &tls_err);
         const bool connect_failed = err != ESP_OK;
-        if (err == ESP_OK && body_len && esp_http_client_write(c, j->body, body_len) != body_len) err = ESP_FAIL;
-        if (err == ESP_OK && esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+        if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
+        if (err == ESP_OK && body_len) {
+            if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
+            if (esp_http_client_write(c, j->body, body_len) != body_len) err = ESP_FAIL;
+            if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
+        }
+        if (err == ESP_OK) {
+            if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
+            if (esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+            if (cancelled(j)) { err = ESP_ERR_INVALID_STATE; break; }
+        }
         if (err == ESP_OK) break;
         esp_http_client_close(c);
         // 服务器关掉了留着的空闲连接，或新连接没建起来（Wi-Fi 刚连上、信号弱）：再试一次（照 Treader）。
@@ -1099,8 +1143,10 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     }
     if (err != ESP_OK) {
         r->err = err;
-        s_conn_failed = true;
-        if (tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) snprintf(r->error, sizeof(r->error), "域名解析失败");
+        const bool stopped = cancelled_result(j, r);
+        s_conn_failed = !stopped;
+        if (stopped) esp_http_client_close(c);
+        else if (tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) snprintf(r->error, sizeof(r->error), "域名解析失败");
         else if (tls_err == ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED || tls_err == ESP_ERR_MBEDTLS_X509_CRT_PARSE_FAILED)
             snprintf(r->error, sizeof(r->error), "HTTPS 握手失败");
         else if (tls_err == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) snprintf(r->error, sizeof(r->error), "连接宿主超时");
@@ -1144,7 +1190,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     size_t room = out ? 8192 : (max < 64 * 1024 ? max : 64 * 1024);
     char* buf = heap_caps_malloc(room + 1, PSRAM);
     size_t len = 0;
-    bool too_big = false, stopped = false;
+    bool too_big = false, stopped = false, unsaved = false;
     if (out) {
         // 写文件的请求记进度给应用看。/ Requests writing a file record progress for the app.
         const int64_t total = esp_http_client_get_content_length(c);
@@ -1176,6 +1222,8 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
                 break;
             }
             const int n = esp_http_client_read(c, out ? buf : buf + len, cap);
+            // 读的时候被取消（应用退出）：不再往下写，也不提交。/ Cancelled during the read (the app quit): stop
+            // writing and do not commit.
             if (cancelled(j)) {
                 stopped = true;
                 r->err = ESP_ERR_INVALID_STATE;
@@ -1198,7 +1246,9 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     } else {
         r->err = ESP_ERR_NO_MEM;
     }
-    if (r->err==ESP_OK && !esp_http_client_is_complete_data_received(c)) r->err=ESP_FAIL;
+    // 连接中途断了，收到的比说好的少：算失败，不把残缺的内容当成功。/ The connection dropped and less arrived than
+    // announced: a failure, never a truncated body reported as success.
+    if (r->err == ESP_OK && !esp_http_client_is_complete_data_received(c)) r->err = ESP_FAIL;
     if (out) s_prog_job = 0;
     // 读完整、服务器允许 keep-alive 就留着连接，否则关掉只留 TLS 会话。/ Keep the connection when the body was read
     // whole and the server allows keep-alive; otherwise close it and keep only the TLS session.
@@ -1209,9 +1259,15 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     s_keep_live = live;
     snprintf(s_keep_host, sizeof(s_keep_host), "%s", host);
     if (out) {
-        const bool ok=tos_net_download_finish(out,tmp,j->save_to,r->err==ESP_OK,j->gen);
-        stopped=stopped || cancelled(j);
-        if(!ok && r->err==ESP_OK) r->err=ESP_FAIL;
+        // 关文件失败（卡满、写坏）、不完整、被取消都不换上；换的时候旧文件留到新文件到位。/ Not put in place when
+        // the close failed (card full, write error), the body is incomplete or it was cancelled; the old file stays
+        // until the new one is in place.
+        const bool ok = tos_net_download_finish(out, tmp, j->save_to, r->err == ESP_OK, cancelled_cb, j);
+        stopped = stopped || cancelled(j);
+        if (!ok && r->err == ESP_OK) {
+            r->err = ESP_FAIL;
+            unsaved = true;
+        }
         heap_caps_free(buf);
         buf = NULL;
     } else if (buf) {
@@ -1226,6 +1282,8 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
         snprintf(r->error, sizeof(r->error), "回复太大");
     } else if (r->err == ESP_ERR_NO_MEM) {
         snprintf(r->error, sizeof(r->error), "内存不足");
+    } else if (unsaved) {
+        snprintf(r->error, sizeof(r->error), "存不进卡");
     } else if (r->err != ESP_OK) {
         snprintf(r->error, sizeof(r->error), "传到一半断了");
     }
@@ -1268,8 +1326,10 @@ static void task(void* arg) {
         tos_net_jobs_finish();
         // Admission reserved this result slot. Never block the sole worker:
         // it must still drain later cancelled jobs while the UI is sleeping.
-        if (xQueueSend(s_done, &r, 0) != pdTRUE) {
-            tos_net_jobs_reap();tos_net_free(&r);
+        const net_done_t done = {.result = r, .cleanup = j.cleanup};
+        if (xQueueSend(s_done, &done, 0) != pdTRUE) {
+            tos_net_jobs_reap(j.cleanup);
+            tos_net_free(&r);
         }
     }
 }
@@ -1277,10 +1337,11 @@ static void task(void* arg) {
 static void nvs_init_call(void* p) { *(esp_err_t*)p = nvs_flash_init(); }
 
 esp_err_t tos_net_start(void (*activity)(bool online)) {
-    if (s_jobs) return ESP_OK;
+    if (s_started) return ESP_OK;
     s_activity = activity;
-    s_lock = xSemaphoreCreateMutex();
-    s_bits = xEventGroupCreate();
+    if (!s_lock) s_lock = xSemaphoreCreateMutex();
+    if (!s_bits) s_bits = xEventGroupCreate();
+    if (!s_lock || !s_bits) return ESP_ERR_NO_MEM;
     // 只读也要先初始化 NVS；分区有问题就算了，绝不擦。/ NVS must be initialised even to read; if the partition is in a
     // bad state, give up — never erase it.
     esp_err_t nv = ESP_OK;
@@ -1288,33 +1349,55 @@ esp_err_t tos_net_start(void (*activity)(bool online)) {
     if (nv != ESP_OK) ESP_LOGW(TAG, "nvs not usable (%s); Treader Wi-Fi and pairing unavailable", esp_err_to_name(nv));
     tos_net_reload();
     // 出错只是不能联网，不能让整机重启。/ A failure only means no networking; it must never reboot the device.
-    const esp_err_t ni = esp_netif_init();
-    if (ni != ESP_OK) return ni;
-    const esp_err_t loop = esp_event_loop_create_default();
-    if (loop != ESP_OK && loop != ESP_ERR_INVALID_STATE) return loop;
-    s_netif = esp_netif_create_default_wifi_sta();
-    esp_event_handler_instance_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_event, NULL, NULL);
-    esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, NULL);
-    s_jobs = xQueueCreate(QUEUE_LEN, sizeof(job_t));
-    s_done = xQueueCreate(QUEUE_LEN, sizeof(tos_net_result_t));
+    // Platform state survives queue/task allocation failures so a retry does
+    // not create a second default STA interface or duplicate event handlers.
+    if (!s_netif) {
+        const esp_err_t ni = esp_netif_init();
+        if (ni != ESP_OK) return ni;
+        const esp_err_t loop = esp_event_loop_create_default();
+        if (loop != ESP_OK && loop != ESP_ERR_INVALID_STATE) return loop;
+        s_netif = esp_netif_create_default_wifi_sta();
+        if (!s_netif) return ESP_ERR_NO_MEM;
+        esp_event_handler_instance_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_event, NULL, NULL);
+        esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, NULL);
+    }
+    QueueHandle_t jobs = xQueueCreate(QUEUE_LEN, sizeof(job_t));
+    if (!jobs) return ESP_ERR_NO_MEM;
+    QueueHandle_t done = xQueueCreate(QUEUE_LEN, sizeof(net_done_t));
+    if (!done) {
+        vQueueDelete(jobs);
+        return ESP_ERR_NO_MEM;
+    }
+    // The worker needs both handles before it can run. Public admission remains
+    // closed until task creation returns successfully.
+    s_jobs = jobs;
+    s_done = done;
     // TLS 握手要比较大的栈，放片内内存。/ The TLS handshake needs a sizable stack, in internal RAM.
-    if (xTaskCreate(task, "tos_net", 10240, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+    if (xTaskCreate(task, "tos_net", 10240, NULL, 4, NULL) != pdPASS) {
+        s_jobs = s_done = NULL;
+        vQueueDelete(done);
+        vQueueDelete(jobs);
+        return ESP_ERR_NO_MEM;
+    }
+    s_started = true;
     return ESP_OK;
 }
 
-static bool submit_job(job_t* j) {
-    if (!j->path || !tos_net_jobs_acquire(&j->gen,!strcmp(j->method,"LINK0"))) return false;
+static bool submit_job(job_t* j, bool setup) {
+    if (!s_started || !j->path) return false;
+    const bool admitted = setup ? tos_net_jobs_acquire_setup(&j->gen) : tos_net_jobs_acquire(&j->gen, j->cleanup);
+    if (!admitted) return false;
     if (xQueueSend(s_jobs,j,0)==pdTRUE) return true;
-    tos_net_jobs_rollback();
+    tos_net_jobs_rollback(j->cleanup);
     return false;
 }
 
 int tos_net_submit(const tos_net_req_t* req) {
-    if (!s_jobs || !req || !req->path) return 0;
+    if (!s_started || !req || !req->path) return 0;
     job_t j = {0};
     j.job = ++s_seq;
-    if(!job_copy(&j,req)) return 0;
-    if (!submit_job(&j)) {
+    if (!job_copy(&j, req)) return 0;
+    if (!submit_job(&j, false)) {
         job_free(&j);
         return 0;
     }
@@ -1322,12 +1405,14 @@ int tos_net_submit(const tos_net_req_t* req) {
 }
 
 int tos_net_submit_link(int mode) {
-    if (!s_jobs || mode < 0 || mode > 2) return 0;
+    if (!s_started || mode < 0 || mode > 2) return 0;
     job_t j = {0};
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "LINK%d", mode);
-    j.path = "link";
-    if (!submit_job(&j)) {
+    j.cleanup = mode == 0;
+    j.path = dup_psram("link");
+    j.path_owned = true;
+    if (!submit_job(&j, mode != 0)) {
         job_free(&j);
         return 0;
     }
@@ -1335,12 +1420,13 @@ int tos_net_submit_link(int mode) {
 }
 
 int tos_net_submit_scan(void) {
-    if (!s_jobs) return 0;
+    if (!s_started) return 0;
     job_t j = {0};
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "SCAN");
-    j.path = "scan";
-    if (!submit_job(&j)) {
+    j.path = dup_psram("scan");
+    j.path_owned = true;
+    if (!submit_job(&j, false)) {
         job_free(&j);
         return 0;
     }
@@ -1348,12 +1434,13 @@ int tos_net_submit_scan(void) {
 }
 
 int tos_net_submit_release(void) {
-    if (!s_jobs) return 0;
+    if (!s_started) return 0;
     job_t j = {0};
     j.job = ++s_seq;
     snprintf(j.method, sizeof(j.method), "RELS");
-    j.path = "release";
-    if (!submit_job(&j)) {
+    j.path = dup_psram("release");
+    j.path_owned = true;
+    if (!submit_job(&j, false)) {
         job_free(&j);
         return 0;
     }
@@ -1361,8 +1448,10 @@ int tos_net_submit_release(void) {
 }
 
 bool tos_net_take(tos_net_result_t* out) {
-    if(!s_done || xQueueReceive(s_done,out,0)!=pdTRUE) return false;
-    tos_net_jobs_reap();
+    net_done_t done;
+    if (!s_started || !out || xQueueReceive(s_done, &done, 0) != pdTRUE) return false;
+    *out = done.result;
+    tos_net_jobs_reap(done.cleanup);
     return true;
 }
 

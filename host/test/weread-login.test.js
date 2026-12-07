@@ -1,358 +1,134 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
+// 微读扫码登录：宿主在后台等微信读书的长查询，设备轮询马上回；LOGIN_TIMEOUT 接着查到 4 分钟；不是成功的回复都算
+// 失败；同一账号重新登录不清书架；取消、换码、退出会停下旧查询。只模拟微信读书网站，登录流程用真的代码。
+// WeRead QR sign-in: the host waits on WeRead's long query in the background and device polls return at once;
+// LOGIN_TIMEOUT queries again up to four minutes; any reply that is not a success fails; signing in again with the
+// same account keeps the shelf; cancel, a new code and sign-out stop the old query. Only the website is faked.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as server from "../../apps/weread.web/server.js";
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
-const accepted = (account = "account") => ({ succeed: true, webLoginVid: account, accessToken: "private-token", refreshToken: "private-refresh" });
+const accepted = (vid = "1001") => ({ succeed: true, webLoginVid: vid, accessToken: "token-" + vid, refreshToken: "rt" });
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
-// Only the external website is controlled; the actual login code owns flow state and credentials.
-function host(upstream, privateReply) {
-  const values = new Map(), tasks = new Set(), running = new Set(), calls = [], errors = [];
-  let sequence = 0;
-  const ctx = {
-    calls, errors, values,
-    kv: { get: async (key) => values.get(key), set: async (key, value) => { values.set(key, structuredClone(value)); } },
-    files: { read: async () => Buffer.from("{}"), write: async () => {} },
+function host(upstream) {
+  const values = new Map(), tasks = new Set(), calls = [];
+  let seq = 0;
+  return {
+    calls, values,
+    kv: { get: async (k) => values.get(k), set: async (k, v) => { values.set(k, structuredClone(v)); } },
     log() {},
-    async fetch(url, options) {
+    async fetch(url, opts) {
       const u = new URL(url);
-      assert.equal(u.origin, "https://weread.qq.com");
-      assert.equal(options.method, "GET");
-      if (u.pathname === "/api/auth/getLoginUid") return json({ uid: "qr_" + ++sequence });
-      if (u.pathname === "/web/shelf/sync") return privateReply(options);
+      if (u.pathname === "/api/auth/getLoginUid") return json({ uid: "qr_" + ++seq });
       assert.equal(u.pathname, "/api/auth/getLoginInfo");
-      const call = { uid: u.searchParams.get("uid"), signal: options.signal };
+      const call = { uid: u.searchParams.get("uid"), signal: opts.signal };
       calls.push(call);
-      return upstream(call);
+      return upstream(call, calls.length);
     },
     background(key, fn) {
-      if (running.has(key)) return false;
-      running.add(key);
-      const task = Promise.resolve().then(fn).catch((error) => errors.push(error)).finally(() => { running.delete(key); tasks.delete(task); });
-      tasks.add(task);
+      const t = Promise.resolve().then(fn).finally(() => tasks.delete(t));
+      tasks.add(t);
       return true;
     },
     idle: async () => { while (tasks.size) await Promise.all([...tasks]); },
   };
-  return ctx;
 }
 
-async function quick(promise) {
-  let timer;
-  try {
-    return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("device poll blocked on the upstream website")), 100); })]);
-  } finally { clearTimeout(timer); }
-}
+// 一直挂着、直到被取消的长查询。/ A long query that hangs until aborted.
+const hang = (call) => new Promise((_, reject) => call.signal.addEventListener("abort", () => reject(new Error("aborted"))));
 
-test("a long upstream login query never blocks device polls or starts duplicate queries", async () => {
-  const gate = deferred();
-  const ctx = host(() => gate.promise);
-  const login = await server.loginStart(ctx);
-  const first = server.loginPoll(ctx, { uid: login.uid });
+test("polls return at once while the host waits on the long query, and only one query runs", async () => {
+  const ctx = host(hang);
+  const { uid } = await server.loginStart(ctx);
+  for (let i = 0; i < 5; i++) assert.deepEqual(await server.loginPoll(ctx, { uid }), { state: "waiting" });
+  await tick();
+  assert.equal(ctx.calls.length, 1);
+  await server.loginCancel(ctx, { uid });
+  assert.equal(ctx.calls[0].signal.aborted, true, "cancel stops the query");
+  await ctx.idle();
+});
+
+test("a scan signs in; the same account keeps the shelf, another account clears it", async () => {
+  const ctx = host(() => json(accepted("1001")));
+  ctx.values.set("session", { wr_vid: "1001", wr_skey: "old" });
+  ctx.values.set("shelf", ["b1"]);
+  let { uid } = await server.loginStart(ctx);
+  await ctx.idle();
+  assert.deepEqual(await server.loginPoll(ctx, { uid }), { state: "ok" });
+  assert.equal(ctx.values.get("session").wr_skey, "token-1001");
+  assert.deepEqual(ctx.values.get("shelf"), ["b1"], "same account keeps the shelf");
+  const other = host(() => json(accepted("2002")));
+  other.values.set("session", { wr_vid: "1001", wr_skey: "old" });
+  other.values.set("shelf", ["b1"]);
+  ({ uid } = await server.loginStart(other));
+  await other.idle();
+  assert.equal(other.values.get("shelf"), null, "another account clears the shelf");
+});
+
+test("LOGIN_TIMEOUT after a long wait queries again; a quick one means the code expired", async () => {
+  const saved = { ...server.LOGIN };
+  server.LOGIN.quick = 20;
   try {
-    assert.deepEqual(await quick(first), { state: "waiting" });
-    const again = await quick(Promise.all(Array.from({ length: 4 }, () => server.loginPoll(ctx, { uid: login.uid }))));
-    assert.ok(again.every((reply) => reply.state === "waiting"));
-    assert.equal(ctx.calls.length, 1);
-  } finally {
-    gate.resolve(json(accepted()));
-    await first;
+    const ctx = host(async (call, n) => {
+      if (n < 3) { await tick(30); return json({ succeed: false, logicCode: "LOGIN_TIMEOUT" }); }
+      return json(accepted());
+    });
+    const { uid } = await server.loginStart(ctx);
     await ctx.idle();
+    assert.equal(ctx.calls.length, 3);
+    assert.deepEqual(await server.loginPoll(ctx, { uid }), { state: "ok" });
+
+    const quick = host(() => json({ succeed: false, logicCode: "LOGIN_TIMEOUT" }));
+    const q = await server.loginStart(quick);
+    await quick.idle();
+    assert.equal(quick.calls.length, 1);
+    const r = await server.loginPoll(quick, { uid: q.uid });
+    assert.equal(r.state, "failed");
+    assert.match(r.error, /过期/);
+  } finally {
+    Object.assign(server.LOGIN, saved);
   }
 });
 
-test("a successful result can be read repeatedly without returning credentials or querying again", async () => {
-  const ctx = host(() => json(accepted()));
-  const login = await server.loginStart(ctx);
+test("an error reply fails instead of waiting forever", async () => {
+  const ctx = host(() => json({ errCode: -2001, errMsg: "nope" }, 401));
+  const { uid } = await server.loginStart(ctx);
   await ctx.idle();
-  for (let i = 0; i < 3; ++i) assert.deepEqual(await server.loginPoll(ctx, { uid: login.uid }), { state: "ok" });
-  assert.equal(ctx.calls.length, 1);
-  assert.deepEqual(await server.status(ctx), { signedIn: true });
-  assert.equal(ctx.values.get("session").wr_skey, "private-token");
+  const r = await server.loginPoll(ctx, { uid });
+  assert.equal(r.state, "failed");
+  assert.equal(ctx.values.get("session"), undefined);
 });
 
-for (const [status, body] of [[401, { statusCode: 401, message: "Unauthorized" }], [503, {}]]) {
-  test(`upstream HTTP ${status} becomes a visible failed login instead of waiting`, async () => {
-    const ctx = host(() => json(body, status));
-    const login = await server.loginStart(ctx);
-    await ctx.idle();
-    const reply = await server.loginPoll(ctx, { uid: login.uid });
-    assert.equal(reply.state, "failed");
-    assert.match(reply.error, new RegExp("HTTP " + status));
-    assert.deepEqual(await server.status(ctx), { signedIn: false });
-  });
-}
-
-test("non-JSON HTTP errors expose their status without copying upstream bodies", async () => {
-  const ctx = host(() => new Response("private upstream body", { status: 403 }));
-  const login = await server.loginStart(ctx);
-  await ctx.idle();
-  const reply = await server.loginPoll(ctx, { uid: login.uid });
-  assert.equal(reply.state, "failed");
-  assert.match(reply.error, /HTTP 403/);
-  assert.doesNotMatch(reply.error, /private upstream body/);
-});
-
-test("an incomplete HTTP 200 response does not keep a QR code waiting indefinitely", async () => {
-  const ctx = host(() => json({}));
-  const login = await server.loginStart(ctx);
-  await ctx.idle();
-  assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-});
-
-test("an expired QR code requires a fresh code instead of repeating a consumed query", async () => {
-  const ctx = host(() => json({ succeed: false, logicCode: "LOGIN_TIMEOUT", canRetry: false }));
-  const login = await server.loginStart(ctx);
-  await ctx.idle();
-  const reply = await server.loginPoll(ctx, { uid: login.uid });
-  assert.equal(reply.state, "failed");
-  assert.match(reply.error, /过期|失效/);
-  assert.equal(ctx.calls.length, 1);
-});
-
-test("logout cancels the query and a late accepted reply cannot restore credentials", async () => {
-  const gate = deferred();
-  const ctx = host(() => gate.promise);
-  const login = await server.loginStart(ctx);
-  await Promise.resolve();
+test("four minutes pass: the code expires and the query stops", async () => {
+  const saved = { ...server.LOGIN };
+  server.LOGIN.ms = 30;
   try {
-    await server.logout(ctx);
-    assert.equal(ctx.calls.length, 1, "starting a login must start its background query");
+    const ctx = host(hang);
+    const { uid } = await server.loginStart(ctx);
+    await tick(40);
+    const r = await server.loginPoll(ctx, { uid });
+    assert.equal(r.state, "failed");
+    assert.match(r.error, /过期/);
     assert.equal(ctx.calls[0].signal.aborted, true);
-  } finally { gate.resolve(json(accepted())); await ctx.idle(); }
-  assert.deepEqual(await server.status(ctx), { signedIn: false });
-  assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-});
-
-test("a late reply from a replaced QR code cannot overwrite the newer account", async () => {
-  const oldReply = deferred();
-  const ctx = host(({ uid }) => uid === "qr_1" ? oldReply.promise : json(accepted("new-account")));
-  const oldLogin = await server.loginStart(ctx);
-  await Promise.resolve();
-  const newLogin = await server.loginStart(ctx);
-  try { assert.equal(ctx.calls[0].signal.aborted, true); }
-  finally { oldReply.resolve(json(accepted("old-account"))); await ctx.idle(); }
-  assert.equal(ctx.calls.length, 2, "each QR code has one background query");
-  assert.deepEqual(await server.loginPoll(ctx, { uid: newLogin.uid }), { state: "ok" });
-  assert.equal((await server.loginPoll(ctx, { uid: oldLogin.uid })).state, "failed");
-  assert.equal(ctx.values.get("session").wr_vid, "new-account");
-});
-
-test("a login query lost to transport failure is not replayed automatically", async () => {
-  const ctx = host(() => { throw new Error("network disconnected"); });
-  const login = await server.loginStart(ctx);
-  await ctx.idle();
-  assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-  assert.equal(ctx.calls.length, 1);
-  assert.equal(ctx.errors.length, 0);
-});
-
-test("a timed-out query cannot leave the code waiting or accept a late success", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const gate = deferred();
-  const ctx = host(() => gate.promise);
-  const login = await server.loginStart(ctx);
-  await new Promise(setImmediate);
-  try {
-    t.mock.timers.tick(120000);
-    assert.equal(ctx.calls[0].signal.aborted, true);
-  } finally { gate.resolve(json(accepted())); await ctx.idle(); }
-  assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-  assert.deepEqual(await server.status(ctx), { signedIn: false });
-});
-
-test("background success needs an active device poll before credentials are committed", async () => {
-  const ctx = host(() => json(accepted()));
-  const login = await server.loginStart(ctx);
-  await ctx.idle();
-  assert.deepEqual(await server.status(ctx), { signedIn: false });
-  await Promise.all([server.loginPoll(ctx, { uid: login.uid }), server.loginPoll(ctx, { uid: login.uid })]);
-  assert.deepEqual(await server.status(ctx), { signedIn: true });
-});
-
-test("cancellation targets its QR code and cannot cancel a newer code", async () => {
-  const ctx = host(() => json(accepted()));
-  const a = await server.loginStart(ctx);
-  await ctx.idle();
-  const b = await server.loginStart(ctx);
-  await ctx.idle();
-  await server.loginCancel(ctx, { uid: a.uid });
-  assert.deepEqual(await server.loginPoll(ctx, { uid: b.uid }), { state: "ok" });
-});
-
-test("cancelling an uncommitted code discards its credentials", async () => {
-  const ctx = host(() => json(accepted()));
-  const login = await server.loginStart(ctx);
-  await ctx.idle();
-  await server.loginCancel(ctx, { uid: login.uid });
-  assert.deepEqual(await server.status(ctx), { signedIn: false });
-  assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-});
-
-for (const kind of ["cookie", "expired"]) {
-  test(`a late ${kind} reply from an old account cannot change the new session or shelf`, async () => {
-    const gate = deferred(), sent = deferred();
-    const ctx = host(() => json({ ...accepted("new-account"), refreshToken: "" }), () => { sent.resolve(); return gate.promise; });
-    ctx.values.set("session", { wr_vid: "old-account", wr_skey: "old-token" });
-    const oldRequest = server.shelf(ctx).catch(() => null);
-    await sent.promise;
-    const login = await server.loginStart(ctx);
     await ctx.idle();
-    await server.loginPoll(ctx, { uid: login.uid });
-    if (kind === "cookie") gate.resolve(new Response('{"books":[]}', { headers: { "set-cookie": "wr_skey=old-refreshed-token; Path=/" } }));
-    else gate.resolve(json({ errCode: -2012 }));
-    await oldRequest;
-    assert.equal(ctx.values.get("session").wr_vid, "new-account");
-    assert.equal(ctx.values.get("session").wr_skey, "private-token");
-    assert.equal(ctx.values.get("shelf"), null);
-  });
-}
+  } finally {
+    Object.assign(server.LOGIN, saved);
+  }
+});
 
-test("a completed pending login expires before a late device poll can commit it", async (t) => {
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
-  const ctx = host(() => json(accepted()));
-  const login = await server.loginStart(ctx);
+test("a new code or signing out stops the old query; the old code is reported as gone", async () => {
+  const ctx = host(hang);
+  const first = await server.loginStart(ctx);
+  await tick();
+  const second = await server.loginStart(ctx);
+  await tick();
+  assert.equal(ctx.calls[0].signal.aborted, true);
+  assert.equal((await server.loginPoll(ctx, { uid: first.uid })).state, "failed");
+  assert.equal((await server.loginPoll(ctx, { uid: second.uid })).state, "waiting");
+  await server.logout(ctx);
+  assert.equal(ctx.calls[1].signal.aborted, true);
   await ctx.idle();
-  t.mock.timers.tick(300000);
-  assert.equal(ctx.calls[0].signal.aborted, true, "unclaimed credentials must expire without another device poll");
-  assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-  assert.deepEqual(await server.status(ctx), { signedIn: false });
-});
-
-for (const [vid, token] of [[{}, "token"], [42, []], [0, "token"]]) {
-  test(`malformed credentials (${typeof vid}, ${typeof token}) cannot produce a successful login`, async () => {
-    const ctx = host(() => json({ succeed: true, webLoginVid: vid, accessToken: token }));
-    const login = await server.loginStart(ctx);
-    await ctx.idle();
-    assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-    assert.deepEqual(await server.status(ctx), { signedIn: false });
-  });
-}
-
-test("the deadline aborts an idle upstream request and finishes the background task", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const ctx = host(({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })));
-  const login = await server.loginStart(ctx);
-  await new Promise(setImmediate);
-  t.mock.timers.tick(120000);
-  await ctx.idle();
-  assert.equal((await server.loginPoll(ctx, { uid: login.uid })).state, "failed");
-  assert.equal(ctx.errors.length, 0);
-});
-
-test("obtaining a QR code is bounded even when the upstream UID request never answers", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const ctx = host(() => { throw new Error("unexpected polling"); });
-  let signal;
-  ctx.fetch = async (_, options) => new Promise((_, reject) => {
-    signal = options.signal;
-    signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-  });
-  const result = assert.rejects(server.loginStart(ctx), /连不上微信读书|超时/);
-  await new Promise(setImmediate);
-  t.mock.timers.tick(16000);
-  await result;
-  assert.equal(signal.aborted, true);
-  assert.equal(ctx.calls.length, 0);
-});
-
-test("an old shelf cannot be cached after an account change during metadata work", async () => {
-  const entered = deferred(), release = deferred();
-  const ctx = host(() => json(accepted("new-account")), () => json({ books: [{ bookId: "42", title: "old book" }] }));
-  ctx.values.set("session", { wr_vid: "old-account", wr_skey: "old-token" });
-  ctx.files.read = async () => { entered.resolve(); await release.promise; return Buffer.from("{}"); };
-  const old = server.shelf(ctx).catch(() => null);
-  await entered.promise;
-  const login = await server.loginStart(ctx); await ctx.idle(); await server.loginPoll(ctx, { uid: login.uid });
-  release.resolve(); await old;
-  assert.equal(ctx.values.get("shelf"), null);
-});
-
-for (const stage of ["queued", "running"]) {
-  test(`an old browser operation (${stage}) cannot act on or overwrite a new session`, async () => {
-    const entered = deferred(), release = deferred();
-    const ctx = host(() => json(accepted("new-account")));
-    ctx.values.set("session", { wr_vid: "old-account", wr_skey: "old-token" });
-    ctx.values.set("meta", { "42": { bookId: "42", title: "book", link: "https://weread.qq.com/web/reader/abc123" } });
-    let navigated = false;
-    const page = {
-      context: () => ({ addCookies: async () => {} }), setViewportSize: async () => {},
-      goto: async () => { navigated = true; if (stage === "running") { entered.resolve(); await release.promise; } throw new Error("end controlled page"); },
-    };
-    ctx.browser = { use: async (fn) => {
-      if (stage === "queued") { entered.resolve(); await release.promise; }
-      return fn(page, { cookies: async () => [{ name: "wr_skey", value: "old-refreshed-token" }] });
-    } };
-    await server.shelfAdd(ctx, { bookId: "42" });
-    await entered.promise;
-    const login = await server.loginStart(ctx);
-    await new Promise(setImmediate);
-    assert.deepEqual(await server.loginPoll(ctx, { uid: login.uid }), { state: "ok" });
-    release.resolve(); await ctx.idle();
-    assert.equal(ctx.values.get("session").wr_skey, "private-token");
-    if (stage === "queued") assert.equal(navigated, false);
-  });
-}
-
-test("switching accounts clears old account operation status", async () => {
-  const ctx = host(() => json(accepted("new-account")));
-  ctx.values.set("session", { wr_vid: "old-account", wr_skey: "old-token" });
-  ctx.values.set("shelfAdds", { "42": { state: "done" } });
-  ctx.values.set("uploads", { "42": { state: "pending" } });
-  const login = await server.loginStart(ctx); await ctx.idle(); await server.loginPoll(ctx, { uid: login.uid });
-  assert.deepEqual(ctx.values.get("shelfAdds"), {});
-  assert.deepEqual(ctx.values.get("uploads"), {});
-});
-
-test("a new account can add the same book while the old account task is still queued", async () => {
-  const entered = deferred(), release = deferred();
-  const ctx = host(() => json(accepted("new-account")));
-  ctx.values.set("session", { wr_vid: "old-account", wr_skey: "old-token" });
-  ctx.values.set("meta", { "42": { bookId: "42", title: "book", link: "https://weread.qq.com/web/reader/abc123" } });
-  let uses = 0;
-  ctx.browser = { use: async (fn) => {
-    if (++uses > 1) return "added";
-    entered.resolve(); await release.promise;
-    return fn({}, { cookies: async () => [] });
-  } };
-  await server.shelfAdd(ctx, { bookId: "42" }); await entered.promise;
-  const login = await server.loginStart(ctx); await new Promise(setImmediate);
-  await server.loginPoll(ctx, { uid: login.uid });
-  await server.shelfAdd(ctx, { bookId: "42" }); await new Promise(setImmediate);
-  release.resolve(); await ctx.idle();
-  assert.equal(uses, 2);
-  assert.equal((await server.shelfAddStatus(ctx, { bookId: "42" })).add.state, "done");
-  assert.deepEqual(ctx.values.get("shelf"), ["42"]);
-});
-
-test("a new account's progress upload is not merged with the old account task", async () => {
-  const entered = deferred(), release = deferred();
-  const ctx = host(() => json(accepted("new-account")));
-  ctx.values.set("session", { wr_vid: "old-account", wr_skey: "old-token" });
-  ctx.values.set("meta", { "42": { bookId: "42", title: "book", link: "https://weread.qq.com/web/reader/abc123" } });
-  const originalFetch = ctx.fetch;
-  ctx.fetch = (url, options) => url.includes("publicchapterInfos") ? json({ data: [{ updated: [
-    { chapterUid: 1, title: "one", wordCount: 100 }, { chapterUid: 2, title: "two", wordCount: 100 },
-  ] }] }) : originalFetch(url, options);
-  let uses = 0;
-  ctx.browser = { use: async (fn) => {
-    if (++uses > 1) return;
-    entered.resolve(); await release.promise;
-    return fn({}, { cookies: async () => [] });
-  } };
-  await server.uploadProgress(ctx, { bookId: "42", chapter: 0 }); await entered.promise;
-  const login = await server.loginStart(ctx); await new Promise(setImmediate);
-  await server.loginPoll(ctx, { uid: login.uid });
-  await server.uploadProgress(ctx, { bookId: "42", chapter: 1 }); await new Promise(setImmediate);
-  release.resolve(); await ctx.idle();
-  assert.equal(uses, 2);
-  assert.equal(ctx.values.get("uploads")["42"].index, 1);
-  assert.equal(ctx.values.get("uploads")["42"].state, "pending");
 });

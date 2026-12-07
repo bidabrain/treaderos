@@ -2,7 +2,7 @@
   "id": "library.comics",
   "name": { "zh": "漫画", "en": "Comics" },
   "description": { "zh": "卡上 comics/ 里的漫画系列和 CBZ，逐话记进度；有宿主时还能用手机扫码传漫画", "en": "Comic series and CBZ in comics/ with per-episode progress; with a host, send comics from a phone by QR code" },
-  "version": "1.1.2",
+  "version": "1.1.3",
   "icon": "comic",
   "runtime": 1,
   "permissions": ["storage", "comics", "remote"],

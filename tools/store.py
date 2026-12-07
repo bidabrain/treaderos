@@ -135,6 +135,9 @@ def describe(d, source, out):
         "name": {"zh": text(m.get("name"), "zh") or app_id, "en": text(m.get("name"), "en") or app_id},
         "description": blurb,
         "version": str(m.get("version", "")),
+        # 宿主“应用商店”标签用：要的运行时比宿主高就先不装。/ For the host's App store tab: skip apps needing a newer
+        # runtime than the host has.
+        "runtime": int(m.get("runtime", 1) or 1),
         "author": text(m.get("author"), "zh"),
         "source": source,
         "host": host,

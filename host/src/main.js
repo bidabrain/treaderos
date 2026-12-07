@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deviceApi } from "./api-device.js";
+import { AppStore } from "./appstore.js";
 import { BrowserService, VNC_PORT } from "./browser.js";
 import { WebViewBrowser } from "./browser-webview.js";
 import { bridge } from "./vnc-proxy.js";
@@ -25,7 +26,7 @@ import { Settings } from "./settings.js";
 import { Store } from "./store.js";
 import { Tunnel, viaTunnel } from "./tunnel.js";
 
-export const VERSION = "0.4.11";
+export const VERSION = "0.4.12";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
@@ -54,7 +55,8 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
   const tunnel = new Tunnel(layout.host, port, logs, { envToken: process.env.TUNNEL_TOKEN || "" });
   const scheduler = new Scheduler({ store, settings, runner, logs, layout, tickMs: Number(process.env.SCHEDULE_TICK_MS || 30000) });
   const lan = new Lan(layout.host, logs);
-  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout, tunnel, scheduler, lan };
+  const appstore = new AppStore({ store, runner, logs, layout });
+  const ctx = { store, settings, logs, devices, runner, keys, adminPassword, browser, layout, tunnel, scheduler, lan, appstore };
   const device = deviceApi(ctx);
   const panel = panelApi(ctx);
 

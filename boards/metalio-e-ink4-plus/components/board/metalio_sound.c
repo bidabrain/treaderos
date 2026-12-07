@@ -6,6 +6,7 @@
  */
 #include "metalio_sound.h"
 #include "metalio_audio.h"
+#include "metalio_vcom_cache.h"
 #include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "driver/uart.h"
@@ -31,7 +32,10 @@ static TaskHandle_t s_task;
 static portMUX_TYPE s_lock=portMUX_INITIALIZER_UNLOCKED;
 static metalio_audio_queue_t s_queue;
 static bool s_ready,s_muted,s_stream_closed=true,s_uart;
-static bool s_worker_busy,s_need_init,s_factory_read;
+static bool s_worker_busy,s_initializing,s_need_init,s_factory_read;
+static uint32_t s_init_generation;
+static unsigned s_init_retries;
+static int64_t s_retry_at;
 static unsigned s_failures;
 static int64_t s_idle_until;
 static int s_volume=2;
@@ -47,6 +51,14 @@ static bool cancelled(void* context) {
     portEXIT_CRITICAL(&s_lock);
     return value;
 }
+// Initialization belongs to the sleep lifecycle, not the replaceable note queue.
+static bool init_cancelled(void* context) {
+    const uint32_t generation=*(const uint32_t*)context;
+    portENTER_CRITICAL(&s_lock);
+    const bool value=s_queue.paused || generation!=s_init_generation;
+    portEXIT_CRITICAL(&s_lock);
+    return value;
+}
 static bool amplifier(void* context,bool on) {
     if(s_amp_gate) xSemaphoreTake(s_amp_gate,portMAX_DELAY);
     // Recheck under the same gate as stop's forced mute. A cancelled worker
@@ -59,12 +71,12 @@ static bool amplifier(void* context,bool on) {
     if(s_amp_gate) xSemaphoreGive(s_amp_gate);
     return ok;
 }
-static bool float_pins(bool uart) {
+static bool park_pins(bool uart) {
     const gpio_num_t pins[]={AUDIO_BCLK,AUDIO_WS,AUDIO_DOUT,AUDIO_TX,AUDIO_RX};
     bool ok=true;
     for(unsigned i=0;i<(uart ? 5u : 3u);i++) {
         if(gpio_reset_pin(pins[i])!=ESP_OK || gpio_set_direction(pins[i],GPIO_MODE_INPUT)!=ESP_OK ||
-           gpio_set_pull_mode(pins[i],GPIO_FLOATING)!=ESP_OK) ok=false;
+           gpio_set_pull_mode(pins[i],pins[i]==AUDIO_TX ? GPIO_PULLUP_ONLY : GPIO_FLOATING)!=ESP_OK) ok=false;
     }
     return ok;
 }
@@ -83,7 +95,7 @@ static bool close_stream(void* context) {
         if(err!=ESP_OK) { ESP_LOGE(TAG,"I2S release: %s",esp_err_to_name(err));return false; }
         s_tx=NULL;
     }
-    const bool ok=float_pins(false);
+    const bool ok=park_pins(false);
     portENTER_CRITICAL(&s_lock);s_stream_closed=ok;portEXIT_CRITICAL(&s_lock);
     return ok;
 }
@@ -122,12 +134,12 @@ static bool write_pcm(void* context,const int32_t* data,size_t frames) {
     return true;
 }
 static bool send_command(void* context,const char* text) {
-    if(cancelled(context)) return false;
+    if(init_cancelled(context)) return false;
     const size_t n=strlen(text);
     return uart_write_bytes(AUDIO_UART,text,n)==(int)n && uart_wait_tx_done(AUDIO_UART,pdMS_TO_TICKS(100))==ESP_OK;
 }
 static int read_reply(void* context,char* data,size_t n,unsigned timeout_ms) {
-    if(cancelled(context)) return -1;
+    if(init_cancelled(context)) return -1;
     // IDF's read timeout is applied again for each fragment. Only wait for one
     // byte; drain the rest without waiting, so a slow stream cannot extend it.
     const int first=uart_read_bytes(AUDIO_UART,data,1,pdMS_TO_TICKS(timeout_ms));
@@ -139,7 +151,7 @@ static int read_reply(void* context,char* data,size_t n,unsigned timeout_ms) {
     return more<0 ? -1 : first+more;
 }
 static void delay(void* context,unsigned ms) {
-    while(ms && (!context || !cancelled(context))) {
+    while(ms && (!context || !init_cancelled(context))) {
         const unsigned slice=ms<10 ? ms : 10;
         vTaskDelay(pdMS_TO_TICKS(slice));ms-=slice;
     }
@@ -165,36 +177,42 @@ static void finish_job(metalio_audio_result_t result) {
 }
 static void initialize(uint32_t generation) {
     const metalio_audio_control_t io={&generation,send_command,read_reply,delay,now};
-    // A previous failed release may retain a driver handle. Retry it before
-    // reporting ready again; never turn a cleanup fault into a resource leak.
+    // A previous failed release may retain a driver handle. Retry before ready.
     const bool muted=amplifier(NULL,false);
     const bool closed=close_stream(NULL);
     if(!muted || !closed) {
-        portENTER_CRITICAL(&s_lock);s_worker_busy=false;portEXIT_CRITICAL(&s_lock);
+        portENTER_CRITICAL(&s_lock);s_worker_busy=false;s_initializing=false;portEXIT_CRITICAL(&s_lock);
         ESP_LOGW(TAG,"audio recovery cleanup failed");return;
     }
-    delay(&generation,700); // Shared module rail settling, outside board/UI init.
+    delay(&generation,700); // Shared rail settling, outside board/UI init.
     bool mode=false;
-    for(int attempt=0;attempt<2 && !mode && !cancelled(&generation);attempt++) {
+    for(int attempt=0;attempt<2 && !mode && !init_cancelled(&generation);attempt++) {
         uart_flush_input(AUDIO_UART);
         mode=metalio_audio_mode(&io);
     }
-    unsigned calibration=0;
-    if(mode && !s_factory_read && !cancelled(&generation)) {
+    // Factory calibration is independent of audio mode acknowledgement.
+    if(!s_factory_read && !init_cancelled(&generation)) {
+        unsigned calibration=0;
         const bool valid=metalio_audio_read_vcom(&io,&calibration);
-        if(!cancelled(&generation)) {
-            s_factory_read=true;
-            portENTER_CRITICAL(&s_lock);s_factory_vcom=calibration;portEXIT_CRITICAL(&s_lock);
-            if(valid) ESP_LOGI(TAG,"factory VCOM: -%u mV (validated record)",calibration);
-            else ESP_LOGW(TAG,"factory VCOM unavailable; board default retained");
+        if(!init_cancelled(&generation)) {
+            // Only a validated response completes this boot's query. If the
+            // module was still starting, the single delayed mode retry may
+            // also retry calibration; successful reads are never repeated.
+            s_factory_read=valid;
+            if(valid) {
+                portENTER_CRITICAL(&s_lock);s_factory_vcom=calibration;portEXIT_CRITICAL(&s_lock);
+                (void)metalio_vcom_cache_store(calibration); // internal-stack worker
+                ESP_LOGI(TAG,"factory VCOM: -%u mV (validated record)",calibration);
+            } else ESP_LOGW(TAG,"factory VCOM unavailable; cached/default retained");
         }
     }
     portENTER_CRITICAL(&s_lock);
-    const bool interrupted=s_queue.paused || generation!=s_queue.generation;
+    const bool interrupted=s_queue.paused || generation!=s_init_generation;
     s_ready=mode && !interrupted;
-    if(s_ready) s_failures=0;
+    if(s_ready) { s_failures=0;s_retry_at=0; }
     if(interrupted) s_need_init=true;
-    s_worker_busy=false;
+    else if(!mode && !s_init_retries) { s_init_retries++;s_retry_at=now(NULL)+3000; }
+    s_worker_busy=false;s_initializing=false;
     portEXIT_CRITICAL(&s_lock);
     if(!interrupted) {
         if(mode) ESP_LOGI(TAG,"sound ready: mode 1 confirmed, I2S starts on demand");
@@ -209,16 +227,20 @@ static void sound_task(void* arg) {
         // stop holds this gate while waiting for s_worker_busy to clear.
         xSemaphoreTake(s_control,portMAX_DELAY);
         portENTER_CRITICAL(&s_lock);
-        const bool init=!s_queue.paused && s_need_init;
-        const uint32_t generation=s_queue.generation;
+        const bool retry=!s_queue.paused && s_retry_at && now(NULL)>=s_retry_at;
+        const bool init=!s_queue.paused && (s_need_init || retry);
+        const uint32_t generation=s_init_generation;
         const bool have=!init && s_ready && metalio_audio_take(&s_queue,&job);
         const bool expire=!init && !have && s_idle_until && now(NULL)>=s_idle_until;
         const bool warm=s_idle_until && !s_stream_closed && !s_muted;
-        if(init) s_need_init=false;
+        if(init) { s_need_init=false;s_retry_at=0;s_initializing=true; }
         s_worker_busy=init || have || expire;
         volume=s_volume;
-        const int64_t left=s_idle_until-now(NULL);
-        const TickType_t wait=s_idle_until ? pdMS_TO_TICKS(left>0 ? left : 1) : portMAX_DELAY;
+        int64_t wake=s_idle_until;
+        if(s_retry_at && (!wake || s_retry_at<wake)) wake=s_retry_at;
+        if(s_queue.paused) wake=0;
+        const int64_t left=wake-now(NULL);
+        const TickType_t wait=wake ? pdMS_TO_TICKS(left>0 ? left : 1) : portMAX_DELAY;
         portEXIT_CRITICAL(&s_lock);
         xSemaphoreGive(s_control);
         if(init) initialize(generation);
@@ -240,7 +262,8 @@ static void sound_task(void* arg) {
 
 esp_err_t metalio_sound_init(bool (*amp)(bool)) {
     if(!amp || s_control) return ESP_ERR_INVALID_STATE;
-    s_need_init=true;s_worker_busy=false;s_factory_read=false;s_failures=0;s_idle_until=0;
+    s_need_init=true;s_worker_busy=false;s_initializing=false;s_factory_read=false;s_failures=0;s_idle_until=0;
+    s_init_generation=0;s_init_retries=0;s_retry_at=0;
     s_amplifier=amp;
     s_control=xSemaphoreCreateMutex();s_amp_gate=xSemaphoreCreateMutex();
     esp_err_t err=ESP_ERR_NO_MEM;
@@ -252,7 +275,7 @@ esp_err_t metalio_sound_init(bool (*amp)(bool)) {
     if(err==ESP_OK) err=uart_set_pin(AUDIO_UART,AUDIO_TX,AUDIO_RX,UART_PIN_NO_CHANGE,UART_PIN_NO_CHANGE);
     if(err==ESP_OK) { err=uart_driver_install(AUDIO_UART,1024,0,0,NULL,0);s_uart=err==ESP_OK; }
     if(err!=ESP_OK) goto fail;
-    // Board bring-up runs on the UI's PSRAM stack, before NVS/cache setup.
+    // Board bring-up runs on the UI's PSRAM stack.
     // Start I2S only in the internal-stack worker, on demand; its PA-off
     // pre-roll verifies clocks before enabling the amplifier.
     if(xTaskCreateWithCaps(sound_task,"metalio_sound",6144,NULL,tskIDLE_PRIORITY+3,&s_task,
@@ -265,13 +288,19 @@ fail:
     (void)close_stream(NULL);
     (void)amplifier(NULL,false);
     if(s_uart) { uart_driver_delete(AUDIO_UART);s_uart=false; }
-    (void)float_pins(true);
+    (void)park_pins(true);
     if(!s_control || !s_amp_gate) {
         if(s_amp_gate) vSemaphoreDelete(s_amp_gate);
         if(s_control) vSemaphoreDelete(s_control);
         s_amp_gate=NULL;s_control=NULL;
     }
     return err;
+}
+
+void metalio_sound_load_vcom(void* unused) {
+    (void)unused;
+    const unsigned value=metalio_vcom_cache_load();
+    portENTER_CRITICAL(&s_lock);s_factory_vcom=value;portEXIT_CRITICAL(&s_lock);
 }
 
 bool metalio_sound_vcom(unsigned* mv) {
@@ -300,9 +329,14 @@ esp_err_t tos_board_sound_play(const tos_note_t* notes,int count) {
     xSemaphoreGive(s_control);
     return err;
 }
-static esp_err_t stop_locked(void) {
+static esp_err_t stop_locked(bool suspending) {
     portENTER_CRITICAL(&s_lock);metalio_audio_cancel(&s_queue);portEXIT_CRITICAL(&s_lock);
     if(s_task) xTaskNotifyGive(s_task);
+    // Initialization owns its mute/release/UART/cache sequence. Ordinary stop
+    // must not wait for its amp gate or repeat synchronous expander I/O.
+    // The caller holds s_control, so no new playback can start here.
+    portENTER_CRITICAL(&s_lock);const bool initializing=s_initializing;portEXIT_CRITICAL(&s_lock);
+    if(initializing && !suspending) return ESP_OK;
     (void)amplifier(NULL,false);
     const int64_t deadline=now(NULL)+500;
     bool active,closed,muted;
@@ -328,7 +362,7 @@ static esp_err_t stop_locked(void) {
 void tos_board_sound_stop(void) {
     if(!s_amplifier) return;
     if(s_control) xSemaphoreTake(s_control,portMAX_DELAY);
-    (void)stop_locked();
+    (void)stop_locked(false);
     if(s_control) xSemaphoreGive(s_control);
 }
 void tos_board_sound_set_volume(int level) {
@@ -339,9 +373,11 @@ void tos_board_sound_set_volume(int level) {
 esp_err_t metalio_sound_suspend(void) {
     if(!s_amplifier) return ESP_OK;
     if(s_control) xSemaphoreTake(s_control,portMAX_DELAY);
-    portENTER_CRITICAL(&s_lock);s_queue.paused=true;portEXIT_CRITICAL(&s_lock);
-    esp_err_t err=stop_locked();
-    if(err==ESP_OK && !float_pins(true)) err=ESP_FAIL;
+    portENTER_CRITICAL(&s_lock);
+    s_queue.paused=true;s_init_generation++;s_retry_at=0;
+    portEXIT_CRITICAL(&s_lock);
+    esp_err_t err=stop_locked(true);
+    if(err==ESP_OK && !park_pins(true)) err=ESP_FAIL;
     if(s_control) xSemaphoreGive(s_control);
     return err;
 }
@@ -355,8 +391,8 @@ void metalio_sound_resume(void) {
     }
     portENTER_CRITICAL(&s_lock);
     s_queue.paused=!restored;
-    if(!restored) metalio_audio_cancel(&s_queue);
-    if(!s_ready && restored && s_task) s_need_init=true;
+    if(!restored) { metalio_audio_cancel(&s_queue);s_init_generation++;s_retry_at=0; }
+    if(!s_ready && restored && s_task) { s_need_init=true;s_init_retries=0; }
     portEXIT_CRITICAL(&s_lock);
     if(s_task) xTaskNotifyGive(s_task);
     xSemaphoreGive(s_control);

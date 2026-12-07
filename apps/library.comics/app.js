@@ -206,7 +206,7 @@ async function open(it, i) {
     const ep = eps[i];
     const p = prog[ep.path] || {};
     const keep = (x) => {
-      prog[ep.path] = { page: x.offset, done: !!(p.done || x.pct >= 100), t: os.now() };
+      prog[ep.path] = { page: x.offset, done: !!(p.done || x.pct >= 100), t: Date.now() };
       storage.set("prog", prog);
     };
     let r;

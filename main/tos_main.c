@@ -1010,6 +1010,7 @@ static void ui_task(void* unused) {
 }
 
 void app_main(void) {
+    tos_crash_boot_begin();
     // 诊断版从这里开始记每块内存是谁分的；正式版是空函数。/ Diagnostic builds start recording who allocates what from
     // here; an empty function in product builds.
     heap_diag_start();

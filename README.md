@@ -4,18 +4,25 @@
 
 <p align="center"><b>墨水屏阅读器的嵌入式开放应用系统 · An embedded open app system for e-ink readers</b></p>
 
-TreaderOS 是运行在小纸 Pico（Read Pico）上的嵌入式开放应用系统：直接跑在 ESP32-S3 微控制器上，系统本身只管硬件、显示和
-应用运行，**看书、漫画、番茄、微信读书、小红书、微博、X……每个功能都是一个可以单独安装、更新、卸载的应用**。
+TreaderOS 是运行在小纸 Pico（Read Pico）和 Metalio E-Ink4-Plus 上的嵌入式开放应用系统：直接跑在 ESP32-S3 / ESP32-S31
+微控制器上，系统本身只管硬件、显示和应用运行，**看书、漫画、番茄、微信读书、小红书、微博、X……每个功能都是一个可以单独安装、更新、卸载的应用**。
 
-TreaderOS is an embedded open app system for Read Pico, running directly on its ESP32-S3 microcontroller. The system
+TreaderOS is an embedded open app system for Read Pico and Metalio E-Ink4-Plus, running directly on their ESP32-S3 /
+ESP32-S31 microcontrollers. The system
 only handles the hardware, the display and running apps; **books, comics, Tomato, WeRead, Xiaohongshu, Weibo, X and
 everything else are apps you install, update and remove on their own**.
 
-另提供 [Metalio E-Ink4-Plus 的实验性适配](boards/metalio-e-ink4-plus/README.md)，含前光、RTC 与拿起唤醒；
-目前通过编译和主机检查，桌面与触摸已实机确认，完整硬件验收中；测试包与小纸 Pico 固件不能混刷。
+| 设备 / Device | 芯片 / Chip | 说明 / Notes |
+| --- | --- | --- |
+| 小纸 Pico（Read Pico） | ESP32-S3 | [板型说明 / Board notes](boards/read-pico/README.md) |
+| Metalio E-Ink4-Plus | ESP32-S31 | 含前光、RTC、拿起唤醒；部分项目仍在实机验收 / Frontlight, RTC, pickup wake; some hardware checks still in progress — [板型说明 / Board notes](boards/metalio-e-ink4-plus/README.md) |
 
-An experimental Metalio E-Ink4-Plus port includes frontlight, RTC and pickup wake. Builds and host checks pass;
-hardware validation is pending. Its test images are separate from Read Pico firmware.
+两种设备用同一个版本号一起发布，但固件文件各是各的，不能混刷（文件名带 `metalio-e-ink4-plus` 的是 Metalio 的）。
+[网页刷机](https://bidabrain.github.io/treaderos/#flash)先选设备，会核对文件和连上的芯片。
+
+Both devices are released together under one version, but each has its own firmware files and they must not be mixed
+(Metalio's have `metalio-e-ink4-plus` in the name). The [web flasher](https://bidabrain.github.io/treaderos/#flash) asks
+for the device and checks the file and the connected chip.
 
 ## 设计理念 / Design
 
@@ -89,6 +96,13 @@ TreaderOS 站在这些项目的肩膀上 / TreaderOS builds on:
   （[read_pico](https://github.com/mindreset/read_pico)、[read_pico_pmu](https://github.com/mindreset/read_pico_pmu)），
   以及在它之上的 [Treader](https://github.com/bidabrain/treader-eink) / Read Pico hardware, official firmware and board
   drivers by MindReset, and Treader built on them
+- Metalio E-Ink4-Plus：[@lfxyl](https://github.com/lfxyl) 在实物上完成的原生适配和实机修复
+  （[#2](https://github.com/bidabrain/treaderos/pull/2)：上电顺序、睡眠与开关机、前光、RTC、拿起唤醒等）；
+  [Metalio 官方固件和硬件资料](https://github.com/CloudZao/Metalio-E-INK4-Plus)（MIT）、Free-Ink epdiy 的 ESP32-S31 移植、
+  [CrossMux](https://github.com/0x1abin/crossmux) 的实机记录 / Metalio E-Ink4-Plus: the native port and on-device fixes by
+  [@lfxyl](https://github.com/lfxyl) ([#2](https://github.com/bidabrain/treaderos/pull/2): power sequencing, sleep and
+  power-off, frontlight, RTC, pickup wake and more); the Metalio stock firmware and hardware files (MIT), the Free-Ink
+  epdiy ESP32-S31 port and CrossMux's hardware notes
 - [ESP-IDF](https://github.com/espressif/esp-idf)、[epdiy](https://github.com/vroland/epdiy)（墨水屏驱动）、
   [QuickJS-ng](https://github.com/quickjs-ng/quickjs)（JS 引擎）
 - [stb](https://github.com/nothings/stb)（stb_image、stb_truetype）、[TJpgDec](http://elm-chan.org/fsw/tjpgd/)、

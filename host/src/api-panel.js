@@ -1,20 +1,22 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 管理面板接口 /panel/api：登录、应用（上传安装、升级、回退、停用、卸载、设置、日志）、设备（批准配对、改名、解除）。
+// 管理面板接口 /panel/api：登录、应用（上传安装、升级、回退、停用、卸载、设置、日志）、应用商店（列表、安装、检查更新、
+// 商店地址）、设备（批准配对、改名、解除）。
 // 登录用 .env 里的 ADMIN_PASSWORD，会话放在 HttpOnly + SameSite=Strict 的 cookie 里。
-// Panel API /panel/api: login, apps (upload to install, upgrade, roll back, disable, uninstall, settings, logs) and
-// devices (approve pairings, rename, unpair). Login uses ADMIN_PASSWORD from .env; the session lives in an HttpOnly,
+// Panel API /panel/api: login, apps (upload to install, upgrade, roll back, disable, uninstall, settings, logs), the app
+// store (list, install, check for updates, store address) and devices (approve pairings, rename, unpair). Login uses ADMIN_PASSWORD from .env; the session lives in an HttpOnly,
 // SameSite=Strict cookie.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { HttpError, json, readBody, readJson, router } from "./http.js";
+import { StoreError } from "./appstore.js";
 import { PackageError } from "./pkg.js";
 import { Settings } from "./settings.js";
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const ID = "(?<id>[a-z0-9_.-]{3,64})";
 
-export function panelApi({ store, devices, runner, settings, logs, adminPassword, browser, tunnel, scheduler }) {
+export function panelApi({ store, devices, runner, settings, logs, adminPassword, browser, tunnel, scheduler, appstore }) {
   const sessions = new Map();
   const pwHash = createHash("sha256").update(adminPassword || "").digest();
 
@@ -35,6 +37,16 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
     const cur = store.current(id);
     if (!cur) throw new HttpError(404, "没有这个应用 / no such app");
     return cur.manifest;
+  }
+
+  // 商店出的错带着自己的状态码转给面板。/ Store errors reach the panel with their own status.
+  async function storeCall(fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof StoreError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
   }
 
   const route = router([
@@ -111,6 +123,32 @@ export function panelApi({ store, devices, runner, settings, logs, adminPassword
     ["GET", /^\/panel\/api\/me$/, async (req, res) => {
       auth(req);
       json(res, 200, { ok: true });
+    }],
+
+    // 应用商店：只在面板要求时访问商店。/ The app store: the store is reached only when the panel asks.
+    ["GET", /^\/panel\/api\/store$/, async (req, res) => {
+      auth(req);
+      json(res, 200, await storeCall(() => appstore.overview()));
+    }],
+    ["POST", /^\/panel\/api\/store\/install$/, async (req, res) => {
+      auth(req);
+      const body = await readJson(req, 4096);
+      json(res, 200, await storeCall(() => appstore.install(String(body.id || ""))));
+    }],
+    ["POST", /^\/panel\/api\/store\/update$/, async (req, res) => {
+      auth(req);
+      json(res, 200, await storeCall(() => appstore.updateAll()));
+    }],
+    ["PUT", /^\/panel\/api\/store\/source$/, async (req, res) => {
+      auth(req);
+      const body = await readJson(req, 4096);
+      json(res, 200, { source: await storeCall(async () => appstore.setSource(body.source)) });
+    }],
+    ["GET", new RegExp(`^/panel/api/store/icon/${ID}$`), async (req, res, p) => {
+      auth(req);
+      const buf = await storeCall(() => appstore.icon(p.id));
+      res.writeHead(200, { "Content-Type": "image/png", "Content-Length": buf.length, "Cache-Control": "private, max-age=3600" });
+      res.end(buf);
     }],
 
     // 应用 / Apps

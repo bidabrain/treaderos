@@ -2,17 +2,16 @@
 
 [Metalio E-Ink4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus)：ESP32-S31，和小纸 Pico 同尺寸的 4.7 寸屏（684×1216）。
 
-**状态（2026-12-06）：按用户要求暂停实机调试。桌面、触摸、前光、基础声音、阅读、浅睡和关机已确认；深睡仍有未定位的偶发自行唤醒，完整验收未完成。** CI 编出来的是测试用的构建产物（文件名带 `untested`），不发布。实物上要确认的项目见文末。
+**状态：和小纸 Pico 用同一个版本号一起发布**（文件名 `treaderos-metalio-e-ink4-plus-<版本>-full.bin` / `-upgrade.bin`），网页刷机里选“Metalio E-Ink4-Plus”。桌面、触摸、前光、RTC、拿起唤醒及睡眠/开关机已在实物上确认，其余项目仍在验收，见文末。
 
 本轮实现、主机回归和测试包校验见 [验证记录](../../docs/METALIO_VALIDATION.md)。
-当前镜像、验收边界与后续顺序见 [阶段交接](../../docs/METALIO_ADAPTATION_HANDOFF.md)。
 
 2026-12-04 字体修复：静态 TTF 的“文字深浅”现在补足抗锯齿笔画，字宽测量与绘制同步；
 同时修正灰色小字混合后的灰阶取位错误。用户已确认正常界面主文字和设置说明均清楚。
 
-Status (2026-12-06): hardware testing paused at the user's request. Basic UI, sound, reading, light sleep and shutdown
-are confirmed; intermittent uncommanded deep-sleep wake remains unresolved. Full hardware acceptance is pending.
-CI produces test artifacts (with `untested` in the name) and publishes nothing. The handoff and remaining checks are linked above.
+Status: published together with Read Pico under one version (`treaderos-metalio-e-ink4-plus-<version>-full.bin` /
+`-upgrade.bin`); pick "Metalio E-Ink4-Plus" in the web flasher. Desktop, touch, frontlight, RTC, pickup wake, sleep and
+power cycling are confirmed on hardware; the rest is still being checked, listed at the end.
 
 | 部件 / Part | 芯片 / Chip | 组件 / Component |
 | --- | --- | --- |
@@ -50,6 +49,8 @@ CI produces test artifacts (with `untested` in the name) and publishes nothing. 
 
 阅读、电量、前光、RTC 与睡眠的实际效果均需按下文逐项验收，编译通过不代表功耗或续航已测定。
 
+本 PR 基于 0.0.23 增加声音、出厂 VCOM 缓存及网络休眠收尾；本次候选尚未刷测，不能用既有发布的实机结果代替。
+
 ## 声音输出 / Sound output
 
 原生声音驱动接入既有 `os.sound` 与“设置 › 声音”，支持提示音、音序、触摸音及低/中/高三档音量。
@@ -61,12 +62,14 @@ CI produces test artifacts (with `untested` in the name) and publishes nothing. 
 UART1 TX39/RX38，115200 8N1；发送 `AT+RX=2` 后等 700 ms，再发送 `AT+MODE=1`，必须收到完整 `SET MODE 1`。
 I2S0 是 16 kHz、Philips 32 位立体声从机，BCLK42/WS43/DOUT44，左右槽输出相同 PCM；首轮只申请 TX，不开放录音。
 开机只配置 UART、关闭功放并创建片内栈任务，模块等待、握手和只读 VCOM 查询均在后台串行完成；
-确认模式前 `os.sound.available()` 为假，不阻塞桌面启动。I2S 在播放任务中按需申请，
+确认模式前 `os.sound.available()` 为假，不阻塞桌面启动。普通 `sound.stop()` 只取消播放，不会重启初始化；
+只有挂起/恢复失败取消初始化。首次模式失败后后台延迟三秒再尝试一次，仍失败则等待下一次唤醒重试。I2S 在播放任务中按需申请，
 冷启动先在功放关闭时写入 40 ms 静音，缺少外部时钟时有界失败。
 
 功放只操作 TCA P0.4，成功播放后保留 PA/I2S 三秒，连续点击跳过冷启动等待；到期、停止、取消和错误时关闭并释放。
 单次写入错误在静音/释放成功后允许重试，连续三次错误或无法清理时暂停声音，浅睡恢复时可重试初始化。
-休眠前取消队列并有界等待后台操作、清理成功后将通信脚置为无上下拉输入，浅睡唤醒恢复 UART 引脚。
+休眠前取消队列并有界等待后台操作；清理成功后 I2S/RX 置为无上下拉输入，UART TX 输入上拉以保持模块接收端空闲，
+浅睡唤醒恢复 UART 引脚。强制静音也失败时记 error，深睡/关机仍继续外围断电。
 声音清理失败时尽力强制关闭功放；确认静音后允许尝试浅睡，深睡/关机继续外围断电，不由声音错误阻止。
 网络排空和 SD 安全屏障仍是断电的硬条件。音频不单独切断共享 P1.4，也不发送尚未验证的模块低功耗/复位命令。
 功放从关闭状态启动时，先保持 300 ms 静音再输出音符；这段等待也可取消，避免短音在模拟功放就绪前结束。
@@ -112,12 +115,12 @@ first (the stock partition table differs and only this backup restores it):
 
 ```
 python -m esptool --chip esp32s31 -p COMx read-flash 0 0x1000000 metalio-backup.bin
-python -m esptool --chip esp32s31 -p COMx write-flash 0x0 treaderos-metalio-e-ink4-plus-<版本>-untested-full.bin
+python -m esptool --chip esp32s31 -p COMx write-flash 0x0 treaderos-metalio-e-ink4-plus-<版本>-full.bin
 ```
 
-之后只换程序：`write-flash 0x10000 …-untested-upgrade.bin`。恢复原厂：按住 BOOT 进下载模式，把备份从 0x0 整个写回。
+之后只换程序：`write-flash 0x10000 …-upgrade.bin`。恢复原厂：按住 BOOT 进下载模式，把备份从 0x0 整个写回。
 
-Later app-only updates: `write-flash 0x10000 …-untested-upgrade.bin`. To restore the stock firmware, hold BOOT for
+Later app-only updates: `write-flash 0x10000 …-upgrade.bin`. To restore the stock firmware, hold BOOT for
 download mode and write the backup back from 0x0.
 
 ## 实物上要确认 / To check on hardware
@@ -126,7 +129,8 @@ download mode and write the backup back from 0x0.
 - 屏幕：每行开头的占位字节（现在 0 个，与官方和当前 CrossMux 的 S31 路径一致）、4 像素一组的位序（看 1 像素宽的竖线）、
   SPV 之后的延时（看顶部几行）、实际像素钟 20 MHz、刷新有没有供数不足、DU / GL16 的残影。
 - VCOM：启动时复用音频 UART 只读查询 `AT+RDATA=470`，严格校验版本、负毫伏值、10 mV 步进和屏幕标识；
-  后台读取有效值后在完整屏幕上电前采用缓存，不在显示中途修改；首屏来不及时暂用 1200 mV，后续完整上电再采用。本机已观察到默认回退；有效记录实物读取与光学验收待做。
+  通过片内栈 helper 在首屏前加载 NVS 已验证值，深睡可使用带魔数/反码的 RTC 缓存。无有效缓存时才默认 1200 mV；
+  后台读取到有效出厂值后更新缓存，后续完整上电采用，不在显示中途修改。首次发现校准值前的默认显示仍需单独验收。本机已观察到默认回退；有效记录实物读取与光学验收待做。
 - 触摸坐标方向、边框虚拟键位置。
 - 电源键短按、音量键翻页、浅睡电源键/拿起唤醒、深睡、关机脉冲。
 - 电量曲线和充电标志。
@@ -141,8 +145,9 @@ download mode and write the backup back from 0x0.
   (draw 1-pixel vertical lines), the delay after SPV (top rows), the real 20 MHz pixel clock, underruns, DU / GL16
   ghosting.
 - VCOM: the audio UART owner reads factory slot 470 at boot, validates the version, negative millivolts, 10 mV step
-  and panel ID, then caches it for a full panel power-on, never during a refresh. If the first power-on precedes the
-  background query, it uses 1200 mV; a later full power-on adopts the validated value. Unsupported/invalid records retain 1200 mV. Host tests
+  and panel ID, then persists the validated value in NVS and a checked RTC cache. Boot loads the cache before the first
+  panel power-on; deep wake can reuse RTC. With no valid cache, the initial fallback is 1200 mV; adoption occurs only at
+  full power-on, never during a refresh. Host tests
   pass and fallback is observed on this device; a valid factory-record readback and optical checks remain pending.
 - Touch orientation and the bezel key positions.
 - Power-key short press, volume-key paging, light-sleep power/pickup wake, deep sleep, the power-off pulses.

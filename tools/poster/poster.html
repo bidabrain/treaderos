@@ -1,0 +1,257 @@
+<!doctype html>
+<!--
+  TreaderOS 海报 / poster source. 1200×1300 CSS px, rendered at 2× to site/img/poster-{zh,en}.png.
+  Language: poster.html?lang=zh (default) or ?lang=en. Render with tools/poster/render.py.
+  Images come from site/img; fonts are the Windows system fonts (Noto Serif SC, Noto Serif, KaiTi, Segoe Print).
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>TreaderOS poster</title>
+<style>
+:root{--paper:#eeeee8;--ink:#181916;--green:#71845b;--muted:#5d6058;--line:#cfd0c6;
+  --serif:"Noto Serif","Noto Serif SC","Source Han Serif SC","SimSun",serif;
+  --sans:"Segoe UI","Noto Sans","Noto Sans SC","Microsoft YaHei",sans-serif;
+  --hand-zh:"KaiTi","STKaiti","楷体",serif;--hand-en:"Segoe Print","Ink Free",cursive}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1200px;height:1300px;overflow:hidden;background:var(--paper)}
+body{position:relative;font-family:var(--serif);color:var(--ink);-webkit-font-smoothing:antialiased}
+html[data-lang=zh] .en,html[data-lang=en] .zh{display:none!important}
+.abs{position:absolute}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+/* soft paper light */
+.glow{position:absolute;inset:0;background:
+  radial-gradient(ellipse 700px 500px at 80% 40%,#f6f6f1 0,transparent 70%),
+  radial-gradient(ellipse 600px 400px at 15% 20%,#f3f3ee 0,transparent 70%)}
+.shade{position:absolute;border-radius:50%;filter:blur(38px);background:#8c8d84}
+
+/* header */
+.logo{left:56px;top:48px;width:86px;height:82px;border-radius:18px;background:url(../../site/img/logo.png) no-repeat;
+  background-size:293px 195px;background-position:-103px -27px;mix-blend-mode:multiply}
+.brand{left:160px;top:42px;font-size:78px;font-weight:500;letter-spacing:-.02em;line-height:1}
+.rule{left:56px;top:150px;width:540px;height:1px;background:#a9aaa1}
+.kicker{left:58px;top:170px;font-size:18px;letter-spacing:.42em;color:#2d2f2a;white-space:nowrap}
+.kicker b{font-weight:400;margin:0 .5em}
+.en.kicker{font-family:var(--sans);font-size:17px;letter-spacing:.5em}
+
+/* headline */
+.h1{left:56px;top:222px;font-weight:600;line-height:1.2;white-space:nowrap}
+.zh.h1{font-size:62px;letter-spacing:.03em}
+.zh.h1 .g{color:var(--green)}
+.en.h1{font-size:54px;font-weight:400;line-height:1.12;letter-spacing:-.01em}
+.en.h1 .g{color:var(--green)}
+.devs{left:58px;top:394px;display:flex;align-items:center;gap:10px;font-size:18px;color:#2d2f2a;white-space:nowrap}
+.en.devs{top:368px}
+.devs .chip{display:inline-flex;align-items:center;gap:8px;padding:5px 14px 5px 10px;border:1px solid #b9bab0;border-radius:20px;background:#f4f4ef;font-weight:600}
+.chip .sw{width:12px;height:18px;border-radius:3px;background:#242624}
+.chip .sw.w{background:#fbfbf8;border:1.5px solid #b0b1a8;box-shadow:inset -2px 0 0 #e8892b}
+.tag{left:58px;top:452px;font-size:27px;line-height:1.6;letter-spacing:.12em;color:#3b3d37}
+.en.tag{top:424px;font-size:30px;font-style:italic;letter-spacing:0;line-height:1.38}
+.rule2{left:60px;top:560px;width:150px;height:1px;background:#a9aaa1}
+.en.rule2{top:540px}
+
+/* features */
+.feats{left:60px;top:590px;width:405px;display:flex;flex-direction:column;gap:22px}
+.en.feats{top:566px;gap:16px}
+.feat{display:flex;gap:28px}
+.feat svg{flex:none;width:40px;height:40px;margin-top:2px}
+.feat h3{font-size:22px;font-weight:500;letter-spacing:.06em;line-height:1.3}
+.en .feat h3{letter-spacing:0;font-size:23px}
+.feat p{font-size:15px;color:var(--muted);line-height:1.55;margin-top:4px;letter-spacing:.02em}
+
+/* diagram */
+.ring{left:640px;top:225px;width:420px;height:420px;border-radius:50%;border:2px solid #d3d4ca}
+.core{left:715px;top:300px;width:270px;height:270px;border-radius:50%;background:#f1f1ec;border:9px solid #e2e2db;
+  box-shadow:0 0 0 1px #d6d7ce;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.core .lg{width:96px;height:92px;border-radius:20px;background:url(../../site/img/logo.png) no-repeat;background-size:327px 218px;
+  background-position:-115px -30px;mix-blend-mode:multiply;margin-top:-44px}
+.core .nm{font-size:44px;font-weight:500;margin-top:10px;letter-spacing:-.01em;line-height:1.1}
+.core .sb{position:absolute;top:178px;left:-60px;right:-60px;text-align:center;font-size:19px;color:#3b3d37;letter-spacing:.06em;white-space:nowrap}
+.en.core .sb,.core .en.sb{letter-spacing:0;font-size:19px}
+.sat{width:132px;height:132px;border-radius:50%;background:#f3f3ee;border:1.5px solid #cfd0c6;box-shadow:0 6px 16px #3a3b3414;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.3}
+.sat svg{width:34px;height:34px;margin-bottom:7px}
+.sat b{font-size:15px;font-weight:600;white-space:nowrap}
+.sat b.en,.s-nas b{font-weight:500}
+.sat span{font-size:13.5px;color:#55584f;white-space:nowrap}
+.sat.top{width:150px;height:150px;left:775px;top:150px}
+.s-nas{left:579px;top:369px}
+.s-and{left:989px;top:369px}
+.s-store{left:584px;top:540px}
+
+/* devices */
+.nas{left:482px;top:812px;width:210px;height:240px;border-radius:14px;background:linear-gradient(160deg,#30322e,#1d1e1b);
+  box-shadow:0 30px 50px #23241f40,inset 0 1px 0 #ffffff14}
+.bay{position:absolute;top:22px;width:46px;height:154px;border-radius:9px;background:linear-gradient(180deg,#2a2c28,#121311);
+  box-shadow:inset 0 0 0 1px #45473f,inset 0 -40px 50px #00000030}
+.bay::after{content:"";position:absolute;left:13px;bottom:16px;width:18px;height:18px;border-radius:50%;border:1.5px solid #8a8c83}
+.led{position:absolute;top:196px;width:7px;height:7px;border-radius:50%;background:#e9f0cf;box-shadow:0 0 8px #e5f0b8}
+.naslbl{position:absolute;right:18px;top:208px;font:11px var(--sans);letter-spacing:.3em;color:#9c9e95}
+
+.device{position:absolute;width:180px;padding:12px 12px 22px;border-radius:26px;background:#242624;
+  box-shadow:0 30px 60px #25282140,0 4px 10px #0003}
+.screen{aspect-ratio:684/1216;background:#e6e6df;border-radius:12px;overflow:hidden;border:1px solid #555}
+.screen img{width:100%;height:100%;object-fit:cover;display:block;filter:contrast(.97) sepia(.05)}
+.pkey{height:6px;width:6px;border-radius:50%;background:#555;margin:9px auto 0;box-shadow:0 0 0 2px #333}
+.pico{left:678px;top:686px;transform:rotate(-3deg)}
+.metalio{left:850px;top:706px;z-index:2;width:180px;padding:9px 9px 46px;border-radius:18px;background:#fbfbf8;
+  border:1.5px solid #cfd0c7;transform:rotate(3deg);box-shadow:0 30px 60px #25282138,0 3px 8px #0002}
+.metalio .screen{border:5px solid #e2e3dc;border-radius:5px}
+.m-dot{position:absolute;left:13px;bottom:13px;width:17px;height:17px;border-radius:50%;background:#e8892b}
+.m-keys{position:absolute;right:12px;bottom:16px;display:flex;gap:6px}
+.m-keys i{width:30px;height:12px;border-radius:6px;background:#dcddd6}
+.m-side{position:absolute;right:-6px;width:5px;border-radius:0 3px 3px 0;background:#e8892b}
+.dlbl{position:absolute;font:600 11px var(--sans);letter-spacing:.18em;color:#71736b;white-space:nowrap}
+
+.phone{position:absolute;left:1046px;top:786px;z-index:3;width:134px;height:268px;padding:7px;border-radius:28px;background:#1c1d1b;
+  transform:rotate(4deg);box-shadow:0 26px 50px #25282140}
+.phone .ps{width:100%;height:100%;border-radius:22px;background:#fdfdfb;overflow:hidden;position:relative}
+.phone .ps img{display:block;width:100%;margin-top:30px;filter:grayscale(1) contrast(1.05)}
+.phone .notch{position:absolute;top:9px;left:50%;width:44px;height:12px;margin-left:-22px;border-radius:6px;background:#1c1d1b}
+.phone .ln{height:5px;border-radius:3px;background:#e3e3de;margin:9px 12px 0}
+
+/* bottom strip */
+.cats{left:46px;top:1094px;width:1110px;display:flex}
+.cat{flex:1;text-align:center;border-left:1.5px solid #b8b9b0;padding:2px 10px 0}
+.cat:first-child{border-left:none}
+.cat svg{width:36px;height:36px;margin-bottom:14px}
+.cat b{display:block;font-size:19px;font-weight:500;letter-spacing:.06em}
+.en .cat b{letter-spacing:0}
+.cat span{display:block;font-size:14px;color:var(--muted);margin-top:4px;line-height:1.35}
+.rule3{left:46px;top:1210px;width:854px;height:1px;background:#a9aaa1}
+.go{left:46px;top:1228px;height:52px;padding:0 26px;border-radius:26px;background:#7b8c66;color:#f4f4ee;font-size:23px;
+  display:flex;align-items:center;letter-spacing:.08em;white-space:nowrap}
+.en.go{letter-spacing:0}
+.urls{top:1240px;display:flex;align-items:center;gap:34px;font:17.5px var(--sans);color:#2a2b27;white-space:nowrap}
+.urls span{display:flex;align-items:center;gap:10px}
+.urls svg{width:30px;height:30px}
+
+/* handwritten notes */
+.note{white-space:nowrap;color:#26271f}
+.zh.note{font-family:var(--hand-zh);font-size:32px;}
+.zh.n2{font-size:29px;line-height:1.3;}
+.zh.note{line-height:1.35;letter-spacing:.06em}
+.en.note{font-family:var(--hand-en);font-size:27px;line-height:1.3}
+.en.n2{font-size:24px;line-height:1.25}
+.n1{right:52px;top:30px;transform:rotate(-9deg);text-align:right}
+.n1::after{content:"";display:block;height:2px;background:#3a3b34;margin:6px -6px 0 70px;border-radius:2px;transform:rotate(-1deg)}
+.n2{right:50px;top:1214px;transform:rotate(-6deg);text-align:left}
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<div class="shade" style="left:600px;top:930px;width:620px;height:150px;opacity:.45"></div>
+<div class="shade" style="left:900px;top:600px;width:340px;height:160px;opacity:.22"></div>
+
+<!-- header -->
+<div class="abs logo"></div>
+<div class="abs brand">TreaderOS</div>
+<div class="abs rule"></div>
+<div class="abs kicker zh">开放<b>·</b>应用<b>·</b>墨水屏</div>
+<div class="abs kicker en">OPEN<b>·</b>APPS<b>·</b>E-INK</div>
+
+<div class="abs h1 zh">墨水屏阅读器上的<br><span class="g">开放应用系统</span></div>
+<div class="abs h1 en">An open <span class="g">app system</span><br>on e-ink readers.</div>
+
+<div class="abs devs zh">支持 <span class="chip"><i class="sw"></i>小纸 Pico</span> 和 <span class="chip"><i class="sw w"></i>Metalio E-Ink4-Plus</span></div>
+<div class="abs devs en">For <span class="chip"><i class="sw"></i>Read Pico</span> and <span class="chip"><i class="sw w"></i>Metalio E-Ink4-Plus</span></div>
+
+<div class="abs tag zh">换一种方式阅读，<br>换一种方式创造。</div>
+<div class="abs tag en">A different way to read.<br>A different way to build.</div>
+<div class="abs rule2 zh"></div><div class="abs rule2 en"></div>
+
+<!-- features -->
+<div class="abs feats zh">
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><path d="M20 4 35 12v16L20 36 5 28V12z"/><path d="M5 12l15 8 15-8M20 20v16"/></svg><div><h3>装应用，不刷固件</h3><p>像手机一样安装、更新、卸载应用。</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><path d="M7 14h26l-2 22H9z"/><path d="M14 17v-6a6 6 0 0 1 12 0v6"/></svg><div><h3>应用商店</h3><p>每个应用单独一个 .tpk，<br>社区应用合并后自动上架。</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><ellipse cx="20" cy="9" rx="13" ry="5"/><path d="M7 9v22c0 2.8 5.8 5 13 5s13-2.2 13-5V9M7 16.5c0 2.8 5.8 5 13 5s13-2.2 13-5M7 24c0 2.8 5.8 5 13 5s13-2.2 13-5"/></svg><div><h3>NAS 当宿主</h3><p>Docker 一键部署，支持 x86_64 和 arm64。</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><path d="M11 17h18v14a2 2 0 0 1-2 2H13a2 2 0 0 1-2-2zM11 15a9 7 0 0 1 18 0z"/><path d="M14 5l3 4M26 5l-3 4M7 18v9M33 18v9M16 33v4M24 33v4"/><circle cx="16.5" cy="12" r=".6"/><circle cx="23.5" cy="12" r=".6"/></svg><div><h3>安卓手机当宿主</h3><p>没有 NAS？装一个 App，闲置手机就是宿主。</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><rect x="9" y="3" width="22" height="34" rx="3"/><path d="M14 10h12M14 15h12M14 20h12M14 25h8"/><circle cx="20" cy="32" r=".8"/></svg><div><h3>为墨水屏设计</h3><p>小纸 Pico、Metalio 都能用；<br>三档显示大小，灰度图片，离线优先。</p></div></div>
+</div>
+<div class="abs feats en">
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><path d="M20 4 35 12v16L20 36 5 28V12z"/><path d="M5 12l15 8 15-8M20 20v16"/></svg><div><h3>Apps, not firmware</h3><p>Install, update and remove apps like on a phone.</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><path d="M7 14h26l-2 22H9z"/><path d="M14 17v-6a6 6 0 0 1 12 0v6"/></svg><div><h3>App Store</h3><p>Every app is its own .tpk; community apps listed on merge.</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><ellipse cx="20" cy="9" rx="13" ry="5"/><path d="M7 9v22c0 2.8 5.8 5 13 5s13-2.2 13-5V9M7 16.5c0 2.8 5.8 5 13 5s13-2.2 13-5M7 24c0 2.8 5.8 5 13 5s13-2.2 13-5"/></svg><div><h3>Host on your NAS</h3><p>One Docker deploy, x86_64 and arm64.</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><path d="M11 17h18v14a2 2 0 0 1-2 2H13a2 2 0 0 1-2-2zM11 15a9 7 0 0 1 18 0z"/><path d="M14 5l3 4M26 5l-3 4M7 18v9M33 18v9M16 33v4M24 33v4"/><circle cx="16.5" cy="12" r=".6"/><circle cx="23.5" cy="12" r=".6"/></svg><div><h3>Android Phone as Host</h3><p>No NAS? One app turns a spare phone into the host.</p></div></div>
+  <div class="feat"><svg class="i" viewBox="0 0 40 40"><rect x="9" y="3" width="22" height="34" rx="3"/><path d="M14 10h12M14 15h12M14 20h12M14 25h8"/><circle cx="20" cy="32" r=".8"/></svg><div><h3>Built for E-ink</h3><p>Read Pico and Metalio alike: three display sizes, grayscale, offline first.</p></div></div>
+</div>
+
+<!-- diagram -->
+<div class="abs ring"></div>
+<div class="abs core">
+  <div class="lg"></div>
+  <div class="nm">TreaderOS</div>
+  <div class="sb zh">一台阅读器，你自己的宿主</div>
+  <div class="sb en">One reader. Your own host.</div>
+</div>
+<div class="abs sat top">
+  <svg class="i" viewBox="0 0 40 40"><rect x="10" y="3" width="20" height="34" rx="3"/><path d="M15 10h10M15 15h10M15 20h10"/><circle cx="20" cy="31" r=".8"/></svg>
+  <b class="zh">小纸 Pico /</b><b class="zh">Metalio</b><span class="zh">→ 阅读器</span>
+  <b class="en">Read Pico /</b><b class="en">Metalio</b><span class="en">→ Reader</span>
+</div>
+<div class="abs sat s-nas">
+  <svg class="i" viewBox="0 0 40 40"><rect x="7" y="4" width="26" height="32" rx="3"/><path d="M14 10v14M20 10v14M26 10v14"/><circle cx="20" cy="30" r=".8"/></svg>
+  <b>NAS</b><span class="zh">→ 宿主（Docker）</span><span class="en">→ Host (Docker)</span>
+</div>
+<div class="abs sat s-and">
+  <svg class="i" viewBox="0 0 40 40"><rect x="12" y="3" width="16" height="34" rx="3"/><path d="M18 7h4"/><circle cx="20" cy="31" r=".8"/></svg>
+  <b class="zh">安卓手机</b><b class="en">Android Phone</b><span class="zh">→ 宿主（App）</span><span class="en">→ Host (App)</span>
+</div>
+<div class="abs sat s-store">
+  <svg class="i" viewBox="0 0 40 40"><path d="M9 15h22l-2 20H11z"/><path d="M15 18v-6a5 5 0 0 1 10 0v6"/></svg>
+  <b class="zh">应用商店</b><b class="en">App Store</b><span>→ .tpk</span>
+</div>
+
+<!-- devices -->
+<div class="abs nas">
+  <div class="bay" style="left:20px"></div><div class="bay" style="left:82px"></div><div class="bay" style="left:144px"></div>
+  <i class="led" style="left:22px"></i><i class="led" style="left:37px"></i><i class="led" style="left:52px"></i>
+  <span class="naslbl">NAS · HOST</span>
+</div>
+<div class="device pico"><div class="screen"><img src="../../site/img/home.png" alt=""></div><div class="pkey"></div></div>
+<div class="device metalio"><div class="screen"><img src="../../site/img/reader.png" alt=""></div>
+  <i class="m-side" style="top:20%;height:7%"></i><i class="m-side" style="top:33%;height:21%"></i><i class="m-side" style="top:60%;height:7%"></i>
+  <span class="m-dot"></span><span class="m-keys"><i></i><i></i></span></div>
+<div class="phone"><div class="ps"><i class="notch"></i><img src="../../site/img/host/android-main.png" alt="">
+  <div class="ln" style="width:70%"></div><div class="ln"></div><div class="ln" style="width:55%"></div><div class="ln" style="margin-top:22px;width:40%"></div><div class="ln"></div><div class="ln" style="width:80%"></div></div></div>
+
+<!-- bottom strip -->
+<div class="abs cats zh">
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><path d="M20 10c-4-3-9-3-15-2v24c6-1 11-1 15 2 4-3 9-3 15-2V8c-6-1-11-1-15 2zM20 10v24"/></svg><b>书和漫画</b><span>TXT、EPUB、CBZ 存在卡上</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><circle cx="20" cy="20" r="15"/><path d="M5 20h30M20 5c-5 5-5 25 0 30M20 5c5 5 5 25 0 30M8 12h24M8 28h24"/></svg><b>网络小说</b><span>书城、榜单、整本下载</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><path d="M6 7h28v20H17l-7 6v-6H6z"/><path d="M12 14h16M12 20h10"/></svg><b>社交动态</b><span>帖子和图片，转成灰度</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><rect x="5" y="8" width="30" height="24" rx="2"/><circle cx="14" cy="16" r="3"/><path d="M6 30l10-9 7 6 5-4 7 6"/></svg><b>照片和笔记</b><span>来自你自己的服务器，只读</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><path d="M14 11l-9 9 9 9M26 11l9 9-9 9M23 7l-6 26"/></svg><b>写自己的应用</b><span>用 JavaScript，不用重刷固件</span></div>
+</div>
+<div class="abs cats en">
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><path d="M20 10c-4-3-9-3-15-2v24c6-1 11-1 15 2 4-3 9-3 15-2V8c-6-1-11-1-15 2zM20 10v24"/></svg><b>Books &amp; Comics</b><span>TXT · EPUB · CBZ, on the card</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><circle cx="20" cy="20" r="15"/><path d="M5 20h30M20 5c-5 5-5 25 0 30M20 5c5 5 5 25 0 30M8 12h24M8 28h24"/></svg><b>Web Novels</b><span>Stores, ranks, whole books</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><path d="M6 7h28v20H17l-7 6v-6H6z"/><path d="M12 14h16M12 20h10"/></svg><b>Social Feeds</b><span>Posts and pictures, in gray</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><rect x="5" y="8" width="30" height="24" rx="2"/><circle cx="14" cy="16" r="3"/><path d="M6 30l10-9 7 6 5-4 7 6"/></svg><b>Photos &amp; Notes</b><span>From your servers, read-only</span></div>
+  <div class="cat"><svg class="i" viewBox="0 0 40 40"><path d="M14 11l-9 9 9 9M26 11l9 9-9 9M23 7l-6 26"/></svg><b>Your Own App</b><span>JavaScript, no reflashing</span></div>
+</div>
+<div class="abs rule3"></div>
+<div class="abs go zh">开始使用 →</div>
+<div class="abs go en">Get Started →</div>
+<div class="abs urls" id="urls">
+  <span>bidabrain.github.io/treaderos</span>
+  <span><svg viewBox="0 0 16 16" fill="#1d1e1b"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>github.com/bidabrain/treaderos</span>
+</div>
+
+<!-- handwritten notes -->
+<div class="abs note n1 zh">开源免费，<br>为墨水屏阅读器而做。</div>
+<div class="abs note n1 en">Open source.<br>Made for e-ink readers.</div>
+<div class="abs note n2 zh">搭建你自己的<br>阅读生态。</div>
+<div class="abs note n2 en">Build your own<br>reading ecosystem.</div>
+
+<script>
+var lang = (new URLSearchParams(location.search).get("lang") || "zh") === "en" ? "en" : "zh";
+document.documentElement.dataset.lang = lang;
+document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+// URLs sit right after the pill, whichever language's pill is shown.
+var go = document.querySelector(".go." + lang);
+document.getElementById("urls").style.left = (go.offsetLeft + go.offsetWidth + 30) + "px";
+</script>
+</body>
+</html>

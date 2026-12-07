@@ -212,7 +212,7 @@ function save() {
 
 function when(ms) {
   if (!ms) return "";
-  const t = new Date(ms), now = new Date(os.now());
+  const t = new Date(ms), now = new Date(Date.now());
   const p = (n) => String(n).padStart(2, "0");
   if (t.toDateString() === now.toDateString()) return p(t.getHours()) + ":" + p(t.getMinutes());
   if (t.getFullYear() === now.getFullYear()) return p(t.getMonth() + 1) + "-" + p(t.getDate());

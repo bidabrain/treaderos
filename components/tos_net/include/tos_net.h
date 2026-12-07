@@ -120,7 +120,8 @@ int tos_net_submit_scan(void);
 /// 传文件用的连接：mode 1 连保存的 Wi-Fi 并一直开着（不按空闲关），2 开设备热点，0 放开。结果的 body 是 JSON
 /// {"mode","ip","ssid","password"}。开着热点时普通请求直接报错。/ A link for transfers: mode 1 joins saved Wi-Fi
 /// and keeps it on (no idle shutdown), 2 opens the device hotspot, 0 lets go. The result body is JSON
-/// {"mode","ip","ssid","password"}. While the hotspot is on, ordinary requests fail at once.
+/// {"mode","ip","ssid","password"}. While the hotspot is on, ordinary requests fail at once. New link setup is
+/// rejected while an earlier teardown/result is outstanding; take that result before retrying.
 int tos_net_submit_link(int mode);
 /// 排一个“查最新固件”的请求：直接问 GitHub 上 TreaderOS 的“最新构建”发布（地址写死在固件里，不经宿主、不带令牌），
 /// 结果的 body 是 GitHub 回的 JSON。只给设置页用。/ Queue a "latest firmware" request: asks GitHub directly for
@@ -157,7 +158,7 @@ typedef struct {
 } tos_net_result_t;
 
 /// 排一个请求，返回编号（失败返回 0）。字符串都会复制。/ Queue a request and return its id (0 on failure). Strings
-/// are copied. At most eight ordinary jobs/results remain outstanding until taken;
+/// are copied. At most thirteen ordinary jobs/results remain outstanding until taken;
 /// transfer teardown has one reserved slot. Incomplete string copies are rejected.
 int tos_net_submit(const tos_net_req_t* req);
 /// 取一个完成的结果；没有返回 false。/ Take one finished result; false when none.
@@ -171,7 +172,11 @@ void tos_net_cancel_all(void);
 /// queued transfer teardown) before removing SD
 /// power or entering sleep. True means every worker stream is closed; false means
 /// timeout and callers MUST keep SD mounted/powered. Admission stays closed on
-/// either result until resume. Call from the UI/lifecycle owner, never the worker.
+/// either result until resume. This timeout bounds the polling wait, not the
+/// underlying operation: Wi-Fi joins wait up to 15 s each (at most three), HTTP
+/// operations use 20 s (LAN probes 2 s), and scan/NTP/SD-close work also runs to
+/// completion. Active release reads have no whole-request deadline. Call from
+/// the UI/lifecycle owner, never the worker.
 bool tos_net_suspend(unsigned timeout_ms);
 void tos_net_resume(void);
 /// 正在写文件的请求的进度：已收 done 字节，共 total 字节（宿主没给长度时为 0）。不是这个请求在下返回 false。

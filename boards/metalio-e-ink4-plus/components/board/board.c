@@ -554,6 +554,9 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     }
 
     // UART settling/handshake overlaps the remaining peripheral bring-up.
+    // NVS/cache access uses the existing internal-stack helper. A retained or
+    // persistent factory value is available before the very first panel rail-on.
+    if(s_internal_call) s_internal_call(metalio_sound_load_vcom,NULL);
     const esp_err_t sound=metalio_sound_init(sound_amplifier);
     if(sound!=ESP_OK) ESP_LOGW(TAG,"sound unavailable: %s",esp_err_to_name(sound));
     epd_init(&METALIO_EPD_BOARD, &METALIO_DISPLAY, EPD_LUT_64K);
@@ -771,7 +774,8 @@ static bool park_audio(void) {
     const metalio_audio_park_io_t io={NULL,audio_suspend,audio_force_mute};
     bool clean;
     const bool muted=metalio_power_park_audio(&io,&clean);
-    if(!clean) ESP_LOGW(TAG,"audio cleanup incomplete; forced PA off=%d",muted);
+    if(!muted) ESP_LOGE(TAG,"audio cleanup and forced PA off failed; amplifier may remain enabled");
+    else if(!clean) ESP_LOGW(TAG,"audio cleanup incomplete; forced PA off confirmed");
     return muted;
 }
 

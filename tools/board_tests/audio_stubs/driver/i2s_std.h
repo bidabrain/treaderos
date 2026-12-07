@@ -10,6 +10,7 @@
 #define GPIO_NUM_43 43
 #define GPIO_NUM_44 44
 #define GPIO_FLOATING 0
+#define GPIO_PULLUP_ONLY 1
 #define I2S_NUM_0 0
 #define I2S_ROLE_SLAVE 1
 #define I2S_GPIO_UNUSED -1

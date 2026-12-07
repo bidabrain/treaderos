@@ -2,7 +2,7 @@
   "id": "tieba.forum",
   "name": { "zh": "贴吧", "en": "Tieba" },
   "description": { "zh": "不登录只读看贴吧：搜吧、收藏的吧、帖子、回复和楼中楼", "en": "Read Tieba without signing in: forum search, saved forums, threads, replies and sub-floors" },
-  "version": "0.1.3",
+  "version": "0.1.4",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],

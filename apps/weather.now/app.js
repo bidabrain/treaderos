@@ -41,7 +41,7 @@ const deg = (v) => (v === null || v === undefined ? "—" : v + "°");
 
 // 更新于：今天的写时分，别的写月日时分。/ Updated: hours and minutes today, else month, day and time.
 function when(ms) {
-  const t = new Date(ms), now = new Date(os.now());
+  const t = new Date(ms), now = new Date(Date.now());
   const p = (n) => String(n).padStart(2, "0");
   const hm = p(t.getHours()) + ":" + p(t.getMinutes());
   return t.toDateString() === now.toDateString() ? "今天 " + hm : p(t.getMonth() + 1) + "-" + p(t.getDate()) + " " + hm;
@@ -57,7 +57,7 @@ async function update(quiet) {
   draw();
   try {
     const v = await remote.call("forecast", { lat: p.lat, lon: p.lon });
-    weather[p.id] = { v, t: os.now() };
+    weather[p.id] = { v, t: Date.now() };
     save();
     if (!quiet) note = "已更新";
   } catch (e) {
@@ -205,7 +205,7 @@ function placesPage() {
           save();
           draw();
           const w = weather[place().id];
-          if (!w || os.now() - w.t > STALE) update(true);
+          if (!w || Date.now() - w.t > STALE) update(true);
         },
       },
     ],
@@ -231,5 +231,5 @@ draw();
 {
   const p = place();
   const w = p && weather[p.id];
-  if (p && (!w || os.now() - w.t > STALE)) update(true);
+  if (p && (!w || Date.now() - w.t > STALE)) update(true);
 }

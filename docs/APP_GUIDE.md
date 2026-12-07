@@ -1,8 +1,8 @@
 # TreaderOS 应用开发指南 / App developer guide
 
-这份文档写给想给 小纸 Pico（Read Pico）上的 TreaderOS 做应用的人：从零开始，做一个应用要写什么、设备上能用哪些界面积木和接口、宿主（NAS 上的 Docker）能提供哪些能力、TF 卡和宿主上的文件放在哪、怎么读写、怎么打包安装。设计背后的理由见 [DESIGN.md](DESIGN.md)。
+这份文档写给想给 TreaderOS（跑在小纸 Pico / Read Pico 和 Metalio E-Ink4-Plus 上）做应用的人：从零开始，做一个应用要写什么、设备上能用哪些界面积木和接口、宿主（NAS 上的 Docker）能提供哪些能力、TF 卡和宿主上的文件放在哪、怎么读写、怎么打包安装。设计背后的理由见 [DESIGN.md](DESIGN.md)。
 
-This guide is for anyone building apps for TreaderOS on Read Pico, from scratch: what an app consists of, the UI blocks and device APIs, what the host (Docker on a NAS) provides, where files live on the TF card and the host and how to read and write them, and how to package and install. The reasoning behind the design is in [DESIGN.md](DESIGN.md). The guide is written in Chinese; the code samples and API names read the same in any language.
+This guide is for anyone building apps for TreaderOS on Read Pico and Metalio E-Ink4-Plus, from scratch: what an app consists of, the UI blocks and device APIs, what the host (Docker on a NAS) provides, where files live on the TF card and the host and how to read and write them, and how to package and install. The reasoning behind the design is in [DESIGN.md](DESIGN.md). The guide is written in Chinese; the code samples and API names read the same in any language.
 
 完整的例子看 [官方应用](../apps/README.md)（每个都标了适合参考哪方面）；写好了想放进仓库，见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
@@ -132,6 +132,8 @@ apps/my.hello/
 python tools/store.py -o build/site/store     # 先把 site/ 拷到 build/site
 ```
 
+宿主面板也有“应用商店”标签（宿主 0.4.12 起），读的就是这份 `store/apps.json`：用户点“安装”直接装到宿主，点“检查更新”把装着的商店应用更新到商店里的新版。所以要让用户拿到新版，**改了应用就要升 `version`**：检查更新只在商店版本更高时才装，版本一样内容不同会被当成用户改过的版本跳过。列表里的 `runtime` 比宿主支持的高时，宿主先不装。
+
 图标在商店里按设备上的样子显示：内置图形名用 `site/img/icons/` 里画好的图块，包里的图片转成灰阶、裁成圆。内置图标增加时，用 `TOS_ICONS=site/img/icons build/render-obj/render` 重画（先跑一遍渲染测试编好）。
 
 The web [app store](https://bidabrain.github.io/treaderos/store.html) lists every app in `apps/` (official) and `community/` (community): icon, name,
@@ -156,7 +158,7 @@ let manage = false;
 async function add() {
   const t = await ui.keyboard({ title: "加一条", placeholder: "写点什么" });
   if (t && t.trim()) {
-    items.unshift({ text: t.trim(), at: os.now() });
+    items.unshift({ text: t.trim(), at: Date.now() });
     storage.set("items", items);
   }
   draw();
@@ -519,7 +521,7 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `app.id` | 自己的 id |
 | `setTimeout` / `setInterval` / `clear…` | 最多 16 个；应用退出全部取消 |
 | `console.log` | 写到串口日志 |
-| `os.now()` | 现在的毫秒时间戳（对过时之前不准） |
+| `os.now()` | 开机以来的毫秒数（不是日期，重启归零），适合量时长；要日期、跨重启比新旧用 `Date.now()`（对时之前也不准） |
 | `os.info()` | `{version, font, ime, runtime, device, firmwareUpdates}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1）；新增 `device` 是设备名，`firmwareUpdates=false` 表示该板尚无正式固件更新通道 |
 | `os.open(id)` | 打开另一个应用 |
 | `os.sound.available()` | 能不能发声：板子有发声硬件、设置里“声音”开着。为假时其它发声调用什么也不做、返回 `false`。固件 0.0.20 起（老固件没有 `os.sound`，先判断 `os.sound &&`） |
