@@ -6,6 +6,15 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.24
+
+- Metalio：接通声音。提示音、音序、触摸音和“设置 › 声音”的三档音量都能用了；连续点击不用每次等功放启动。
+- Metalio：屏幕用出厂标定的 VCOM。第一次读到后记住，之后开机和深睡唤醒的第一屏就用它，前后几页灰度一致；读不到时照旧用默认值。
+- Metalio：锁屏、深睡、关机前先让正在进行的网络请求和写卡收尾，不会在写卡途中断电；一时收不完会提示“暂时无法休眠”，短按电源键回到桌面。
+- 退出应用时，正在连网的请求停得更快，不再连上以后才停。
+- 深睡没成功、重启回来时，不再误当成深睡唤醒去用上次存下的桌面画面。
+- 意外重启的记录（卡上 `TreaderOS/crash.log`）多记一项当时在做什么（锁屏、深睡、关机等），方便查原因。
+
 ## 0.0.23
 
 - 下载更可靠：网络中途断开时提示失败、可以重试，不再把只收到一半的文件存成正式文件（以前会留下打不开的应用包、书或缓存图）；卡满或写入出错会提示“存不进卡”，不再当成成功；下载途中退出应用不会再在后台存下文件。
