@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "tos_net.h"
+#include "tos_net_jobs.h"
 #include "esp_heap_caps.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -22,9 +23,10 @@ typedef struct {
     char inm[40];
     char* save_to;
     size_t max_body;
-    uint32_t gen;       // 排进来时的代数；cancel_all 之后旧代数的作废 / Generation when queued; older ones void after cancel_all
+    tos_net_epoch_t gen; // 排队时的应用、睡眠代数 / App and sleep epochs when queued
     bool path_owned;    // path 是复制来的，要放掉 / path was copied and is freed
-    bool cancellable;   // 宿主请求可以取消，传文件连接和扫描不行 / Host requests cancel; links and scans do not
+    bool cleanup;       // Mandatory transfer teardown; survives both cancellation epochs
+    bool cancellable;   // 随应用退出取消；睡眠仍取消普通任务 / App-stop cancellation; sleep still cancels ordinary jobs
 } job_t;
 
 static inline char* dup_psram(const char* s) {
@@ -63,4 +65,9 @@ static inline bool job_copy(job_t* j, const tos_net_req_t* req) {
     j->max_body = req->max_body;
     j->cancellable = true;
     return true;
+}
+
+// Transfer teardown remains mandatory after app and sleep cancellation.
+static inline bool job_cancelled(const job_t* j) {
+    return !j->cleanup && tos_net_jobs_cancelled(j->gen, j->cancellable);
 }

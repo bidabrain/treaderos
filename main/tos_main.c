@@ -47,6 +47,7 @@
 #include "tos_time.h"
 #include "tos_pkg.h"
 #include "tos_crash.h"
+#include "tos_startup.h"
 #include "tos_board.h"
 #include "book_image.h"
 #include "tos_transfer.h"
@@ -329,6 +330,18 @@ static void system_face(const char* line1, const char* line2) {
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
 }
 
+// A board returning NOT_FINISHED has left SD mounted and powered because a worker
+// still owns it. Keep a lock face and let the board's safe shallow fallback wait
+// for a fresh power press; never restart or unmount over that writer.
+static void power_down_busy(void) {
+    system_face("暂时无法休眠", "短按电源键返回桌面");
+    tos_board_light_sleep(false,tos_internal_call);
+    tos_net_resume();
+    launch(&APPS[0],false);
+    app_touch_flush();
+    app_touch_resume();
+}
+
 static void do_system(tos_sys_t what) {
     if (what == TOS_SYS_NONE) return;
     tos_js_stop();
@@ -338,7 +351,8 @@ static void do_system(tos_sys_t what) {
         esp_restart();
     }
     system_face("已关机", "长按电源键约 1 秒开机");
-    tos_board_power_off();
+    tos_crash_note_stage("power off");
+    if(tos_board_power_off()==ESP_ERR_NOT_FINISHED) { power_down_busy();return; }
     // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
     esp_restart();
 }
@@ -589,6 +603,7 @@ static void deep_sleep(void) {
     xfer_stop();
     app_touch_pause();
     tos_js_stop();
+    tos_crash_note_stage("deep lock face");
     draw_lock_face(true);
     if (card_ready()) deep_mark_set(true);
     epd_poweron();
@@ -596,10 +611,16 @@ static void deep_sleep(void) {
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
     // 锁屏已经在屏上：这时候画好唤醒用的桌面，看不出多花的时间。/ The lock face is up: draw the wake desktop now,
     // where the extra time goes unseen.
+    tos_crash_note_stage("save wake face");
     wake_face_save();
-    tos_board_deep_sleep();
-    deep_mark_set(false);
-    remove(WAKE_FACE);
+    tos_crash_note_stage("deep sleep");
+    const esp_err_t result=tos_board_deep_sleep();
+    if(result==ESP_ERR_NOT_FINISHED) {
+        deep_mark_set(false);remove(WAKE_FACE); // explicit untouched/mounted contract
+        power_down_busy();return;
+    }
+    // Other errors may follow SD unmount. Restart without touching that volume;
+    // startup rejects the stale marker after a software reset and removes it.
     ESP_LOGW(TAG, "deep sleep failed, restarting");
     esp_restart();
 }
@@ -609,6 +630,7 @@ static void lock_and_sleep(void) {
     // 锁屏会关 Wi-Fi，传文件先停掉。/ Locking turns Wi-Fi off, so stop a transfer first.
     xfer_stop();
     app_touch_pause();
+    tos_crash_note_stage("light lock face");
     draw_lock_face(false);
     epd_poweron();
     epd_clear();
@@ -616,8 +638,10 @@ static void lock_and_sleep(void) {
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
+        tos_crash_note_stage("light sleep");
         tos_board_light_sleep(ns.pickup_wake, tos_internal_call);
     }
+    tos_crash_note_stage("wake redraw");
     const int64_t woke = esp_timer_get_time();
     // 浅睡不重启，屏幕驱动还记得屏上是锁屏画面：不先清屏，直接全像素 GC16 刷回原来的页面，醒来没有白屏。
     // Light sleep does not restart and the driver still knows the screen shows the lock face: no clear first, a
@@ -631,6 +655,7 @@ static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "time wake redraw: %lld ms after waking", (long long)((esp_timer_get_time() - woke) / 1000));
     app_touch_flush();
     app_touch_resume();
+    tos_crash_note_stage(NULL);
 }
 
 // 锁屏照设置（照 Treader 三选一）：浅睡（短按回到当前页）、深睡（断电，短按开机）、关机（断电，长按约 1 秒开机）。
@@ -667,7 +692,9 @@ static void ui_run(void) {
     // 照旧清屏、显示开机画面。/ Waking from deep sleep: no clear, so the lock wallpaper stays up (e-paper keeps it
     // unpowered) until the launcher is ready, then clear and draw it, with no long white screen; a boot after power-off
     // clears and shows the splash as before.
-    const bool deep_wake = card_ready() && deep_mark_seen();
+    const bool mounted=card_ready();
+    const bool deep_wake=tos_startup_deep_wake(mounted && deep_mark_seen(),esp_reset_reason());
+    if(mounted && !deep_wake) { deep_mark_set(false);remove(WAKE_FACE); }
     if (!deep_wake) epd_clear();
     epd_hl_set_all_white(&s_hl);
     mark("display up");
@@ -976,7 +1003,6 @@ static void ui_run(void) {
 // QuickJS and image decoding need a 48 KB stack, and in internal memory it crowds out the little Wi-Fi and TF-card DMA
 // need (card reads failed allocate_dma_buf with Wi-Fi on). Anything that suspends the flash cache (NVS, light sleep,
 // the OTA mark) goes through tos_internal_call to the helper on an internal stack.
-#include "tos_startup.h"
 
 static void ui_task(void* unused) {
     ui_run();
@@ -984,6 +1010,7 @@ static void ui_task(void* unused) {
 }
 
 void app_main(void) {
+    tos_crash_boot_begin();
     // 诊断版从这里开始记每块内存是谁分的；正式版是空函数。/ Diagnostic builds start recording who allocates what from
     // here; an empty function in product builds.
     heap_diag_start();

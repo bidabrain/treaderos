@@ -80,7 +80,20 @@ static void test_deep_inputs(void) {
         if (!failure) assert(s.stage==4 && s.reads==2);
     }
 }
+typedef struct { bool stopped,muted; unsigned mute_calls; } audio_t;
+static bool audio_stop(void* p) { return ((audio_t*)p)->stopped; }
+static bool audio_mute(void* p) { audio_t* s=p;s->mute_calls++;return s->muted; }
+static void test_audio_park(void) {
+    for(unsigned i=0;i<4;i++) {
+        audio_t s={.stopped=(i&1)!=0,.muted=(i&2)!=0};
+        const metalio_audio_park_io_t io={&s,audio_stop,audio_mute};
+        bool clean=false;
+        assert(metalio_power_park_audio(&io,&clean)==(s.stopped || s.muted));
+        assert(clean==s.stopped && s.mute_calls==(s.stopped ? 0u : 1u));
+    }
+}
 int main(void) {
+    test_audio_park();
     test_panel_recovery();
     test_deep_inputs();
     for (unsigned i=0;i<3;i++) {

@@ -10,8 +10,28 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "../../components/tos_net/tos_net_jobs.c"
+#include "../../components/tos_net/tos_net_job.h"
+
+int64_t esp_timer_get_time(void) { return 0; }
+void vTaskDelay(TickType_t ticks) {}
 static bool cancel_now;
-static bool is_cancelled(const void* ctx) { return cancel_now; }
+static FILE* observed_out;
+static bool app_cancel_on_close, sleep_on_close;
+static bool is_cancelled(const void* ctx) {
+    if (!ctx) return cancel_now;
+    assert(!observed_out); // the cancellation check follows the real fclose
+    return job_cancelled(ctx);
+}
+static int close_file(FILE* out) {
+    const int result = fclose(out);
+    if (out == observed_out) {
+        observed_out = NULL;
+        if (app_cancel_on_close) { app_cancel_on_close = false; tos_net_cancel_all(); }
+        if (sleep_on_close) { sleep_on_close = false; assert(!tos_net_suspend(0)); }
+    }
+    return result;
+}
 static const char* fail_destination;
 static bool fail_restore;
 static int rename_file(const char* from, const char* to) {
@@ -22,7 +42,9 @@ static int rename_file(const char* from, const char* to) {
     return rename(from, to);
 }
 #define rename rename_file
+#define fclose close_file
 #include "../../components/tos_net/tos_net_download.h"
+#undef fclose
 #undef rename
 
 static void put(const char* file, const char* text) {
@@ -44,6 +66,29 @@ static bool finish(const char* part, const char* dst, const char* text, bool com
     assert(f);
     fputs(text, f);
     return tos_net_download_finish(f, part, dst, complete, is_cancelled, NULL);
+}
+
+// File close can block on SD flush. A sleep/app cancellation during that close
+// must preserve dst, discard .part and keep the job counted until final cleanup.
+static void finish_cancelled_on_close(const char* part, const char* dst, bool sleep) {
+    job_t job = {.cancellable = true};
+    assert(tos_net_jobs_acquire(&job.gen, false));
+    FILE* out = fopen(part, "wb");
+    assert(out);
+    fputs("must not replace first", out);
+    observed_out = out;
+    app_cancel_on_close = !sleep;
+    sleep_on_close = sleep;
+    assert(!tos_net_download_finish(out, part, dst, true, is_cancelled, &job));
+    assert(!observed_out && !app_cancel_on_close && !sleep_on_close);
+    assert(job_cancelled(&job));
+    check(dst, "first");
+    assert(access(part, F_OK) != 0);
+    assert(!tos_net_suspend(0)); // no drain acknowledgement before worker finish
+    tos_net_jobs_finish();
+    assert(tos_net_suspend(0));
+    tos_net_jobs_reap(false);
+    tos_net_resume();
 }
 
 int main(void) {
@@ -96,6 +141,8 @@ int main(void) {
     remove(dst);                                                 // 第一次下载 / first download
     assert(finish(part, dst, "first", true));
     check(dst, "first");
+    finish_cancelled_on_close(part, dst, false);
+    finish_cancelled_on_close(part, dst, true);
     remove(dst);
     assert(mkdir(dst, 0700) == 0);                               // 不覆盖目录 / never replace a directory
     assert(!finish(part, dst, "x", true));
