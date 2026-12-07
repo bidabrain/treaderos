@@ -40,9 +40,24 @@ for d in sorted([*Path("apps").iterdir(), *Path("tools/render/test-apps").iterdi
         pack(d, OUT)
 # 测试用到的官方应用另存一份不带版本号的，测试按名字取，升版本不用改测试。/ Official apps the test uses also get a copy
 # without the version, which the test opens by name, so a version bump needs no test change.
-for app_id in ("xhs.notes", "weibo.posts", "x.posts", "hupu.bbs", "tomato.books", "webtoon.comics", "jjwxc.books", "qidian.books", "dongqiudi.news", "arxiv.papers", "weread.web", "weather.now", "flight.status", "demo.board",
+for app_id in ("douban.movies", "xhs.notes", "weibo.posts", "x.posts", "hupu.bbs", "tomato.books", "webtoon.comics", "jjwxc.books", "qidian.books", "dongqiudi.news", "arxiv.papers", "weread.web", "weather.now", "flight.status", "demo.board",
                "library.books", "library.comics", "library.pictures", "library.files", "library.todo"):
     (OUT / f"{app_id}-current.tpk").write_bytes(next(OUT.glob(f"{app_id}-[0-9]*.tpk")).read_bytes())
+
+# 豆瓣影视的宿主回答：仓库里的样例（只留片名、评分这类事实，简介、短评、影评都是测试文字）拷到 build/tpk-test/douban-test，
+# 海报包里每部都放同一张占位图（只用存储方式，和 ctx.zip 一样）。/ Host answers for Douban Movies & TV: the samples in the
+# repository (facts such as titles and ratings only; intros, comments and reviews are test text) copied to
+# build/tpk-test/douban-test, and a poster pack with the same placeholder for every title (stored entries, as ctx.zip).
+DB_SRC, DB_OUT = Path("tools/render/fixtures/douban"), OUT / "douban-test"
+DB_OUT.mkdir(exist_ok=True)
+db_ids = []
+for f in sorted(DB_SRC.glob("*.json")):
+    (DB_OUT / f.name).write_bytes(f.read_bytes())
+    r = json.loads(f.read_text(encoding="utf-8"))["result"]
+    db_ids += [x["id"] for x in r.get("items", [])] + ([r["id"]] if "id" in r else [])
+with zipfile.ZipFile(DB_OUT / "posters.zip", "w", zipfile.ZIP_STORED) as z:
+    for i in dict.fromkeys(db_ids):
+        z.writestr(f"{i}.jpg", (DB_SRC / "poster.jpg").read_bytes())
 
 todo = Path("apps/library.todo")
 m = json.loads((todo / "manifest.json").read_text(encoding="utf-8"))

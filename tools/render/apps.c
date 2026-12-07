@@ -258,7 +258,9 @@ void xfer_stub_received(const char* name);
 
 #define W 684
 #define H 1216
-#define ROOT "build/render/Apps"
+#ifndef ROOT
+#define ROOT "build/render/Apps"   // 编译时可用 -DROOT 换（单独跑预览时）/ Overridable with -DROOT (for standalone previews)
+#endif
 #define PKGS "build/tpk-test"
 
 uint8_t* host_fb(void);
@@ -546,6 +548,125 @@ static void write_text(const char* path, const char* text) {
     }
 }
 
+// 豆瓣影视：宿主回答从一个文件夹里读。测试用 build/tpk-test/douban-test（仓库样例，make_test_tpks.py 拷来，带占位海报），
+// TOS_DOUBAN_PREVIEW=1 的预览用 build/tpk-test/douban（本机从豆瓣取的真实样例，不进仓库）。/ Douban Movies & TV: host
+// answers come from a folder. The test uses build/tpk-test/douban-test (the repository samples copied by
+// make_test_tpks.py, with placeholder posters); the TOS_DOUBAN_PREVIEW=1 preview uses build/tpk-test/douban (real
+// samples taken from Douban locally, not in the repository).
+static const char* s_db_dir = "build/tpk-test/douban-test";
+static const char* s_db_list = "showing";
+static const char* s_db_detail = "movie";
+static const char* douban_host(const char* path) {
+    static char buf[320];
+    if (strstr(path, "/call/list")) return snprintf(buf, sizeof(buf), "@file:%s/list-%s.json", s_db_dir, s_db_list), buf;
+    if (strstr(path, "/call/detail")) return snprintf(buf, sizeof(buf), "@file:%s/detail-%s.json", s_db_dir, s_db_detail), buf;
+    if (strstr(path, "/call/search")) return snprintf(buf, sizeof(buf), "@file:%s/search.json", s_db_dir), buf;
+    if (strstr(path, "/call/review")) return snprintf(buf, sizeof(buf), "@file:%s/review.json", s_db_dir), buf;
+    if (strstr(path, "/call/poster"))
+        return "{\"result\":{\"blob\":{\"$blob\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}}}";
+    if (strstr(path, "/blob/")) return snprintf(buf, sizeof(buf), "@file:%s/posters.zip", s_db_dir), buf;
+    return NULL;
+}
+
+static void douban_settle(void) {
+    for (int i = 0; i < 4; i++) settle_net();
+}
+
+// 点一遍：电影分段、Top250、电影详情和影评、加想看、剧集分段、剧集口碑和详情、想看清单、搜索。review 是第一篇影评的标题。
+// A walk through: film segments, Top 250, a film's details and a review, add to the watch list, series segments, the
+// series weekly best and a series' details, the watch list and a search. review is the first review's title.
+static void douban_walk(const char* review) {
+    put_inbox("douban.movies-current.tpk");
+    launcher();
+    tos_js_set_info("0.0.23", "");
+    g_net_answer = douban_host;
+    s_db_list = "showing";
+    open_app("douban.movies");
+    douban_settle();
+    shot("douban_showing");
+    check("douban opens on films now playing", on("douban.movies") && tos_ui_has_text("正在热映 · 78 部") && tos_ui_has_text("悲惨世界"));
+    check("douban posters arrive in the pack", tos_ui_has_text("posters.pack#"));
+    s_db_list = "soon";
+    tap_text("即将");
+    douban_settle();
+    shot("douban_soon");
+    check("coming soon shows release days", tos_ui_has_text("12.11上映"));
+    s_db_list = "top250";
+    tap_text("Top250");
+    douban_settle();
+    shot("douban_top250");
+    check("Top250 lists ranked rows", tos_ui_has_text("1. 肖申克的救赎") && tos_ui_has_text("9.7"));
+    s_db_detail = "movie";
+    tap_text("1. 肖申克的救赎");
+    douban_settle();
+    shot("douban_movie");
+    check("film details: original title, rating, director", tos_ui_has_text("The Shawshank Redemption") && tos_ui_has_text("豆瓣 9.7") &&
+                                                         tos_ui_has_text("导演 弗兰克·德拉邦特"));
+    check("a re-release date that does not match the year is hidden", !tos_ui_has_text("上映 2026"));
+    tos_ui_turn(1);
+    shot("douban_movie_p2");
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    tap_find(review);
+    douban_settle();
+    shot("douban_review");
+    check("a review opens with its author", tos_ui_has_text(" 的评论"));
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    tap_text("想看");
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    check("back from a film returns to Top250", tos_ui_has_text("1. 肖申克的救赎"));
+    s_db_list = "tv_hot";
+    tap_text("剧集");
+    douban_settle();
+    shot("douban_tv");
+    check("series open on trending", tos_ui_has_text("热门剧集 · 208 部"));
+    {
+        int x, y;   // 分段标签不在 has_text 的文字里，按位置找。/ Segment tabs are found by position, not has_text.
+        check("series have their own segments", tos_ui_find_text("韩剧", &x, &y) && tos_ui_find_text("综艺", &x, &y));
+    }
+    s_db_list = "tv_best";
+    tap_text("口碑");
+    douban_settle();
+    shot("douban_tv_best");
+    s_db_detail = "tv";
+    tap_text("1. 我的有罪之人");
+    douban_settle();
+    shot("douban_tv_detail");
+    check("series details show episodes and first airing", tos_ui_has_text("共 12 集") && tos_ui_has_text("首播 2026-10-19"));
+    tap_text("想看");
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    tap_text("想看");
+    douban_settle();
+    shot("douban_want");
+    check("the watch list holds a series and a film", tos_ui_has_text("2 部") && tos_ui_has_text("剧集") && tos_ui_has_text("电影"));
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    tap_text("搜索");
+    tap_text("片名、导演或演员");
+    type_keys("fanhua\n");
+    douban_settle();
+    shot("douban_search");
+    check("search marks series and films", tos_ui_has_text("繁花") && tos_ui_has_text("剧集 · 中国大陆") && tos_ui_has_text("电影 · 中国香港"));
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    g_net_answer = NULL;
+}
+
+// TOS_DOUBAN_PREVIEW=test 只跑豆瓣这段测试（仓库样例）；别的值用本机的真实样例出图。/ TOS_DOUBAN_PREVIEW=test runs only
+// the Douban test (repository samples); any other value renders from the local real samples.
+static int douban_preview(void) {
+    const bool test = !strcmp(getenv("TOS_DOUBAN_PREVIEW"), "test");
+    if (!test) s_db_dir = "build/tpk-test/douban";
+    douban_walk(test ? "测试影评标题1" : "十年·肖申克的救赎");
+    printf("douban preview: %d problems\n", s_bad);
+    return s_bad ? 1 : 0;
+}
+
 static int showcase(void) {
     system("rm -rf build/sdcard/books build/sdcard/comics");
     mkdir("/sdcard", 0755);
@@ -692,6 +813,7 @@ int main(int argc, char** argv) {
     tos_js_refresh_apps();
     frontlight_api_checks(builtin,1);
     if (getenv("TOS_SHOWCASE")) return showcase();
+    if (getenv("TOS_DOUBAN_PREVIEW")) return douban_preview();
 
     // 空卡：桌面提示怎么装。/ Empty card: the launcher explains how to install.
     launcher();
@@ -1717,6 +1839,9 @@ int main(int argc, char** argv) {
     }
 
     // 天气：搜索地点保存，新固件用包里的天气图（app: 路径换成应用的代码目录），老固件换成纯文字；切换页能看到地点。
+    // 豆瓣影视：电影和剧集的分段、详情、影评、想看、搜索（仓库样例，占位海报）。/ Douban Movies & TV: film and
+    // series segments, details, a review, the watch list and search (repository samples, placeholder posters).
+    douban_walk("测试影评标题1");
     // Weather: search and save a place; new firmware uses the package's weather pictures (app: mapped to the app's code
     // folder), old firmware gets text only; the switch page lists the place.
     {

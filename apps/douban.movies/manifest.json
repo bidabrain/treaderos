@@ -1,0 +1,53 @@
+{
+  "id": "douban.movies",
+  "name": {
+    "zh": "豆瓣影视",
+    "en": "Douban Movies & TV"
+  },
+  "description": {
+    "zh": "豆瓣电影和剧集：热映、即将上映、热门、口碑、Top250，国产、欧美、韩剧、日剧、动画、综艺；详情、短评、影评，搜索，想看清单；点了才去豆瓣取",
+    "en": "Douban films and TV series: now playing, coming soon, trending, weekly best, Top 250 and more; details, comments, reviews, search and a watch list; fetched on tap"
+  },
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": [
+    "storage",
+    "remote"
+  ],
+  "memory": "1M",
+  "remote": {
+    "functions": [
+      "list",
+      "detail",
+      "review",
+      "search",
+      "poster"
+    ]
+  },
+  "server": {
+    "hosts": [
+      "frodo.douban.com",
+      "doubanio.com"
+    ]
+  },
+  "settings": [
+    {
+      "key": "keys",
+      "type": "section",
+      "label": "豆瓣接口"
+    },
+    {
+      "key": "apiKey",
+      "type": "string",
+      "label": "apiKey",
+      "help": "留空用豆瓣安卓 App 里公开的那组；豆瓣换掉后在这里填新的"
+    },
+    {
+      "key": "apiSecret",
+      "type": "secret",
+      "label": "签名密钥",
+      "help": "留空用默认值"
+    }
+  ]
+}
