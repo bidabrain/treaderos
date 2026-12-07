@@ -49,7 +49,8 @@ power cycling are confirmed on hardware; the rest is still being checked, listed
 
 阅读、电量、前光、RTC 与睡眠的实际效果均需按下文逐项验收，编译通过不代表功耗或续航已测定。
 
-本 PR 基于 0.0.23 增加声音、出厂 VCOM 缓存及网络休眠收尾；本次候选尚未刷测，不能用既有发布的实机结果代替。
+本 PR 基于 0.0.23 增加声音、出厂 VCOM 缓存及网络休眠收尾。候选 `02ca927` 已于 2026-12-07 刷入，
+基础桌面/点击声/灰度、一次深睡及微读 2.1.5 登录同步正常；完整专项验收仍在进行，详见验证记录。
 
 ## 声音输出 / Sound output
 
