@@ -149,7 +149,8 @@ esp_err_t uart_wait_tx_done(int uart,unsigned ms) { return ESP_OK; }
 int uart_read_bytes(int uart,void* out,size_t n,unsigned ms) {
     locked();size_t size=strlen(reply);if(size>n) size=n;
     memcpy(out,reply,size);reply+=size;unlocked();
-    if(!size && ms) vTaskDelay(ms);return (int)size;
+    if(!size && ms) vTaskDelay(ms);
+    return (int)size;
 }
 esp_err_t uart_get_buffered_data_len(int uart,size_t* out) { locked();*out=strlen(reply);unlocked();return ESP_OK; }
 esp_err_t uart_param_config(int uart,const uart_config_t* c) { return ESP_OK; }
