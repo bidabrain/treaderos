@@ -165,6 +165,36 @@ async function openBook(page, { link, chapters, cookies = [] }) {
 
 const lockedIn = (book, i) => (book.map[i] >= 0 ? book.items[book.map[i]].lock : false);
 
+// 公开目录里有、网页目录里没有的章（比如“封面”）：网页打不开也翻不到，从 from 起跳过它们，记成空章。返回跳过的空章和
+// 第一个网页上有的章。/ Chapters in the public list that the page's contents lack (such as "封面"): the page can neither
+// open nor turn to them, so skip them from `from` as empty chapters. Returns the skipped ones and the first chapter the
+// page has.
+export function skipMissing(map, from) {
+  const out = [];
+  let i = from;
+  while (i < map.length && map[i] < 0) out.push({ i: i++, text: "" });
+  return { out, from: i };
+}
+
+// 翻进了下一章，现在是公开目录第几章：通常是下一章；网页标题是后面某一章、中间那些网页目录里都没有，就是那一章，
+// 中间的记成空章。/ The page turned into the next chapter; which public chapter is it now: usually the next one; when the
+// page title names a later chapter and everything between is missing from the page's contents, that one, with the ones
+// between recorded as empty.
+export function nextChapter(map, chapters, i, title) {
+  const parts = String(title || "").split(" - ");
+  const name = parts.length >= 4 ? parts[1] : null;
+  if (name !== null && chapters[i + 1]?.title !== name) {
+    for (let k = i + 1; k < chapters.length && map[k] < 0; k++) {
+      if (chapters[k + 1]?.title === name) {
+        const skipped = [];
+        for (let s = i + 1; s <= k; s++) skipped.push({ i: s, text: "" });
+        return { i: k + 1, skipped };
+      }
+    }
+  }
+  return { i: i + 1, skipped: [] };
+}
+
 // 跳到第 index 章的开头：打开目录，点那一项（网页不认脚本点的，用真的鼠标点）。/ Jump to the start of chapter index:
 // open the contents and click the item (the page ignores scripted clicks; a real mouse click).
 async function jumpTo(page, book, chapters, index) {
@@ -204,7 +234,7 @@ async function pageInto(page, chapter, frac) {
 // way: rest on that page a few seconds.
 const REPORT_MS = 5000;
 async function stayThere(page, book, chapters, spot) {
-  if (lockedIn(book, spot.index)) return false;
+  if (book.map[spot.index] < 0 || lockedIn(book, spot.index)) return false;
   await jumpTo(page, book, chapters, spot.index);
   await pageInto(page, chapters[spot.index], spot.frac || 0);
   await sleep(REPORT_MS);
@@ -223,12 +253,15 @@ async function stayThere(page, book, chapters, spot) {
 export async function captureBatch(page, { link, chapters, from, maxMs = 60000, maxChapters = Infinity, pace = () => 0, cookies = [], back = null }) {
   const t0 = Date.now();
   const book = await openBook(page, { link, chapters, cookies });
+  const skip = skipMissing(book.map, from);
   let r;
-  if (lockedIn(book, from)) r = { out: [], stop: "locked", index: from };
+  if (skip.from >= chapters.length) r = { out: [], stop: "end" };
+  else if (lockedIn(book, skip.from)) r = { out: [], stop: "locked", index: skip.from };
   else {
-    await jumpTo(page, book, chapters, from);
-    r = await readPages(page, book, { chapters, from, maxMs, maxChapters, pace, t0 });
+    await jumpTo(page, book, chapters, skip.from);
+    r = await readPages(page, book, { chapters, from: skip.from, maxMs, maxChapters, pace, t0 });
   }
+  r.out = [...skip.out, ...r.out];
   r.origin = book.at;
   r.back = null;
   const spot = back ? await back(r) : null;
@@ -240,7 +273,9 @@ export async function captureBatch(page, { link, chapters, from, maxMs = 60000, 
 // of chapter index (for uploading Read Pico's progress).
 export async function moveTo(page, { link, chapters, index, frac = 0, cookies = [] }) {
   const book = await openBook(page, { link, chapters, cookies });
-  if (!(await stayThere(page, book, chapters, { index, frac }))) throw new Error(`“${chapters[index].title}”没有购买，网页版打不开`);
+  if (!(await stayThere(page, book, chapters, { index, frac }))) {
+    throw new Error(book.map[index] < 0 ? `网页版目录里没有“${chapters[index].title}”` : `“${chapters[index].title}”没有购买，网页版打不开`);
+  }
   return { origin: book.at };
 }
 
@@ -272,6 +307,13 @@ async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace,
     if (pages.length) out.push({ i, text: toParas(pages).join("\n") });
     pages = [];
   };
+  // 书完了：后面剩下的都是网页目录里没有的章，也记成空章，这本书才算下完。/ The book ended: when every chapter left is
+  // missing from the page's contents, record them as empty too so the book counts as complete.
+  const end = () => {
+    const rest = skipMissing(book.map, i + 1);
+    if (rest.from >= chapters.length) out.push(...rest.out);
+    return { out, stop: "end" };
+  };
   for (;;) {
     const recs = await take(page);
     const u = page.url();
@@ -279,7 +321,9 @@ async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace,
     if (u !== url || t !== title) {
       // 翻进了下一章。/ Turned into the next chapter.
       finish();
-      i++;
+      const next = nextChapter(book.map, chapters, i, t);
+      out.push(...next.skipped);
+      i = next.i;
       url = u;
       title = t;
       if (i >= chapters.length) return { out, stop: "end" };
@@ -288,9 +332,9 @@ async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace,
     }
     if (!recs.length) {
       // 什么也没画：书完了，或者这一章打不开。/ Nothing drawn: the book ended or the chapter would not open.
-      if (i >= chapters.length - 1 || pages.length) {
+      if (skipMissing(book.map, i + 1).from >= chapters.length || pages.length) {
         finish();
-        return { out, stop: "end" };
+        return end();
       }
       throw new Error(`第 ${i + 1} 章没有画出文字`);
     }
@@ -302,7 +346,7 @@ async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace,
     if (n === 0 && page.url() === url && (await page.title()) === title) {
       // 翻不动了：最后一页。/ Would not turn: the last page.
       finish();
-      return { out, stop: "end" };
+      return end();
     }
   }
 }

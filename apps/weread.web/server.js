@@ -967,6 +967,9 @@ async function assemble(ctx, job, list, upto) {
   const parts = [];
   for (let i = 0; i < upto; i++) {
     let text = (await ctx.files.read(`${dir(job.bookId)}/${i}.txt`)).toString("utf8").replace(/^\s+/, "");
+    // 网页目录里没有的章（比如“封面”）记成了空章：不进书里。/ Chapters missing from the page's contents (such as
+    // "封面") were saved empty: leave them out of the book.
+    if (!text.trim()) continue;
     // 网页自己画的章名（比如“第1章 【001】……”）和下面加的章名重复：去掉。/ The page draws its own chapter heading
     // (say "第1章 【001】..."), repeating the title added here: drop it.
     const nl = text.indexOf("\n");
@@ -1044,6 +1047,7 @@ async function runBatch(ctx, job) {
     // 付费章节字数远不到目录里的字数：只是试读片段，当成没购买。/ A paid chapter far shorter than its listed word
     // count is only the trial snippet: treat it as unpurchased.
     if (list[c.i].paid && list[c.i].words > 400 && c.text.length < list[c.i].words * 0.5) return { list, stop: "locked", index: c.i };
+    if (!c.text) ctx.log?.(`《${job.title}》“${list[c.i].title}”网页版目录里没有，跳过`);
     await ctx.files.write(`${dir(job.bookId)}/${c.i}.txt`, c.text);
     await countChapter(ctx);
     job.next = c.i + 1;

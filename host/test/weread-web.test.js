@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterOfTitle, matchCatalog, toLines, toParas } from "../../apps/weread.web/capture.js";
+import { chapterOfTitle, matchCatalog, nextChapter, skipMissing, toLines, toParas } from "../../apps/weread.web/capture.js";
 import * as srv from "../../apps/weread.web/server.js";
 
 test("weread.web: lines and paragraphs from drawn characters", () => {
@@ -155,6 +155,37 @@ test("weread.web: the chapter the page opened on, from its title", () => {
   assert.equal(chapterOfTitle("魔修求生指南 - 【002】又见 - 桑莘 - 微信读书", list), 1);
   assert.equal(chapterOfTitle("魔修求生指南 - 桑莘 - 微信读书", list), -1);
   assert.equal(chapterOfTitle("", list), -1);
+});
+
+// 公开目录有“封面”“版权信息”，网页目录没有：开头、中间、结尾都跳过，记成空章；网页标题对不上时照旧算下一章。
+// The public list has "封面" and "版权信息" that the page's contents lack: skipped as empty chapters at the start, in the
+// middle and at the end; when the page title does not say otherwise, the next chapter as before.
+test("weread.web: chapters missing from the page's contents are skipped, not fatal", () => {
+  const list = [{ title: "封面" }, { title: "【001】开始" }, { title: "版权信息" }, { title: "【002】又见" }, { title: "后记" }];
+  const map = matchCatalog([{ text: "【001】开始" }, { text: "【002】又见" }], list);
+  assert.deepEqual(map, [-1, 0, -1, 1, -1]);
+  assert.deepEqual(skipMissing(map, 0), { out: [{ i: 0, text: "" }], from: 1 });
+  assert.deepEqual(skipMissing(map, 1), { out: [], from: 1 });
+  assert.deepEqual(skipMissing(map, 4), { out: [{ i: 4, text: "" }], from: 5 });
+  assert.deepEqual(nextChapter(map, list, 1, "书 - 【002】又见 - 某人 - 微信读书"), { i: 3, skipped: [{ i: 2, text: "" }] });
+  assert.deepEqual(nextChapter(map, list, 1, "书 - 版权信息 - 某人 - 微信读书"), { i: 2, skipped: [] });
+  assert.deepEqual(nextChapter(map, list, 1, "书 - 某人 - 微信读书"), { i: 2, skipped: [] });
+  // 中间那章网页目录里有：标题说的是更后面的章也不跳。/ The chapter between is on the page: no skip even if the title names a later one.
+  assert.deepEqual(nextChapter([0, 1, 2], [{ title: "a" }, { title: "b" }, { title: "c" }], 0, "书 - c - 某人 - 微信读书"), { i: 1, skipped: [] });
+});
+
+test("weread.web: an empty skipped chapter is left out of the book", async () => {
+  srv.setRest(0);
+  const ctx = fakeCtx({ batches: [() => ({ out: [{ i: 0, text: "" }, ch(1), ch(2), ch(3)], stop: "locked", index: 4 })] });
+  await srv.search(ctx, { keyword: "测试" });
+  await srv.enqueue(ctx, { bookId: "42" });
+  await ctx.idle();
+  const j = (await srv.jobList(ctx)).jobs[0];
+  assert.equal(j.state, "partial");
+  assert.equal(j.upto, 4);
+  const txt = ctx.blobs.get(j.blob.$blob).toString("utf8");
+  assert.doesNotMatch(txt, /【001】章1/);
+  assert.match(txt, /^第2章 【002】章2\n\n第2章正文\n/);
 });
 
 test("weread.web: where to go back after a batch", () => {
