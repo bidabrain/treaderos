@@ -140,7 +140,23 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .offline-list li{border-top:1px solid var(--line);padding:13px 0;font:12px var(--mono);display:flex;gap:13px}
 .offline-list b{color:var(--green-strong)}
 /* 刷机 / Flasher */
+.flash-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
 .flash{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+/* 更新记录：刷机区右边一栏，滚动时跟着停在屏上。/ Changelog: a column right of the flasher that stays in view. */
+.changes{border:1px solid var(--line);background:var(--white);padding:22px 22px 18px;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
+.changes .num{font:11px var(--mono);color:#78806f;letter-spacing:.06em}
+.changes h3{font:26px var(--serif);margin:14px 0 4px;letter-spacing:-.03em}
+.changes .sub{font:11px var(--mono);color:var(--muted);margin:0 0 6px}
+.ver{border-top:1px solid var(--line);padding:14px 0 4px}
+.ver-head{display:flex;align-items:center;gap:8px;font:600 15px var(--mono)}
+.ver-head .chip{font:10px var(--mono);letter-spacing:.06em;padding:2px 7px;border-radius:999px;background:var(--ink);color:var(--white)}
+.ver ul{margin:8px 0 0;padding-left:18px}
+.ver li{font-size:13px;line-height:1.7;color:#3d4139;margin:0 0 6px}
+.ver li code{font:12px var(--mono);background:#ecede6;padding:0 4px;border-radius:2px}
+.changes details{border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.changes summary{cursor:pointer;font-size:13px;color:var(--green-strong)}
+.changes details .ver:first-of-type{border-top:none}
+.changes .more{display:inline-block;margin-top:12px;font:11px var(--mono);color:var(--green-strong)}
 .step{border:1px solid var(--line);padding:26px;background:var(--paper)}
 .step.dark{background:#222521;color:#eef0e6;border-color:#222521}
 .step .num{font:11px var(--mono);color:#78806f;letter-spacing:.06em}
@@ -193,6 +209,7 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .footer-bottom{display:flex;justify-content:space-between;padding-top:18px;font:10px var(--mono);color:#7b8077;gap:10px}
 .reveal{opacity:0;transform:translateY(18px);transition:opacity .65s ease,transform .65s ease}
 .reveal.visible{opacity:1;transform:none}
+@media(max-width:1100px){.flash-layout{grid-template-columns:1fr}.changes{position:static;max-height:none}}
 @media(max-width:900px){.philosophy,.shots,.apps{grid-template-columns:1fr 1fr}.flash{grid-template-columns:1fr}}
 @media(max-width:800px){.hero{grid-template-columns:1fr;padding:60px 0 45px;min-height:auto}.hero-art{min-height:420px}.devices{height:470px}.device{width:215px}.section-head{align-items:flex-start;flex-direction:column}.arch-grid{grid-template-columns:1fr 1fr}.offline{grid-template-columns:1fr;gap:32px}.navlinks{display:none;position:absolute;top:76px;left:24px;right:24px;background:var(--paper);border:1px solid var(--line);padding:18px;flex-direction:column;align-items:flex-start;z-index:10}.navlinks.open{display:flex}.menu-btn{display:block}}
 @media(max-width:460px){.wrap{width:calc(100% - 32px)}h1{font-size:56px}.hero-art{min-height:380px}.devices{height:400px}.device{width:175px}.device.metalio{padding-bottom:40px;left:6%;top:40px}.device-caption{display:none}.arch{padding:42px 22px}.arch-grid,.philosophy,.apps,.dl{grid-template-columns:1fr}.shots{grid-template-columns:1fr 1fr}.footer-top{align-items:flex-start;flex-direction:column}.footer-bottom{flex-direction:column}}
@@ -401,6 +418,7 @@ Please work like this:
     <p class="section-intro" lang="zh">用电脑上的 Chrome 或 Edge，通过 USB 直接把 TreaderOS 刷进小纸 Pico 或 Metalio E-Ink4-Plus，不用装任何软件。</p>
     <p class="section-intro" lang="en">Use Chrome or Edge on a computer to flash TreaderOS onto Read Pico or Metalio E-Ink4-Plus over USB, with nothing to install.</p>
   </div>
+  <div class="flash-layout">
   <div class="flash">
     <div class="step">
       <span class="num">STEP 01 — DEVICE &amp; DOWNLOAD</span>
@@ -460,6 +478,15 @@ Please work like this:
       <p class="note" lang="zh">需要电脑上的 Chrome 或 Edge。刷写由 Espressif 的 esptool-js 完成；刷完设备会自己重启。</p>
       <p class="note" lang="en">Needs desktop Chrome or Edge. Flashing is done by Espressif's esptool-js; the device restarts by itself.</p>
     </div>
+  </div>
+  <aside class="changes" id="changes" aria-label="更新记录 / Changelog">
+    <span class="num">WHAT'S NEW</span>
+    <h3 lang="zh">更新记录</h3><h3 lang="en">Changelog</h3>
+    <p class="sub" lang="zh">两种设备通用 · 下载前看看改了什么</p>
+    <p class="sub" lang="en">Same for both devices · written in Chinese</p>
+    <div id="changesBody"><p class="note" lang="zh">正在读取…</p><p class="note" lang="en">Loading…</p></div>
+    <a class="more" href="https://github.com/bidabrain/treaderos/blob/main/docs/CHANGELOG.md" target="_blank" rel="noreferrer"><span lang="zh">完整更新记录 ↗</span><span lang="en">Full changelog ↗</span></a>
+  </aside>
   </div>
 </section>
 </main>
@@ -562,6 +589,56 @@ fetch("https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-
     if (m) $("verLine").textContent = "LATEST " + m[1];
   })
   .catch(() => {});
+
+/* ---- 更新记录 / Changelog ---- */
+// 先读同站的 changelog.md（Pages 发布时从 docs/CHANGELOG.md 拷来），没有就用“最新构建”发布说明里 <!-- changelog -->
+// 之间那几段。最新的 3 个版本展开，更早的收起。/ Read the same-site changelog.md first (copied from docs/CHANGELOG.md
+// when Pages publishes), else the sections between <!-- changelog --> in the latest build's release notes. The newest
+// three versions are open, older ones folded.
+const SHOWN_VERSIONS = 3, MAX_VERSIONS = 12;
+
+function parseChanges(md) {
+  return md.replace(/\\n/g, "\n").split(/^## /m).slice(1).map((part) => {
+    const lines = part.split("\n");
+    return { version: lines[0].trim(), items: lines.filter((l) => /^\s*- /.test(l)).map((l) => l.replace(/^\s*- /, "").trim()) };
+  }).filter((v) => /^\d/.test(v.version) && v.items.length).slice(0, MAX_VERSIONS);
+}
+
+// 只认 `代码` 和 **加粗**，其余一律当纯文字。/ Only `code` and **bold**; everything else is plain text.
+function inlineMd(s) {
+  const esc = s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  return esc.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+}
+
+function versionBlock(v, latest) {
+  return `<div class="ver"><div class="ver-head">${inlineMd(v.version)}${latest ? '<span class="chip">LATEST</span>' : ""}</div>` +
+    `<ul>${v.items.map((i) => `<li>${inlineMd(i)}</li>`).join("")}</ul></div>`;
+}
+
+function showChanges(versions) {
+  if (!versions.length) throw new Error("empty");
+  const open = versions.slice(0, SHOWN_VERSIONS), rest = versions.slice(SHOWN_VERSIONS);
+  $("changesBody").innerHTML = open.map((v, i) => versionBlock(v, i === 0)).join("") +
+    (rest.length ? `<details><summary><span lang="zh">更早的 ${rest.length} 个版本</span><span lang="en">${rest.length} earlier versions</span></summary>` +
+      rest.map((v) => versionBlock(v, false)).join("") + "</details>" : "");
+}
+
+async function loadChanges() {
+  try {
+    const r = await fetch("changelog.md", { cache: "no-cache" });
+    if (!r.ok) throw new Error("no same-site changelog");
+    return showChanges(parseChanges(await r.text()));
+  } catch {}
+  try {
+    const rel = release || (await (await fetch("https://api.github.com/repos/bidabrain/treaderos/releases/tags/treaderos-latest")).json());
+    const body = String(rel.body || "");
+    const m = /<!-- changelog -->([\s\S]*?)<!-- \/changelog -->/.exec(body);
+    showChanges(parseChanges(m ? m[1] : ""));
+  } catch {
+    $("changesBody").innerHTML = '<p class="note" lang="zh">暂时读不到更新记录，点下面的链接看完整记录。</p><p class="note" lang="en">The changelog could not be loaded; see the full changelog below.</p>';
+  }
+}
+loadChanges();
 
 /* ---- 提示词 / Prompt ---- */
 // 复制当前语言的那一份；复制不了（比如不是 https）就选中文字让人自己复制。/ Copy the version in the current language;

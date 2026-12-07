@@ -13,7 +13,7 @@ on:
   push:
     branches: [main]
     paths: ["site/**", "apps/**", "community/**", "host/docker-compose.yml", "host/docker-compose.cn.yml", "host/.env.example",
-            "tools/store.py", "tools/tpk.py", ".github/workflows/pages.yml"]
+            "tools/store.py", "tools/tpk.py", "docs/CHANGELOG.md", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -48,6 +48,9 @@ jobs:
           # the host also go on the site (for when raw.githubusercontent.com does not open in mainland China).
           mkdir -p _site/host
           cp host/docker-compose.yml host/docker-compose.cn.yml host/.env.example _site/host/
+          # 刷机区旁边的“更新记录”读同站的这份（不经 GitHub 接口，国内也打得开）。/ The changelog beside the flasher
+          # reads this same-site copy (no GitHub API, reachable in mainland China too).
+          cp docs/CHANGELOG.md _site/changelog.md
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
