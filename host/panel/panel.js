@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 管理面板前端：登录、应用（上传、设置、应用自己的面板页和定时任务、回退、停用、卸载）、设备（批准配对、改名、
+// 管理面板前端：登录、应用（上传、设置、应用自己的面板页和定时任务、回退、停用、卸载）、应用商店（列表、安装、
+// 检查更新）、设备（批准配对、改名、
 // 解除）、远程画面（共享浏览器，noVNC 按需加载）、日志。应用给的文字一律当纯文本放进页面，不当 HTML。
 // Panel front end: login, apps (upload, settings, the app's own panel page and scheduled jobs, roll back, disable,
-// uninstall), devices (approve pairing, rename, unpair), the remote screen (the shared browser; noVNC loaded on demand)
+// uninstall), the app store (list, install, check for updates), devices (approve pairing, rename, unpair), the remote screen (the shared browser; noVNC loaded on demand)
 // and logs. Text from apps always goes in as plain text, never as HTML.
 
 const $ = (id) => document.getElementById(id);
@@ -35,8 +36,10 @@ function when(iso) {
   return iso ? new Date(iso).toLocaleString() : "从未";
 }
 
-// 通用对话框：返回 true 表示点了确定。/ Shared dialog: resolves true when OK is pressed.
-function dialog(title, body, okText = "确定") {
+// 通用对话框：返回 true 表示点了确定。info 为真时只有一个按钮（只是告诉结果）。/ Shared dialog: resolves true when
+// OK is pressed. With info set there is a single button (it only reports a result).
+function dialog(title, body, okText = "确定", info = false) {
+  $("dlg-form").querySelector("button[value=cancel]").hidden = info;
   $("dlg-title").textContent = title;
   $("dlg-body").replaceChildren(...[].concat(body));
   $("dlg-ok").textContent = okText;
@@ -77,7 +80,7 @@ for (const b of document.querySelectorAll(".tab")) {
   b.addEventListener("click", () => {
     current = b.dataset.tab;
     for (const x of document.querySelectorAll(".tab")) x.classList.toggle("active", x === b);
-    for (const t of ["apps", "devices", "screen", "tunnel", "logs"]) $("tab-" + t).hidden = t !== current;
+    for (const t of ["apps", "store", "devices", "screen", "tunnel", "logs"]) $("tab-" + t).hidden = t !== current;
     refresh();
   });
 }
@@ -85,6 +88,7 @@ for (const b of document.querySelectorAll(".tab")) {
 function refresh() {
   clearInterval(poll);
   if (current === "apps") pageApp ? loadPage() : loadApps();
+  if (current === "store") loadStore();
   if (current === "devices") {
     loadDevices();
     poll = setInterval(loadDevices, 3000);
@@ -101,6 +105,141 @@ function refresh() {
     closeScreen();
   }
 }
+
+/* ---- 应用商店 / App store ---- */
+
+// 商店应用在宿主上的状态 → 按钮和说明。/ A store app's state on this host → its button and note.
+const STORE_STATE = {
+  none: { text: "安装", note: "" },
+  same: { text: "已安装", note: "" },
+  update: { text: "安装新版", note: "商店有新版" },
+  newer: { text: "装商店版", note: "宿主上的版本更新（检查更新不会降级）" },
+  modified: { text: "装商店版", note: "宿主上的和商店同版本但内容不同（检查更新不会覆盖）" },
+};
+let storeBusy = false;
+
+function storeText(t) {
+  return (t && typeof t === "object" ? t.zh || t.en : t) || "";
+}
+
+// keepMsg：安装或检查更新之后重读列表，保留刚才的结果提示。/ keepMsg: reloading after an install or update check keeps
+// the result message.
+async function loadStore(keepMsg) {
+  if (!keepMsg) $("store-msg").textContent = "";
+  $("store-from").textContent = "正在读商店列表…";
+  $("store-list").replaceChildren();
+  let data;
+  try {
+    data = await api("GET", "/store");
+  } catch (e) {
+    $("store-from").textContent = "读不到商店列表：" + e.message;
+    $("store-source").value = $("store-source").value || "";
+    return;
+  }
+  $("store-source").value = data.source;
+  $("store-source").dataset.default = data.defaultSource;
+  const installed = data.apps.filter((a) => a.state !== "none").length;
+  $("store-from").textContent = `${data.apps.length} 个应用 · 宿主上装了其中 ${installed} 个 · 来自 ${data.source}`;
+  $("store-list").replaceChildren(...data.apps.map(storeCard));
+}
+
+function storeCard(a) {
+  const st = STORE_STATE[a.state] || STORE_STATE.none;
+  const btn = el("button", { class: a.state === "none" || a.state === "update" ? "primary" : "" }, a.tooNew ? "要更新宿主" : st.text);
+  if (a.state === "same" || a.tooNew) btn.disabled = true;
+  btn.addEventListener("click", () => storeInstall(a, btn));
+  const icon = el("img", { class: "store-icon", alt: "", src: "/panel/api/store/icon/" + encodeURIComponent(a.id), loading: "lazy" });
+  icon.addEventListener("error", () => icon.replaceWith(el("div", { class: "store-icon" })));
+  return el("div", { class: "card app store-app" },
+    el("div", { class: "app-head" },
+      el("div", { class: "row store-title" }, icon,
+        el("div", {}, el("h2", {}, storeText(a.name) || a.id),
+          el("span", { class: "muted" }, `${a.id} · ${a.version}` + (a.installed && a.state !== "same" ? ` · 宿主上是 ${a.installed}` : "")))),
+      el("div", { class: "row" }, a.code && el("a", { class: "button", href: a.code, target: "_blank", rel: "noreferrer" }, "源码"), btn)),
+    storeText(a.description) && el("p", { class: "muted" }, storeText(a.description)),
+    el("div", {},
+      el("span", { class: "tag" }, a.source === "community" ? "社区" : "官方"),
+      a.state !== "none" && el("span", { class: "tag" }, a.state === "same" ? "已安装" : "已安装 " + a.installed),
+      a.host && el("span", { class: "tag" }, "有服务器部分"),
+      ...a.permissions.map((p) => el("span", { class: "tag" }, "权限 " + p)),
+      ...a.hosts.map((h) => el("span", { class: "tag" }, "访问 " + h))),
+    st.note && el("p", { class: "muted" }, st.note));
+}
+
+async function storeInstall(a, btn) {
+  if (storeBusy) return;
+  // 社区应用的服务器部分在这台宿主上跑，装之前先看一眼它要什么。/ A community app's server part runs on this host:
+  // show what it asks for first.
+  if (a.source === "community" || a.state === "newer" || a.state === "modified") {
+    const lines = [];
+    if (a.state === "newer" || a.state === "modified") lines.push(el("p", {}, `宿主上现在是 ${a.installed}，会换成商店的 ${a.version}（旧的保留，可以回退）。`));
+    if (a.source === "community") {
+      lines.push(el("p", {}, "这是社区应用" + (a.author ? "（作者 " + a.author + "）" : "") + (a.host ? "，它的服务器部分会在这台宿主上运行。" : "。")));
+      if (a.permissions.length) lines.push(el("p", { class: "muted" }, "权限：" + a.permissions.join("、")));
+      if (a.hosts.length) lines.push(el("p", { class: "muted" }, "会访问：" + a.hosts.join("、")));
+    }
+    if (!(await dialog("安装 " + (storeText(a.name) || a.id), lines, "安装"))) return;
+  }
+  storeBusy = true;
+  btn.disabled = true;
+  btn.textContent = "正在安装…";
+  $("store-msg").textContent = "";
+  try {
+    const r = await api("POST", "/store/install", { id: a.id });
+    $("store-msg").textContent = `装好了 ${r.name} ${r.version}。设备上点“从宿主同步应用”就能用。`;
+  } catch (e) {
+    $("store-msg").textContent = "安装失败：" + e.message;
+  } finally {
+    storeBusy = false;
+  }
+  loadStore(true);
+}
+
+$("store-update").addEventListener("click", async () => {
+  if (storeBusy) return;
+  storeBusy = true;
+  const b = $("store-update");
+  b.disabled = true;
+  b.textContent = "⟳ 正在检查…";
+  $("store-msg").textContent = "";
+  try {
+    const r = await api("POST", "/store/update");
+    const body = [];
+    body.push(el("p", {}, r.updated.length ? `更新了 ${r.updated.length} 个应用：` : "没有要更新的应用。"));
+    for (const u of r.updated) body.push(el("p", { class: "muted" }, `${u.name}：${u.from} → ${u.to}`));
+    if (r.upToDate) body.push(el("p", { class: "muted" }, `${r.upToDate} 个已经是最新。`));
+    if (r.skipped.length) {
+      body.push(el("p", {}, `跳过 ${r.skipped.length} 个：`));
+      for (const x of r.skipped) body.push(el("p", { class: "muted" }, `${x.name}：${x.why}`));
+    }
+    if (r.failed.length) {
+      body.push(el("p", { class: "error" }, `${r.failed.length} 个没更新成（原来的版本没动）：`));
+      for (const x of r.failed) body.push(el("p", { class: "muted" }, `${x.name}：${x.error}`));
+    }
+    if (r.updated.length) body.push(el("p", { class: "muted" }, "设备上点“从宿主同步应用”拿到新版。"));
+    await dialog("检查更新", body, "好", true);
+  } catch (e) {
+    $("store-msg").textContent = "检查更新失败：" + e.message;
+  } finally {
+    storeBusy = false;
+    b.disabled = false;
+    b.textContent = "⟳ 检查更新";
+  }
+  loadStore(true);
+});
+
+async function saveStoreSource(url) {
+  try {
+    const r = await api("PUT", "/store/source", { source: url });
+    $("store-source").value = r.source;
+    $("store-msg").textContent = "商店地址已保存。";
+    loadStore(true);
+  } catch (e) {
+    $("store-msg").textContent = "商店地址没保存：" + e.message;
+  }
+}
+$("store-source-save").addEventListener("click", () => saveStoreSource($("store-source").value));
+$("store-source-reset").addEventListener("click", () => saveStoreSource(""));
 
 /* ---- 外网隧道 / Outside tunnel ---- */
 

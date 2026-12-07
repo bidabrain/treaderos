@@ -218,10 +218,12 @@ device API.
 ## 面板能做什么 / What the panel does
 
 - **应用**：上传 `.tpk` 安装或升级（同一个 id 的新版本就是升级，保留最近 3 个版本）；回退、停用、卸载（可选保留数据）；按 manifest 的 `settings` 声明填设置（`secret` 类型只存在宿主、不发给设备）；看每个应用的日志。 官方应用的最新安装包在 [Releases](https://github.com/bidabrain/treaderos/releases) 的 `-apps.zip` 里。
+- **应用商店**（0.4.12 起）：列出[项目网页应用商店](https://bidabrain.github.io/treaderos/store.html)里的全部应用，点“安装”直接装到宿主（会核对内容哈希，社区应用装之前先列出它的权限和会访问的域名）。右上角“检查更新”只在点的时候进行，宿主不会自己去查：宿主上装着、商店里也有（按 id）的应用，商店版本更高才更新；宿主上的版本更高（自己传的开发版）不降级，版本一样但内容不同（改过的）不覆盖，商店里没有的应用完全不动。旧版本照样保留 3 个、可以回退。装好或更新后，设备上点“从宿主同步应用”。商店地址默认是项目网页，国内打不开时可以在标签底部换成同样布局的镜像（地址下要有 `store/apps.json`），存在 `host/appstore.json`。手动上传 `.tpk` 照常可用，两条路装的应用没有区别。
 - **设备**：设备发起配对后，面板里出现 6 位配对码，核对一致再批准；已配对的设备可以改名、解除配对（令牌立即失效）。
 - **日志**：宿主自己的日志和每个应用的日志。
 
 - **Apps**: upload `.tpk` to install or upgrade (same id = upgrade, last 3 versions kept); roll back, disable, uninstall (optionally keeping data); fill settings declared in the manifest (`secret` values stay on the host); per-app logs. The latest official packages are in `-apps.zip` on [Releases](https://github.com/bidabrain/treaderos/releases).
+- **App store** (from 0.4.12): lists every app in the [project's app store](https://bidabrain.github.io/treaderos/store.html); Install puts it straight onto the host (the content hash is checked; a community app first shows its permissions and the domains it reaches). Check for updates (top right) runs only when clicked, never on its own: installed apps whose id is in the store are updated when the store's version is higher; a higher version on the host (your own build) is never downgraded, the same version with different content (your own change) is not overwritten, and apps not in the store are never touched. The last 3 versions stay for rollback. Afterwards, tap Sync apps from host on the device. The store address defaults to the project site and can be changed at the bottom of the tab to a mirror with the same layout (it must serve `store/apps.json`); it is kept in `host/appstore.json`. Manual `.tpk` uploads work as before, and apps installed either way are the same.
 - **Devices**: approve pairing requests after checking the 6-digit code; rename or unpair (the token stops working at once).
 - **Logs**: the host's own log and each app's log.
 

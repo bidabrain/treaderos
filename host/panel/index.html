@@ -22,6 +22,7 @@
     <strong>TreaderOS 宿主 <span id="version" class="muted"></span></strong>
     <nav>
       <button data-tab="apps" class="tab active">应用</button>
+      <button data-tab="store" class="tab">应用商店</button>
       <button data-tab="devices" class="tab">设备</button>
       <button data-tab="screen" class="tab">远程画面</button>
       <button data-tab="tunnel" class="tab">外网</button>
@@ -55,6 +56,32 @@
       </div>
       <p id="upload-msg"></p>
       <div id="app-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-store" hidden>
+      <div class="card">
+        <div class="app-head">
+          <div>
+            <h2>应用商店</h2>
+            <p class="muted" id="store-from">正在读商店列表…</p>
+          </div>
+          <div class="row">
+            <button id="store-update" class="primary" title="把已装的商店应用更新到最新版">⟳ 检查更新</button>
+          </div>
+        </div>
+        <p class="muted">点“安装”从商店装到宿主，之后设备上点“从宿主同步应用”。“检查更新”只在点的时候进行：宿主上装着、商店里也有的应用，商店版本更高才更新；宿主上的版本更新、或版本一样但内容不同（改过的）都不动，商店里没有的应用完全不动。</p>
+        <p id="store-msg"></p>
+      </div>
+      <div id="store-list"></div>
+      <div class="card">
+        <h2>商店地址</h2>
+        <p class="muted">默认是项目网页。国内打不开时可以换成同样布局的镜像（地址下面要有 store/apps.json）。</p>
+        <div class="row" style="margin-top:10px">
+          <input id="store-source" type="url" style="flex:1;min-width:220px">
+          <button id="store-source-save">保存</button>
+          <button id="store-source-reset" class="link">恢复默认</button>
+        </div>
       </div>
     </section>
 

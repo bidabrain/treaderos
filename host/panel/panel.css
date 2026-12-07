@@ -62,3 +62,7 @@ h3.section { font-size: 14px; margin: 18px 0 4px; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); }
 label.field small { font-size: 12px; }
 #page-body .item { gap: 12px; }
+.store-title { align-items: center; gap: 12px; flex-wrap: nowrap; }
+.store-icon { width: 44px; height: 44px; border-radius: 10px; flex: none; background: var(--line); object-fit: cover; }
+a.button { text-decoration: none; display: inline-block; }
+button:disabled { opacity: .55; cursor: default; }

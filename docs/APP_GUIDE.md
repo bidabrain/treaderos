@@ -132,6 +132,8 @@ apps/my.hello/
 python tools/store.py -o build/site/store     # 先把 site/ 拷到 build/site
 ```
 
+宿主面板也有“应用商店”标签（宿主 0.4.12 起），读的就是这份 `store/apps.json`：用户点“安装”直接装到宿主，点“检查更新”把装着的商店应用更新到商店里的新版。所以要让用户拿到新版，**改了应用就要升 `version`**：检查更新只在商店版本更高时才装，版本一样内容不同会被当成用户改过的版本跳过。列表里的 `runtime` 比宿主支持的高时，宿主先不装。
+
 图标在商店里按设备上的样子显示：内置图形名用 `site/img/icons/` 里画好的图块，包里的图片转成灰阶、裁成圆。内置图标增加时，用 `TOS_ICONS=site/img/icons build/render-obj/render` 重画（先跑一遍渲染测试编好）。
 
 The web [app store](https://bidabrain.github.io/treaderos/store.html) lists every app in `apps/` (official) and `community/` (community): icon, name,
