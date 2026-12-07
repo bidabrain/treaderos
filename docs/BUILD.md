@@ -61,7 +61,7 @@ release the first time a `PROJECT_VER` appears. See [INSTALL.md](INSTALL.md) for
 ## 测试 / Tests
 
 **Metalio 板级回归（无需设备或额外 Python 包）：** 编译真实 RTC、前光、SC7A20H、显示高层和按键/睡眠状态机，
-使用记录传输的硬件替身验证失败路径。需要系统 C 编译器；桌面能力和设置检查需要 Node.js。
+使用记录传输的硬件替身验证失败路径；也覆盖网络任务准入/退出、真实临时文件提交、VCOM 只读协议与崩溃阶段记录。需要系统 C 编译器；桌面能力和设置检查需要 Node.js。
 
 ```
 python3 tools/board_tests/run.py

@@ -121,10 +121,14 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
 
 /// 深睡：断电，短按电源键重新开机。只在失败时返回。调用前锁屏画面要画好。/ Deep sleep: power is cut and a short
 /// press of the power key boots again. Returns only on failure. Draw the lock face first.
+/// ESP_ERR_NOT_FINISHED specifically means refused before any board teardown:
+/// SD remains mounted/powered and shallow-lock fallback is safe. Other errors
+/// may leave drivers shut down; callers must restart without accessing SD.
 esp_err_t tos_board_deep_sleep(void);
 
 /// 关机：断电，长按电源键开机。只在失败时返回。调用前关机画面要画好。/ Power off: power is cut and holding the power
 /// key boots. Returns only on failure. Draw the power-off face first.
+/// Same ESP_ERR_NOT_FINISHED / teardown contract as tos_board_deep_sleep().
 esp_err_t tos_board_power_off(void);
 
 /* ---- 时钟 / Clock ---- */

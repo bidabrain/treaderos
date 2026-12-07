@@ -21,9 +21,13 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include "metalio_sleep.h"
 #include "metalio_keys.h"
 #include "metalio_power.h"
+#include "metalio_sound.h"
+#include "metalio_wake_snapshot.h"
+#include "tos_net.h"
 
 #include "bq27220.h"
 #include "cx25601n.h"
@@ -34,6 +38,7 @@
 #include "epd_display.h"
 #include "epdiy.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "esp_memory_utils.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
@@ -80,6 +85,7 @@ static const gpio_num_t PIN_DATA[8] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_10, GPIO
 #define X_VCOM_CTRL FCA9555_P00
 #define X_PWRUP FCA9555_P01
 #define X_WAKEUP FCA9555_P02
+#define X_PA_EN FCA9555_P04
 #define X_SCREEN_EN FCA9555_P05  // 屏幕和摄像头电源 / Screen and camera rail
 #define X_PWR_GOOD FCA9555_P07   // 输入 / Input
 #define X_VOL_UP FCA9555_P10     // 输入，低有效 / Input, active low
@@ -108,8 +114,7 @@ static const EpdDisplay_t METALIO_DISPLAY = {
 #define LINE_PORCH 4
 #define LINE_END 23
 #define LINE_CKV_HIGH 159
-// 默认 VCOM（-1.20 V）；出厂标定存在蓝牙音频芯片里，读取等实物再做。/ Default VCOM (-1.20 V); the factory
-// calibration lives in the Bluetooth audio chip and reading it waits for hardware.
+// Default -1.20 V when the read-only factory record is absent or invalid.
 #define DEFAULT_VCOM_MV 1200
 // TPS65185 上电顺序（官方固件）。/ TPS65185 power-up order (stock firmware).
 #define TPS_UPSEQ0 0xE4
@@ -152,6 +157,16 @@ static uint16_t s_out;  // TCA9555 输出脚当前值 / Current TCA9555 output l
 static int s_vcom_mv = DEFAULT_VCOM_MV;
 static sdmmc_card_t* s_card;
 static int64_t s_card_retry_ms;
+
+// Retained read-only evidence: no calibration/register changes or wake policy.
+#define DEEP_TRACE_MAGIC 0x4d445431u
+static RTC_NOINIT_ATTR struct {
+    uint32_t magic;
+    uint16_t input,output;
+    uint32_t uptime_ms;
+    int irq;
+} s_deep_trace;
+static char s_wake_snapshot[240],s_deep_previous[200];
 
 static SemaphoreHandle_t s_key_sem;
 static metalio_keys_t s_keys;
@@ -309,6 +324,10 @@ static bool epd_power_on_once(epd_ctrl_state_t* state) {
         return false;
     }
     if (tps65185_set_enable(s_tps, TPS65185_ENABLE_ALL) != ESP_OK) return false;
+    // The UART worker only caches calibration. Adopt it at a full power-on,
+    // before panel output, never in the middle of a refresh or warm resume.
+    unsigned factory_vcom;
+    if(metalio_sound_vcom(&factory_vcom)) s_vcom_mv=(int)factory_vcom;
     if (tps65185_set_vcom_mv(s_tps, (unsigned)s_vcom_mv) != ESP_OK) return false;
     if (!wait_rails_good(200)) {
         ESP_LOGE(TAG, "TPS65185 rails not good");
@@ -396,6 +415,10 @@ static void key_task(void* arg) {
 
 /* ---- 开机 / Bring-up ---- */
 
+static bool sound_amplifier(bool enabled) {
+    return exp_write(X_PA_EN,enabled ? X_PA_EN : 0);
+}
+
 static void release_holds(void) {
     // 深睡时锁住的脚开机后还锁着，会把总线拉死。/ Pins latched for deep sleep stay latched after reset and would
     // pin the bus.
@@ -415,6 +438,21 @@ static esp_err_t init_expander(void) {
     cfg.int_gpio = PIN_EXP_INT;
     esp_err_t err = fca9555_init(s_bus, &cfg, &s_exp);
     if (err != ESP_OK) return err;
+    // Sample retained hardware BEFORE normal boot changes latches, directions or
+    // rails. Reading both inputs acknowledges INT only after its level is saved.
+    const int irq_before=gpio_get_level(PIN_EXP_INT);
+    fca9555_map_t raw={0};
+    const esp_err_t sampled=metalio_wake_snapshot(s_exp,&raw);
+    const uint32_t causes=esp_sleep_get_wakeup_causes();
+    snprintf(s_wake_snapshot,sizeof(s_wake_snapshot),"wake snapshot: causes=0x%lx ext1=0x%llx irq=%d raw=%s in=0x%04x out=0x%04x cfg=0x%04x",
+             (unsigned long)causes,(unsigned long long)esp_sleep_get_ext1_wakeup_status(),irq_before,
+             sampled==ESP_OK ? "ok" : esp_err_to_name(sampled),raw.input,raw.output,raw.config);
+    if((causes&(1u<<ESP_SLEEP_WAKEUP_EXT1)) && s_deep_trace.magic==DEEP_TRACE_MAGIC) {
+        snprintf(s_deep_previous,sizeof(s_deep_previous),"deep retained: in=0x%04x out=0x%04x irq=%d uptime=%lu ms changed_inputs=0x%04x",
+                 s_deep_trace.input,s_deep_trace.output,s_deep_trace.irq,(unsigned long)s_deep_trace.uptime_ms,
+                 sampled==ESP_OK ? (raw.input^s_deep_trace.input)&X_INPUT_MASK : 0);
+    }
+    s_deep_trace.magic=0;
     // 先定输出值再改方向；依次恢复 P14、P5 后才访问 SD/TPS。/ Set latches before directions, then restore
     // shared P14 before screen P5; SD and TPS must wait until both have settled.
     s_out = 0;
@@ -515,6 +553,12 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
         return ESP_FAIL;
     }
 
+    // UART settling/handshake overlaps the remaining peripheral bring-up.
+    // NVS/cache access uses the existing internal-stack helper. A retained or
+    // persistent factory value is available before the very first panel rail-on.
+    if(s_internal_call) s_internal_call(metalio_sound_load_vcom,NULL);
+    const esp_err_t sound=metalio_sound_init(sound_amplifier);
+    if(sound!=ESP_OK) ESP_LOGW(TAG,"sound unavailable: %s",esp_err_to_name(sound));
     epd_init(&METALIO_EPD_BOARD, &METALIO_DISPLAY, EPD_LUT_64K);
     epd_set_rotation(EPD_ROT_INVERTED_PORTRAIT);
     esp_log_level_set("epdiy", ESP_LOG_WARN);
@@ -547,6 +591,20 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     (void)mount_card();
     ESP_LOGI(TAG,"peripherals: touch=%d motion=%d gauge=%d charger=%d rtc=%d frontlight=%d sd=%d",
              s_touch!=NULL,s_acc!=NULL,s_gauge!=NULL,s_charger!=NULL,s_rtc!=NULL,s_light.ready,s_card!=NULL);
+    // USB can enumerate after the early snapshot was taken. Emit it only now,
+    // and keep a bounded card log so wake evidence survives a missed USB window.
+    ESP_LOGI(TAG,"%s",s_wake_snapshot);
+    if(s_deep_previous[0]) ESP_LOGI(TAG,"%s",s_deep_previous);
+    if(s_card) {
+        struct stat trace_file;
+        if(stat("/sdcard/TreaderOS/deep-wake.log",&trace_file)!=0 || trace_file.st_size<16384) {
+            FILE* trace=fopen("/sdcard/TreaderOS/deep-wake.log","ab");
+            if(trace) {
+                fprintf(trace,"%s\n%s\n",s_wake_snapshot,s_deep_previous);
+                fclose(trace);
+            }
+        }
+    }
     // Read the independent clock even on warm boots, when ESP system time may survive reset.
     if (s_rtc) {
         int64_t utc=0;
@@ -710,8 +768,19 @@ static bool sleep_once(void* arg) {
 static void sleep_delay(void* arg, unsigned ms) { (void)arg; vTaskDelay(pdMS_TO_TICKS(ms)); }
 static bool locked_read(void* context,uint16_t* input) { (void)context;return exp_read(input); }
 static int64_t locked_now(void* context) { (void)context;return esp_timer_get_time()/1000; }
+static bool audio_suspend(void* context) { (void)context;return metalio_sound_suspend()==ESP_OK; }
+static bool audio_force_mute(void* context) { (void)context;return sound_amplifier(false); }
+static bool park_audio(void) {
+    const metalio_audio_park_io_t io={NULL,audio_suspend,audio_force_mute};
+    bool clean;
+    const bool muted=metalio_power_park_audio(&io,&clean);
+    if(!muted) ESP_LOGE(TAG,"audio cleanup and forced PA off failed; amplifier may remain enabled");
+    else if(!clean) ESP_LOGW(TAG,"audio cleanup incomplete; forced PA off confirmed");
+    return muted;
+}
 
 bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
+    const bool network_parked=tos_net_suspend(2000);
     // Taking the gate is the acknowledgement that no key read is still in flight.
     xSemaphoreTake(s_key_gate,portMAX_DELAY);
     portENTER_CRITICAL(&s_event_lock);
@@ -721,9 +790,10 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     const tos_frontlight_t saved={s_light.enabled,s_light.brightness,s_light.warmth};
     sleep_context_t ctx={.call=internal_call};
     metalio_wake_t reason=METALIO_SLEEP_ERROR;
+    const bool audio_parked=park_audio();
     // Light sleep keeps SD powered; writers own their stream flush/close.
     // S31 picolibc fflush(NULL) dereferences NULL instead of flushing all streams.
-    bool ready=internal_call && wait_power_key_up(3000);
+    bool ready=network_parked && audio_parked && internal_call && wait_power_key_up(3000);
     if (s_light.ready && frontlight_pwm_set(&s_light,false,saved.brightness,saved.warmth)!=ESP_OK) ready=false;
     epd_poweroff();
     if (s_panel.fault) ready=false;
@@ -756,6 +826,8 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     }
     (void)wait_power_key_up(3000);
     keys_resume();
+    metalio_sound_resume();
+    tos_net_resume();
     if (s_light.ready && tos_board_frontlight_set(&saved)!=ESP_OK) ESP_LOGW(TAG,"frontlight wake restore failed");
     return reason==METALIO_WAKE_PICKUP;
 }
@@ -766,6 +838,7 @@ static esp_err_t prepare_power_down(void) {
     s_keys_paused=true;
     portEXIT_CRITICAL(&s_event_lock);
     gpio_isr_handler_remove(PIN_EXP_INT);
+    (void)park_audio(); // Best effort: audio must not veto deep sleep/power-off.
     if (!wait_power_key_up(3000)) return ESP_FAIL;
     if (s_light.ready && frontlight_pwm_set(&s_light,false,s_light.brightness,s_light.warmth)!=ESP_OK) return ESP_FAIL;
     if (s_acc && (sc7a20h_disable_motion(s_acc)!=ESP_OK || sc7a20h_power_down(s_acc)!=ESP_OK)) return ESP_FAIL;
@@ -790,6 +863,9 @@ static void deep_sleep_call(void* arg) {
     int probe;
     if (!esp_ptr_internal(&probe)) { ESP_LOGE(TAG,"deep sleep requires internal stack"); return; }
     ESP_LOGI(TAG,"entering deep sleep: GPIO2 EXT1 low");
+    if(gpio_get_level(PIN_EXP_INT)==0) {
+        ESP_LOGW(TAG,"deep IRQ changed after qualification; sleep refused");return;
+    }
     esp_deep_sleep_start();
 }
 static bool deep_configure(void* context,unsigned port,uint8_t inputs) {
@@ -804,6 +880,13 @@ static bool deep_idle(void* context) {
     uint16_t in;
     // 读两端口清除电源轨/音量键变化的中断。/ Acknowledge both ports after rail and volume transitions.
     return exp_read(&in) && (in&X_POWER_KEY) && gpio_get_level(PIN_EXP_INT)!=0;
+}
+static bool deep_quiet_sample(void* context,uint16_t* input,bool* idle) {
+    (void)context;
+    const bool before=gpio_get_level(PIN_EXP_INT)!=0;
+    if(!exp_read(input)) return false;
+    *idle=before && gpio_get_level(PIN_EXP_INT)!=0;
+    return true;
 }
 static bool deep_arm(void* context) {
     (void)context;
@@ -820,13 +903,23 @@ static esp_err_t enter_deep_sleep(void) {
         PIN_XCL,PIN_XLE,PIN_XOE,PIN_XSTL,PIN_SPV,PIN_CKV,PIN_MODE,PIN_BORDER};
     for (unsigned i=0;i<sizeof(pins)/sizeof(*pins);i++) park_pin(pins[i]);
     for (int i=0;i<8;i++) park_pin(PIN_DATA[i]);
+    // Account for delayed input changes after peripheral power falls, before
+    // accepting the final input/IRQ state and handing it to the sleep helper.
+    const metalio_deep_quiet_io_t quiet={NULL,deep_quiet_sample,sleep_delay,locked_now};
+    if(!metalio_power_deep_quiet(&quiet,&in)) return ESP_FAIL;
     // Recheck after cutting peripheral rails; otherwise a stuck line instantly reboots.
-    if (!exp_read(&in) || !(in & X_POWER_KEY) || gpio_get_level(PIN_EXP_INT)==0) return ESP_FAIL;
+    if (gpio_get_level(PIN_EXP_INT)==0) return ESP_FAIL;
+    s_deep_trace.input=in;s_deep_trace.output=s_out;
+    s_deep_trace.irq=gpio_get_level(PIN_EXP_INT);
+    s_deep_trace.uptime_ms=(uint32_t)(esp_timer_get_time()/1000);
+    s_deep_trace.magic=DEEP_TRACE_MAGIC;
+    ESP_LOGI(TAG,"deep pre-entry: in=0x%04x out=0x%04x irq=%d",in,s_out,s_deep_trace.irq);
     s_internal_call(deep_sleep_call,NULL);
     return ESP_FAIL;
 }
 
 esp_err_t tos_board_deep_sleep(void) {
+    if(!tos_net_suspend(2000)) return ESP_ERR_NOT_FINISHED;
     esp_err_t err=prepare_power_down();
     if (err==ESP_OK) err=enter_deep_sleep();
     // The system restarts on a failed deep transition; no stale LCD/card drivers are reused.
@@ -835,6 +928,7 @@ esp_err_t tos_board_deep_sleep(void) {
 }
 
 esp_err_t tos_board_power_off(void) {
+    if(!tos_net_suspend(2000)) return ESP_ERR_NOT_FINISHED;
     esp_err_t err=prepare_power_down();
     if (err==ESP_OK) {
         for (int train=0;train<2;train++) {
@@ -882,23 +976,6 @@ esp_err_t tos_board_frontlight_set(const tos_frontlight_t* state) {
     if (!state) return ESP_ERR_INVALID_ARG;
     return frontlight_pwm_set(&s_light,state->enabled,state->brightness,state->warmth);
 }
-
-/* ---- 声音 / Sound ---- */
-
-// 还没接这块板的发声硬件：先报没有。/ The board's sound hardware is not wired up yet: report none.
-bool tos_board_sound_ready(void) { return false; }
-
-esp_err_t tos_board_sound_play(const tos_note_t* notes, int count) {
-    (void)notes;
-    (void)count;
-    return ESP_ERR_NOT_SUPPORTED;
-}
-
-void tos_board_sound_stop(void) {}
-
-bool tos_board_sound_busy(void) { return false; }
-
-void tos_board_sound_set_volume(int level) { (void)level; }
 
 /* ---- TF 卡 / TF card ---- */
 

@@ -5,6 +5,17 @@
 #define METALIO_INPUT_MASK 0xE3C0u
 typedef struct {
     void* context;
+    bool (*suspend)(void*);
+    bool (*force_mute)(void*);
+} metalio_audio_park_io_t;
+// Light sleep can continue once PA is confirmed off. Deep sleep/power-off
+// additionally remove the peripheral rail and must not be vetoed by audio.
+static inline bool metalio_power_park_audio(const metalio_audio_park_io_t* io,bool* clean) {
+    *clean=io->suspend(io->context);
+    return *clean || io->force_mute(io->context);
+}
+typedef struct {
+    void* context;
     bool (*enable_shared)(void*);
     bool (*enable_screen)(void*);
     void (*settle)(void*, unsigned ms);
@@ -84,4 +95,34 @@ static inline bool metalio_power_prepare_deep(const metalio_deep_io_t* io) {
     if (!io->shared_off(io->context)) return false;
     io->delay(io->context,80);
     return io->idle(io->context);
+}
+
+// A rail-off input edge can arrive after an instantaneous read has cleared INT.
+// Require 200 ms of stable input/idle IRQ; retain a finite failure path.
+typedef struct {
+    void* context;
+    bool (*sample)(void*,uint16_t* input,bool* irq_idle);
+    void (*delay)(void*,unsigned ms);
+    int64_t (*now_ms)(void*);
+} metalio_deep_quiet_io_t;
+static inline bool metalio_power_deep_quiet(const metalio_deep_quiet_io_t* io,uint16_t* qualified) {
+    uint16_t previous=0;bool valid=false,previous_idle=false;
+    int64_t stable_since=io->now_ms(io->context);
+    const int64_t deadline=stable_since+1500;
+    for(;;) {
+        if(io->now_ms(io->context)>=deadline) return false;
+        uint16_t input;bool idle;
+        if(!io->sample(io->context,&input,&idle) || !(input&0x8000)) return false;
+        const int64_t now=io->now_ms(io->context);
+        if(now>deadline) return false;
+        const uint16_t masked=input&METALIO_INPUT_MASK;
+        if(!valid || !idle || !previous_idle || masked!=previous) stable_since=now;
+        if(valid && idle && previous_idle && now-stable_since>=200) {
+            *qualified=input;return true;
+        }
+        previous=masked;valid=true;previous_idle=idle;
+        const int64_t left=deadline-now;
+        if(left<=0) return false;
+        io->delay(io->context,(unsigned)(left<20 ? left : 20));
+    }
 }
