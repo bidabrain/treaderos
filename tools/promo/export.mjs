@@ -68,9 +68,11 @@ async function cdp(url) {
 }
 
 // 环境变量：PROMO_RANGE=起,止（秒，默认全片）、PROMO_SIZE=1280x720（默认 1920x1080）、PROMO_BITRATE（默认 6000000）、
-// PROMO_STILLS=秒,秒（只出静帧时设 PROMO_VIDEO=0）、PROMO_AUDIO=配乐文件。
+// PROMO_STILLS=秒,秒（只出静帧时设 PROMO_VIDEO=0）、PROMO_AUDIO=配乐文件、PROMO_FORMAT=webm|mp4、PROMO_MUTE=1 不带声音、
+// PROMO_CROP=x,y,w,h、PROMO_NAME=文件名。
 // Environment: PROMO_RANGE=from,to (seconds, whole film by default), PROMO_SIZE=1280x720 (1920x1080 by default),
-// PROMO_BITRATE (6000000 by default), PROMO_STILLS=s,s (PROMO_VIDEO=0 for stills only), PROMO_AUDIO=music file.
+// PROMO_BITRATE (6000000 by default), PROMO_STILLS=s,s (PROMO_VIDEO=0 for stills only), PROMO_AUDIO=music file,
+// PROMO_FORMAT=webm|mp4, PROMO_MUTE=1 for no sound, PROMO_CROP=x,y,w,h, PROMO_NAME=file name.
 const [mode = "build/promo", scene = "film"] = process.argv.slice(2);
 const srv = await serve();
 if (mode === "serve") {
@@ -99,16 +101,18 @@ if (mode === "serve") {
   if (process.env.PROMO_VIDEO !== "0") {
     const [from, to] = (process.env.PROMO_RANGE || "").split(",").map(Number);
     const [ow, oh] = (process.env.PROMO_SIZE || "1920x1080").split("x").map(Number);
-    const opts = { ow, oh, bitrate: +(process.env.PROMO_BITRATE || 6e6) };
+    const opts = { ow, oh, bitrate: +(process.env.PROMO_BITRATE || 6e6), format: process.env.PROMO_FORMAT || "webm", audio: process.env.PROMO_MUTE !== "1" };
+    // PROMO_CROP=x,y,w,h 只取画面里的一块（hero 短片）。/ PROMO_CROP=x,y,w,h takes one part of the frame (the hero clip).
+    if (process.env.PROMO_CROP) { const [x, y, w, h] = process.env.PROMO_CROP.split(",").map(Number); opts.crop = { x, y, w, h }; }
     if (!isNaN(from)) opts.from = from;
     if (!isNaN(to)) opts.to = to;
-    const len = await page.evaluate(`exportWebM(${JSON.stringify(opts)})`);
+    const len = await page.evaluate(`exportVideo(${JSON.stringify(opts)})`);
     // 分块取回，一块 4 MB。/ Fetch it back in 4 MB pieces.
     const parts = [];
     for (let i = 0; i < len; i += 4 << 20) parts.push(Buffer.from(await page.evaluate(`outPiece(${i}, ${4 << 20})`), "base64"));
     const name = process.env.PROMO_NAME || scene;
-    await writeFile(join(out, `${name}.webm`), Buffer.concat(parts));
-    console.log(`${name}.webm ${(len / 1048576).toFixed(2)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s -> ${out}`);
+    await writeFile(join(out, `${name}.${opts.format}`), Buffer.concat(parts));
+    console.log(`${name}.${opts.format} ${(len / 1048576).toFixed(2)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s -> ${out}`);
   }
   page.close(); br.kill(); srv.close();
 }

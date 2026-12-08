@@ -1,4 +1,4 @@
-# 宣传片用的照片 / Photos used in the promo
+# 宣传片用的照片和配乐 / Photos and music used in the promo
 
 全部来自 Wikimedia Commons，许可是 CC0（放弃版权，可自由使用），这里是 Commons 生成的 900 像素宽缩略图。
 All from Wikimedia Commons under CC0 (no rights reserved); these are the 900-pixel-wide copies Commons generates.
@@ -24,3 +24,9 @@ All from Wikimedia Commons under CC0 (no rights reserved); these are the 900-pix
 | `sunset.jpg` | [Ocean Sunset Silhouettes (Unsplash).jpg](https://commons.wikimedia.org/wiki/File:Ocean_Sunset_Silhouettes_(Unsplash).jpg) | CC0 |
 | `umbrella.jpg` | [Clear Umbrella Rain Liverpool (Unsplash).jpg](https://commons.wikimedia.org/wiki/File:Clear_Umbrella_Rain_Liverpool_(Unsplash).jpg) | CC0 |
 | `mountain.jpg` | [Adventurous Mountain Hikes (Unsplash).jpg](https://commons.wikimedia.org/wiki/File:Adventurous_Mountain_Hikes_(Unsplash).jpg) | CC0 |
+
+## 配乐 / Music
+
+网站上的宣传片（`site/video/film.*`）配乐是 HoliznaCC0 的《Dream Pop》，作者以 CC0 发布。MP3 不进仓库，出片时用 `PROMO_AUDIO` 指定。
+The film on the site (`site/video/film.*`) uses "Dream Pop" by HoliznaCC0, released by the artist under CC0. The MP3
+stays out of the repository; point `PROMO_AUDIO` at it when exporting.

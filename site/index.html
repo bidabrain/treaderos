@@ -43,24 +43,10 @@ h1 em{font-style:normal;color:#69775b}
 .btn[disabled]{opacity:.4;transform:none;cursor:not-allowed}
 .meta-line{display:flex;gap:20px;align-items:center;margin-top:30px;font:10px var(--mono);color:#777c73;letter-spacing:.08em;flex-wrap:wrap}
 .hero-art{position:relative;min-height:520px;display:grid;place-items:center}
-.halo{position:absolute;width:min(480px,100%);aspect-ratio:1;border-radius:50%;background:#e3e4dc}
-/* 两台设备错开摆：后面是小纸 Pico（深色），前面是 Metalio E-Ink4-Plus（白色机身、宽下巴、右侧橙色按键），都用 CSS 画。
-   Two devices, staggered: Read Pico (dark) behind, Metalio E-Ink4-Plus (white body, wide chin, orange side keys) in
-   front, both drawn in CSS. */
-.devices{position:relative;width:min(480px,100%);height:540px}
-.device{position:absolute;width:250px;padding:13px 13px 18px;border-radius:28px;background:#242624;box-shadow:0 30px 70px #25282124,0 4px 10px #0002;transition:transform .5s}
-.device.pico{right:2%;top:10px;transform:rotate(7deg)}
-.device.pico:hover{transform:rotate(2deg) translateY(-5px)}
-.device.metalio{left:2%;top:64px;z-index:1;padding:11px 11px 50px;border-radius:20px;background:#fbfbf8;border:1px solid #d6d7cf;transform:rotate(-5deg)}
-.device.metalio:hover{transform:rotate(-1deg) translateY(-5px)}
-.device.metalio .screen{border:6px solid #e2e3dc;border-radius:6px}
-.metalio .m-dot{position:absolute;left:15px;bottom:15px;width:20px;height:20px;border-radius:50%;background:#e8892b}
-.metalio .m-keys{position:absolute;right:15px;bottom:17px;display:flex;gap:8px}
-.metalio .m-keys i{width:36px;height:16px;border-radius:8px;background:#dcddd6}
-.metalio .m-side{position:absolute;right:-5px;width:5px;border-radius:0 3px 3px 0;background:#e8892b}
-.screen{aspect-ratio:684/1216;background:#e6e6df;border-radius:15px;overflow:hidden;border:1px solid #555}
-.screen img{width:100%;height:100%;object-fit:cover;display:block;filter:contrast(.96) sepia(.06)}
-.device-key{height:7px;width:7px;border-radius:50%;background:#555;margin:8px auto 0;box-shadow:0 0 0 2px #333}
+/* 开场短片：纸折成两台设备、纸飞机飞进屏幕，播一遍停在最后一帧（和以前画的静态两台设备一样）；源文件在 tools/promo。
+   The opening clip: paper folds into the two devices and a paper plane flies into a screen; it plays once and stops on
+   its last frame (the same as the static devices drawn here before); sources are in tools/promo. */
+.hero-film{width:min(480px,100%);aspect-ratio:720/810;display:block;background:var(--paper)}
 .device-caption{position:absolute;bottom:12px;right:5px;font:10px var(--mono);letter-spacing:.08em;color:#858980}
 section{padding:110px 0;border-top:1px solid var(--line)}
 .section-head{display:flex;justify-content:space-between;gap:30px;align-items:flex-end;margin-bottom:52px}
@@ -109,14 +95,9 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .icon-grid figcaption{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .icon-count{font:10px var(--mono);letter-spacing:.1em;color:var(--muted);text-align:center}
 @media(max-width:800px){.spot{grid-template-columns:1fr;gap:28px;padding:24px}.spot h3{font-size:28px}}
-.poster{display:grid;grid-template-columns:.8fr 1.2fr;gap:60px;align-items:center}
-.poster-text h2{margin:14px 0 20px}
-.poster-text p{color:var(--muted);font-size:14px;line-height:1.8;max-width:380px}
-.poster-text .actions{flex-wrap:wrap}
-.poster-img{display:block;border:1px solid var(--line);box-shadow:0 30px 70px #25282124;transition:transform .3s}
-.poster-img:hover{transform:translateY(-4px)}
-.poster-img img{display:block;width:100%;height:auto}
-@media(max-width:800px){.poster{grid-template-columns:1fr;gap:28px}}
+.film{display:block;width:100%;aspect-ratio:16/9;background:var(--paper);border:1px solid var(--line);box-shadow:0 30px 70px #25282124}
+.film-note{display:flex;gap:10px 22px;flex-wrap:wrap;margin-top:18px;font-size:12.5px;line-height:1.8;color:var(--muted)}
+.film-note a{color:var(--green-strong);text-decoration:underline;text-underline-offset:3px}
 .hosts{display:grid;grid-template-columns:1.15fr 1fr;gap:14px}
 .host-card{border:1px solid var(--line);padding:30px;min-height:280px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;text-decoration:none;transition:.2s}
 .host-card:hover{transform:translateY(-3px);background:#e4e6dc}
@@ -211,9 +192,9 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
 .reveal.visible{opacity:1;transform:none}
 @media(max-width:1100px){.flash-layout{grid-template-columns:1fr}.changes{position:static;max-height:none}}
 @media(max-width:900px){.philosophy,.shots,.apps{grid-template-columns:1fr 1fr}.flash{grid-template-columns:1fr}}
-@media(max-width:800px){.hero{grid-template-columns:1fr;padding:60px 0 45px;min-height:auto}.hero-art{min-height:420px}.devices{height:470px}.device{width:215px}.section-head{align-items:flex-start;flex-direction:column}.arch-grid{grid-template-columns:1fr 1fr}.offline{grid-template-columns:1fr;gap:32px}.navlinks{display:none;position:absolute;top:76px;left:24px;right:24px;background:var(--paper);border:1px solid var(--line);padding:18px;flex-direction:column;align-items:flex-start;z-index:10}.navlinks.open{display:flex}.menu-btn{display:block}}
-@media(max-width:460px){.wrap{width:calc(100% - 32px)}h1{font-size:56px}.hero-art{min-height:380px}.devices{height:400px}.device{width:175px}.device.metalio{padding-bottom:40px;left:6%;top:40px}.device-caption{display:none}.arch{padding:42px 22px}.arch-grid,.philosophy,.apps,.dl{grid-template-columns:1fr}.shots{grid-template-columns:1fr 1fr}.footer-top{align-items:flex-start;flex-direction:column}.footer-bottom{flex-direction:column}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal{transition:none}.device{transition:none}}
+@media(max-width:800px){.hero{grid-template-columns:1fr;padding:60px 0 45px;min-height:auto}.hero-art{min-height:auto}.section-head{align-items:flex-start;flex-direction:column}.arch-grid{grid-template-columns:1fr 1fr}.offline{grid-template-columns:1fr;gap:32px}.navlinks{display:none;position:absolute;top:76px;left:24px;right:24px;background:var(--paper);border:1px solid var(--line);padding:18px;flex-direction:column;align-items:flex-start;z-index:10}.navlinks.open{display:flex}.menu-btn{display:block}}
+@media(max-width:460px){.wrap{width:calc(100% - 32px)}h1{font-size:56px}.hero-art{min-height:auto}.device-caption{display:none}.arch{padding:42px 22px}.arch-grid,.philosophy,.apps,.dl{grid-template-columns:1fr}.shots{grid-template-columns:1fr 1fr}.footer-top{align-items:flex-start;flex-direction:column}.footer-bottom{flex-direction:column}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.reveal{transition:none}}
 </style>
 </head>
 <body>
@@ -249,33 +230,29 @@ h2{font:clamp(38px,5vw,68px)/1 var(--serif);letter-spacing:-.055em;font-weight:5
     <div class="meta-line"><span>READ PICO · METALIO E-INK4-PLUS</span><span>684 × 1216 E-PAPER</span><span id="verLine">LATEST BUILD</span></div>
   </div>
   <div class="hero-art reveal" aria-label="TreaderOS on Read Pico and Metalio E-Ink4-Plus">
-    <div class="halo"></div>
-    <div class="devices">
-      <div class="device pico" title="小纸 Pico / Read Pico"><div class="screen"><img src="img/home.png" alt="TreaderOS on Read Pico"></div><div class="device-key"></div></div>
-      <div class="device metalio" title="Metalio E-Ink4-Plus"><div class="screen"><img src="img/reader.png" alt="TreaderOS on Metalio E-Ink4-Plus"></div>
-        <i class="m-side" style="top:20%;height:8%"></i><i class="m-side" style="top:33%;height:21%"></i><i class="m-side" style="top:60%;height:7%"></i>
-        <span class="m-dot"></span><span class="m-keys"><i></i><i></i></span></div>
-    </div>
+    <video class="hero-film" muted playsinline preload="auto" aria-hidden="true">
+      <source src="video/hero.webm" type="video/webm">
+      <source src="video/hero.mp4" type="video/mp4">
+    </video>
     <div class="device-caption">TREADEROS / READ PICO · METALIO E-INK4-PLUS</div>
   </div>
 </section>
 
-<section id="poster" class="reveal">
-  <div class="poster">
-    <div class="poster-text">
-      <div class="section-num">POSTER</div>
-      <h2>One reader.<br>Your own host.</h2>
-      <p lang="zh">小纸 Pico 或 Metalio E-Ink4-Plus 读书，宿主放在 NAS 上，或者一台安卓手机上。欢迎转发这张海报，介绍给同样用这两款阅读器的朋友。</p>
-      <p lang="en">Read Pico or Metalio E-Ink4-Plus reads; the host runs on your NAS or on an Android phone. Feel free to share this poster with other owners of either reader.</p>
-      <div class="actions">
-        <a class="btn primary" lang="zh" href="img/poster-zh.png" download>下载高清海报 <span>↓</span></a>
-        <a class="btn primary" lang="en" href="img/poster-en.png" download>Download the poster <span>↓</span></a>
-        <a class="btn secondary" lang="zh" href="img/poster-en.png" download>英文版 <span>↓</span></a>
-        <a class="btn secondary" lang="en" href="img/poster-zh.png" download>Chinese version <span>↓</span></a>
-      </div>
-    </div>
-    <a class="poster-img" lang="zh" href="img/poster-zh.png" target="_blank" rel="noreferrer"><img src="img/poster-zh.webp" width="1200" height="1300" loading="lazy" alt="TreaderOS 海报：小纸 Pico 上的开放应用系统，宿主跑在 NAS 或安卓手机上"></a>
-    <a class="poster-img" lang="en" href="img/poster-en.png" target="_blank" rel="noreferrer"><img src="img/poster-en.webp" width="1200" height="1300" loading="lazy" alt="TreaderOS poster: an open app system for your e-ink reader, with the host on a NAS or an Android phone"></a>
+<section id="film" class="reveal">
+  <div class="section-head">
+    <div><div class="section-num">FILM</div><h2>Three minutes.<br>The whole idea.</h2></div>
+    <p class="section-intro" lang="zh">三分钟看完 TreaderOS：系统怎么分工、宿主面板和应用商店、怎么写应用，以及读书、漫画、动态这些应用在墨水屏上的样子。</p>
+    <p class="section-intro" lang="en">TreaderOS in three minutes: how the system splits the work, the host panel and app store, writing an app, and how reading, comics and feeds look on e-ink. Captions are in Chinese.</p>
+  </div>
+  <video class="film" controls preload="none" playsinline poster="video/film-poster.webp">
+    <source src="video/film.webm" type="video/webm">
+    <source src="video/film.mp4" type="video/mp4">
+  </video>
+  <div class="film-note">
+    <span lang="zh">配乐：HoliznaCC0《Dream Pop》（CC0）；片中照片来自 Wikimedia Commons（CC0）。</span>
+    <span lang="en">Music: HoliznaCC0, "Dream Pop" (CC0); photos in the film from Wikimedia Commons (CC0).</span>
+    <span lang="zh">海报：<a href="img/poster-zh.png" download>下载中文版</a> · <a href="img/poster-en.png" download>英文版</a></span>
+    <span lang="en">Poster: <a href="img/poster-en.png" download>download</a> · <a href="img/poster-zh.png" download>Chinese version</a></span>
   </div>
 </section>
 
@@ -518,6 +495,16 @@ setLang(saved || ((navigator.language || "zh").startsWith("zh") ? "zh" : "en"));
 $("langBtn").addEventListener("click", () => setLang(zh() ? "en" : "zh"));
 $("menuBtn").addEventListener("click", () => $("navlinks").classList.toggle("open"));
 document.querySelectorAll("#navlinks a").forEach((a) => a.addEventListener("click", () => $("navlinks").classList.remove("open")));
+// 开场短片播一遍；系统要求减少动画、或者浏览器不让自动播放时直接停在最后一帧。/ The opening clip plays once; with
+// reduced motion, or when the browser refuses autoplay, it shows the last frame instead.
+{
+  const hv = document.querySelector(".hero-film");
+  const toEnd = () => { const go = () => { hv.currentTime = Math.max(0, hv.duration - 0.05); }; hv.readyState >= 1 ? go() : hv.addEventListener("loadedmetadata", go, { once: true }); };
+  if (hv) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) toEnd();
+    else hv.play().catch(toEnd);
+  }
+}
 const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("visible"); io.unobserve(e.target); } }), { threshold: 0.12 });
 document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 

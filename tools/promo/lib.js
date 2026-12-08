@@ -358,29 +358,40 @@ function startPlayer(film) {
   });
 
   window.framePNG = async (t) => { await window.ready; window.EXPORTING = true; film.draw(ctx, t); return cv.toDataURL("image/png").split(",")[1]; };
-  // 出片：[from, to) 秒，输出 ow×oh。结果放 window.__out，按块取（太大一次传不过 DevTools）。
-  // Export [from, to) seconds at ow×oh. The result sits in window.__out and is fetched in pieces (too large for one
-  // DevTools message).
-  window.exportWebM = async ({ from = 0, to = film.dur, ow = W, oh = H, bitrate = 6e6 } = {}) => {
+  // 出片：[from, to) 秒，输出 ow×oh；crop 给了就只取画面里那一块（hero 用的短片）。format 是 webm（VP9 + Opus）
+  // 或 mp4（H.264 + AAC，给不认 WebM 的浏览器）；audio 为 false 不带声音。结果放 window.__out，按块取（太大一次传不过
+  // DevTools）。
+  // Export [from, to) seconds at ow×oh; with crop, only that part of the frame (the hero clip). format is webm (VP9 +
+  // Opus) or mp4 (H.264 + AAC, for browsers without WebM); audio false leaves the sound out. The result sits in
+  // window.__out and is fetched in pieces (too large for one DevTools message).
+  window.exportVideo = async ({ from = 0, to = film.dur, ow = W, oh = H, bitrate = 6e6, format = "webm", crop = null, audio = true } = {}) => {
     window.EXPORTING = true; await window.ready;
+    const mp4 = format === "mp4", src = crop || { x: 0, y: 0, w: W, h: H };
     const small = document.createElement("canvas"); small.width = ow; small.height = oh;
     const sctx = small.getContext("2d"); sctx.imageSmoothingQuality = "high";
-    const chunks = [];
-    const enc = new VideoEncoder({ output: (c) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push({ key: c.type === "key", ms: Math.round(c.timestamp / 1000), b }); }, error: (e) => { throw e; } });
-    enc.configure({ codec: "vp09.00.10.08", width: ow, height: oh, bitrate, framerate: FPS, latencyMode: "quality" });
+    const direct = !crop && ow === W && oh === H;
+    const chunks = []; let desc = null;
+    const enc = new VideoEncoder({ output: (c, meta) => {
+      const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push({ key: c.type === "key", ms: Math.round(c.timestamp / 1000), b });
+      if (meta && meta.decoderConfig && meta.decoderConfig.description) desc = new Uint8Array(meta.decoderConfig.description);
+    }, error: (e) => { throw e; } });
+    // H.264 用 baseline（没有 B 帧，时间戳不用重排）。/ H.264 baseline: no B-frames, so no reordering.
+    enc.configure(mp4 ? { codec: "avc1.42002a", width: ow, height: oh, bitrate, framerate: FPS, avc: { format: "avc" } }
+      : { codec: "vp09.00.10.08", width: ow, height: oh, bitrate, framerate: FPS, latencyMode: "quality" });
     const n = Math.round((to - from) * FPS);
     for (let i = 0; i < n; i++) {
       film.draw(ctx, from + i / FPS);
-      if (ow !== W) sctx.drawImage(cv, 0, 0, ow, oh);
-      const f = new VideoFrame(ow !== W ? small : cv, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
+      if (!direct) sctx.drawImage(cv, src.x, src.y, src.w, src.h, 0, 0, ow, oh);
+      const f = new VideoFrame(direct ? cv : small, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
       enc.encode(f, { keyFrame: i % (FPS * 2) === 0 }); f.close();
       if (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 0));
     }
     await enc.flush();
-    const audio = await encodeMusic(from, to - from, to >= film.dur ? (film.fade || 1.5) : 0.3);
-    window.__out = muxWebM(chunks, ow, oh, (to - from) * 1000, audio);
+    const music = audio ? await encodeMusic(from, to - from, to >= film.dur ? (film.fade || 1.5) : 0.3, mp4 ? "aac" : "opus") : null;
+    window.__out = mp4 ? muxMP4(chunks, desc, ow, oh, n, music) : muxWebM(chunks, ow, oh, (to - from) * 1000, music);
     return window.__out.length;
   };
+  window.exportWebM = (o) => window.exportVideo({ ...o, format: "webm" });
   window.outPiece = (i, size) => {
     const b = window.__out.subarray(i, i + size); let s = "";
     for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode.apply(null, b.subarray(k, k + 0x8000));
@@ -388,23 +399,28 @@ function startPlayer(film) {
   };
 }
 
-// 配乐：从 from 秒起取 dur 秒，末尾 fade 秒淡出，编成 48 kHz 立体声 Opus。没有配乐返回 null。
-// The music: dur seconds from `from`, fading out over the last `fade` seconds, as 48 kHz stereo Opus. Null without
-// music.
-async function encodeMusic(from, dur, fade) {
+// 配乐：从 from 秒起取 dur 秒，末尾 fade 秒淡出，编成 48 kHz 立体声 Opus 或 AAC（每包 1024 个采样）。没有配乐返回 null。
+// The music: dur seconds from `from`, fading out over the last `fade` seconds, as 48 kHz stereo Opus or AAC (1024
+// samples a packet). Null without music.
+async function encodeMusic(from, dur, fade, codec = "opus") {
   const r = await fetch("/__audio");
   if (!r.ok) return null;
-  const SR = 48000, CH = 2, n = Math.round(dur * SR);
+  const SR = 48000, CH = 2, n = Math.round(dur * SR), aac = codec === "aac";
   const decoded = await new OfflineAudioContext(CH, n, SR).decodeAudioData(await r.arrayBuffer());
   const off = new OfflineAudioContext(CH, n, SR), src = off.createBufferSource(), gain = off.createGain();
   src.buffer = decoded; src.connect(gain); gain.connect(off.destination);
   gain.gain.setValueAtTime(1, Math.max(0, dur - fade)); gain.gain.linearRampToValueAtTime(0, dur);
   src.start(0, from);
   const pcm = await off.startRendering();
-  const chunks = [];
-  const enc = new AudioEncoder({ output: (c) => { const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push({ ms: Math.round(c.timestamp / 1000), b }); }, error: (e) => { throw e; } });
-  enc.configure({ codec: "opus", sampleRate: SR, numberOfChannels: CH, bitrate: 160000 });
-  const FR = 960, L = pcm.getChannelData(0), R = pcm.getChannelData(1);
+  const chunks = []; let desc = null;
+  const enc = new AudioEncoder({ output: (c, meta) => {
+    const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push({ ms: Math.round(c.timestamp / 1000), b });
+    if (meta && meta.decoderConfig && meta.decoderConfig.description) desc = new Uint8Array(meta.decoderConfig.description);
+  }, error: (e) => { throw e; } });
+  const cfg = { codec: aac ? "mp4a.40.2" : "opus", sampleRate: SR, numberOfChannels: CH, bitrate: 160000 };
+  if (!(await AudioEncoder.isConfigSupported(cfg)).supported) throw new Error(cfg.codec + " encoding is not supported in this browser");
+  enc.configure(cfg);
+  const FR = aac ? 1024 : 960, L = pcm.getChannelData(0), R = pcm.getChannelData(1);
   for (let i = 0; i < n; i += FR) {
     const len = Math.min(FR, n - i), data = new Float32Array(len * CH);
     data.set(L.subarray(i, i + len), 0); data.set(R.subarray(i, i + len), len);
@@ -412,7 +428,63 @@ async function encodeMusic(from, dur, fade) {
     enc.encode(ad); ad.close();
   }
   await enc.flush();
-  return { chunks, rate: SR, channels: CH };
+  return { chunks, rate: SR, channels: CH, desc, frame: FR };
+}
+
+/* ---- 最小 MP4 封装（moov 在前，能边下边播）/ Minimal MP4 muxer (moov first, plays while downloading) ---- */
+function muxMP4(video, avcC, w, h, frames, audio) {
+  const cat = (parts) => { let n = 0; for (const p of parts) n += p.length; const o = new Uint8Array(n); let k = 0; for (const p of parts) { o.set(p, k); k += p.length; } return o; };
+  const u32 = (v) => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
+  const u16 = (v) => [(v >> 8) & 255, v & 255];
+  const str = (s) => [...s].map((c) => c.charCodeAt(0));
+  const box = (type, ...parts) => { const body = cat(parts.map((p) => p instanceof Uint8Array ? p : Uint8Array.from(p))); return cat([Uint8Array.from([...u32(body.length + 8), ...str(type)]), body]); };
+  const full = (type, ver, flags, ...parts) => box(type, [ver, (flags >> 16) & 255, (flags >> 8) & 255, flags & 255], ...parts);
+  const matrix = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000].flatMap(u32);
+  const durMs = Math.round(frames * 1000 / FPS);
+  // 每个样本一个块：stsc 一条，stco 记每个样本的位置。/ One sample per chunk: one stsc entry; stco has each offset.
+  function trak(id, kind, timescale, samples, delta, entry, sync) {
+    const dur = samples.length * delta;
+    const stbl = (offsets) => box("stbl",
+      full("stsd", 0, 0, u32(1), entry),
+      full("stts", 0, 0, u32(1), u32(samples.length), u32(delta)),
+      ...(sync ? [full("stss", 0, 0, u32(sync.length), ...sync.map((s) => u32(s)))] : []),
+      full("stsc", 0, 0, u32(1), u32(1), u32(1), u32(1)),
+      full("stsz", 0, 0, u32(0), u32(samples.length), ...samples.map((s) => u32(s.b.length))),
+      full("stco", 0, 0, u32(offsets.length), ...offsets.map((o) => u32(o))));
+    return (offsets) => box("trak",
+      full("tkhd", 0, 3, u32(0), u32(0), u32(id), u32(0), u32(durMs), u32(0), u32(0), u16(0), u16(kind === "vide" ? 0 : 1),
+        u16(kind === "soun" ? 0x0100 : 0), u16(0), matrix, u32(kind === "vide" ? w << 16 : 0), u32(kind === "vide" ? h << 16 : 0)),
+      box("mdia",
+        full("mdhd", 0, 0, u32(0), u32(0), u32(timescale), u32(dur), u16(0x55c4), u16(0)),
+        full("hdlr", 0, 0, u32(0), str(kind), u32(0), u32(0), u32(0), str(kind === "vide" ? "Video" : "Sound"), [0]),
+        box("minf",
+          kind === "vide" ? full("vmhd", 0, 1, u16(0), u16(0), u16(0), u16(0)) : full("smhd", 0, 0, u16(0), u16(0)),
+          box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1))),
+          stbl(offsets))));
+  }
+  const avc1 = box("avc1", [0, 0, 0, 0, 0, 0], u16(1), new Uint8Array(16), u16(w), u16(h), u32(0x00480000), u32(0x00480000), u32(0),
+    u16(1), new Uint8Array(32), u16(0x18), u16(0xffff), box("avcC", avcC));
+  const sync = []; video.forEach((c, i) => { if (c.key) sync.push(i + 1); });
+  const tracks = [{ samples: video, make: trak(1, "vide", FPS, video, 1, avc1, sync) }];
+  if (audio) {
+    // esds：AAC 的 AudioSpecificConfig 包进描述符。/ esds wraps AAC's AudioSpecificConfig in descriptors.
+    const d = (tag, body) => [tag, 0x80, 0x80, 0x80, body.length, ...body];
+    const asc = [...audio.desc];
+    const esd = d(3, [...u16(0), 0, ...d(4, [0x40, 0x15, 0, 0, 0, ...u32(160000), ...u32(160000), ...d(5, asc)]), ...d(6, [2])]);
+    const mp4a = box("mp4a", [0, 0, 0, 0, 0, 0], u16(1), new Uint8Array(8), u16(audio.channels), u16(16), u16(0), u16(0),
+      u32(audio.rate << 16 >>> 0), full("esds", 0, 0, esd));
+    tracks.push({ samples: audio.chunks, make: trak(2, "soun", audio.rate, audio.chunks, audio.frame, mp4a, null) });
+  }
+  const ftyp = box("ftyp", str("isom"), u32(512), str("isom"), str("iso2"), str("avc1"), str("mp41"));
+  const mvhd = full("mvhd", 0, 0, u32(0), u32(0), u32(1000), u32(durMs), u32(0x00010000), u16(0x0100), new Uint8Array(10), matrix,
+    new Uint8Array(24), u32(tracks.length + 1));
+  // 先用假位置量出 moov 多大，再按真位置重建。/ Size moov with dummy offsets first, then rebuild with the real ones.
+  const build = (offs) => box("moov", mvhd, ...tracks.map((t, i) => t.make(offs[i])));
+  const moovLen = build(tracks.map((t) => t.samples.map(() => 0))).length;
+  let pos = ftyp.length + moovLen + 8;
+  const offs = tracks.map((t) => t.samples.map((s) => { const o = pos; pos += s.b.length; return o; }));
+  const mdat = cat([Uint8Array.from([...u32(pos - ftyp.length - moovLen), ...str("mdat")]), ...tracks.flatMap((t) => t.samples.map((s) => s.b))]);
+  return cat([ftyp, build(offs), mdat]);
 }
 
 /* ---- 最小 WebM 封装（带索引）/ Minimal WebM muxer (with an index) ---- */
