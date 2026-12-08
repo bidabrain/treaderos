@@ -813,6 +813,22 @@ static void handler_limit_checks(const tos_js_app_t* catalog, int count) {
     tos_js_set_catalog(catalog, count);
 }
 
+// os.info().ime 看内置词库：卡上没有 ime/pinyin-v1.bin 也是 true。/ os.info().ime follows the built-in lexicon: true
+// even without ime/pinyin-v1.bin on the card.
+static void ime_info_check(const tos_js_app_t* catalog, int count) {
+    tos_js_app_t probe = {"demo.ime", "ime",
+        "ui.render({title:'输入法',body:[{type:'text',text:'拼音：'+(os.info().ime?'有':'没有')}]});",
+        256 * 1024, NULL};
+    struct stat st;
+    check("the test card has no lexicon file", tos_host_stat("/sdcard/ime/pinyin-v1.bin", &st) != 0);
+    tos_js_set_catalog(&probe, 1);
+    check("the ime probe starts", tos_js_start(&probe));
+    pump();
+    check("os.info().ime is true with the built-in lexicon", tos_ui_has_text("拼音：有"));
+    tos_js_stop();
+    tos_js_set_catalog(catalog, count);
+}
+
 int main(int argc, char** argv) {
     s_out = argc > 1 ? argv[1] : "build/render";
     mkdir("build", 0755);
@@ -851,6 +867,7 @@ int main(int argc, char** argv) {
     tos_js_refresh_apps();
     frontlight_api_checks(builtin,1);
     handler_limit_checks(builtin, 1);
+    ime_info_check(builtin, 1);
     if (getenv("TOS_SHOWCASE")) return showcase();
     if (getenv("TOS_DOUBAN_PREVIEW")) return douban_preview();
 

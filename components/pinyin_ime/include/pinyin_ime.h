@@ -55,6 +55,10 @@ void pinyin_ime_set_allocator(void* (*alloc_zeroed)(size_t), void (*release)(voi
 void pinyin_ime_unload(void);
 /// 词库是否可用。/ Whether a lexicon is loaded.
 bool pinyin_ime_ready(void);
+/// 打开键盘时能不能有拼音：内置词库校验通过（第一次调用时校验一次），没有内置词库时看默认路径的文件在不在。不载入。
+/// / Whether the keyboard will have pinyin: the built-in lexicon passes its check (done once on the first call), or,
+/// without one, the file at the default path exists. Loads nothing.
+bool pinyin_ime_available(void);
 /// 词条数，未载入为 0。/ Entry count, 0 when not loaded.
 uint32_t pinyin_ime_entry_count(void);
 

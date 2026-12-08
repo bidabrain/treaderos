@@ -184,16 +184,21 @@ extern const uint8_t builtin_end[] asm("_binary_pinyin_v1_bin_end");
 // 0 还没校验，1 好，-1 坏；只校验一次。/ 0 unchecked, 1 good, -1 bad; checked only once.
 static int s_builtin_state;
 
-static bool load_builtin(void) {
-    if (s_blob && !strcmp(s_path, "builtin")) return true;
-    const size_t n = (size_t)(builtin_end - builtin_start);
-    uint32_t count = 0, bytes = 0;
+static bool builtin_ok(void) {
     if (s_builtin_state == 0) {
+        const size_t n = (size_t)(builtin_end - builtin_start);
+        uint32_t count = 0, bytes = 0;
         const bool ok = n >= 32 && header_ok(builtin_start, &count, &bytes) && n == 32u + bytes &&
                         hash_ok(builtin_start, builtin_start + 32, bytes) && validate(builtin_start + 32, count, bytes);
         s_builtin_state = ok ? 1 : -1;
     }
-    if (s_builtin_state < 0) return false;
+    return s_builtin_state > 0;
+}
+
+static bool load_builtin(void) {
+    if (s_blob && !strcmp(s_path, "builtin")) return true;
+    if (!builtin_ok()) return false;
+    uint32_t count = 0, bytes = 0;
     header_ok(builtin_start, &count, &bytes);
     pinyin_ime_unload();
     s_blob = builtin_start + 32;
@@ -245,6 +250,16 @@ void pinyin_ime_unload(void) {
 }
 
 bool pinyin_ime_ready(void) { return s_blob != NULL; }
+
+bool pinyin_ime_available(void) {
+#ifdef PINYIN_IME_BUILTIN
+    return builtin_ok();
+#else
+    FILE* f = fopen(PINYIN_IME_DEFAULT_PATH, "rb");
+    if (f) fclose(f);
+    return f != NULL;
+#endif
+}
 uint32_t pinyin_ime_entry_count(void) { return s_count; }
 
 /* ---- 学习记录 / Learned words ---- */

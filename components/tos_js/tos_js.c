@@ -33,6 +33,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "pinyin_ime.h"
 #include "quickjs.h"
 #include "tos_json.h"
 #include "tos_net.h"
@@ -2473,7 +2474,8 @@ void tos_js_set_info(const char* version, const char* font) {
     snprintf(s_info_font, sizeof(s_info_font), "%s", font ? font : "");
 }
 
-// os.info() → {version, font, ime}：ime 表示卡上有拼音词库。/ ime tells whether the card has the pinyin lexicon.
+// os.info() → {version, font, ime}：ime 表示键盘有拼音（词库编进固件后不再看卡上的文件）。/ ime tells whether the
+// keyboard has pinyin (with the lexicon built into the firmware, the card file no longer matters).
 static JSValue js_info(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     JSValue o = JS_NewObject(c);
     JS_SetPropertyStr(c, o, "version", JS_NewString(c, s_info_version));
@@ -2483,8 +2485,7 @@ static JSValue js_info(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     // 设备支持的应用运行时版本（固件 0.0.12 起；没有这一项就是 1）。/ The app runtime version the device supports
     // (from firmware 0.0.12; absent means 1).
     JS_SetPropertyStr(c, o, "runtime", JS_NewInt32(c, TOS_RUNTIME_VERSION));
-    struct stat st;
-    JS_SetPropertyStr(c, o, "ime", JS_NewBool(c, stat("/sdcard/ime/pinyin-v1.bin", &st) == 0));
+    JS_SetPropertyStr(c, o, "ime", JS_NewBool(c, pinyin_ime_available()));
     return o;
 }
 

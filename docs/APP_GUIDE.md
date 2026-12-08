@@ -523,7 +523,7 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `setTimeout` / `setInterval` / `clear…` | 最多 16 个；应用退出全部取消 |
 | `console.log` | 写到串口日志 |
 | `os.now()` | 开机以来的毫秒数（不是日期，重启归零），适合量时长；要日期、跨重启比新旧用 `Date.now()`（对时之前也不准） |
-| `os.info()` | `{version, font, ime, runtime, device, firmwareUpdates}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1）；新增 `device` 是设备名，`firmwareUpdates=false` 表示该板尚无正式固件更新通道 |
+| `os.info()` | `{version, font, ime, runtime, device, firmwareUpdates}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1）；新增 `device` 是设备名，`firmwareUpdates=false` 表示该板尚无正式固件更新通道；`ime` 表示键盘能打拼音（0.0.26 之后的固件看内置词库，0.0.26 及以前只看卡上有没有 `ime/pinyin-v1.bin`，没插卡时会误报 `false`） |
 | `os.open(id)` | 打开另一个应用 |
 | `os.sound.available()` | 能不能发声：板子有发声硬件、设置里“声音”开着。为假时其它发声调用什么也不做、返回 `false`。固件 0.0.20 起（老固件没有 `os.sound`，先判断 `os.sound &&`） |
 | `os.sound.beep(hz, ms)` | 响一声，默认 2000 Hz、120 ms，马上返回 |
