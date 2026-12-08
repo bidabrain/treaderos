@@ -149,6 +149,26 @@ int main(void) {
     struct stat st;
     assert(stat(dst, &st) == 0 && S_ISDIR(st.st_mode));
     rmdir(dst);
+
+    // 长书名：整条路径三百多字节（以前备份名放不下就不换）。/ A long title: a path of over three hundred bytes (the
+    // backup name used not to fit, so nothing was replaced).
+    char sub[200], name[260], ldst[480], lpart[490], lbackup[510];
+    snprintf(sub, sizeof(sub), "%s/%s", dir, "长篇小说合集长篇小说合集长篇小说合集长篇小说");
+    assert(mkdir(sub, 0700) == 0);
+    name[0] = 0;
+    for (int i = 0; i < 26; i++) strcat(name, "很长的");
+    strcat(name, ".txt");
+    snprintf(ldst, sizeof(ldst), "%s/%s", sub, name);
+    snprintf(lpart, sizeof(lpart), "%s.part", ldst);
+    snprintf(lbackup, sizeof(lbackup), "%s.replace-backup", ldst);
+    assert(strlen(ldst) > 300);
+    assert(finish(lpart, ldst, "first", true));
+    check(ldst, "first");
+    assert(finish(lpart, ldst, "second", true));
+    check(ldst, "second");
+    assert(access(lbackup, F_OK) != 0);
+    remove(ldst);
+    rmdir(sub);
     rmdir(dir);
     puts("download finish keeps or recovers the destination");
     return 0;

@@ -25,7 +25,7 @@ __attribute__((noinline)) static bool tos_net_download_finish(FILE* out, const c
         remove(tmp);
         return false;
     }
-    char backup[280];
+    char backup[420];
     const int n = snprintf(backup, sizeof(backup), "%s.replace-backup", dst);
     if (n < 0 || (size_t)n >= sizeof(backup)) {
         remove(tmp);

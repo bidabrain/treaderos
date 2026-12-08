@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.25
+
+- 修复书名很长（超过约 50 个汉字）的书打不开、删不掉、显示“bad path”：应用能用的卡上路径从 160 字节放宽到 400 字节，书名一百多个汉字也行；下载这样的书、在看图时存图也一样放宽。
+
 ## 0.0.24
 
 - Metalio：接通声音。提示音、音序、触摸音和“设置 › 声音”的三档音量都能用了；连续点击不用每次等功放启动。

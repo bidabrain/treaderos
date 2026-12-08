@@ -1743,7 +1743,11 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
         return false;
     }
     while (*rest == '/') rest++;
-    if (strchr(rest, '\\') || strstr(rest, "//") || strlen(rest) > 160) {
+    // 长度只看拼好的整条路径放不放得进调用方的缓冲区（多是 400 字节，书名一百多个汉字也够），不再另设 160 字节：
+    // 以前书名超过约 50 个汉字就打不开、删不掉。/ Length is checked only against the caller's buffer for the whole
+    // path (mostly 400 bytes, enough for a title of over a hundred Chinese characters), with no separate 160-byte cap:
+    // that used to leave books with titles over about 50 Chinese characters unable to open or be deleted.
+    if (strchr(rest, '\\') || strstr(rest, "//") || strlen(base) + 1 + strlen(rest) >= cap) {
         JS_ThrowTypeError(c, "bad path");
         return false;
     }
@@ -1756,7 +1760,16 @@ static bool card_path(JSContext* c, const char* in, char* out, size_t cap) {
         }
         p += n + (seg_end ? 1 : 0);
     }
-    snprintf(out, cap, "%s%s%s", base, *rest ? "/" : "", rest);
+    // 上面已经确认放得下，直接拼。/ Already known to fit, so join directly.
+    const size_t bl = strlen(base), rl = strlen(rest);
+    memcpy(out, base, bl);
+    size_t o = bl;
+    if (rl) {
+        out[o++] = '/';
+        memcpy(out + o, rest, rl);
+        o += rl;
+    }
+    out[o] = 0;
     return true;
 }
 

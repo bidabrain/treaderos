@@ -784,7 +784,7 @@ static bool s_started;
 static int s_seq;
 
 static void mkdirs_for(const char* file) {
-    char tmp[256];
+    char tmp[410];
     snprintf(tmp, sizeof(tmp), "%s", file);
     for (char* p = tmp + 1; *p; p++) {
         if (*p != '/') continue;
@@ -840,6 +840,7 @@ static const char* card_why(int e, char* buf, size_t cap) {
     if (e == EMFILE || e == ENFILE) return "同时打开的文件太多";
     if (e == ENOENT || e == ENOTDIR) return "TF 卡上的文件夹建不起来";
     if (e == EIO) return "TF 卡读写出错";
+    if (e == ENAMETOOLONG) return "文件名太长";
     snprintf(buf, cap, "errno %d", e);
     return buf;
 }
@@ -1165,12 +1166,20 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     if (esp_http_client_get_header(c, "X-Tos-Hash", &hv) == ESP_OK && hv) snprintf(r->hash, sizeof(r->hash), "%s", hv);
 
     FILE* out = NULL;
-    char tmp[260] = "";
+    // 应用给的卡上路径最长 400 字节（tos_js 的 card_path），加上 .part 也要放得下；放不下就当写不进，不截断名字去写
+    // 别的文件。/ App card paths reach 400 bytes (card_path in tos_js), so this fits them plus .part; one that still
+    // does not fit fails as unwritable rather than writing to a truncated name.
+    char tmp[410] = "";
     if (j->save_to && r->status == 200 && !cancelled(j)) {
-        snprintf(tmp, sizeof(tmp), "%s.part", j->save_to);
-        mkdirs_for(tmp);
+        const int tn = snprintf(tmp, sizeof(tmp), "%s.part", j->save_to);
         errno = 0;
-        out = fopen(tmp, "wb");
+        if (tn < 0 || (size_t)tn >= sizeof(tmp)) {
+            errno = ENAMETOOLONG;
+        } else {
+            mkdirs_for(tmp);
+            errno = 0;
+            out = fopen(tmp, "wb");
+        }
         if (!out) {
             const int e = errno;
             char eb[16];

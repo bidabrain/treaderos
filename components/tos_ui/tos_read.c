@@ -243,7 +243,7 @@ static struct {
     bool rtl;              // 漫画从右往左翻 / Comic pages turn right to left
     bool has_prev, has_next;   // 应用有上一话 / 下一话 / The app has a previous / next episode
     int action;            // 退出时：-1 上一话 1 下一话 0 普通返回 / On exit: -1 previous, 1 next, 0 plain back
-    char save_dir[200];    // 存图目录，空就不显示“存图” / Save folder; empty hides "存图"
+    char save_dir[400];    // 存图目录，空就不显示“存图” / Save folder; empty hides "存图"
     bool saved;            // 这一页已经存过 / This page has been saved
 } R;
 
@@ -803,7 +803,7 @@ static bool picture_open(const char* path, size_t page) {
 
 // 一级级建目录。/ Create the folders level by level.
 static void mkdirs(const char* dir) {
-    char p[220];
+    char p[sizeof(R.save_dir)];
     snprintf(p, sizeof(p), "%s", dir);
     for (char* s = p + 1; *s; s++) {
         if (*s != '/') continue;
@@ -822,7 +822,9 @@ static bool comic_save_page(void) {
     char ext[8];
     snprintf(ext, sizeof(ext), "%s", dot && strlen(dot) < sizeof(ext) ? dot : ".jpg");
     for (char* e = ext; *e; e++) *e = (char)tolower((unsigned char)*e);
-    char path[400], part[408];
+    // 存图目录最长 400 字节，再加书名、页码和后缀。/ The save folder reaches 400 bytes, plus the title, page and
+    // extension.
+    char path[520], part[528];
     snprintf(path, sizeof(path), "%s/%s-%u%s", R.save_dir, R.title, (unsigned)R.page + 1, ext);
     snprintf(part, sizeof(part), "%s.part", path);
     size_t len = 0;

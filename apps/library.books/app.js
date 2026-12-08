@@ -140,6 +140,13 @@ function progress(b) {
   return p ? (p.pct >= 100 ? "读完" : p.pct + "%") : "未读";
 }
 
+// 固件拒绝过长路径时抛 bad path：旧固件限 160 字节（约 50 个汉字），新固件放宽到一百多个汉字。/ The firmware throws
+// "bad path" for an over-long path: older firmware caps it at 160 bytes (about 50 Chinese characters), newer firmware
+// allows over a hundred.
+function why(e) {
+  return /bad path/.test(e && e.message) ? "文件名太长。把文件名改短一点再试，或者先升级固件" : (e && e.message) || "未知原因";
+}
+
 async function open(b) {
   const p = pos[b.file] || {};
   // 文件名太长（超出固件的路径上限）时 ui.read 会抛错，接住，不让应用被结束。/ ui.read throws on a name over the
@@ -153,7 +160,7 @@ async function open(b) {
       pos[b.file] = { ...x, t: Date.now() };
       save();
     },
-  }).catch((e) => ({ error: /bad path/.test(e.message) ? "文件名太长，打不开（固件限制路径 160 字节，约 50 个汉字）。把文件夹或文件名改短一点再试" : e.message }));
+  }).catch((e) => ({ error: why(e) }));
   if (r.error) note = "打不开《" + b.title + "》：" + r.error;
   else {
     pos[b.file] = { ...r, t: Date.now() };
@@ -228,11 +235,20 @@ function draw() {
         onTap() {
           const b = confirm;
           confirm = null;
-          let gone = false;
+          // 删不掉时说出原因，书留在书架上（以前照样从列表拿掉，下次扫卡又冒出来）。/ When the delete fails, say why
+          // and keep the book on the shelf (it used to drop off the list anyway and reappear on the next scan).
+          let gone = false, err = "";
           try {
             gone = fs.remove("books:" + b.file);
-          } catch {}
-          note = gone ? "已删除《" + b.title + "》" : "没删掉";
+          } catch (e) {
+            err = why(e);
+          }
+          if (!gone) {
+            note = "没删掉《" + b.title + "》" + (err ? "：" + err : "");
+            draw();
+            return;
+          }
+          note = "已删除《" + b.title + "》";
           removeCovers(b);
           books = books.filter((x) => x.file !== b.file);
           delete pos[b.file];
