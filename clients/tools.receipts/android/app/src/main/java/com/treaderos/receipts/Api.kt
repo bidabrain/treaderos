@@ -33,6 +33,8 @@ class ApiError(message: String, val status: Int = 0) : Exception(message) {
 class Api(private val prefs: Prefs) {
     companion object {
         const val APP = "tools.receipts"
+        private const val LAN_REFETCH_MS = 10 * 60_000L
+
         private val ALLOWED = listOf(
             Regex("^/v1/pair/(start|poll)$"),
             Regex("^/v1/lan(/ping)?$"),
@@ -55,6 +57,7 @@ class Api(private val prefs: Prefs) {
     private var lanBase: String? = null
     private var lanSsl: SSLSocketFactory? = null
     private var lanCheckedAt = 0L
+    private var lanFetchedAt = 0L   // 这次打开 App 后上次取 /v1/lan 的时间 / When /v1/lan was last fetched this run
 
     /** 网络变了（Wi-Fi 换了）时调，下次重新判断走哪条路。/ Call on a network change to re-pick the route. */
     fun networkChanged() {
@@ -74,34 +77,65 @@ class Api(private val prefs: Prefs) {
         return SSLContext.getInstance("TLS").apply { init(null, tmf.trustManagers, null) }.socketFactory
     }
 
-    // 一分钟内用上次的判断；在家时 ping 局域网地址，通了就走它。/ Reuse the last choice for a minute; at home ping the
-    // LAN addresses and use one that answers.
+    // 一分钟内用上次的判断；在家时 ping 局域网地址，通了就走它。都不通时，离上次向宿主要局域网信息超过十分钟（或这次
+    // 打开 App 还没要过）就经外网重新要一次再试——宿主换了 IP、换了证书也能跟上，和固件一样。
+    // Reuse the last choice for a minute; at home ping the LAN addresses and use one that answers. When none answers
+    // and the LAN details are over ten minutes old (or not yet fetched since the app started), fetch them again over
+    // the public route and retry, so a host that changed its IP or certificate is picked up, as the firmware does.
     private fun route(): String {
         val now = System.currentTimeMillis()
         if (now - lanCheckedAt < 60_000) return lanBase ?: prefs.host
         lanCheckedAt = now
         lanBase = null
-        if (prefs.useLan && prefs.lanPort > 0 && prefs.lanCert.isNotEmpty() && prefs.token.isNotEmpty()) {
-            val ssl = try {
-                pinned(prefs.lanCert)
-            } catch (e: Exception) {
-                null
-            }
-            if (ssl != null) for (addr in prefs.lanAddrs.split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
-                val base = "https://$addr:${prefs.lanPort}"
-                try {
-                    val (code, _) = raw(base, "GET", "/v1/lan/ping", null, null, true, 1500, ssl)
-                    if (code == 200) {
-                        lanBase = base
-                        lanSsl = ssl
-                        break
-                    }
-                } catch (e: Exception) {
-                    // 这个地址不通，试下一个。/ Not reachable; try the next.
+        if (!prefs.useLan || prefs.token.isEmpty()) return prefs.host
+        if (tryLan()) return lanBase!!
+        if (now - lanFetchedAt >= LAN_REFETCH_MS && refreshLan() && tryLan()) return lanBase!!
+        return prefs.host
+    }
+
+    private fun tryLan(): Boolean {
+        if (prefs.lanPort <= 0 || prefs.lanCert.isEmpty()) return false
+        val ssl = try {
+            pinned(prefs.lanCert)
+        } catch (e: Exception) {
+            return false
+        }
+        for (addr in prefs.lanAddrs.split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
+            val base = "https://$addr:${prefs.lanPort}"
+            try {
+                val (code, _) = raw(base, "GET", "/v1/lan/ping", null, null, true, 1500, ssl)
+                if (code == 200) {
+                    lanBase = base
+                    lanSsl = ssl
+                    return true
                 }
+            } catch (e: Exception) {
+                // 这个地址不通，试下一个。/ Not reachable; try the next.
             }
         }
-        return lanBase ?: prefs.host
+        return false
+    }
+
+    // 经外网取 /v1/lan；内容变了才回 true（没变就不必再 ping 一遍）。/ Fetch /v1/lan over the public route; true only
+    // when the details changed (otherwise there is no point pinging again).
+    private fun refreshLan(): Boolean {
+        lanFetchedAt = System.currentTimeMillis()
+        if (prefs.host.isEmpty()) return false
+        return try {
+            val r = raw(prefs.host, "GET", "/v1/lan", null, null, true, 10_000)
+            if (r.first != 200) return false
+            val j = JSONObject(String(r.second))
+            val addrs = j.optString("addrs")
+            val port = j.optInt("port")
+            val cert = j.optString("cert")
+            val changed = addrs != prefs.lanAddrs || port != prefs.lanPort || cert != prefs.lanCert
+            prefs.lanAddrs = addrs
+            prefs.lanPort = port
+            prefs.lanCert = cert
+            changed
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun raw(
@@ -233,19 +267,10 @@ class Api(private val prefs: Prefs) {
         JSONObject(String(r.second).ifEmpty { "{}" })
     }
 
-    /** 配对后取局域网直连信息。/ After pairing, fetch the LAN-direct details. */
+    /** 配对后取局域网直连信息；拿不到就先走外网，以后选路时会再要。/ After pairing, fetch the LAN-direct details;
+     *  without them the public route is used and routing asks again later. */
     suspend fun fetchLan() = withContext(Dispatchers.IO) {
-        try {
-            val r = raw(prefs.host, "GET", "/v1/lan", null, null, true, 20_000)
-            if (r.first == 200) {
-                val j = JSONObject(String(r.second))
-                prefs.lanAddrs = j.optString("addrs")
-                prefs.lanPort = j.optInt("port")
-                prefs.lanCert = j.optString("cert")
-                networkChanged()
-            }
-        } catch (e: Exception) {
-            // 拿不到就只走外网。/ Without it only the public route is used.
-        }
+        refreshLan()
+        networkChanged()
     }
 }
