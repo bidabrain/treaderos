@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.26
+
+- 修复列表很长的页面（比如一百五十多本书的书架）后面的条目点不开、底栏按钮和确认框也点不动：一页能响应的点按从 160 个放宽到 1024 个，底栏和确认框总能点。
+
 ## 0.0.25
 
 - 修复书名很长（超过约 50 个汉字）的书打不开、删不掉、显示“bad path”：应用能用的卡上路径从 160 字节放宽到 400 字节，书名一百多个汉字也行；下载这样的书、在看图时存图也一样放宽。

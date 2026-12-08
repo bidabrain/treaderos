@@ -45,6 +45,7 @@
 #include "zip_reader.h"
 
 #ifdef ESP_PLATFORM
+#include "esp_attr.h"
 #include "ff.h"
 #include "multi_heap.h"
 #elif defined(__APPLE__)
@@ -52,6 +53,10 @@
 #define malloc_usable_size(p) malloc_size(p)
 #else
 #include <malloc.h>
+#endif
+
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR
 #endif
 
 static const char* TAG = "tos_js";
@@ -243,15 +248,18 @@ static JSValue s_read_progress = JS_UNDEFINED;
 static tos_js_read_req_t s_read_req;
 static bool s_read_req_on;   // 键盘确定后要调的 onSubmit / onSubmit to call on keyboard Go
 
-// 点按回调：一次 render 里的函数，按编号存。/ Tap callbacks: the functions of one render, stored by id.
-#define MAX_HANDLERS 160
+// 点按回调：一次 render 里的函数，按编号存。放在 PSRAM，可以多放：以前 160 个，书多了后面的书点不开。
+// Tap callbacks: the functions of one render, stored by id. They live in PSRAM so there can be many: 160 used to leave
+// the later books of a big shelf untappable.
+#define MAX_HANDLERS 1024
 typedef enum { HK_TAP, HK_INDEX, HK_TOGGLE, HK_INPUT, HK_POINT, HK_FRAME } hkind_t;
 typedef struct {
     JSValue fn;
     hkind_t kind;
     int value;
 } handler_t;
-static handler_t s_handlers[MAX_HANDLERS], s_next_handlers[MAX_HANDLERS];
+EXT_RAM_BSS_ATTR static handler_t s_handlers[MAX_HANDLERS];
+EXT_RAM_BSS_ATTR static handler_t s_next_handlers[MAX_HANDLERS];
 static int s_handler_n, s_next_handler_n;
 
 // 定时器。/ Timers.
@@ -1133,9 +1141,6 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
         }
     }
     JS_FreeValue(c, actions);
-    JSValue body = JS_GetPropertyStr(c, page, "body");
-    build_list(&b, root, body);
-    JS_FreeValue(c, body);
     // 确认框：{title, text, buttons: [{text, primary, onTap}]}，最多 3 个按钮。/ Dialog: {title, text, buttons:
     // [{text, primary, onTap}]}, at most 3 buttons.
     JSValue dlg = JS_GetPropertyStr(c, page, "dialog");
@@ -1182,6 +1187,14 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
         }
     }
     JS_FreeValue(c, dock);
+    // 正文放在确认框和底栏之后登记回调：书架这类长列表把回调用完时，底栏和确认框照样能点（以前正文在前，一百五十多
+    // 格之后底栏和确认框都点不动）。确认框、底栏按种类单独排版，在子节点里的先后不影响画面。
+    // The body registers its callbacks after the dialog and dock, so a long list (a big bookshelf) that runs out of
+    // callbacks still leaves the dock and dialog tappable (with the body first, past about 150 cells neither
+    // responded). The dialog and dock are laid out by kind, so their place among the children does not change the page.
+    JSValue body = JS_GetPropertyStr(c, page, "body");
+    build_list(&b, root, body);
+    JS_FreeValue(c, body);
     if (b.failed) {
         tos_tree_free(b.t);
         handlers_free(s_next_handlers, &s_next_handler_n);

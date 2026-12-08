@@ -25,6 +25,11 @@ let manage = false;
 let note = "";
 let making = false;
 let covers = new Set(storage.get("covers", []));   // books/.covers/ 里有的文件名 / File names in books/.covers/
+// 书多时分组显示，一组 GROUP 本：旧固件一页最多 160 个点按回调，超过的书点不开、底栏也点不动；分组后哪个固件都够用。
+// Big shelves are shown in groups of GROUP books: older firmware keeps at most 160 tap callbacks per page, leaving
+// later books and the dock untappable; with groups every firmware has enough.
+const GROUP = 120;
+let group = 0;
 
 const SORTS = ["最近读的", "书名"];
 
@@ -52,9 +57,12 @@ function scan() {
     .filter((e) => !e.dir && /\.(txt|epub)$/i.test(e.name))
     .map((e) => ({ file: e.name, title: e.name.replace(/\.(txt|epub)$/i, ""), size: e.size, epub: /\.epub$/i.test(e.name) }));
   // 删掉已经不在卡上的书的进度。/ Drop positions of books no longer on the card.
+  // 先把书名放进集合再查，书多时不用每条进度把整个书单比一遍（会超过执行时限）。/ Put the names in a set first so a
+  // big shelf does not compare every position against the whole list (which runs past the time limit).
+  const have = new Set(books.map((b) => b.file));
   let changed = false;
   for (const f of Object.keys(pos))
-    if (!books.some((b) => b.file === f)) {
+    if (!have.has(f)) {
       delete pos[f];
       changed = true;
     }
@@ -173,8 +181,11 @@ async function open(b) {
 
 async function search() {
   const q = await ui.keyboard({ title: "搜书名", value: query, placeholder: "书名里的字" });
-  if (q !== null) query = q;
-  draw();
+  if (q !== null) {
+    query = q;
+    group = 0;
+  }
+  draw(true);
 }
 
 // Wi-Fi 传书：系统传文件页，手机把 TXT / EPUB 传进 books/。/ Wi-Fi transfer: the system page takes TXT / EPUB into
@@ -194,8 +205,14 @@ function tap(b) {
   } else open(b);
 }
 
-function draw() {
-  const list = shown();
+// nav：换了一组，从这组的第一屏看起。/ nav: a different group, shown from its first screen.
+function draw(nav) {
+  const all = shown();
+  const groups = Math.max(1, Math.ceil(all.length / GROUP));
+  if (group >= groups) group = groups - 1;
+  const from = group * GROUP;
+  const list = all.slice(from, from + GROUP);
+  const range = (g) => "第 " + (g * GROUP + 1) + "–" + Math.min(all.length, (g + 1) * GROUP) + " 本";
   const body = [];
   if (note) body.push({ type: "text", text: note });
   // 继续阅读：最近读过的那本。/ Continue: the book read most recently.
@@ -205,9 +222,10 @@ function draw() {
     body.push({ type: "section", text: "继续阅读" });
     body.push({ type: "row", text: last.title, value: pos[last.file].pct + "%", chevron: true, onTap() { open(last); } });
   }
-  body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
-  if (query) body.push({ type: "row", text: "搜索：" + query, value: "清除", onTap() { query = ""; draw(); } });
-  body.push({ type: "section", text: (manage ? "点一本删除 · " : "") + list.length + " 本" });
+  body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; group = 0; save(); draw(true); } });
+  if (query) body.push({ type: "row", text: "搜索：" + query, value: "清除", onTap() { query = ""; group = 0; draw(true); } });
+  body.push({ type: "section", text: (manage ? "点一本删除 · " : "") + all.length + " 本" + (groups > 1 ? " · " + range(group) : "") });
+  if (group > 0) body.push({ type: "row", text: "上一组", value: range(group - 1), onTap() { group--; draw(true); } });
   if (!books.length) body.push({ type: "text", text: "卡上的 books 文件夹里还没有书。点下面的“Wi-Fi 传书”用手机传，或者用番茄书库、微信读书下载，也可以用电脑拷进去。" });
   if (grid) {
     body.push({
@@ -224,6 +242,7 @@ function draw() {
         onTap() { tap(b); },
       });
   }
+  if (group < groups - 1) body.push({ type: "row", text: "下一组", value: range(group + 1), chevron: true, onTap() { group++; draw(true); } });
   const dialog = confirm && {
     title: "删掉《" + confirm.title + "》？",
     text: "从卡上的 books 文件夹删掉这个文件和它的封面，删了找不回来。番茄书库、微信读书里还能重新下载。",
@@ -270,14 +289,16 @@ function draw() {
       { text: manage ? "删完了" : "删书", icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
     ],
     dialog,
-  });
+  }, nav ? { nav: true } : undefined);
 }
 
 app.onBack(() => {
   if (confirm) confirm = null;
   else if (manage) manage = false;
-  else if (query) query = "";
-  else return app.exit();
+  else if (query) {
+    query = "";
+    group = 0;
+  } else return app.exit();
   draw();
 });
 

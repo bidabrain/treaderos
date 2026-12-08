@@ -501,6 +501,18 @@ static void at_scales(const char* name, const char* const* want, int n) {
     }
 }
 
+// 从第一屏起逐屏找这段文字，找到就停在那一屏（不点）。/ Look for the text screen by screen from the first, stopping on
+// the screen that has it (no tap).
+static bool find_paged(const char* text) {
+    int x, y;
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    for (int i = 0; i < tos_ui_pages(); i++) {
+        if (tos_ui_find_text(text, &x, &y)) return true;
+        tos_ui_turn(1);
+    }
+    return false;
+}
+
 static void open_app(const char* id) {
     const tos_js_app_t* a = tos_js_find(id);
     if (!a) {
@@ -775,6 +787,32 @@ static void frontlight_api_checks(const tos_js_app_t* catalog, int count) {
     tos_js_stop();
 }
 
+// 一页 300 行加底栏和确认框：正文把回调用完以前，底栏和确认框先登记，都点得动；第 300 行也点得动。
+// A page of 300 rows with a dock and a dialog: the dock and dialog register before the body can use up the callbacks,
+// so both respond, and so does the 300th row.
+static void handler_limit_checks(const tos_js_app_t* catalog, int count) {
+    tos_js_app_t probe = {"demo.many", "many rows",
+        "let hit='';function draw(){const body=[{type:'text',text:'点了：'+hit}];"
+        "for(let i=0;i<300;i++)body.push({type:'row',text:'行'+i,onTap(){hit='行'+i;draw();}});"
+        "ui.render({title:'多行',body,dock:[{text:'底栏',onTap(){hit='开框';draw();}}],"
+        "dialog:hit==='开框'?{title:'框',buttons:[{text:'关框',onTap(){hit='关了';draw();}}]}:undefined});}draw();",
+        512 * 1024, NULL};
+    tos_js_set_catalog(&probe, 1);
+    check("a 300-row page starts", tos_js_start(&probe));
+    pump();
+    tap_text("底栏");
+    check("the dock responds after 300 rows", tos_ui_find_text("关框", &(int){0}, &(int){0}));
+    tap_text("关框");
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    check("the dialog responds after 300 rows", tos_ui_has_text("点了：关了"));
+    check("the 300th row is reachable", find_paged("行299"));
+    tap_text("行299");
+    while (tos_ui_page() > 0) tos_ui_turn(-1);
+    check("the 300th row responds", tos_ui_has_text("点了：行299"));
+    tos_js_stop();
+    tos_js_set_catalog(catalog, count);
+}
+
 int main(int argc, char** argv) {
     s_out = argc > 1 ? argv[1] : "build/render";
     mkdir("build", 0755);
@@ -812,6 +850,7 @@ int main(int argc, char** argv) {
     tos_pkg_set_root(ROOT);
     tos_js_refresh_apps();
     frontlight_api_checks(builtin,1);
+    handler_limit_checks(builtin, 1);
     if (getenv("TOS_SHOWCASE")) return showcase();
     if (getenv("TOS_DOUBAN_PREVIEW")) return douban_preview();
 
@@ -2295,6 +2334,43 @@ int main(int argc, char** argv) {
         remove(names[1]);
         remove("/sdcard/books/封面书.epub");
         remove("/sdcard/books/.covers/封面书.epub.cov");
+    }
+
+    // 大书架：300 本按一组 120 本显示；底栏、“下一组”、第二组里的书都点得动。/ A big shelf: 300 books in groups of
+    // 120; the dock, the next-group row and a book in the second group all respond.
+    {
+        char p[96];
+        for (int i = 0; i < 300; i++) {
+            snprintf(p, sizeof(p), "/sdcard/books/大书架%03d.txt", i);
+            write_text(p, "第1章 开头\n大书架测试。\n");
+        }
+        open_app("library.books");
+        for (int i = 0; i < 6; i++) {
+            usleep(60 * 1000);
+            settle_net();
+        }
+        check("a big shelf shows the first group", tos_ui_has_text("第 1–120 本") && find_paged("大书架000"));
+        check("the first group stops at 120 books", !find_paged("大书架120") && find_paged("下一组"));
+        tap_text("删书");
+        check("the dock responds on a big shelf", tos_ui_find_text("删完了", &(int){0}, &(int){0}));
+        tap_text("删完了");
+        find_paged("下一组");
+        tap_text("下一组");
+        check("the next group shows", tos_ui_has_text("第 121–240 本") && find_paged("大书架150") && find_paged("上一组"));
+        shot("books_big_group2");
+        find_paged("大书架150");
+        tap_text("大书架150");
+        check("a book in the second group opens", tos_ui_read_active());
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving it returns to the shelf", !tos_ui_read_active() && on("library.books"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        for (int i = 0; i < 300; i++) {
+            snprintf(p, sizeof(p), "/sdcard/books/大书架%03d.txt", i);
+            remove(p);
+        }
     }
 
     // 漫画：系列按自然顺序列出（第 2 话在第 10 话前面），单本也列出来；看一话翻一页退出，记住看到第几页；系列里出现
