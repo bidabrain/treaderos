@@ -1,0 +1,128 @@
+# SPDX-FileCopyrightText: 2026 Treader contributors
+# SPDX-License-Identifier: Apache-2.0
+# 收据夹安卓客户端：工程有改动时跑单元测试、编一次调试版；打 tag receipts-android-v* 时编发布版 APK，发布这个版本的
+# Release，同时把固定的 receipts-android-latest 换成这一版（文件名固定 treaderos-receipts.apk，应用商店和设备上的
+# 下载二维码都指向它，地址永远不变）。
+# The Receipts Android client: on project changes run the unit tests and build a debug APK; on a receipts-android-v*
+# tag build the release APK, publish that version's Release and replace the fixed receipts-android-latest with it
+# (file name always treaderos-receipts.apk; the app store and the device's download QR point there, so the address
+# never changes).
+#
+# 签名：收据夹客户端自己的固定 keystore（不和安卓宿主共用），每次发布都能覆盖安装。keystore 不进仓库，来自 Secret
+# RECEIPTS_KEYSTORE_BASE64（base64 编码的 ~/.android/treaderos-receipts.keystore，别名 receipts，口令 android）。
+# Signing: the client's own fixed keystore (not the Android host's) so each release installs over the last. It is not
+# in the repo; it comes from the RECEIPTS_KEYSTORE_BASE64 secret (base64 of ~/.android/treaderos-receipts.keystore,
+# alias receipts, password android).
+name: receipts android
+
+on:
+  push:
+    branches: [main]
+    paths: ["clients/tools.receipts/android/**", ".github/workflows/client-receipts-android.yml"]
+    tags: ["receipts-android-v*"]
+  pull_request:
+    paths: ["clients/tools.receipts/android/**", ".github/workflows/client-receipts-android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 发布时一次一个，不会两次同时删建 receipts-android-latest。/ One at a time, so two runs never recreate
+# receipts-android-latest at once.
+concurrency:
+  group: receipts-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: clients/tools.receipts/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Unit tests and debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/receipts-android-v') }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon --console=plain
+
+      # 还原固定的 keystore；没设 Secret 就直接失败，免得发出签名不一样、装不上的 APK。
+      # Restore the fixed keystore; fail without the secret rather than ship an APK with a different signature.
+      - name: Restore keystore
+        if: startsWith(github.ref, 'refs/tags/receipts-android-v')
+        env:
+          KEYSTORE_B64: ${{ secrets.RECEIPTS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺少 Secret RECEIPTS_KEYSTORE_BASE64 / missing secret RECEIPTS_KEYSTORE_BASE64"
+            exit 1
+          fi
+          ks="$RUNNER_TEMP/treaderos-receipts.keystore"
+          echo "$KEYSTORE_B64" | base64 -d > "$ks"
+          echo "RECEIPTS_KEYSTORE=$ks" >> "$GITHUB_ENV"
+          keytool -list -v -keystore "$ks" -storepass android -alias receipts | grep -E 'SHA256:'
+
+      - name: Build release APK
+        if: startsWith(github.ref, 'refs/tags/receipts-android-v')
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon --console=plain
+
+      # 核对 APK 真是用这把钥匙签的，不对就失败，不发布。/ Check the APK is signed with that key; fail otherwise.
+      - name: Verify signature
+        if: startsWith(github.ref, 'refs/tags/receipts-android-v')
+        run: |
+          want=$(keytool -list -v -keystore "$RECEIPTS_KEYSTORE" -storepass android -alias receipts \
+                 | grep -E 'SHA256:' | head -1 | sed 's/.*SHA256: //; s/://g' | tr 'A-F' 'a-f')
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          got=$("$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk \
+                | grep 'SHA-256 digest' | head -1 | sed 's/.*: //')
+          echo "keystore $want"
+          echo "apk      $got"
+          if [ "$want" != "$got" ]; then echo "::error::APK 签名和 Secret 里的 keystore 不一致 / APK signer does not match the keystore"; exit 1; fi
+
+      - name: Name the APK
+        if: startsWith(github.ref, 'refs/tags/receipts-android-v')
+        id: apk
+        run: |
+          ver=$(grep '^versionName=' version.properties | cut -d= -f2)
+          out="treaderos-receipts-${ver}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$out"
+          cp app/build/outputs/apk/release/app-release.apk treaderos-receipts.apk
+          echo "file=clients/tools.receipts/android/$out" >> "$GITHUB_OUTPUT"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/receipts-android-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 收据夹安卓客户端 ${{ steps.apk.outputs.version }}
+          body: |
+            收据夹（tools.receipts）的安卓客户端：拍收据，在手机上拉正、去阴影、转灰度，传到自己的 TreaderOS 宿主（在外面也能传）。
+            宿主要先装好收据夹应用；在设备“收据夹 › 连接手机”扫码填宿主地址，再到宿主面板“设备”页批准配对。说明见 apps/tools.receipts/README.md。
+            The Android client of Receipts (tools.receipts): photograph receipts, flatten and clean them on the phone and
+            send them to your own TreaderOS host, also from outside home. Android 8+, arm64.
+          files: ${{ steps.apk.outputs.file }}
+          make_latest: false
+
+      # 固定地址：删掉旧的 receipts-android-latest，在这次的提交上重建，文件名固定。/ The fixed address: drop the old
+      # receipts-android-latest and recreate it on this commit with the fixed file name.
+      - name: Replace receipts-android-latest
+        if: startsWith(github.ref, 'refs/tags/receipts-android-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete receipts-android-latest --yes --cleanup-tag || true
+          gh release create receipts-android-latest treaderos-receipts.apk \
+            --target "$GITHUB_SHA" --latest=false \
+            --title "收据夹安卓客户端（最新 ${{ steps.apk.outputs.version }}）" \
+            --notes "总是最新的收据夹安卓客户端，下载地址固定：treaderos-receipts.apk。各版本见 receipts-android-v* 的 Release。"

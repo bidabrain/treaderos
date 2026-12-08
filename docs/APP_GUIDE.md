@@ -123,6 +123,7 @@ apps/my.hello/
 | `panel.functions` | 应用在宿主面板上有自己的一页：`server.js` 导出 `panel(ctx)` 给积木，这里列按钮能调的函数（见 5.2） |
 | `schedule` | 宿主按时调的函数（见 5.3） |
 | `upload.functions` | 手机上传的文件收完后宿主调的函数（见 `ctx.upload`） |
+| `clients` | 可选。配套的手机客户端，比如 `{"android": "<APK 的 https 地址>"}`：应用商店详情页多一个“下载安卓客户端”按钮。设备和宿主不读它。手机客户端怎么连宿主见 `apps/tools.receipts`（像设备一样配对，只碰自己的应用） |
 
 ### 2.2.1 应用商店 / App store
 

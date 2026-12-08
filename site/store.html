@@ -208,6 +208,7 @@ footer{border-top:1px solid var(--line);padding:24px 0 30px;color:#7b8077;font:1
     <div class="modal-actions">
       <button class="btn" id="mClose"><span lang="zh">关闭</span><span lang="en">Close</span></button>
       <a class="btn" id="mCode" target="_blank" rel="noreferrer"><span lang="zh">源码</span><span lang="en">Source</span> ↗</a>
+      <a class="btn" id="mClient" target="_blank" rel="noreferrer" hidden><span lang="zh">下载安卓客户端</span><span lang="en">Android client</span> ↓</a>
       <a class="btn download" id="mDownload" download><span lang="zh">下载 .tpk</span><span lang="en">Download .tpk</span> ↓</a>
     </div>
   </div>
@@ -314,6 +315,7 @@ function openModal(a) {
     [T("权限", "Permissions"), a.permissions.map(perm).join(" / ") || "—"],
   ];
   if (a.hosts.length || a.userHosts) rows.push([T("会访问", "Reaches"), a.hosts.join(", ") + (a.userHosts ? (a.hosts.length ? "，" : "") + T("以及你在设置里填的地址", "plus addresses you set") : "")]);
+  if (a.clients && a.clients.android) rows.push([T("手机客户端", "Phone client"), T("要另装安卓客户端（下面的按钮）", "Needs the Android client (button below)")]);
   rows.push([T("大小", "Size"), size(a.size)], [T("内容哈希", "Content hash"), a.hash]);
   if (a.updated) rows.push([T("更新", "Updated"), a.updated]);
   $("mFacts").innerHTML = rows.map(([k, v]) => `<div><span>${esc(k)}</span><em>${esc(v)}</em></div>`).join("");
@@ -322,6 +324,10 @@ function openModal(a) {
     : T("安装：在宿主面板上传，或拷进 TF 卡的 Apps/.inbox/，设备开机时安装。", "Install: upload it in the host panel, or copy it into Apps/.inbox/ on the TF card to install at boot.");
   $("mCode").href = a.code;
   $("mDownload").href = a.download;
+  // 带手机客户端的应用（比如收据夹）多一个下载按钮。/ Apps with a phone client (Receipts, say) get one more download.
+  const android = a.clients && a.clients.android;
+  $("mClient").hidden = !android;
+  if (android) $("mClient").href = android;
   $("modal").classList.add("show");
 }
 

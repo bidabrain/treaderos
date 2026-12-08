@@ -1,0 +1,132 @@
+{
+  "id": "tools.receipts",
+  "name": {
+    "zh": "收据夹",
+    "en": "Receipts"
+  },
+  "description": {
+    "zh": "用手机客户端拍收据、传到自己的宿主（在外面也能传），设备上按月份看、搜索、收藏后离线看，导出到图片文件夹",
+    "en": "Photograph receipts with the phone client and send them to your own host from anywhere; browse by month, search, keep favorites offline and export to pictures on the device"
+  },
+  "version": "1.0.0",
+  "icon": "scroll",
+  "runtime": 1,
+  "permissions": [
+    "storage",
+    "remote",
+    "pictures"
+  ],
+  "memory": "1.5M",
+  "remote": {
+    "functions": [
+      "info",
+      "list",
+      "thumbs",
+      "pages",
+      "image",
+      "newUpload",
+      "update",
+      "remove",
+      "exportZip",
+      "stats"
+    ]
+  },
+  "upload": {
+    "functions": [
+      "ingest"
+    ]
+  },
+  "clients": {
+    "android": "https://github.com/bidabrain/treaderos/releases/download/receipts-android-latest/treaderos-receipts.apk"
+  },
+  "server": {
+    "hosts": [],
+    "settingHosts": [
+      "davUrl"
+    ]
+  },
+  "settings": [
+    {
+      "key": "s1",
+      "type": "section",
+      "label": "收据"
+    },
+    {
+      "key": "keepOriginal",
+      "type": "bool",
+      "label": "保留手机拍的原图",
+      "default": true,
+      "help": "关掉只留处理后的灰度图，省一半以上空间；已经存下的原图不删"
+    },
+    {
+      "key": "tags",
+      "type": "string",
+      "label": "标签（空格隔开）",
+      "default": "买菜 餐饮 医疗 交通 家居 其他"
+    },
+    {
+      "key": "s2",
+      "type": "section",
+      "label": "WebDAV 备份"
+    },
+    {
+      "key": "davUrl",
+      "type": "string",
+      "label": "WebDAV 地址（比如 https://dav.jianguoyun.com/dav）",
+      "help": "收据存在这个地址下的 treaderos-receipts 文件夹里"
+    },
+    {
+      "key": "davUser",
+      "type": "string",
+      "label": "用户名"
+    },
+    {
+      "key": "davPass",
+      "type": "secret",
+      "label": "密码（坚果云填应用密码）"
+    },
+    {
+      "key": "davOrig",
+      "type": "bool",
+      "label": "备份也带原图",
+      "default": false
+    },
+    {
+      "key": "davAuto",
+      "type": "bool",
+      "label": "每天自动备份",
+      "default": true
+    },
+    {
+      "key": "s3",
+      "type": "section",
+      "label": "连接手机"
+    },
+    {
+      "key": "publicUrl",
+      "type": "string",
+      "label": "宿主的外网地址（可不填）",
+      "help": "不填时用设备经外网连宿主时见到的地址；隧道地址会变的话在这里填固定的"
+    }
+  ],
+  "panel": {
+    "functions": [
+      "panelFind",
+      "panelOpen",
+      "panelClose",
+      "panelSave",
+      "panelFav",
+      "remove",
+      "backupDav",
+      "restoreDav"
+    ]
+  },
+  "schedule": [
+    {
+      "fn": "backupDav",
+      "label": "备份到 WebDAV",
+      "every": 1440,
+      "on": "davAuto"
+    }
+  ]
+}

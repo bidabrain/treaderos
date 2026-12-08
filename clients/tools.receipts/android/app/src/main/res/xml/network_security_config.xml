@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 宿主地址是用户自己的：隧道是 HTTPS，家里直接填的局域网地址可能是 HTTP，所以放行明文。局域网直连的 HTTPS 只认宿主
+     那一张自签名证书（代码里钉住）。/ The host address is the user's own: tunnels are HTTPS but a LAN address typed in at
+     home may be plain HTTP, so cleartext is allowed. LAN-direct HTTPS trusts only the host's own self-signed certificate
+     (pinned in code). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

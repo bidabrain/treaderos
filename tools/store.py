@@ -130,6 +130,9 @@ def describe(d, source, out):
     host = (d / "server.js").is_file() or bool(remote.get("functions"))
     server = m.get("server") or {}
     hosts = [str(h) for h in (server.get("hosts") or [])]
+    # 配套的手机客户端（manifest 的 clients，比如 {"android": "<APK 地址>"}），只收 https 地址。/ A companion phone
+    # client (manifest clients, such as {"android": "<APK address>"}); https addresses only.
+    clients = {k: str(v) for k, v in (m.get("clients") or {}).items() if k in ("android",) and str(v).startswith("https://")}
     return {
         "id": app_id,
         "name": {"zh": text(m.get("name"), "zh") or app_id, "en": text(m.get("name"), "en") or app_id},
@@ -151,6 +154,7 @@ def describe(d, source, out):
         "updated": last_change(d),
         "added": first_added(d),
         "download": "store/tpk/" + pkg.name,
+        **({"clients": clients} if clients else {}),
         "code": f"{REPO}/tree/main/{source if source == 'community' else 'apps'}/{app_id}",
     }
 

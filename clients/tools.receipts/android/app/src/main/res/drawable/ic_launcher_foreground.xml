@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 一张锯齿底边的收据，黑色扁平，和设备上的图标一个风格。/ A receipt with a zigzag bottom, flat black, in the style of
+     the device icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#1B1C19"
+        android:pathData="M36,28 L72,28 L72,80 L67.5,76 L63,80 L58.5,76 L54,80 L49.5,76 L45,80 L40.5,76 L36,80 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M42,37 L66,37 L66,41 L42,41 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M42,46 L60,46 L60,50 L42,50 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M42,55 L66,55 L66,59 L42,59 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M54,65 L66,65 L66,69 L54,69 Z" />
+</vector>
