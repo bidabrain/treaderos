@@ -829,6 +829,9 @@ static void ime_info_check(const tos_js_app_t* catalog, int count) {
     tos_js_set_catalog(catalog, count);
 }
 
+// 宣传片页面（TOS_PROMO=1）。/ Promo pages (TOS_PROMO=1).
+#include "../promo/screens.inc"
+
 int main(int argc, char** argv) {
     s_out = argc > 1 ? argv[1] : "build/render";
     mkdir("build", 0755);
@@ -869,6 +872,7 @@ int main(int argc, char** argv) {
     handler_limit_checks(builtin, 1);
     ime_info_check(builtin, 1);
     if (getenv("TOS_SHOWCASE")) return showcase();
+    if (getenv("TOS_PROMO")) return promo_screens(builtin);
     if (getenv("TOS_DOUBAN_PREVIEW")) return douban_preview();
 
     // 空卡：桌面提示怎么装。/ Empty card: the launcher explains how to install.

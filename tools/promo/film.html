@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!--
+  SPDX-FileCopyrightText: 2026 Treader contributors
+  SPDX-License-Identifier: Apache-2.0
+  中文：宣传片播放页。浏览器打开就能播放、拖动；出片用 tools/promo/export.mjs。?t=秒 停在某一帧。
+  English: The promo player. Open it in a browser to play and scrub; export with tools/promo/export.mjs. ?t=seconds
+  stops on one frame.
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TreaderOS Film</title>
+<style>
+html,body{margin:0;height:100%;background:#d9dad2;display:grid;place-items:center;font-family:system-ui,sans-serif}
+canvas{width:min(100vw,calc((100vh - 60px)*16/9));aspect-ratio:16/9;box-shadow:0 10px 40px #0002;background:#eeeee8}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;padding:10px 16px;background:#fafaf6e0;font:12px Consolas,monospace}
+.bar input{flex:1}
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<div class="bar"><button id="play">暂停</button><input id="seek" type="range" min="0" max="182.5" step="0.0333" value="0"><span id="time">0.00</span></div>
+<script src="lib.js"></script>
+<script src="film.js"></script>
+</body>
+</html>
