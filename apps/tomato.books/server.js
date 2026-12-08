@@ -31,6 +31,12 @@ async function request(ctx, method, path, body) {
     r = await ctx.fetch(base(ctx) + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (e) {
     if (e.code) throw e;
+    // 主机名解析不到：多半是 NAS 上下载器没跟宿主一起起（.env 少了 COMPOSE_PROFILES=tomato），或者地址填错了。
+    // The host name does not resolve: usually the downloader was not started with the host on the NAS (.env lacks
+    // COMPOSE_PROFILES=tomato), or the address is wrong.
+    if (e.cause?.code === "ENOTFOUND" || e.cause?.code === "EAI_AGAIN") {
+      throw fail("找不到番茄下载器（" + new URL(base(ctx)).hostname + "）。用 NAS 一起启动的：在 .env 里加 COMPOSE_PROFILES=tomato，再运行 docker compose up -d；用自己已有下载器的：检查番茄书库设置里的地址");
+    }
     throw fail("连不上番茄下载器：" + (e.cause?.code || e.message));
   }
   // 2.5 起下载器只认白名单里的主机名，不在里面回 403 “host is not allowed”，别说成密码不对。/ From 2.5 the

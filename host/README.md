@@ -37,7 +37,8 @@ ARM NAS boxes and cloud servers, Apple silicon Macs are arm64). 32-bit ARM is no
    - `HOST_PORT`：面板端口，默认 8090，被占用才换。/ The panel port, 8090 unless taken.
    - `PUID` / `PGID`：宿主运行用的用户，启动时自动把 `data` 的属主改成它，不用手动改权限；想在 NAS 上直接改 `data` 里的文件就填 `id` 命令显示的 `uid`、`gid`（群晖一般 1026 和 100）。/ The user the host runs as; `data` is handed to it on start. To edit `data` on the NAS yourself, use the `uid` and `gid` from `id` (usually 1026 and 100 on Synology).
    - `TZ`：时区，定时任务和睡眠时段按它算。/ The time zone for schedules and sleep windows.
-   - 可选再加：`LAN_ADDRESS=<NAS 局域网 IP>`（局域网直连，见下文）、`COMPOSE_PROFILES=tomato`（番茄下载器）。/ Optional extras: `LAN_ADDRESS=<NAS LAN IP>` (LAN direct, below) and `COMPOSE_PROFILES=tomato` (the Tomato downloader).
+   - `COMPOSE_PROFILES=tomato`：顺带启动番茄下载器，例子里默认就有；用不到番茄书库就删掉。/ Also starts the Tomato downloader; it is in the example by default, delete it if you do not use the Tomato app.
+   - 可选再加：`LAN_ADDRESS=<NAS 局域网 IP>`（局域网直连，见下文）。/ Optional extra: `LAN_ADDRESS=<NAS LAN IP>` (LAN direct, below).
 
    以后改了 `.env` 要再执行 `docker compose up -d` 才生效。/ After editing `.env` later, run `docker compose up -d` again.
 
@@ -193,16 +194,17 @@ pairing.
 
 “番茄书库”应用（`apps/tomato.books`）要一个 [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader)。两种用法：
 
-- **跟宿主一起起**：`.env` 里写 `COMPOSE_PROFILES=tomato`，再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。下载器默认跟官方最新版，升级宿主时的 `docker compose pull` 会一起更新它；想固定版本，在 `.env` 里写 `DOWNLOADER_VERSION=v2.5.1-musl` 这样的标签。
-- **用已有的**：比如 Treader 那套番茄服务器，就不用开 `tomato`。在面板“应用 › 番茄书库 › 设置”里把地址改成它的地址（连 Treader 的 hub 就再填 hub 的密码）。这样 Treader、安卓 App 和 TreaderOS 共用一个书库。下载器 2.5 起只认白名单里的主机名：地址用 IP 不用管；用主机名或域名的，要在下载器的 `TOMATO_WEB_ALLOWED_HOSTS` 里加上它（不带端口），否则应用会提示“番茄下载器不认这个地址”。
+- **跟宿主一起起**（默认）：`.env` 里有 `COMPOSE_PROFILES=tomato`（例子里默认就有；以前照旧例子建的 `.env` 没有这行，要自己加），再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。下载器默认跟官方最新版，升级宿主时的 `docker compose pull` 会一起更新它；想固定版本，在 `.env` 里写 `DOWNLOADER_VERSION=v2.5.1-musl` 这样的标签。
+- **用已有的**：比如 Treader 那套番茄服务器，就把 `.env` 里的 `COMPOSE_PROFILES=tomato` 删掉。在面板“应用 › 番茄书库 › 设置”里把地址改成它的地址（连 Treader 的 hub 就再填 hub 的密码）。这样 Treader、安卓 App 和 TreaderOS 共用一个书库。下载器 2.5 起只认白名单里的主机名：地址用 IP 不用管；用主机名或域名的，要在下载器的 `TOMATO_WEB_ALLOWED_HOSTS` 里加上它（不带端口），否则应用会提示“番茄下载器不认这个地址”。
 
-The Tomato app (`apps/tomato.books`) needs a Tomato-Novel-Downloader. Either start one with the host:
-`COMPOSE_PROFILES=tomato` in `.env`, then `docker compose up -d`, which also
+The Tomato app (`apps/tomato.books`) needs a Tomato-Novel-Downloader. Either start one with the host (the default):
+`COMPOSE_PROFILES=tomato` in `.env` (in the example by default; an `.env` made from the older example lacks it, so add
+it), then `docker compose up -d`, which also
 pulls the official image; it stays inside the compose network with no published port and keeps books in
 `data/tomato/books`, and the app's default address `http://tomato-downloader:18423` needs no change. It follows the
 official latest release, so the `docker compose pull` of a host upgrade updates it too; to pin one, set a tag such as
 `DOWNLOADER_VERSION=v2.5.1-musl` in `.env`. Or use one you
-already run, such as Treader's Tomato server: leave `tomato` off and set its address (plus the hub password for
+already run, such as Treader's Tomato server: delete `COMPOSE_PROFILES=tomato` from `.env` and set its address (plus the hub password for
 Treader's hub) under Apps › Tomato › Settings in the panel, so Treader, the Android app and TreaderOS share one
 library. From 2.5 the downloader accepts only listed host names: an IP address needs nothing, but a host or domain
 name must be added to the downloader's `TOMATO_WEB_ALLOWED_HOSTS` (without the port), or the app reports that the

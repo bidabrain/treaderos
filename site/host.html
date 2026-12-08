@@ -168,7 +168,8 @@ vi .env</code></pre>
 HOST_PORT=8090
 PUID=1000
 PGID=1000
-TZ=Asia/Shanghai</code></pre>
+TZ=Asia/Shanghai
+COMPOSE_PROFILES=tomato</code></pre>
     <ul>
       <li lang="zh"><code>ADMIN_PASSWORD</code>（<b>必填</b>）：登录面板的密码，换成只有你知道的，建议 12 位以上，用字母和数字（别用空格、<code>$</code>、<code>#</code>）。不填的话宿主起不来。</li>
       <li lang="en"><code>ADMIN_PASSWORD</code> (<b>required</b>): the panel password. Pick your own, 12+ characters of letters and digits (no spaces, <code>$</code> or <code>#</code>). The host will not start without it.</li>
@@ -179,13 +180,13 @@ TZ=Asia/Shanghai</code></pre>
       <li lang="zh"><code>TZ</code>（可不改）：时区，定时拉内容和睡眠时段按它算；在国内保持 <code>Asia/Shanghai</code>。</li>
       <li lang="en"><code>TZ</code> (optional): the time zone that schedules and sleep windows follow, such as <code>Asia/Shanghai</code> or <code>Europe/London</code>.</li>
     </ul>
-    <p lang="zh">下面两项默认没有，用到时再加一行：</p>
-    <p lang="en">Two more are absent by default; add a line when you need them:</p>
+    <p lang="zh">下面两项：番茄下载器例子里默认就有，局域网直连要用时再加一行：</p>
+    <p lang="en">Two more: the Tomato downloader is in the example by default; add the LAN line when you need it:</p>
     <ul>
       <li lang="zh"><code>LAN_ADDRESS=192.168.1.20</code>：换成 NAS 的局域网 IP，设备和 NAS 在同一个 Wi-Fi 时直接连过来，比走外网快很多。不填也能用，只是慢一些。</li>
       <li lang="en"><code>LAN_ADDRESS=192.168.1.20</code>: the NAS's LAN IP, so devices on the same Wi-Fi connect directly, much faster than going outside. Without it everything still works, only slower.</li>
-      <li lang="zh"><code>COMPOSE_PROFILES=tomato</code>：顺带启动番茄下载器（见下一步的说明）。</li>
-      <li lang="en"><code>COMPOSE_PROFILES=tomato</code>: also start the Tomato downloader (see the next step).</li>
+      <li lang="zh"><code>COMPOSE_PROFILES=tomato</code>：顺带启动番茄下载器（见下一步的说明），默认就有；用不到番茄书库就删掉这一行。以前照旧例子建的 <code>.env</code> 没有这行，番茄书库会提示找不到下载器，加上即可。</li>
+      <li lang="en"><code>COMPOSE_PROFILES=tomato</code>: also start the Tomato downloader (see the next step); present by default, delete the line if you do not use the Tomato app. An <code>.env</code> made from the older example lacks it, and the Tomato app then cannot find the downloader; add it.</li>
     </ul>
     <p class="note" lang="zh">以后改了 <code>.env</code>，再执行一次 <code>docker compose up -d</code> 才会生效。</p>
     <p class="note" lang="en">After changing <code>.env</code> later, run <code>docker compose up -d</code> again for it to take effect.</p>
@@ -217,8 +218,8 @@ docker compose up -d</code></pre>
     </ol>
     <p class="note" lang="zh">飞牛上 <code>docker compose</code> 读的是项目文件夹里的 <code>.env</code>，所以它一定要和 <code>docker-compose.yml</code> 在同一个文件夹。习惯命令行的话，在“系统设置”里打开 SSH，登录后照上面的命令做，效果一样（需要时在命令前加 <code>sudo</code>）。</p>
     <p class="note" lang="en">On fnOS, <code>docker compose</code> reads <code>.env</code> from the project folder, so keep it next to <code>docker-compose.yml</code>. If you prefer a terminal, turn on SSH in system settings and run the commands above (with <code>sudo</code> if needed); the result is the same.</p>
-    <p class="note" lang="zh">要“番茄书库”的话，可以让番茄下载器跟宿主一起起：<code>.env</code> 里加一行 <code>COMPOSE_PROFILES=tomato</code> 再 <code>docker compose up -d</code>。一起起的下载器跟官方最新版，升级宿主时会一起更新。已经有番茄下载器的，在第 07 步填它的地址就行；它是 2.5 以上的版本、地址又用的是主机名或域名（不是 IP）时，要在下载器的 <code>TOMATO_WEB_ALLOWED_HOSTS</code> 里加上这个名字（不带端口）。</p>
-    <p class="note" lang="en">For the Tomato library, start the Tomato downloader with the host: add <code>COMPOSE_PROFILES=tomato</code> to <code>.env</code>, then <code>docker compose up -d</code>. The downloader started this way follows the official latest release and updates with the host. If you already run one, set its address in step 07; for version 2.5 or later reached by a host or domain name (not an IP), add that name to the downloader's <code>TOMATO_WEB_ALLOWED_HOSTS</code> (without the port).</p>
+    <p class="note" lang="zh">“番茄书库”要的番茄下载器默认跟宿主一起起（<code>.env</code> 里的 <code>COMPOSE_PROFILES=tomato</code>）。一起起的下载器跟官方最新版，升级宿主时会一起更新。已经有番茄下载器的，删掉 <code>.env</code> 里那一行，在第 07 步填它的地址；它是 2.5 以上的版本、地址又用的是主机名或域名（不是 IP）时，要在下载器的 <code>TOMATO_WEB_ALLOWED_HOSTS</code> 里加上这个名字（不带端口）。</p>
+    <p class="note" lang="en">The Tomato downloader for the Tomato library starts with the host by default (<code>COMPOSE_PROFILES=tomato</code> in <code>.env</code>). The downloader started this way follows the official latest release and updates with the host. If you already run one, delete that line from <code>.env</code> and set its address in step 07; for version 2.5 or later reached by a host or domain name (not an IP), add that name to the downloader's <code>TOMATO_WEB_ALLOWED_HOSTS</code> (without the port).</p>
   </div>
 </section>
 
