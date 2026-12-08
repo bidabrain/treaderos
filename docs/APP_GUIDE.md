@@ -123,7 +123,7 @@ apps/my.hello/
 | `panel.functions` | 应用在宿主面板上有自己的一页：`server.js` 导出 `panel(ctx)` 给积木，这里列按钮能调的函数（见 5.2） |
 | `schedule` | 宿主按时调的函数（见 5.3） |
 | `upload.functions` | 手机上传的文件收完后宿主调的函数（见 `ctx.upload`） |
-| `clients` | 可选。配套的手机客户端，比如 `{"android": "<APK 的 https 地址>"}`：应用商店详情页多一个“下载安卓客户端”按钮。设备和宿主不读它。手机客户端怎么连宿主见 `apps/tools.receipts`（像设备一样配对，只碰自己的应用） |
+| `clients` | 可选。配套的手机客户端，比如 `{"android": "<APK 的 https 地址>"}`：应用商店详情页多一个“下载安卓客户端”按钮。设备和宿主不读它。手机客户端怎么做见 5.5 |
 
 ### 2.2.1 应用商店 / App store
 
@@ -755,6 +755,67 @@ export async function input(ctx, { ev, seq, caps }) {
 | `s.mapInput(ev)` | 把设备的输入事件换回内容源的坐标（反着转 `rotate`） |
 | `s.reset()` | 下一帧发关键帧 |
 
+### 5.5 手机客户端 / Companion phone apps
+
+有些事墨水屏不擅长：拍照、在外面随手记、打一大段字。这时可以给应用配一个手机客户端：**手机采集，宿主存着、做重活，墨水屏翻看**。三端说的是同一个应用，宿主是唯一的正本。完整的例子是 `apps/tools.receipts`（收据夹）和它的安卓客户端 `clients/tools.receipts/android/`：手机拍收据、拉正、去阴影后传到宿主，设备上按月份翻看。
+
+Some jobs suit a phone better than e-ink: taking photos, jotting things down on the go, typing a lot. An app can come with a companion phone client: **the phone captures, the host keeps the data and does the heavy work, the e-ink device browses**. All three are one app, and the host holds the only master copy. The full example is `apps/tools.receipts` and its Android client in `clients/tools.receipts/android/`.
+
+**宿主不用改。** 手机客户端走的就是设备用的那套接口（`/v1`），宿主分不出来这是手机还是墨水屏。
+
+**放在哪**：应用还是 `apps/<id>/`；客户端放 `clients/<id>/android/`（以后有 iOS 就是 `clients/<id>/ios/`），自己的构建、自己的版本号，和固件、宿主、应用包都不相干。manifest 里写 `"clients": {"android": "<APK 的 https 地址>"}`，应用商店详情页就多一个“下载安卓客户端”按钮；设备上也可以把这个地址做成二维码。
+
+#### 配对
+
+和墨水屏设备一样配对，在宿主面板“设备”页批准：
+
+1. 设备上的应用显示一个二维码，里面是宿主地址（设备调宿主时 `ctx.device.base` 给的就是它连宿主用的地址；收据夹用自定义链接 `treaderos-receipts://pair?host=…&lan=…`，手机扫了直接打开客户端）。
+2. 手机 `POST /v1/pair/start`，body `{name, model}`，回 `{pairId, code, …}`，把 `code` 显示出来让人去面板上对。
+3. 手机每隔两三秒 `POST /v1/pair/poll`，body `{pairId}`：202 是还在等，200 是批准了（回 `token` 和设备 id），410 是被拒或过期。
+4. 以后每个请求带 `Authorization: Bearer <token>`。回 401 说明在面板上被解除配对了，让用户重新配对。
+
+令牌要加密存（安卓用 Android Keystore 的密钥加密），不进系统备份。
+
+#### 只碰自己的应用
+
+宿主发给手机的是**完整的设备令牌**：拿着它能调这台宿主上任何应用的设备函数。宿主不会替你限制，所以客户端自己要守住边界：所有请求发出前和白名单比一遍，应用 id 写死，名单外的直接拦下。收据夹的白名单（`Api.kt`）：
+
+```
+/v1/pair/start   /v1/pair/poll
+/v1/lan          /v1/lan/ping
+/v1/apps/tools.receipts/call/<函数>
+/v1/apps/tools.receipts/up/<口令>
+/v1/apps/tools.receipts/blob/<sha>
+```
+
+在说明里也要讲清楚：这条限制只在客户端里，手机丢了要去面板上解除配对。
+
+The host hands the phone a full device token that could call any app's device functions. The host does not narrow it, so the client must: check every request against a hard-coded allow-list for its own app id, and tell users to unpair a lost phone in the panel.
+
+#### 调用、上传、下载
+
+| 做什么 | 怎么做 |
+| --- | --- |
+| 调函数 | `POST /v1/apps/<id>/call/<fn>`，body `{args}`，回 `{result}`；出错回 `{error}`（就是 `server.js` 抛的 `e.message`）。函数要列在 `remote.functions`。宿主那边 `ctx.via` 是 `"device"`，`ctx.device.id` 是这台手机 |
+| 传文件 | 两步。先调自己的函数（比如 `newUpload`），里面 `ctx.upload.create({fn: "ingest", exts: [".jpg"], …})` 拿一次性口令，返回 `path`；再 `POST <path>?name=<文件名>`，body 是文件本身。宿主收完调 `ingest(ctx, {file, name, size})` |
+| 取文件 | 函数返回 `ctx.blob.put(…)` 的 `{$blob}`，手机 `GET /v1/apps/<id>/blob/<sha>`，要带令牌 |
+| 局域网直连 | 配对后 `GET /v1/lan` 拿 `{port, addrs, cert}`，**只认这张自签名证书**（钉住），`GET /v1/lan/ping` 通了就走局域网，失败马上退回外网地址 |
+
+上传有几个坑：
+
+- **上传接口不回你的 id**：`POST /up/…` 只回 `{ok, message}`（`message` 是 `ingest` 返回的 `message`）。要拿到新记录的 id，客户端给每个文件一个自己的唯一号（收据夹叫 `cid`），`newUpload` 时带上；传完再用同一个唯一号调一次 `newUpload`，宿主认出已经收过，回 `{exists, id}`。这也顺便解决了重传：断网重试不会多出一条。
+- **`ingest` 不知道是哪台手机传的**：它被调时 `ctx.via` 是 `"upload"`，没有设备信息。要带过去的东西（唯一号、手机填的备注）在 `newUpload` 里按口令存进 `ctx.kv`，`ingest` 按文件名里的口令取出来。
+- **口令是一次性的、会过期**：开始收就作废。传到一半断了，重新调 `newUpload` 拿新口令；`POST` 回 410 也是重新拿。
+- **从外网隧道一次最多 100 MB**：照片在手机上先缩好再传。收据夹的原图是第二次单独传（`kind: "orig"`），默认只在 Wi-Fi 下传。
+
+#### 手机端的数据
+
+和设备一样离线优先：列表、缩略图、看过的整图都缓存在手机上，打开先显示缓存，再去宿主取新的。多端怎么同步见第 7 节“多端同步”。拍好的东西先进 App 私有目录的上传队列，宿主确认收到前不删（安卓用 WorkManager，有网就传、断了按退避重试）。
+
+#### 发布
+
+每个客户端一个签名密钥，丢了以后的版本就没法覆盖安装，要另外备份。仓库里的写法见 `.github/workflows/client-receipts-android.yml`：打 tag `<名字>-android-v<版本>` 时编签名的 APK，发这个版本的 Release，同时把固定 tag `<名字>-android-latest` 换成它、文件名固定——manifest 的 `clients.android` 填这个固定地址，就永远指向最新版。新加一个客户端：复制这个工作流，改目录、tag 前缀、APK 文件名和 Secret 名；生成自己的 keystore，base64 后放进 Secret（用 `base64 -w0 <文件> | gh secret set <名字>`，别用 PowerShell 5.1 管道，会带进多余字符）；再把新工作流加进 `firmware.yml` 的 `paths-ignore`。**先发 APK 再合并应用**，不然商店里的下载按钮会先 404 一阵。
+
 ## 6. 文件放在哪 / Where files live
 
 ### 6.1 TF 卡
@@ -818,6 +879,7 @@ data/                        ← compose 里挂进容器的 /data
 - **删东西要确认**：删书、删漫画、卸载都先弹 `dialog`，说清楚删了找不回来。
 - **按时拉内容**：放进 `schedule`，间隔、开关、睡眠时段做成设置项让用户改；设备上的“刷新”只是立刻多拉一次。
 - **内容流列表**：用 `post` 卡片。缩略图让宿主裁好转灰度（`ctx.image.gray`，`fit: "cover"`；左边封面 300×400，正文下面的图 480×310），设备后台取、存进打包缓存 `data:thumbs.pack#<id>`（见 3.6，不要一张一个文件），每取到一批重画一次。固件有 `remote.unpack` 时一批 8 张：`server.js` 的 `thumbs({items})` 三路同时取图、打成一个 zip 存成十分钟的短期 blob（`ctx.blob.put(zip, type, {ttl: 600})`，宿主到期自己删，设备不用再来说一声），设备 `remote.unpack` 一次存完，先取眼前这一页附近的（`ui.page()`）；老固件退回一张张 `thumb` / `thumbDone`。完整写法见 `apps/xhs.notes`。点开一条照样用 `tabs` 分“图片 N | 正文 | 评论 N”，评论用 `post` 加 `avatar: false`。
+- **多端同步**（设备、手机、面板都能改同一批数据时）：宿主是正本，每条改动发一个递增的序号；各端存着自己同步到哪个序号，调 `list({since})` 只取之后的。删除不能直接没了，要留一条删除记录（id 加序号），留一段时间（收据夹 180 天），各端先应用删除再应用新数据；某一端太久没同步、删除记录已经清掉了，就回 `reset` 让它整个重取。收藏这类标记也存在宿主上，各端读同一份；离线时点的先排队，联网再交。缓存各端自己管（设备卡小、手机大，上限不一样），但都按“最久没看的先删、收藏的不删”。完整写法见 `apps/tools.receipts`。
 - **关注列表、登录**：放在宿主面板页（5.2），列表存在 `ctx.kv`；用 WebDAV 备份的写法见 `apps/xhs.notes/dav.js`（小红书、微博的备份文件和 Treader 同名同格式，能互相恢复）。
 
 ---
@@ -828,4 +890,4 @@ data/                        ← compose 里挂进容器的 /data
 2. 有 `server.js` 的：在宿主面板上传；设备同步。只有设备端的：也可以直接发 `.tpk`，用户 Wi-Fi 安装或拷进 `Apps/.inbox/`。
 3. 想让它出现在全新安装的卡里：把包打进仓库的 `sdcard/Apps/.inbox/`，并更新 `sdcard/README.md`。
 
-仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books`（宿主下载 + blob + 封面）、`apps/weread.web`（共享浏览器里记网页画的字、宿主下载队列分批用浏览器、面板页管下载）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）。
+仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books`（宿主下载 + blob + 封面）、`apps/weread.web`（共享浏览器里记网页画的字、宿主下载队列分批用浏览器、面板页管下载）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）、`apps/tools.receipts`（安卓手机客户端、多端同步和收藏、面板改数据、WebDAV 备份）。
