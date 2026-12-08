@@ -25,15 +25,35 @@ val releaseKeystore = file(System.getenv("HOST_KEYSTORE") ?: "${System.getProper
 
 /* ---- 下载的依赖 / Downloaded dependencies ---- */
 
-// nodejs-mobile（官方，Node 18）和番茄下载器安卓版（MIT），版本和 SHA-256 写死，验证过再升级。
-// nodejs-mobile (official, Node 18) and the Tomato downloader's Android build (MIT), pinned by version and SHA-256;
-// upgrade only after checking.
+// nodejs-mobile（官方，Node 18）版本和 SHA-256 写死，验证过再升级。/ nodejs-mobile (official, Node 18) is pinned by
+// version and SHA-256; upgrade only after checking.
 val nodeMobileVersion = "18.20.4"
 val nodeMobileUrl = "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v$nodeMobileVersion/nodejs-mobile-v$nodeMobileVersion-android.zip"
 val nodeMobileSha = "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af"
-val tomatoVersion = "2.4.18"
-val tomatoUrl = "https://github.com/zhongbai2333/Tomato-Novel-Downloader/releases/download/v$tomatoVersion/TomatoNovelDownloader-Android_arm64-v$tomatoVersion"
-val tomatoSha = "a5647510ea76d3175e0f3d728b04b0aec158e124576f52508ae780a143bf7604"
+
+// 番茄下载器安卓版（MIT）跟上游最新发布：编译时问 GitHub 最新版本和这个文件的 SHA-256，下载后照样校验。
+// 环境变量 TOMATO_VERSION（如 2.5.1）指定版本；GITHUB_TOKEN 有就带上，免得匿名查询被限次。
+// The Tomato downloader's Android build (MIT) follows upstream's latest release: the build asks GitHub for the newest
+// version and the file's SHA-256, and checks the download against it. TOMATO_VERSION (such as 2.5.1) picks a version;
+// GITHUB_TOKEN, when set, is sent so anonymous lookups are not rate-limited.
+data class TomatoRelease(val version: String, val url: String, val sha: String)
+
+fun tomatoRelease(): TomatoRelease {
+    val want = System.getenv("TOMATO_VERSION")?.trim()?.removePrefix("v").orEmpty()
+    val api = "https://api.github.com/repos/zhongbai2333/Tomato-Novel-Downloader/releases/" +
+        if (want.isEmpty()) "latest" else "tags/v$want"
+    val conn = URI(api).toURL().openConnection()
+    conn.setRequestProperty("Accept", "application/vnd.github+json")
+    System.getenv("GITHUB_TOKEN")?.takeIf { it.isNotBlank() }?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
+    val rel = groovy.json.JsonSlurper().parseText(conn.getInputStream().use { it.readBytes().toString(Charsets.UTF_8) }) as Map<*, *>
+    val version = (rel["tag_name"] as String).removePrefix("v")
+    val asset = (rel["assets"] as List<*>).map { it as Map<*, *> }
+        .firstOrNull { it["name"] == "TomatoNovelDownloader-Android_arm64-v$version" }
+        ?: throw GradleException("Tomato $version: no Android arm64 build in the release")
+    val sha = (asset["digest"] as? String)?.removePrefix("sha256:")
+        ?: throw GradleException("Tomato $version: the release gives no SHA-256")
+    return TomatoRelease(version, asset["browser_download_url"] as String, sha)
+}
 
 val downloads = layout.buildDirectory.dir("downloads")
 val nodeDir = layout.buildDirectory.dir("generated/nodejs-mobile")
@@ -89,8 +109,13 @@ val nodeMobile = tasks.register("nodeMobile") {
 // emulator runs it through its ARM translation.
 val tomatoBinary = tasks.register("tomatoBinary") {
     outputs.dir(jniDir.map { it.dir("tomato") })
+    // 每次都问一遍最新版本（下过的同一版本按 SHA-256 直接复用，不重下）。/ Ask for the latest version every build (a
+    // version already downloaded is reused by its SHA-256, not fetched again).
+    outputs.upToDateWhen { false }
     doLast {
-        val bin = fetch(tomatoUrl, tomatoSha, "tomato-$tomatoVersion")
+        val rel = tomatoRelease()
+        logger.lifecycle("Tomato downloader ${rel.version}")
+        val bin = fetch(rel.url, rel.sha, "tomato-${rel.version}")
         for (abi in listOf("arm64-v8a", "x86_64")) {
             val target = jniDir.get().file("tomato/$abi/libtomato.so").asFile
             target.parentFile.mkdirs()

@@ -217,8 +217,8 @@ docker compose up -d</code></pre>
     </ol>
     <p class="note" lang="zh">飞牛上 <code>docker compose</code> 读的是项目文件夹里的 <code>.env</code>，所以它一定要和 <code>docker-compose.yml</code> 在同一个文件夹。习惯命令行的话，在“系统设置”里打开 SSH，登录后照上面的命令做，效果一样（需要时在命令前加 <code>sudo</code>）。</p>
     <p class="note" lang="en">On fnOS, <code>docker compose</code> reads <code>.env</code> from the project folder, so keep it next to <code>docker-compose.yml</code>. If you prefer a terminal, turn on SSH in system settings and run the commands above (with <code>sudo</code> if needed); the result is the same.</p>
-    <p class="note" lang="zh">要“番茄书库”的话，可以让番茄下载器跟宿主一起起：<code>.env</code> 里加一行 <code>COMPOSE_PROFILES=tomato</code> 再 <code>docker compose up -d</code>。已经有番茄下载器的，在第 07 步填它的地址就行。</p>
-    <p class="note" lang="en">For the Tomato library, start the Tomato downloader with the host: add <code>COMPOSE_PROFILES=tomato</code> to <code>.env</code>, then <code>docker compose up -d</code>. If you already run one, just set its address in step 07.</p>
+    <p class="note" lang="zh">要“番茄书库”的话，可以让番茄下载器跟宿主一起起：<code>.env</code> 里加一行 <code>COMPOSE_PROFILES=tomato</code> 再 <code>docker compose up -d</code>。一起起的下载器跟官方最新版，升级宿主时会一起更新。已经有番茄下载器的，在第 07 步填它的地址就行；它是 2.5 以上的版本、地址又用的是主机名或域名（不是 IP）时，要在下载器的 <code>TOMATO_WEB_ALLOWED_HOSTS</code> 里加上这个名字（不带端口）。</p>
+    <p class="note" lang="en">For the Tomato library, start the Tomato downloader with the host: add <code>COMPOSE_PROFILES=tomato</code> to <code>.env</code>, then <code>docker compose up -d</code>. The downloader started this way follows the official latest release and updates with the host. If you already run one, set its address in step 07; for version 2.5 or later reached by a host or domain name (not an IP), add that name to the downloader's <code>TOMATO_WEB_ALLOWED_HOSTS</code> (without the port).</p>
   </div>
 </section>
 

@@ -33,6 +33,11 @@ async function request(ctx, method, path, body) {
     if (e.code) throw e;
     throw fail("连不上番茄下载器：" + (e.cause?.code || e.message));
   }
+  // 2.5 起下载器只认白名单里的主机名，不在里面回 403 “host is not allowed”，别说成密码不对。/ From 2.5 the
+  // downloader answers 403 "host is not allowed" for a host name outside its list; do not call that a wrong password.
+  if (r.status === 403 && /host is not allowed/i.test(await r.clone().text().catch(() => ""))) {
+    throw fail("番茄下载器不认这个地址：在下载器的 TOMATO_WEB_ALLOWED_HOSTS 里加上这个主机名（不带端口），或者改用 IP 地址");
+  }
   if (r.status === 401 || r.status === 403) throw fail("番茄下载器密码不对");
   if (r.status === 429) throw fail("番茄下载器忙，稍后再试");
   if (!r.ok) throw fail(`番茄下载器出错（${r.status}）`);

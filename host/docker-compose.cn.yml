@@ -52,9 +52,11 @@ services:
   # The Tomato downloader: only for the host inside the compose network, no published port; the Tomato app's settings
   # default to http://tomato-downloader:18423. The container name differs from Treader's set, so both can run.
   tomato-downloader:
-    # 官方镜像，固定版本号，验证过再升级（和 Treader 那套一样）。/ The official image, pinned; upgrade only after
-    # checking (same as Treader's set).
-    image: dockerproxy.cool/zhongbai233/tomato-novel-downloader-webui:${DOWNLOADER_VERSION:-v2.4.18-musl}
+    # 官方镜像，默认跟最新版：升级宿主时的 docker compose pull 会一起拉新的下载器。想固定版本就在 .env 里写
+    # DOWNLOADER_VERSION=v2.5.1-musl 这样的标签。/ The official image, following the latest release by default: the
+    # docker compose pull of a host upgrade fetches the new downloader too. To pin one, set a tag such as
+    # DOWNLOADER_VERSION=v2.5.1-musl in .env.
+    image: dockerproxy.cool/zhongbai233/tomato-novel-downloader-webui:${DOWNLOADER_VERSION:-latest-musl}
     container_name: treaderos-tomato
     profiles: ["tomato"]
     restart: unless-stopped
@@ -63,6 +65,10 @@ services:
     command: ["--server", "--data-dir", "/data"]
     environment:
       TOMATO_WEB_ADDR: 0.0.0.0:18423
+      # 2.5 起下载器只认白名单里的主机名，宿主按容器名 tomato-downloader 访问它，要放行（用 IP 访问不用配）。
+      # From 2.5 the downloader accepts only listed host names; the host reaches it by the container name
+      # tomato-downloader, so allow that (IP addresses need no entry).
+      TOMATO_WEB_ALLOWED_HOSTS: tomato-downloader
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       - ./data/tomato:/data

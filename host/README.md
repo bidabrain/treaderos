@@ -193,16 +193,20 @@ pairing.
 
 “番茄书库”应用（`apps/tomato.books`）要一个 [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader)。两种用法：
 
-- **跟宿主一起起**：`.env` 里写 `COMPOSE_PROFILES=tomato`，再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。
-- **用已有的**：比如 Treader 那套番茄服务器，就不用开 `tomato`。在面板“应用 › 番茄书库 › 设置”里把地址改成它的地址（连 Treader 的 hub 就再填 hub 的密码）。这样 Treader、安卓 App 和 TreaderOS 共用一个书库。
+- **跟宿主一起起**：`.env` 里写 `COMPOSE_PROFILES=tomato`，再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。下载器默认跟官方最新版，升级宿主时的 `docker compose pull` 会一起更新它；想固定版本，在 `.env` 里写 `DOWNLOADER_VERSION=v2.5.1-musl` 这样的标签。
+- **用已有的**：比如 Treader 那套番茄服务器，就不用开 `tomato`。在面板“应用 › 番茄书库 › 设置”里把地址改成它的地址（连 Treader 的 hub 就再填 hub 的密码）。这样 Treader、安卓 App 和 TreaderOS 共用一个书库。下载器 2.5 起只认白名单里的主机名：地址用 IP 不用管；用主机名或域名的，要在下载器的 `TOMATO_WEB_ALLOWED_HOSTS` 里加上它（不带端口），否则应用会提示“番茄下载器不认这个地址”。
 
 The Tomato app (`apps/tomato.books`) needs a Tomato-Novel-Downloader. Either start one with the host:
 `COMPOSE_PROFILES=tomato` in `.env`, then `docker compose up -d`, which also
 pulls the official image; it stays inside the compose network with no published port and keeps books in
-`data/tomato/books`, and the app's default address `http://tomato-downloader:18423` needs no change. Or use one you
+`data/tomato/books`, and the app's default address `http://tomato-downloader:18423` needs no change. It follows the
+official latest release, so the `docker compose pull` of a host upgrade updates it too; to pin one, set a tag such as
+`DOWNLOADER_VERSION=v2.5.1-musl` in `.env`. Or use one you
 already run, such as Treader's Tomato server: leave `tomato` off and set its address (plus the hub password for
 Treader's hub) under Apps › Tomato › Settings in the panel, so Treader, the Android app and TreaderOS share one
-library.
+library. From 2.5 the downloader accepts only listed host names: an IP address needs nothing, but a host or domain
+name must be added to the downloader's `TOMATO_WEB_ALLOWED_HOSTS` (without the port), or the app reports that the
+downloader does not accept the address.
 
 ## 共享浏览器和远程画面 / Shared browser and remote screen
 

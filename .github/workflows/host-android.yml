@@ -30,6 +30,10 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # 编译时查番茄下载器最新版用，免得匿名查询被限次。/ For looking up the latest Tomato downloader during the build,
+    # so anonymous lookups are not rate-limited.
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     defaults:
       run:
         working-directory: host/android
