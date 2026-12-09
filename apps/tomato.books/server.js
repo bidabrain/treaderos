@@ -329,22 +329,56 @@ export async function status(ctx, { job, bookId }) {
   return { state: "done", title, chapters, blob };
 }
 
-// 检查更新：让下载器扫一遍它书库里的书，返回每本的章节总数。/ Check for updates: have the downloader scan its
-// library and return each book's chapter total.
-export async function updates(ctx) {
+// 检查更新：先让下载器扫一遍它书库里的书，拿每本的章节总数；设备书架上有、下载器书库里没有的书（换了新下载器，
+// 或者书库清过）按书名搜番茄、对上书号拿最新章数。以前只看下载器书库，这些书查不到，一律算“最新”。
+// Check for updates: have the downloader scan its library for each book's chapter total; books on the device shelf
+// that are not in that library (a new downloader, or a cleared library) are searched by title and matched by id for
+// the latest count. Before, only the library was consulted, so those books always looked up to date.
+const UPDATE_BOOKS_MAX = 60;
+
+async function searchTotal(ctx, bookId, title) {
+  const root = await api(ctx, "GET", "/api/search?q=" + encodeURIComponent(title));
+  const hit = (root.items || []).find((it) => String(it.book_id || "") === bookId);
+  return hit ? Number((hit.raw || {}).serial_count) || 0 : 0;
+}
+
+export async function updates(ctx, { books } = {}) {
   let root = await api(ctx, "GET", "/api/updates?start=true");
   const deadline = Date.now() + SCAN_WAIT_MS;
   while (root.running && Date.now() < deadline) {
     await sleep(POLL_MS);
     root = await api(ctx, "GET", "/api/updates?start=false");
   }
-  if (root.running) return { running: true, totals: {} };
   const totals = {};
-  for (const list of [root.updates || [], root.no_updates || []]) {
-    for (const row of list) {
-      const total = Math.max(Number(row.remote_total) || 0, Number(row.local_total) || 0);
-      if (row.book_id && total > 0) totals[String(row.book_id)] = total;
+  if (!root.running) {
+    for (const list of [root.updates || [], root.no_updates || []]) {
+      for (const row of list) {
+        const total = Math.max(Number(row.remote_total) || 0, Number(row.local_total) || 0);
+        if (row.book_id && total > 0) totals[String(row.book_id)] = total;
+      }
     }
   }
-  return { running: false, totals };
+  const missing = [];
+  for (const b of Array.isArray(books) ? books.slice(0, UPDATE_BOOKS_MAX) : []) {
+    const bookId = String((b && b.bookId) || "");
+    const title = String((b && b.title) || "").trim().slice(0, 100);
+    if (/^\d{1,32}$/.test(bookId) && title && !totals[bookId]) missing.push({ bookId, title });
+  }
+  const unknown = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < missing.length) {
+      const { bookId, title } = missing[next++];
+      let total = 0;
+      try {
+        total = await searchTotal(ctx, bookId, title);
+      } catch (e) {
+        ctx.log("按书名查《" + title + "》的章数失败：" + e.message);
+      }
+      if (total > 0) totals[bookId] = total;
+      else unknown.push(bookId);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return { running: !!root.running && !Object.keys(totals).length, totals, unknown };
 }

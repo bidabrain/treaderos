@@ -150,13 +150,17 @@ async function checkUpdates() {
   note = "";
   draw();
   try {
-    const r = await remote.call("updates", {});
+    // 带上书架上的书：下载器书库里没有的（换了新下载器），宿主按书名去查。/ Send the shelf: the host looks up books
+    // missing from the downloader's library (say a new downloader) by title.
+    const shelf = books.filter((b) => b.file).map((b) => ({ bookId: b.bookId, title: b.title }));
+    const r = await remote.call("updates", { books: shelf });
     if (r.running) note = "番茄下载器还在扫描，过一会儿再查";
     else {
       for (const b of books) if (r.totals[b.bookId]) b.remote = r.totals[b.bookId];
       save();
       const n = books.filter((b) => (b.remote || 0) > (b.chapters || 0)).length;
-      note = n ? n + " 本有更新" : "都是最新的";
+      const lost = (r.unknown || []).length;
+      note = (n ? n + " 本有更新" : "都是最新的") + (lost ? "，" + lost + " 本查不到章数" : "");
     }
   } catch (e) {
     note = "检查更新失败：" + e.message;

@@ -272,6 +272,8 @@ test("tomato.books talks to a Tomato downloader set in the app settings", async 
       return send({ ok: true });
     }
     if (u.pathname === "/api/config/full") return send(cfg);
+    if (u.pathname === "/api/search" && u.searchParams.get("q") === "旧书") return send({ items: [{ book_id: "9001", raw: { book_name: "旧书", serial_count: 99 } }, { book_id: "9002", raw: { book_name: "旧书", serial_count: 30 } }] });
+    if (u.pathname === "/api/search" && u.searchParams.get("q") === "别的书") return send({ items: [] });
     if (u.pathname === "/api/search") return send({ items: [{ book_id: "7001", author: "作者甲", raw: { book_name: "测试之书", serial_count: 12, update_status: "0", category: "都市" } }] });
     if (u.pathname === "/api/jobs" && req.method === "POST") return send({ id: 5 });
     if (u.pathname === "/api/jobs") {
@@ -327,6 +329,12 @@ test("tomato.books talks to a Tomato downloader set in the app settings", async 
     assert.equal(await blob.text(), "第一章\n正文");
     r = await call("updates", {});
     assert.equal(r.body.result.totals["7001"], 15);
+    // 下载器书库里没有的书（换了新下载器）按书名搜、对上书号拿章数；搜不到的报回来。/ Books missing from the
+    // downloader's library (a new downloader) are searched by title and matched by id; ones not found come back.
+    r = await call("updates", { books: [{ bookId: "7001", title: "测试之书" }, { bookId: "9002", title: "旧书" }, { bookId: "9003", title: "别的书" }] });
+    assert.equal(r.body.result.totals["7001"], 15);
+    assert.equal(r.body.result.totals["9002"], 30);
+    assert.deepEqual(r.body.result.unknown, ["9003"]);
     assert.ok(seen.every((s) => s.endsWith(" pw1")), "every request carries the password");
     assert.ok(seen.some((s) => s.startsWith("POST /api/jobs/5/format")), "format question answered");
     // manifest 里没写、设置里也没有的主机还是不让访问。/ Hosts in neither the manifest nor the settings stay blocked.
