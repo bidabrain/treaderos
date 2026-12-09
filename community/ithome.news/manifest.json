@@ -1,0 +1,94 @@
+{
+  "id": "ithome.news",
+  "name": {
+    "zh": "IT之家",
+    "en": "IT Home"
+  },
+  "description": {
+    "zh": "IT之家最新和热榜：点开看正文、图片和评论，不要登录",
+    "en": "IT Home's latest and ranking lists with article text, pictures and comments, no sign-in"
+  },
+  "version": "0.1.4",
+  "author": "wex-7",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": [
+    "storage",
+    "remote",
+    "pictures"
+  ],
+  "memory": "1M",
+  "remote": {
+    "functions": [
+      "feed",
+      "article",
+      "images",
+      "inline",
+      "thumb",
+      "thumbDone",
+      "release"
+    ]
+  },
+  "server": {
+    "hosts": [
+      "ithome.com"
+    ]
+  },
+  "settings": [
+    {
+      "key": "s1",
+      "type": "section",
+      "label": "列表"
+    },
+    {
+      "key": "listMax",
+      "type": "number",
+      "label": "每次取几条",
+      "default": 40,
+      "min": 10,
+      "max": 80
+    },
+    {
+      "key": "listTtl",
+      "type": "number",
+      "label": "列表在宿主上缓存几分钟",
+      "default": 3,
+      "min": 1,
+      "max": 60
+    },
+    {
+      "key": "s2",
+      "type": "section",
+      "label": "文章"
+    },
+    {
+      "key": "comments",
+      "type": "number",
+      "label": "每篇显示几条评论",
+      "default": 20,
+      "min": 0,
+      "max": 60
+    },
+    {
+      "key": "maxImages",
+      "type": "number",
+      "label": "每篇最多几张图（看大图时）",
+      "default": 12,
+      "min": 1,
+      "max": 40
+    },
+    {
+      "key": "keep",
+      "type": "number",
+      "label": "宿主上最多留几篇",
+      "default": 200,
+      "min": 20,
+      "max": 1000
+    }
+  ],
+  "panel": {
+    "functions": [
+      "clear"
+    ]
+  }
+}
