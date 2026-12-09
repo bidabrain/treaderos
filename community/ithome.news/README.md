@@ -14,6 +14,8 @@ sign-in and no phone.
   看过的正文存在卡上，下次打开不再联网。
 - 点第一张图进系统看图页，左右翻完整篇；宿主把这些图转成灰度、按一屏一页打成一册 CBZ，下到卡上后翻页不再请求宿主。
 - 三档显示大小（正常、大、特大）都放得下；页面只在进列表、点刷新、进文章时联网，不在后台定时拉。
+- 卡上的缓存有上限：正文、评论和缩略图放在打包缓存里（卡上只有几个段文件，旧的自动轮换掉，没了再向宿主要）；大图包
+  最多留 30 篇、合计 48 MB，旧的先删。
 
 - Only two lists, "Latest" and "Ranking", switched from the header next to the refresh icon, so the switch is there on
   any page. Each entry is a news card: cover on the left (grayed by the host), title, time and comment count on the right.
@@ -26,6 +28,8 @@ sign-in and no phone.
   them into one CBZ at a screen per page, so later page turns need no host call.
 - Fits all three display sizes (normal, large, extra large). The app goes online only when a list is opened, refreshed or
   an article is opened — never on a timer in the background.
+- Card caches are capped: bodies, comments and covers sit in pack caches (a few segment files on the card; old entries
+  rotate out and are fetched again when needed); picture packs keep at most 30 articles and 48 MB, oldest out first.
 
 ## 需要宿主 / Needs the host
 
@@ -37,10 +41,13 @@ with plain requests (no cookies, no browser, no sign-in) and gray-packs the pict
 then "设置 › 从宿主同步应用" on the device.
 
 宿主上留一份短时缓存：文章半小时，列表几分钟（可调）；超过条数上限的老文章连同它的图包一起清掉。面板上的“清空”可以把
-这些缓存和旧图包一次删掉。
+这些缓存和旧图包一次删掉。某篇的图包没做成（图取不到、转不了）时，宿主记下原因，十分钟内设备再点直接显示原因，不会一遍遍
+重新下图。
 
 The host keeps a short-lived cache: articles for half an hour and lists for a few minutes (both adjustable). Old articles
-beyond the count cap are dropped together with their picture packs. "清空" on the host panel deletes all of it.
+beyond the count cap are dropped together with their picture packs. "清空" on the host panel deletes all of it. When an
+article's picture pack fails (pictures unreachable or unconvertible), the host keeps the reason for ten minutes and the
+device shows it at once instead of the pictures being fetched again and again.
 
 ## 登录 / Sign-in
 

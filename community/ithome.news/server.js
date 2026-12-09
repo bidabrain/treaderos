@@ -26,11 +26,16 @@ import { packImages } from "./pack.js";
 const BASE = "https://m.ithome.com";
 // 手机 UA：站上给手机的页面比桌面轻，正文也更干净。/ A phone UA: the mobile pages are lighter and their bodies cleaner.
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const CFG = { listTtl: 3, listMax: 40, maxImages: 12, comments: 20, keep: 200 };
+const DEFAULTS = { listTtl: 3, listMax: 40, maxImages: 12, comments: 20, keep: 200 };
+const CFG = { ...DEFAULTS };
 const ARTICLE_TTL = 30 * 60000;     // 正文缓存半小时 / articles stay half an hour
 const INLINE_TTL = 24 * 3600 * 1000;
+const PACK_FAIL_TTL = 10 * 60000;   // 图包没做成时，十分钟内直接回失败 / a failed picture pack answers "failed" for ten minutes
 
+// 每次都从默认值算起：面板上把某项清空，就回到默认，不沿用上一次的值。/ Start from the defaults each time, so a setting
+// cleared in the panel falls back to its default instead of keeping the last value.
 function useSettings(ctx) {
+  Object.assign(CFG, DEFAULTS);
   const s = (ctx.settings && ctx.settings()) || {};
   for (const k of Object.keys(CFG)) {
     const v = Number(s[k]);
@@ -266,6 +271,7 @@ async function commentsOf(ctx, html, id) {
   const raw = Array.isArray(res.Clist) && res.Clist.length ? res.Clist : res.Hlist || [];
   const list = [];
   for (const c of raw) {
+    if (list.length >= CFG.comments) break;   // 设成 0 就一条都不要 / 0 means none at all
     const m = c.M || c;
     const text = clean(m.C);
     if (!text) continue;
@@ -278,7 +284,6 @@ async function commentsOf(ctx, html, id) {
       floor: clean(m.SF),
       replies,
     });
-    if (list.length >= CFG.comments) break;
   }
   return { comments: list, total: total || Number(res.Hc) || list.length };
 }
@@ -306,6 +311,9 @@ export async function article(ctx, { id } = {}) {
     await save(ctx, st);
   }
   await ctx.kv.set("a:" + id, { at: Date.now(), data });
+  // 正文一到就先在后台转第一张图，设备紧接着来要时多半已经好了。/ Start the first picture in the background right
+  // away, so it is usually ready when the device asks a moment later.
+  if (data.imageUrls.length) ctx.background("in-" + id, () => inline(ctx, { id }).catch(() => {}));
   return data;
 }
 
@@ -313,7 +321,27 @@ export async function article(ctx, { id } = {}) {
 
 const building = new Set();
 
-// 设备点“看大图”：后台把文章里的图转灰度打成 CBZ，设备隔一秒问一次。/ Build the gray CBZ in the background; the device polls.
+// 图包没做成的原因，留 PACK_FAIL_TTL：这段时间里设备再问直接回失败，不会一遍遍重新下图。/ Why a picture pack failed,
+// kept for PACK_FAIL_TTL: while it lasts the device gets "failed" at once instead of the pictures being fetched again
+// and again.
+async function packError(ctx, id) {
+  const errs = (await ctx.kv.get("packErr")) || {};
+  const e = errs[id];
+  return e && Date.now() - (e.at || 0) < PACK_FAIL_TTL ? e.error : "";
+}
+
+async function notePackError(ctx, id, error) {
+  const errs = (await ctx.kv.get("packErr")) || {};
+  const now = Date.now();
+  for (const k of Object.keys(errs)) if (now - (errs[k].at || 0) >= PACK_FAIL_TTL) delete errs[k];
+  errs[id] = { error, at: now };
+  await ctx.kv.set("packErr", errs);
+  ctx.warn("文章 " + id + " 的图包没做成：" + error);
+}
+
+// 设备点“看大图”：后台把文章里的图转灰度打成 CBZ，设备隔一秒半问一次；没做成就记下原因，回 failed。
+// Build the gray CBZ in the background while the device polls every 1.5 s; when it fails, the reason is kept and
+// "failed" goes back.
 export async function images(ctx, { id } = {}) {
   useSettings(ctx);
   id = String(id || "");
@@ -321,30 +349,41 @@ export async function images(ctx, { id } = {}) {
   const packs = (await ctx.kv.get("packs")) || {};
   if (packs[id]) return { state: "done", blob: packs[id].blob, pages: packs[id].pages };
   if (building.has(id)) return { state: "working" };
+  const err = await packError(ctx, id);
+  if (err) return { state: "failed", error: err + "（过几分钟再试）" };
   building.add(id);
   const started = ctx.background("pics-" + id, async () => {
     try {
       const a = (await ctx.kv.get("a:" + id)) || {};
       const urls = a.data ? a.data.imageUrls : a.imageUrls;
       const list = Array.isArray(urls) ? urls : [];
-      if (!list.length) return;
-      const datas = [];
-      for (const u of list.slice(0, CFG.maxImages)) {
-        try {
-          const r = await ctx.fetch(u, { headers: { "user-agent": UA, referer: BASE + "/" } });
-          if (!r.ok) continue;
-          datas.push(Buffer.from(await r.arrayBuffer()));
-        } catch {
-          // 单张取不到就跳过，其余照做。/ Skip a picture that will not load; the rest still go in.
+      if (!list.length) return await notePackError(ctx, id, a.data ? "这篇没有图" : "宿主上没有这篇的正文，先点“重取”");
+      // 同时取 3 张，按原来的顺序放进图包。/ Fetch three at a time, keeping the original order in the pack.
+      const urlsToGet = list.slice(0, CFG.maxImages);
+      const slots = new Array(urlsToGet.length).fill(null);
+      let next = 0;
+      async function worker() {
+        while (next < urlsToGet.length) {
+          const k = next++;
+          try {
+            const r = await ctx.fetch(urlsToGet[k], { headers: { "user-agent": UA, referer: BASE + "/" } });
+            if (r.ok) slots[k] = Buffer.from(await r.arrayBuffer());
+          } catch {
+            // 单张取不到就跳过，其余照做。/ Skip a picture that will not load; the rest still go in.
+          }
         }
       }
-      if (!datas.length) return;
+      await Promise.all([worker(), worker(), worker()]);
+      const datas = slots.filter(Boolean);
+      if (!datas.length) return await notePackError(ctx, id, "图片一张都没取到");
       const { cbz, pages } = await packImages(ctx, datas);
-      if (!pages) return;
+      if (!pages) return await notePackError(ctx, id, "图片都转不了");
       const blob = await ctx.blob.put(cbz, "application/vnd.comicbook+zip");
       const now = (await ctx.kv.get("packs")) || {};
       now[id] = { blob, pages, at: Date.now() };
       await ctx.kv.set("packs", now);
+    } catch (e) {
+      await notePackError(ctx, id, String((e && e.message) || e).slice(0, 80)).catch(() => {});
     } finally {
       building.delete(id);
     }
@@ -355,8 +394,20 @@ export async function images(ctx, { id } = {}) {
 
 // 详情页开头那一张图：文章第一张图转成 684 宽的灰度小图，正文一到就交给设备。/ The first picture at the top of the
 // article page: the first image grayed to 684 wide, handed over as soon as the body lands.
-export async function inline(ctx, { id } = {}) {
+// 同一篇的第一张图同时只转一次：article() 取到正文时就在后台先转，设备来要时接着等同一个结果。/ The first picture of
+// an article is converted once at a time: article() starts it in the background as soon as the body arrives, and the
+// device's request waits on that same result.
+const inlineJobs = new Map();
+
+export function inline(ctx, { id } = {}) {
   id = String(id || "");
+  if (!inlineJobs.has(id)) {
+    inlineJobs.set(id, makeInline(ctx, id).finally(() => inlineJobs.delete(id)));
+  }
+  return inlineJobs.get(id);
+}
+
+async function makeInline(ctx, id) {
   const key = "in:" + id;
   const hit = await ctx.kv.get(key);
   if (hit && Date.now() - (hit.at || 0) < INLINE_TTL) return { blob: hit.blob, total: hit.total };
@@ -388,20 +439,52 @@ export async function release(ctx, { id } = {}) {
 
 /* ---- 列表缩略图 / List covers ---- */
 
+// 一张缩略图：封面裁成 300×200 灰度。/ One cover cropped to a 300x200 gray JPEG.
+async function coverJpg(ctx, url) {
+  const r = await ctx.fetch(url, { headers: { "user-agent": UA, referer: BASE + "/" } });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return ctx.image.gray(Buffer.from(await r.arrayBuffer()), { width: 300, height: 200, fit: "cover", quality: 80 });
+}
+
 export async function thumb(ctx, { id } = {}) {
   const st = await load(ctx);
   const n = st.notes[String(id || "")];
   const url = n ? n.cover : "";
   if (!url) return { blob: null, why: n ? "这条没有图" : "宿主上没有这条" };
   try {
-    const r = await ctx.fetch(url, { headers: { "user-agent": UA, referer: BASE + "/" } });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const jpg = await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { width: 300, height: 200, fit: "cover", quality: 80 });
-    const blob = await ctx.blob.put(jpg, "image/jpeg", { ttl: 3600 });
+    const blob = await ctx.blob.put(await coverJpg(ctx, url), "image/jpeg", { ttl: 3600 });
     return { blob };
   } catch (e) {
     return { blob: null, why: String((e && e.message) || e).slice(0, 80) };
   }
+}
+
+// 一批缩略图（最多 8 张，同时取 3 张）打成一个 zip，条目名 <id>.jpg，设备用 remote.unpack 一次存进打包缓存；zip 是
+// 十分钟的短期 blob，宿主到期自己删。封面地址按编号在宿主的列表里查，不收设备给的网址。
+// A batch of covers (at most 8, three fetched at a time) packed as one zip of <id>.jpg entries, which the device stores
+// into its pack cache in one go with remote.unpack; the zip is a ten-minute blob the host deletes by itself. Cover
+// addresses are looked up by id in the host's lists; no address from the device is used.
+export async function thumbs(ctx, { ids = [] } = {}) {
+  const st = await load(ctx);
+  const list = (Array.isArray(ids) ? ids : []).map((x) => String(x)).filter((x) => /^\d{5,12}$/.test(x)).slice(0, 8);
+  const files = [];
+  const missing = [];
+  let next = 0;
+  async function worker() {
+    while (next < list.length) {
+      const id = list[next++];
+      const url = st.notes[id] ? st.notes[id].cover : "";
+      try {
+        if (!url) throw new Error("没有封面");
+        files.push([id + ".jpg", await coverJpg(ctx, url)]);
+      } catch (e) {
+        missing.push(id);
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  if (!files.length) return { blob: null, missing };
+  return { blob: await ctx.blob.put(ctx.zip(files), "application/zip", { ttl: 600 }), missing };
 }
 
 // 设备把缩略图存到卡上了：宿主这份短期 blob 可以删了。/ The device saved the cover: the host copy can go.
@@ -411,18 +494,18 @@ export async function thumbDone(ctx) {
 
 
 /* ---- 面板 / Panel ---- */
+// 清空：列表、文章、第一张图、图包和失败记录全删，面板上的数字回到 0。/ Clear everything: lists, articles, first
+// pictures, picture packs and failure notes, so the panel counts go back to 0.
 export async function clear(ctx) {
-  const st = await load(ctx);
   const packs = (await ctx.kv.get("packs")) || {};
-  for (const [id, p] of Object.entries(packs)) {
-    await ctx.blob.remove(p.blob).catch(() => {});
-    await ctx.kv.delete("a:" + id).catch(() => {});
-    await ctx.kv.delete("in:" + id).catch(() => {});
+  for (const p of Object.values(packs)) await ctx.blob.remove(p.blob).catch(() => {});
+  for (const k of await ctx.kv.keys()) {
+    if (k.startsWith("a:") || k.startsWith("in:")) await ctx.kv.delete(k).catch(() => {});
   }
   await ctx.kv.set("packs", {});
-  st.lists = { new: { ids: [], at: 0, page: 0, more: true }, hot: { ids: [], at: 0 } };
-  await save(ctx, st);
-  return { ok: true };
+  await ctx.kv.delete("packErr").catch(() => {});
+  await save(ctx, { lists: { new: { ids: [], at: 0, page: 0, more: true }, hot: { ids: [], at: 0 } }, notes: {}, order: [] });
+  return { message: "清好了" };
 }
 
 export async function panel(ctx) {
