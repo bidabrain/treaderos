@@ -313,7 +313,11 @@ export async function status(ctx, { job, bookId }) {
       state: item.state || "queued",
       title,
       chapters,
-      saved: Number(item.progress?.chapter_saved ?? item.progress?.saved ?? 0) || 0,
+      // 下载器 2.x 叫 saved_chapters（以前这里读错了名字，一直是 0）；message 是“等待选择输出格式”之类的说明。
+      // Downloader 2.x calls it saved_chapters (a wrong name was read here before, always 0); message is a note such
+      // as "waiting for a format choice".
+      saved: Number(item.progress?.saved_chapters ?? item.progress?.chapter_saved ?? item.progress?.saved ?? 0) || 0,
+      message: String(item.message || "").slice(0, 80),
     };
   }
   const rel = await findTxt(ctx, title);

@@ -64,7 +64,11 @@ async function downloadOne(id) {
   busy = "《" + book.title + "》：番茄下载器准备中…";
   draw();
   const { job } = await remote.call("prepare", { bookId: id });
-  for (let i = 0; i < 400; i++) {
+  // 换了新下载器时整本书要从头下，长书要很久：只要章数还在涨就一直等，10 分钟没动静才算失败。/ With a new
+  // downloader the whole book is fetched again, which takes long for a big book: wait while the count keeps rising,
+  // and give up only after 10 minutes without progress.
+  let lastSaved = -1, lastMove = Date.now();
+  for (;;) {
     await sleep(3000);
     const st = await remote.call("status", { job, bookId: id });
     if (st.state === "failed") throw new Error("番茄下载器下载失败");
@@ -82,10 +86,15 @@ async function downloadOne(id) {
       save();
       return;
     }
-    busy = "《" + (st.title || book.title) + "》：下载中" + (st.chapters ? "（共 " + st.chapters + " 章）" : "") + "…";
+    if (st.saved !== lastSaved) {
+      lastSaved = st.saved;
+      lastMove = Date.now();
+    } else if (Date.now() - lastMove > 600000) throw new Error("番茄下载器 10 分钟没有进展" + (st.message ? "：" + st.message : ""));
+    const count = st.chapters ? "（" + (st.saved ? st.saved + " / " : "共 ") + st.chapters + " 章）" : "";
+    const what = st.state === "queued" ? "排队中" : "下载中";
+    busy = "《" + (st.title || book.title) + "》：" + what + count + (st.message ? "，" + st.message : "") + "…";
     draw();
   }
-  throw new Error("等太久了");
 }
 
 /* ---- 封面 / Covers ---- */

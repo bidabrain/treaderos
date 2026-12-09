@@ -278,7 +278,7 @@ test("tomato.books talks to a Tomato downloader set in the app settings", async 
     if (u.pathname === "/api/jobs" && req.method === "POST") return send({ id: 5 });
     if (u.pathname === "/api/jobs") {
       checks++;
-      return send({ items: [{ state: checks > 1 ? "done" : "running", title: "测试之书", progress: { chapter_total: 12 }, format_options: checks === 1 ? ["txt", "epub"] : null }] });
+      return send({ items: [{ state: checks > 1 ? "done" : "running", title: "测试之书", progress: { chapter_total: 12, saved_chapters: checks > 1 ? 12 : 4 }, message: checks === 1 ? "等待选择输出格式" : null, format_options: checks === 1 ? ["txt", "epub"] : null }] });
     }
     if (u.pathname === "/api/jobs/5/format") return send({ ok: true });
     if (u.pathname === "/api/library") return send({ running: false, items: [{ kind: "file", ext: "txt", rel_path: "测试之书/测试之书.txt" }] });
@@ -323,6 +323,8 @@ test("tomato.books talks to a Tomato downloader set in the app settings", async 
     assert.equal(seen.filter((s) => s.startsWith("POST /api/config/full")).length, 1);
     r = await call("status", { job, bookId: "7001" });
     assert.equal(r.body.result.state, "running");
+    assert.equal(r.body.result.saved, 4);
+    assert.equal(r.body.result.message, "等待选择输出格式");
     r = await call("status", { job, bookId: "7001" });
     assert.equal(r.body.result.state, "done");
     const blob = await dev("GET", `/v1/apps/tomato.books/blob/${r.body.result.blob.$blob}`);
