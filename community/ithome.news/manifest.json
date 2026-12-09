@@ -8,7 +8,7 @@
     "zh": "IT之家最新和热榜：点开看正文、图片和评论，不要登录",
     "en": "IT Home's latest and ranking lists with article text, pictures and comments, no sign-in"
   },
-  "version": "0.1.4",
+  "version": "0.1.5",
   "author": "wex-7",
   "icon": "assets/icon.png",
   "runtime": 1,
@@ -25,6 +25,7 @@
       "images",
       "inline",
       "thumb",
+      "thumbs",
       "thumbDone",
       "release"
     ]
