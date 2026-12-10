@@ -6,6 +6,14 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.27
+
+- 新增蓝牙：“设置 › 蓝牙”里打开后，能连蓝牙翻页器、遥控器、键盘和鼠标来翻页（鼠标左键下一页、右键上一页、滚轮上下翻），别的键可以自己设成翻页键；配对过的设备重启、睡醒后自动连回。
+- 新增“电视遥控”应用：把阅读器当成蓝牙遥控器，配对电视等设备后用方向键、确定、返回、主页、音量和数字键控制它；配对过设备以后只让这些设备连上来，换一台用“配对新设备”，配对过的设备可以在应用或“设置 › 蓝牙”里忘记。
+- 联网更稳：用了一阵 Wi-Fi 后内部内存不再见底，HTTPS 连接不再偶尔要等半分钟；开着 Wi-Fi 也能随时打开蓝牙。
+- 开着蓝牙时偶尔扫不到保存过的 Wi-Fi、连不上，现在会再扫一次，还扫不到就直接连第一个保存的网络。
+- 修复应用查询拼音输入法时，没插卡或卡上没有词库文件会误报不可用（其实键盘一直能打拼音）。
+
 ## 0.0.26
 
 - 修复列表很长的页面（比如一百五十多本书的书架）后面的条目点不开、底栏按钮和确认框也点不动：一页能响应的点按从 160 个放宽到 1024 个，底栏和确认框总能点。
