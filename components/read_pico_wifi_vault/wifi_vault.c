@@ -131,7 +131,12 @@ bool wifi_vault_random(uint8_t* out, size_t n) {
 }
 
 wifi_vault_err_t wifi_vault_derive(const uint8_t dev[WIFI_VAULT_KEY_LEN], uint8_t key[WIFI_VAULT_KEY_LEN]) {
-    if (!dev || !key) return WIFI_VAULT_ERR_ARG;
+    return wifi_vault_derive_for(dev, INFO, key);
+}
+
+wifi_vault_err_t wifi_vault_derive_for(const uint8_t dev[WIFI_VAULT_KEY_LEN], const char* purpose,
+                                       uint8_t key[WIFI_VAULT_KEY_LEN]) {
+    if (!dev || !key || !purpose || !purpose[0]) return WIFI_VAULT_ERR_ARG;
     if (!ready()) return WIFI_VAULT_ERR_CRYPTO;
     psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
     psa_status_t st = psa_key_derivation_setup(&op, PSA_ALG_HKDF(PSA_ALG_SHA_256));
@@ -139,13 +144,15 @@ wifi_vault_err_t wifi_vault_derive(const uint8_t dev[WIFI_VAULT_KEY_LEN], uint8_
     if (st == PSA_SUCCESS)
         st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SECRET, dev, WIFI_VAULT_KEY_LEN);
     if (st == PSA_SUCCESS)
-        st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_INFO, (const uint8_t*)INFO,
-                                            sizeof(INFO) - 1);
+        st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_INFO, (const uint8_t*)purpose,
+                                            strlen(purpose));
     if (st == PSA_SUCCESS) st = psa_key_derivation_output_bytes(&op, key, WIFI_VAULT_KEY_LEN);
     psa_key_derivation_abort(&op);
     if (st != PSA_SUCCESS) wifi_vault_wipe(key, WIFI_VAULT_KEY_LEN);
     return st == PSA_SUCCESS ? WIFI_VAULT_OK : WIFI_VAULT_ERR_CRYPTO;
 }
+
+static wifi_vault_err_t swap_in(const char* path, const uint8_t* file, size_t total);
 
 static psa_key_id_t aes_key(const uint8_t key[WIFI_VAULT_KEY_LEN]) {
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
@@ -266,21 +273,25 @@ wifi_vault_err_t wifi_vault_save(const char* path, const uint8_t key[WIFI_VAULT_
     }
     wifi_vault_wipe(plain, WIFI_VAULT_MAX * ENTRY);
     free(plain);
+    if (err == WIFI_VAULT_OK) err = swap_in(path, file, HDR + len + TAG);
+    free(file);
+    return err;
+}
+
+// 写 .tmp，再换下正式文件，成功后删掉 .bak。/ Write .tmp, swap out the current file, then delete .bak.
+static wifi_vault_err_t swap_in(const char* path, const uint8_t* file, size_t total) {
     char tmp[160], bak[160];
     path_of(tmp, sizeof(tmp), path, ".tmp");
     path_of(bak, sizeof(bak), path, ".bak");
-    if (err == WIFI_VAULT_OK) {
-        FILE* f = fopen(tmp, "wb");
-        if (!f) err = WIFI_VAULT_ERR_IO;
-        else {
-            const size_t total = HDR + len + TAG;
-            if (fwrite(file, 1, total, f) != total || fflush(f) || fsync(fileno(f))) err = WIFI_VAULT_ERR_IO;
-            if (fclose(f)) err = WIFI_VAULT_ERR_IO;
-            if (err != WIFI_VAULT_OK) unlink(tmp);
-        }
+    wifi_vault_err_t err = WIFI_VAULT_OK;
+    FILE* f = fopen(tmp, "wb");
+    if (!f) return WIFI_VAULT_ERR_IO;
+    if (fwrite(file, 1, total, f) != total || fflush(f) || fsync(fileno(f))) err = WIFI_VAULT_ERR_IO;
+    if (fclose(f)) err = WIFI_VAULT_ERR_IO;
+    if (err != WIFI_VAULT_OK) {
+        unlink(tmp);
+        return err;
     }
-    free(file);
-    if (err != WIFI_VAULT_OK) return err;
     // FAT 的改名不能覆盖：先腾出 .bak，再把正式文件挪过去。/ FAT rename cannot overwrite: clear .bak, then move the file.
     struct stat st;
     if (stat(path, &st) == 0) {
@@ -290,4 +301,84 @@ wifi_vault_err_t wifi_vault_save(const char* path, const uint8_t key[WIFI_VAULT_
     if (rename(tmp, path)) return WIFI_VAULT_ERR_IO;
     unlink(bak);
     return WIFI_VAULT_OK;
+}
+
+/* ---- 通用加密文件 / Generic sealed files ---- */
+
+static const uint8_t BLOB_MAGIC[4] = {'R', 'P', 'B', 'L'};
+#define BLOB_FILE_MAX (HDR + WIFI_VAULT_BLOB_MAX + TAG)
+
+// 文件头：magic、版本 1、保留 0、12 字节 nonce；后面是密文和标签，长度由文件大小定。/ Header: magic, version 1, a
+// reserved 0 and a 12-byte nonce; then the ciphertext and tag, sized by the file.
+static wifi_vault_err_t blob_load_one(const char* p, const uint8_t key[WIFI_VAULT_KEY_LEN], uint8_t* out, size_t cap,
+                                      size_t* len) {
+    FILE* f = fopen(p, "rb");
+    if (!f) return errno == ENOENT ? WIFI_VAULT_ERR_NOENT : WIFI_VAULT_ERR_IO;
+    uint8_t* buf = malloc(BLOB_FILE_MAX + 1);
+    if (!buf) {
+        fclose(f);
+        return WIFI_VAULT_ERR_IO;
+    }
+    const size_t got = fread(buf, 1, BLOB_FILE_MAX + 1, f);
+    const bool bad = ferror(f);
+    fclose(f);
+    wifi_vault_err_t err = WIFI_VAULT_OK;
+    if (bad) err = WIFI_VAULT_ERR_IO;
+    else if (got > BLOB_FILE_MAX || got < HDR + TAG || memcmp(buf, BLOB_MAGIC, 4) || buf[4] != 1 || buf[5])
+        err = WIFI_VAULT_ERR_FORMAT;
+    else if (got - HDR - TAG > cap) err = WIFI_VAULT_ERR_ARG;
+    else if (!ready()) err = WIFI_VAULT_ERR_CRYPTO;
+    if (err == WIFI_VAULT_OK) {
+        const size_t clen = got - HDR - TAG;
+        const psa_key_id_t id = aes_key(key);
+        size_t n = 0;
+        const psa_status_t st = !id ? PSA_ERROR_GENERIC_ERROR :
+            psa_aead_decrypt(id, PSA_ALG_GCM, buf + 6, 12, buf, HDR, buf + HDR, clen + TAG, out, cap, &n);
+        if (id) psa_destroy_key(id);
+        if (st != PSA_SUCCESS || n != clen) err = st == PSA_ERROR_INVALID_SIGNATURE ? WIFI_VAULT_ERR_AUTH : WIFI_VAULT_ERR_CRYPTO;
+        else *len = n;
+    }
+    wifi_vault_wipe(buf, BLOB_FILE_MAX + 1);
+    free(buf);
+    return err;
+}
+
+wifi_vault_err_t wifi_vault_blob_load(const char* path, const uint8_t key[WIFI_VAULT_KEY_LEN], void* buf, size_t cap,
+                                      size_t* len) {
+    static const char* const EXT[] = {"", ".tmp", ".bak"};
+    if (!path || !key || !buf || !len) return WIFI_VAULT_ERR_ARG;
+    *len = 0;
+    wifi_vault_err_t best = WIFI_VAULT_ERR_NOENT;
+    for (int i = 0; i < 3; i++) {
+        char p[160];
+        path_of(p, sizeof(p), path, EXT[i]);
+        const wifi_vault_err_t err = blob_load_one(p, key, buf, cap, len);
+        if (err == WIFI_VAULT_OK) return WIFI_VAULT_OK;
+        if (err == WIFI_VAULT_ERR_AUTH || (best != WIFI_VAULT_ERR_AUTH && err != WIFI_VAULT_ERR_NOENT)) best = err;
+    }
+    wifi_vault_wipe(buf, cap);
+    *len = 0;
+    return best;
+}
+
+wifi_vault_err_t wifi_vault_blob_save(const char* path, const uint8_t key[WIFI_VAULT_KEY_LEN], const void* data,
+                                      size_t len) {
+    if (!path || !key || (!data && len) || len > WIFI_VAULT_BLOB_MAX) return WIFI_VAULT_ERR_ARG;
+    uint8_t* file = malloc(HDR + len + TAG);
+    if (!file) return WIFI_VAULT_ERR_IO;
+    memcpy(file, BLOB_MAGIC, 4);
+    file[4] = 1;
+    file[5] = 0;
+    wifi_vault_err_t err = wifi_vault_random(file + 6, 12) && ready() ? WIFI_VAULT_OK : WIFI_VAULT_ERR_CRYPTO;
+    if (err == WIFI_VAULT_OK) {
+        const psa_key_id_t id = aes_key(key);
+        size_t n = 0;
+        if (!id || psa_aead_encrypt(id, PSA_ALG_GCM, file + 6, 12, file, HDR, data, len, file + HDR, len + TAG, &n) !=
+                       PSA_SUCCESS || n != len + TAG)
+            err = WIFI_VAULT_ERR_CRYPTO;
+        if (id) psa_destroy_key(id);
+    }
+    if (err == WIFI_VAULT_OK) err = swap_in(path, file, HDR + len + TAG);
+    free(file);
+    return err;
 }

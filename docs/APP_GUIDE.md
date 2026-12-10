@@ -523,7 +523,7 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `setTimeout` / `setInterval` / `clear…` | 最多 16 个；应用退出全部取消 |
 | `console.log` | 写到串口日志 |
 | `os.now()` | 开机以来的毫秒数（不是日期，重启归零），适合量时长；要日期、跨重启比新旧用 `Date.now()`（对时之前也不准） |
-| `os.info()` | `{version, font, ime, runtime, device, firmwareUpdates}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1）；新增 `device` 是设备名，`firmwareUpdates=false` 表示该板尚无正式固件更新通道；`ime` 表示键盘能打拼音（0.0.26 之后的固件看内置词库，0.0.26 及以前只看卡上有没有 `ime/pinyin-v1.bin`，没插卡时会误报 `false`） |
+| `os.info()` | `{version, font, ime, bt, runtime, device, firmwareUpdates}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1）；新增 `device` 是设备名，`firmwareUpdates=false` 表示该板尚无正式固件更新通道；`ime` 表示键盘能打拼音（0.0.26 之后的固件看内置词库，0.0.26 及以前只看卡上有没有 `ime/pinyin-v1.bin`，没插卡时会误报 `false`）；`bt` 是设备有的蓝牙能力名数组（`ble-central`、`ble-peripheral`、`hid-ble`、`hid-classic`、`audio-out`、`spp`、`hid-device`），没有蓝牙是 `[]`，0.0.26 及以前的固件没有这一项，用 `os.info().bt \|\| []` |
 | `os.open(id)` | 打开另一个应用 |
 | `os.sound.available()` | 能不能发声：板子有发声硬件、设置里“声音”开着。为假时其它发声调用什么也不做、返回 `false`。固件 0.0.20 起（老固件没有 `os.sound`，先判断 `os.sound &&`） |
 | `os.sound.beep(hz, ms)` | 响一声，默认 2000 Hz、120 ms，马上返回 |
@@ -539,6 +539,43 @@ if (os.sound && os.sound.available()) {
 ```
 
 `os.sound.supported()`、`enabled()` / `setEnabled(bool)`（应用提示音）、`touch()` / `setTouch(bool)`（触摸音）、`volume()` / `setVolume(1..3)`（音量，触摸音和应用提示音共用）给设置页用，改设置只有桌面能做。触摸音由系统自己放，应用不用管；应用正在放声音时触摸音不打断它。
+
+蓝牙（0.0.26 之后的固件）：蓝牙遥控器、翻页器、键盘和鼠标由系统接管，按“上一页 / 下一页”和左右滑一样翻页，应用不用写代码。应用只能读状态：
+
+| 接口 | 说明 |
+| --- | --- |
+| `os.bt.supported()` | 这块板有没有蓝牙 |
+| `os.bt.state()` | `{on, running, scanning, connecting, connected, name, addr, learning, passkey, error}`：`on` 设置里开着，`connected` 连着一台遥控器（`name`、`addr` 是它），`error` 最近一次失败的原因 |
+| `os.bt.bonds()` | 配对过的设备 `[{addr, name}]`，最近用的在最后；蓝牙没开时是 `[]` |
+
+`os.bt.setEnabled`、`scan`、`devices`、`connect`、`disconnect`、`forget`、`learn` 给“设置 › 蓝牙”用，只有桌面能调。老固件没有 `os.bt`，先判断 `os.bt &&`。
+
+**当遥控器**（`os.bt.remote`，要 `bluetooth` 权限）：阅读器自己当 BLE 遥控器（HID over GATT，键盘报告加消费类报告），让电视盒子这类设备在它的蓝牙设置里搜到、配对；配对过的会自己连回来。蓝牙要先在设置里打开；应用退出时系统自动停，锁屏醒来自动接着当。参考 `apps/tools.tvremote`。
+
+| 接口 | 说明 |
+| --- | --- |
+| `os.bt.remote.start(name)` | 开始广播，`name` 是对方看到的名字（最多 24 字节，不写是“TreaderOS 遥控”）；蓝牙没开返回 `false` |
+| `os.bt.remote.key(k)` | 按一下就松开；`k` 是 `up` `down` `left` `right` `ok` `back` `home` `menu` `power` `mute` `volup` `voldown` `playpause` `next` `prev` `enter` `backspace` `0`～`9`；没连上返回 `false` |
+| `os.bt.remote.press(k)` / `release(k)` | 按住、松开（按住时对方自己连发） |
+| `os.bt.remote.state()` | `{supported, on, active, advertising, connected, ready, peer, passkey, error, pairLeft}`：`supported` 这块板能当遥控器，`on` 蓝牙开着，`ready` 对方已经能收键，`pairLeft` 配对新设备还开着几秒（0 表示只让配对过的设备连） |
+| `os.bt.remote.hosts()` | 配对过的设备 `[{addr, name, connected}]`，最近用的在前；`name` 是对方的设备名，可能为空。配对过至少一台以后，平时只有这些设备能连上来 |
+| `os.bt.remote.pairNew()` | 配对新设备：断开现在连着的，接下来一分钟谁都能来配对（配对过的设备这时来连会被断开），新设备配上就结束 |
+| `os.bt.remote.forget(addr)` | 忘掉一台：删掉配对，连着就断开；它再来得重新配对 |
+| `os.bt.remote.stop()` | 不当了 |
+
+方向键和数字按键盘键发，`ok`（Menu Pick）、`back`（AC Back）、`home`（AC Home）、`menu`、音量、电源等按消费类键发，安卓盒子按通用键位表认。没有 `bluetooth` 权限的应用调用会抛错；老固件没有 `os.bt.remote`，先判断 `os.bt && os.bt.remote`；`hosts`、`pairNew`、`forget` 是后加的，用前先判断有没有。
+
+Acting as a remote (`os.bt.remote`, needs the `bluetooth` permission): the reader becomes a BLE remote (HID over GATT
+with keyboard and consumer reports) that a TV box or the like finds and pairs in its own Bluetooth settings; a paired
+one reconnects by itself. Bluetooth must be on in Settings; the system stops it when the app exits and carries it on
+after a wake. See `apps/tools.tvremote`. Older firmware has no `os.bt.remote`, so check `os.bt && os.bt.remote`.
+Once a device is paired, only paired devices may connect; `hosts()` lists them (most recent first), `pairNew()` drops
+the current one and lets a new device pair for a minute, and `forget(addr)` removes one. These three came later, so
+check they exist; `state().pairLeft` is the seconds left for pairing a new device.
+
+Bluetooth (firmware after 0.0.26): remotes and page turners belong to the system; their previous / next keys turn
+pages like a swipe, with no app code. Apps can only read the state through `os.bt.supported()`, `os.bt.state()` and
+`os.bt.bonds()`; the rest is for Settings and launcher only. Older firmware has no `os.bt`, so check `os.bt &&`.
 
 `os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。
 
@@ -560,6 +597,7 @@ if (os.sound && os.sound.available()) {
 | `comics` | `comics:` |
 | `pictures` | `pictures:`（存图、壁纸用） |
 | `files` | `card:`（整张卡；只给文件管理器这类应用） |
+| `bluetooth` | `os.bt.remote`（当蓝牙遥控器，0.0.26 之后的固件） |
 
 没有任何接口能读到 Wi-Fi 密码、配对令牌、别的应用的数据或系统设置。设备不提供通用的 `fetch`：访问外网一律写在 `server.js` 里，受 `server.hosts` 限制（见 4.1）。
 
@@ -834,7 +872,7 @@ TF 卡根目录/
 │   └── .covers/             ← 漫画封面 <系列或单本名>.cov
 ├── pictures/                ← 共享图片：每个应用存图用自己的子文件夹（如 pictures/小红书/）
 ├── fonts/  ime/             ← 字体、拼音词库（系统用）
-└── TreaderOS/               ← 系统设置（config.json、wifi.bin、reader.cfg）和崩溃记录 crash.log，应用碰不到
+└── TreaderOS/               ← 系统设置（config.json、wifi.bin、bt-hid.bin、reader.cfg）和崩溃记录 crash.log，应用碰不到
 ```
 
 书的封面按完整文件名找：`books/三体.txt` 的封面是 `books/.covers/三体.txt.jpg`（基准 JPEG，3:4，比如 300×400；灰度最好）。自己拷进去的 TXT 想要封面，就照这个名字放一张；没有封面的显示文字封面。EPUB 自带的封面书架会自己做成 `.cov`。

@@ -19,6 +19,8 @@
 #include "esp_heap_caps.h"
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #endif
 #include <stdlib.h>
@@ -459,9 +461,35 @@ static void job_run(struct txt_job *j) {
 }
 
 #ifdef ESP_PLATFORM
-static void job_task(void *arg) {
-    job_run(arg);
-    vTaskDelete(NULL);
+// 建目录的后台任务只有一个，第一次要用时建好、之后一直留着等活：不再每本书建一个任务又删掉，内部内存里不会因此留下
+// 洞。栈放 PSRAM：它只读写 TF 卡、做文字计算，不写芯片 flash、不做 DMA。几本书同时要建时排队一本本来。
+// There is one indexing task, made the first time it is needed and kept waiting for work afterwards: no task is made
+// and deleted per book, so no holes are left in internal RAM. Its stack is in PSRAM: it only reads and writes the TF
+// card and does text work, never writing the chip's flash or doing DMA. Several books queue up and go one by one.
+#define JOB_QUEUE_LEN 4
+static QueueHandle_t s_jobs;
+
+static void job_worker(void *arg) {
+    QueueHandle_t q = arg;
+    for (;;) {
+        struct txt_job *j;
+        if (xQueueReceive(q, &j, portMAX_DELAY) == pdTRUE) job_run(j);
+    }
+}
+
+static bool job_post(struct txt_job *j) {
+    if (!s_jobs) {
+        QueueHandle_t q = xQueueCreate(JOB_QUEUE_LEN, sizeof(j));
+        if (!q) return false;
+        // 低优先级、放在 1 号核：不和界面、联网抢。/ Low priority on core 1: no fight with the UI or networking.
+        if (xTaskCreatePinnedToCoreWithCaps(job_worker, "txt_index", 6144, q, 2, NULL, 1,
+                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+            vQueueDelete(q);
+            return false;
+        }
+        s_jobs = q;
+    }
+    return xQueueSend(s_jobs, &j, 0) == pdTRUE;
 }
 #endif
 
@@ -497,8 +525,7 @@ static bool job_start(book_txt_t *b, const char *path, txt_scan_t *st) {
     }
     b->job = j;
 #ifdef ESP_PLATFORM
-    // 低优先级、放在 1 号核：不和界面、联网抢。/ Low priority on core 1: no fight with the UI or networking.
-    if (xTaskCreatePinnedToCore(job_task, "txt_index", 6144, j, 2, NULL, 1) != pdPASS) {
+    if (!job_post(j)) {
         b->job = NULL;
         fclose(j->clone.file);
         free(j->clone.entries);

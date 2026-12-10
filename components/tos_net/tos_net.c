@@ -12,6 +12,7 @@
  * 冻结：密码和令牌不进日志；只写 NVS 的 tos 命名空间。/ Frozen: passwords and tokens never reach the log; only NVS
  * namespace tos is written.
  */
+#include "sdkconfig.h"
 #include "tos_net.h"
 #include "tos_net_jobs.h"
 #include "tos_net_job.h"
@@ -43,6 +44,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "tos_json.h"
+#include "tos_mem_diag.h"
 #include "tos_wifi_priv.h"
 #include "tos_config_file.h"
 
@@ -71,6 +73,8 @@ static tos_frontlight_config_t s_frontlight={false,50,50};
 // 时间与时区、今日塔罗（照 Treader）：自动校时默认开，时区默认第 0 个（北京、上海），塔罗默认关。/ Time and zone and the
 // daily tarot (after Treader): auto time on by default, zone 0 (Beijing, Shanghai) by default, tarot off by default.
 static bool s_time_auto = true, s_tarot;
+// 蓝牙默认关。/ Bluetooth off by default.
+static bool s_bluetooth;
 // 声音默认开（应用要发声才会响）。/ Sound on by default (only sounds when an app asks).
 static bool s_sound = true;
 // 触摸音默认关，音量默认中（1 低、2 中、3 高）。/ Touch sound off by default; volume medium by default (1 low,
@@ -136,7 +140,7 @@ void tos_net_reload(void) {
     int scale = 0;
     char wallpaper[200] = "";
     int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0;
-    bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false;
+    bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false, bluetooth = false;
     int volume = 2;
     char* cfg = NULL;
     bool clean = true;
@@ -153,6 +157,8 @@ void tos_net_reload(void) {
         if (zn) tz = atoi(zn) >= 0 && atoi(zn) < tos_time_zone_count() ? atoi(zn) : 0;
         const char* tr = tos_json_find(cfg, "tarot");
         tarot = tr && atoi(tr) == 1;
+        const char* bt = tos_json_find(cfg, "bluetooth");
+        bluetooth = bt && atoi(bt) == 1;
         const char* sd = tos_json_find(cfg, "sound");
         sound = !sd || atoi(sd) != 0;
         const char* ts = tos_json_find(cfg, "touch_sound");
@@ -207,6 +213,7 @@ void tos_net_reload(void) {
     s_time_auto = time_auto;
     s_tz = tz;
     s_tarot = tarot;
+    s_bluetooth = bluetooth;
     s_sound = sound;
     s_touch_sound = touch_sound;
     s_volume = volume;
@@ -237,7 +244,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     bool wifi = false;
     int scale = 0;
     char wallpaper[200] = "";
-    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0;
+    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0, bluetooth = -1;
     char* cfg = NULL;
     // 文件内容不合规（手改坏了、带 BOM、超长）照样宽松读、照样能改，写回前把原文件备份成 config.json.bak；只有读卡
     // 出错才拒绝修改，免得覆盖一个只是暂时读不出的文件。/ A file that is not clean (hand-edited badly, a BOM, too long)
@@ -256,6 +263,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (zn) tz = atoi(zn);
         const char* tr = tos_json_find(cfg, "tarot");
         if (tr) tarot = atoi(tr) == 1;
+        const char* bt = tos_json_find(cfg, "bluetooth");
+        if (bt) bluetooth = atoi(bt) == 1;
         const char* sd = tos_json_find(cfg, "sound");
         if (sd) sound = atoi(sd) != 0;
         const char* ts = tos_json_find(cfg, "touch_sound");
@@ -298,6 +307,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->time_auto > 0) time_auto = c->time_auto == 2;
     if (c->tz > 0 && c->tz <= tos_time_zone_count()) tz = c->tz - 1;
     if (c->tarot > 0) tarot = c->tarot == 2;
+    if (c->bluetooth > 0) bluetooth = c->bluetooth == 2;
     if (c->sound > 0) sound = c->sound == 2;
     if (c->touch_sound > 0) touch_sound = c->touch_sound == 2;
     if (c->volume >= 1 && c->volume <= 3) volume = c->volume;
@@ -333,6 +343,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (time_auto >= 0) fprintf(f, ",\n  \"time_auto\": %d", time_auto);
         if (tz >= 0) fprintf(f, ",\n  \"tz\": %d", tz);
         if (tarot >= 0) fprintf(f, ",\n  \"tarot\": %d", tarot);
+        if (bluetooth >= 0) fprintf(f, ",\n  \"bluetooth\": %d", bluetooth);
         if (sound >= 0) fprintf(f, ",\n  \"sound\": %d", sound);
         if (touch_sound >= 0) fprintf(f, ",\n  \"touch_sound\": %d", touch_sound);
         if (volume > 0) fprintf(f, ",\n  \"volume\": %d", volume);
@@ -407,6 +418,7 @@ void tos_net_status(tos_net_status_t* out) {
     out->time_auto = s_time_auto;
     out->tz = s_tz;
     out->tarot = s_tarot;
+    out->bluetooth = s_bluetooth;
     out->sound = s_sound;
     out->touch_sound = s_touch_sound;
     out->volume = s_volume;
@@ -575,12 +587,22 @@ static esp_err_t wifi_up(void) {
     }
     bool in_range[24] = {false};
     if (n > 1) {
-        uint16_t cnt = 0;
-        wifi_ap_record_t* recs = scan(&cnt);
-        for (int i = 0; i < n; i++)
-            for (int j = 0; j < cnt; j++)
-                if (!strcmp((const char*)recs[j].ssid, k[i].ssid)) in_range[i] = true;
-        heap_caps_free(recs);
+        // 扫描会漏：开着蓝牙时射频要让给蓝牙一部分，一次扫描可能一个保存的网络都没看到。没看到就再扫一次，还没看到就
+        // 直接试保存列表里的第一个（连接时驱动自己会找；只试一个，真不在范围时不多等）。/ Scans miss: with Bluetooth on
+        // the radio is shared and one scan may see none of the saved networks. Scan once more, and if still none, try the
+        // first saved network directly (the driver searches for it when joining; only one, so being truly out of range
+        // does not wait long).
+        bool any = false;
+        for (int pass = 0; pass < 2 && !any; pass++) {
+            uint16_t cnt = 0;
+            wifi_ap_record_t* recs = scan(&cnt);
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < cnt; j++)
+                    if (!strcmp((const char*)recs[j].ssid, k[i].ssid)) in_range[i] = any = true;
+            heap_caps_free(recs);
+            ESP_LOGI(TAG, "wifi scan %d: %u networks, saved in range: %s", pass + 1, (unsigned)cnt, any ? "yes" : "no");
+        }
+        if (!any) in_range[0] = true;
     } else {
         in_range[0] = true;
     }
@@ -606,7 +628,10 @@ static esp_err_t wifi_up(void) {
     memcpy(s_ssid, joined, sizeof(s_ssid));
     s_online = true;
     xSemaphoreGive(s_lock);
+    // 连上时报一下内部内存（Wi-Fi 和蓝牙都要它，看还剩多少）。/ Report internal RAM on joining (Wi-Fi and Bluetooth
+    // both need it; this shows what is left).
     ESP_LOGI(TAG, "wifi up: %s", joined);
+    tos_mem_internal_log("wifi up");
     tos_wifi_joined(joined);
     // 开着自动校时就顺便对一次时（同 Treader）。/ With auto time on, sync the clock on the way (as Treader).
     tos_time_sync_online(3000);
@@ -1301,10 +1326,8 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
         // 内部内存（TF 卡 DMA、Wi-Fi 要用）和主任务栈的余量。/ Headroom of internal memory (needed by TF-card DMA
         // and Wi-Fi) and of the main task's stack.
         TaskHandle_t m = xTaskGetHandle("tos_ui");
-        ESP_LOGI(TAG, "mem: internal free %u, dma largest %u, main stack min free %u",
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
-                 m ? (unsigned)uxTaskGetStackHighWaterMark(m) : 0);
+        tos_mem_internal_log("http done");
+        ESP_LOGI(TAG, "main stack min free %u", m ? (unsigned)uxTaskGetStackHighWaterMark(m) : 0);
     }
 }
 
@@ -1495,7 +1518,13 @@ esp_err_t tos_internal_start(void) {
     s_ic_lock = xSemaphoreCreateMutex();
     if (!s_ic_jobs || !s_ic_done || !s_ic_lock) return ESP_ERR_NO_MEM;
     // 栈要够 NVS、PSA 派生钥匙和浅睡用。/ The stack must cover NVS, PSA key derivation and light sleep.
-    if (xTaskCreatePinnedToCore(ic_task, "tos_internal", 6144, NULL, 6, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
+    // 编进蓝牙时协议栈也在这里起停，多给 2 KB。/ With Bluetooth built in, the stack starts and stops here too: 2 KB more.
+#if CONFIG_BT_ENABLED
+    const uint32_t stack = 8192;
+#else
+    const uint32_t stack = 6144;
+#endif
+    if (xTaskCreatePinnedToCore(ic_task, "tos_internal", stack, NULL, 6, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;
 }
 

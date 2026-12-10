@@ -34,6 +34,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "pinyin_ime.h"
+#include "tos_bt.h"
 #include "quickjs.h"
 #include "tos_json.h"
 #include "tos_net.h"
@@ -2486,7 +2487,199 @@ static JSValue js_info(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     // (from firmware 0.0.12; absent means 1).
     JS_SetPropertyStr(c, o, "runtime", JS_NewInt32(c, TOS_RUNTIME_VERSION));
     JS_SetPropertyStr(c, o, "ime", JS_NewBool(c, pinyin_ime_available()));
+    // 蓝牙能力名的数组（固件 0.0.26 之后才有；没有蓝牙是空数组）。/ Array of Bluetooth capability names (firmware
+    // after 0.0.26; an empty array without Bluetooth).
+    JSValue bt = JS_NewArray(c);
+    const uint32_t caps = tos_bt_caps();
+    uint32_t n = 0;
+    for (int i = 0; i < TOS_BT_CAP_COUNT; i++)
+        if (caps & (1u << i)) JS_SetPropertyUint32(c, bt, n++, JS_NewString(c, tos_bt_cap_name(i)));
+    JS_SetPropertyStr(c, o, "bt", bt);
     return o;
+}
+
+// 蓝牙（固件 0.0.26 之后）：os.bt.supported() 有没有蓝牙；os.bt.state() 开没开、连着谁；os.bt.bonds() 配对过的设备。
+// 开关、扫描、连接、忘记、学按键只有桌面（设置）能调。/ Bluetooth (firmware after 0.0.26): os.bt.supported() whether
+// there is Bluetooth; os.bt.state() whether it is on and what is connected; os.bt.bonds() the paired devices.
+// Switching, scanning, connecting, forgetting and learning keys are launcher (Settings) only.
+static JSValue js_bt_supported(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewBool(c, tos_bt_caps() != 0);
+}
+static JSValue js_bt_state(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_bt_state_t st;
+    tos_bt_state(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "on", JS_NewBool(c, st.on));
+    JS_SetPropertyStr(c, o, "running", JS_NewBool(c, st.running));
+    JS_SetPropertyStr(c, o, "scanning", JS_NewBool(c, st.scanning));
+    JS_SetPropertyStr(c, o, "connecting", JS_NewBool(c, st.connecting));
+    JS_SetPropertyStr(c, o, "connected", JS_NewBool(c, st.connected));
+    JS_SetPropertyStr(c, o, "name", JS_NewString(c, st.name));
+    JS_SetPropertyStr(c, o, "addr", JS_NewString(c, st.addr));
+    JS_SetPropertyStr(c, o, "learning", JS_NewInt32(c, st.learning));
+    JS_SetPropertyStr(c, o, "passkey", JS_NewInt32(c, (int32_t)st.passkey));
+    JS_SetPropertyStr(c, o, "error", JS_NewString(c, st.error));
+    return o;
+}
+static JSValue js_bt_bonds(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_bt_bond_t b[8];
+    const int n = tos_bt_bonds(b, 8);
+    JSValue a = JS_NewArray(c);
+    for (int i = 0; i < n; i++) {
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "addr", JS_NewString(c, b[i].addr));
+        JS_SetPropertyStr(c, o, "name", JS_NewString(c, b[i].name));
+        JS_SetPropertyUint32(c, a, (uint32_t)i, o);
+    }
+    return a;
+}
+static JSValue js_bt_set_enabled(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const bool on = argc > 0 && JS_ToBool(c, argv[0]);
+    const esp_err_t err = tos_bt_set_enabled(on);
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .bluetooth = on ? 2 : 1};
+    tos_net_configure(&cfg);
+    return JS_NewBool(c, err == ESP_OK);
+}
+static JSValue js_bt_scan(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    return JS_NewBool(c, tos_bt_scan(argc > 0 && JS_ToBool(c, argv[0])) == ESP_OK);
+}
+static JSValue js_bt_devices(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    tos_bt_device_t* d = malloc(sizeof(tos_bt_device_t) * 24);
+    const int n = d ? tos_bt_devices(d, 24) : 0;
+    JSValue a = JS_NewArray(c);
+    for (int i = 0; i < n; i++) {
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "addr", JS_NewString(c, d[i].addr));
+        JS_SetPropertyStr(c, o, "name", JS_NewString(c, d[i].name));
+        JS_SetPropertyStr(c, o, "rssi", JS_NewInt32(c, d[i].rssi));
+        JS_SetPropertyStr(c, o, "named", JS_NewBool(c, d[i].named));
+        JS_SetPropertyStr(c, o, "hid", JS_NewBool(c, d[i].hid));
+        JS_SetPropertyStr(c, o, "bonded", JS_NewBool(c, d[i].bonded));
+        JS_SetPropertyUint32(c, a, (uint32_t)i, o);
+    }
+    free(d);
+    return a;
+}
+static JSValue js_bt_connect(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* addr = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!addr) return JS_FALSE;
+    const esp_err_t err = tos_bt_connect(addr);
+    JS_FreeCString(c, addr);
+    return JS_NewBool(c, err == ESP_OK);
+}
+static JSValue js_bt_disconnect(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    tos_bt_disconnect();
+    return JS_UNDEFINED;
+}
+static JSValue js_bt_forget(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* addr = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!addr) return JS_FALSE;
+    const esp_err_t err = tos_bt_forget(addr);
+    JS_FreeCString(c, addr);
+    return JS_NewBool(c, err == ESP_OK);
+}
+static JSValue js_bt_learn(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t dir = 0;
+    if (argc > 0 && JS_ToInt32(c, &dir, argv[0])) return JS_EXCEPTION;
+    return JS_NewBool(c, tos_bt_learn(dir < 0 ? -1 : dir > 0 ? 1 : 0) == ESP_OK);
+}
+
+// 当遥控器（0.0.26 之后，要 bluetooth 权限）：os.bt.remote.start(name) 广播让电视盒子这类设备搜到、配对，配对过的会
+// 自己连回来；key(name) 按一下，press / release 按住和松开（对方自己连发）；state() 看状态；stop() 不当了，应用退出时
+// 系统也会停。/ Acting as a remote (after 0.0.26, needs the bluetooth permission): os.bt.remote.start(name) advertises
+// so a TV box or the like finds and pairs it, and a paired one reconnects by itself; key(name) taps, press / release
+// hold and let go (the other side repeats); state() reads the state; stop() ends it, and the system ends it when the
+// app exits.
+static bool bt_allowed(JSContext* c) {
+    if (has_perm("bluetooth")) return true;
+    JS_ThrowTypeError(c, "os.bt.remote needs the bluetooth permission");
+    return false;
+}
+static JSValue js_bt_remote_start(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!bt_allowed(c)) return JS_EXCEPTION;
+    const char* name = argc > 0 && JS_IsString(argv[0]) ? JS_ToCString(c, argv[0]) : NULL;
+    const esp_err_t err = tos_bt_remote_start(name);
+    if (name) JS_FreeCString(c, name);
+    return JS_NewBool(c, err == ESP_OK);
+}
+static JSValue js_bt_remote_stop(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!bt_allowed(c)) return JS_EXCEPTION;
+    tos_bt_remote_stop();
+    return JS_UNDEFINED;
+}
+static JSValue bt_remote_send(JSContext* c, int argc, JSValueConst* argv, int action) {
+    if (!bt_allowed(c)) return JS_EXCEPTION;
+    const char* key = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!key) return JS_FALSE;
+    const esp_err_t err = tos_bt_remote_key(key, action);
+    JS_FreeCString(c, key);
+    return JS_NewBool(c, err == ESP_OK);
+}
+static JSValue js_bt_remote_key(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return bt_remote_send(c, argc, argv, TOS_BT_KEY_TAP);
+}
+static JSValue js_bt_remote_press(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return bt_remote_send(c, argc, argv, TOS_BT_KEY_DOWN);
+}
+static JSValue js_bt_remote_release(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return bt_remote_send(c, argc, argv, TOS_BT_KEY_UP);
+}
+static JSValue js_bt_remote_state(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!bt_allowed(c)) return JS_EXCEPTION;
+    tos_bt_remote_t st;
+    tos_bt_remote_state(&st);
+    tos_bt_state_t bt;
+    tos_bt_state(&bt);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "supported", JS_NewBool(c, (tos_bt_caps() & TOS_BT_CAP_HID_DEVICE) != 0));
+    JS_SetPropertyStr(c, o, "on", JS_NewBool(c, bt.on && bt.running));
+    JS_SetPropertyStr(c, o, "active", JS_NewBool(c, st.active));
+    JS_SetPropertyStr(c, o, "advertising", JS_NewBool(c, st.advertising));
+    JS_SetPropertyStr(c, o, "connected", JS_NewBool(c, st.connected));
+    JS_SetPropertyStr(c, o, "ready", JS_NewBool(c, st.ready));
+    JS_SetPropertyStr(c, o, "peer", JS_NewString(c, st.peer));
+    JS_SetPropertyStr(c, o, "passkey", JS_NewInt32(c, (int32_t)st.passkey));
+    JS_SetPropertyStr(c, o, "error", JS_NewString(c, st.error));
+    JS_SetPropertyStr(c, o, "pairLeft", JS_NewInt32(c, st.pair_left));
+    return o;
+}
+
+// 当遥控器配对过的设备：hosts() 列出（最近用的在前），forget(addr) 忘掉一台，pairNew() 让新设备配对一分钟。桌面
+// （设置页）也能列和忘。/ Devices paired while acting as a remote: hosts() lists them (most recent first), forget(addr)
+// drops one, pairNew() lets a new device pair for a minute. The launcher (Settings) may list and forget too.
+static bool bt_hosts_allowed(JSContext* c) { return is_launcher() || bt_allowed(c); }
+static JSValue js_bt_remote_hosts(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!bt_hosts_allowed(c)) return JS_EXCEPTION;
+    tos_bt_host_t h[8];
+    const int n = tos_bt_remote_hosts(h, 8);
+    JSValue a = JS_NewArray(c);
+    for (int i = 0; i < n; i++) {
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "addr", JS_NewString(c, h[i].addr));
+        JS_SetPropertyStr(c, o, "name", JS_NewString(c, h[i].name));
+        JS_SetPropertyStr(c, o, "connected", JS_NewBool(c, h[i].connected));
+        JS_SetPropertyUint32(c, a, (uint32_t)i, o);
+    }
+    return a;
+}
+static JSValue js_bt_remote_forget(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!bt_hosts_allowed(c)) return JS_EXCEPTION;
+    const char* addr = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!addr) return JS_FALSE;
+    const esp_err_t err = tos_bt_remote_forget(addr);
+    JS_FreeCString(c, addr);
+    return JS_NewBool(c, err == ESP_OK);
+}
+static JSValue js_bt_remote_pair_new(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!bt_allowed(c)) return JS_EXCEPTION;
+    return JS_NewBool(c, tos_bt_remote_pair_new() == ESP_OK);
 }
 
 // os.display.scale() 读显示大小；os.display.setScale(100 | 115 | 130) 改并存进 config.json，只有桌面能改。
@@ -3837,6 +4030,30 @@ static void install_api(void) {
     put_fn(sound, "volume", js_sound_volume, 0);
     put_fn(sound, "setVolume", js_sound_set_volume, 1);
     JS_SetPropertyStr(s_ctx, os, "sound", sound);
+    // 没有蓝牙的固件也有 os.bt（supported() 为 false）。/ Firmware without Bluetooth has os.bt too (supported() false).
+    JSValue bt = JS_NewObject(s_ctx);
+    put_fn(bt, "supported", js_bt_supported, 0);
+    put_fn(bt, "state", js_bt_state, 0);
+    put_fn(bt, "bonds", js_bt_bonds, 0);
+    put_fn(bt, "setEnabled", js_bt_set_enabled, 1);
+    put_fn(bt, "scan", js_bt_scan, 1);
+    put_fn(bt, "devices", js_bt_devices, 0);
+    put_fn(bt, "connect", js_bt_connect, 1);
+    put_fn(bt, "disconnect", js_bt_disconnect, 0);
+    put_fn(bt, "forget", js_bt_forget, 1);
+    put_fn(bt, "learn", js_bt_learn, 1);
+    JSValue btr = JS_NewObject(s_ctx);
+    put_fn(btr, "start", js_bt_remote_start, 1);
+    put_fn(btr, "stop", js_bt_remote_stop, 0);
+    put_fn(btr, "key", js_bt_remote_key, 1);
+    put_fn(btr, "press", js_bt_remote_press, 1);
+    put_fn(btr, "release", js_bt_remote_release, 1);
+    put_fn(btr, "state", js_bt_remote_state, 0);
+    put_fn(btr, "hosts", js_bt_remote_hosts, 0);
+    put_fn(btr, "forget", js_bt_remote_forget, 1);
+    put_fn(btr, "pairNew", js_bt_remote_pair_new, 0);
+    JS_SetPropertyStr(s_ctx, bt, "remote", btr);
+    JS_SetPropertyStr(s_ctx, os, "bt", bt);
     JSValue tm = JS_NewObject(s_ctx);
     put_fn(tm, "get", js_time_get, 0);
     put_fn(tm, "set", js_time_set, 1);
@@ -4027,6 +4244,8 @@ void tos_js_stop(void) {
     }
     // 应用放的声音跟着停。/ The app's sound stops with it.
     if (s_snd_stop) s_snd_stop();
+    // 应用开的“当遥控器”也跟着停。/ Acting as a remote, if the app started it, stops with it too.
+    tos_bt_remote_stop();
     // 键盘和词库在应用区里，先关掉。/ The keyboard and lexicon live in the app area; close them first.
     tos_ui_kbd_reset();
     // 墓碑：这个应用排的请求一起作废，正在下的停下、删掉临时文件，网络马上让给下一个应用。/ Tombstone: this app's

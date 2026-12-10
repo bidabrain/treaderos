@@ -6,6 +6,7 @@
 #ifdef RENDER_METHOD_LCD
 
 #include <esp_idf_version.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
 #if __has_include(<rom/cache.h>)
@@ -146,7 +147,7 @@ static void push_pixels_populate_line(RenderContext_t* ctx, int color) {
     }
 
     // Compute a line mask based on the drawn area
-    uint8_t* dirtyness = malloc(ctx->display_width / 2);
+    uint8_t* dirtyness = heap_caps_malloc(ctx->display_width / 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     assert(dirtyness != NULL);
 
     memset(dirtyness, 0, ctx->display_width / 2);
@@ -162,14 +163,15 @@ static void push_pixels_populate_line(RenderContext_t* ctx, int color) {
     memset(ctx->static_line_buffer, fill_byte, ctx->display_width / 4);
     epd_apply_line_mask(ctx->static_line_buffer, ctx->line_mask, ctx->display_width / 4);
 
-    free(dirtyness);
+    heap_caps_free(dirtyness);
 }
 
 void epd_push_pixels_lcd(RenderContext_t* ctx, short time, int color) {
     ctx->current_frame = 0;
     ctx->lines_total = ctx->display_height;
     ctx->lines_consumed = 0;
-    ctx->static_line_buffer = malloc(ctx->display_width / 4);
+    // 行中断里读，要在内部内存。/ Read in the line interrupt, so it must be internal.
+    ctx->static_line_buffer = heap_caps_malloc(ctx->display_width / 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     assert(ctx->static_line_buffer != NULL);
 
     push_pixels_populate_line(ctx, color);
@@ -181,7 +183,7 @@ void epd_push_pixels_lcd(RenderContext_t* ctx, short time, int color) {
     xSemaphoreTake(ctx->frame_done, portMAX_DELAY);
     epd_set_mode(0);
 
-    free(ctx->static_line_buffer);
+    heap_caps_free(ctx->static_line_buffer);
     ctx->static_line_buffer = NULL;
 }
 

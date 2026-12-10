@@ -37,6 +37,7 @@
 #include "e0470_epaper_waveform.h"
 #include "epd_display.h"
 #include "epdiy.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_attr.h"
 #include "esp_memory_utils.h"
@@ -503,12 +504,25 @@ static void init_keys(void) {
     xSemaphoreGive(s_key_sem);
 }
 
+// TF 卡 DMA 中转缓冲。文件缓冲在 PSRAM，SDMMC 读写时每次都要临时借一块内部 DMA 内存（默认一次 8 KB）再还，
+// 内部内存因此被切碎；这里第一次挂载时拿 4 KB 一直留着反复用，拿不到就照旧临时借。/ TF-card DMA bounce buffer. File
+// buffers live in PSRAM, so every SDMMC transfer otherwise borrows internal DMA memory (8 KB by default) and gives it
+// back, fragmenting internal RAM; this takes 4 KB on the first mount and keeps reusing it, falling back to borrowing
+// when it cannot be had.
+#define SD_DMA_BOUNCE 4096
+static void* sd_dma_bounce(void) {
+    static void* buf;
+    if (!buf) buf = heap_caps_malloc(SD_DMA_BOUNCE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    return buf;
+}
+
 static esp_err_t mount_card(void) {
     if (s_card != NULL) return ESP_OK;
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     // 1 线 20 MHz：同型号板子 4 线写入测过失败（CrossMux 记录）。/ 1-bit at 20 MHz: 4-bit writes failed on this
     // board model (CrossMux notes).
     host.max_freq_khz = SDMMC_FREQ_DEFAULT;
+    host.dma_aligned_buffer = sd_dma_bounce();
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
     slot.width = 1;
     slot.clk = PIN_SD_CLK;

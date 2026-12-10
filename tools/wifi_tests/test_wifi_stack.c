@@ -46,6 +46,40 @@ wifi_vault_err_t wifi_vault_derive(const uint8_t dev[WIFI_VAULT_KEY_LEN], uint8_
     return WIFI_VAULT_OK;
 }
 void wifi_vault_wipe(void* data, size_t n) { memset(data, 0, n); }
+// 按用途派生：钥匙随用途变，Wi-Fi 那把不变。/ Per-purpose derivation: the key follows the purpose, the Wi-Fi one is untouched.
+wifi_vault_err_t wifi_vault_derive_for(const uint8_t dev[WIFI_VAULT_KEY_LEN], const char* purpose,
+                                       uint8_t key[WIFI_VAULT_KEY_LEN]) {
+    if (!internal_stack) return WIFI_VAULT_ERR_CRYPTO;
+    memcpy(key, dev, WIFI_VAULT_KEY_LEN);
+    key[0] ^= (uint8_t)purpose[0];
+    return WIFI_VAULT_OK;
+}
+static uint8_t blob[64];
+static size_t blob_len;
+static bool blob_have;
+static uint8_t blob_key;
+wifi_vault_err_t wifi_vault_blob_save(const char* path, const uint8_t key[WIFI_VAULT_KEY_LEN], const void* data,
+                                      size_t len) {
+    if (!internal_stack) return WIFI_VAULT_ERR_CRYPTO;
+    if (write_error != WIFI_VAULT_OK) return write_error;
+    assert(len <= sizeof(blob));
+    memcpy(blob, data, len);
+    blob_len = len;
+    blob_have = true;
+    blob_key = key[0];
+    return WIFI_VAULT_OK;
+}
+wifi_vault_err_t wifi_vault_blob_load(const char* path, const uint8_t key[WIFI_VAULT_KEY_LEN], void* buf, size_t cap,
+                                      size_t* len) {
+    if (!internal_stack) return WIFI_VAULT_ERR_CRYPTO;
+    if (read_error != WIFI_VAULT_OK) return read_error;
+    if (!blob_have) return WIFI_VAULT_ERR_NOENT;
+    if (key[0] != blob_key) return WIFI_VAULT_ERR_AUTH;
+    if (blob_len > cap) return WIFI_VAULT_ERR_ARG;
+    memcpy(buf, blob, blob_len);
+    *len = blob_len;
+    return WIFI_VAULT_OK;
+}
 
 // The actual S31 backend asserts on its stack-local DMA buffer in this case.
 // Return a crypto error here so the host regression reports the failed operation.
@@ -92,4 +126,25 @@ int main(int argc, char** argv) {
         assert(internal_stack == (stack != 0));
     }
     puts("Wi-Fi vault save/load from PSRAM and internal callers, and I/O errors passed");
+
+    // 别的加密文件：都在内部栈上做；用途不同钥匙不同；没有文件、钥匙不对当没有，读卡失败要报出来。
+    // Other sealed files: done on an internal stack; another purpose means another key; a missing or wrong-key file
+    // reads as none, while a card failure must surface.
+    internal_stack = false;
+    uint8_t got[16];
+    size_t n = 99;
+    assert(tos_secret_load("/sdcard/TreaderOS/bt.bin", "tos-bt-v1", got, sizeof(got), &n) == ESP_ERR_NOT_FOUND && n == 0);
+    assert(tos_secret_save("/sdcard/TreaderOS/bt.bin", "tos-bt-v1", "bonds", 5) == ESP_OK && blob_key != 0x42);
+    assert(tos_secret_load("/sdcard/TreaderOS/bt.bin", "tos-bt-v1", got, sizeof(got), &n) == ESP_OK && n == 5);
+    assert(!memcmp(got, "bonds", 5));
+    assert(tos_secret_load("/sdcard/TreaderOS/bt.bin", "other", got, sizeof(got), &n) == ESP_ERR_NOT_FOUND);
+    read_error = WIFI_VAULT_ERR_IO;
+    assert(tos_secret_load("/sdcard/TreaderOS/bt.bin", "tos-bt-v1", got, sizeof(got), &n) == ESP_FAIL);
+    read_error = WIFI_VAULT_OK;
+    write_error = WIFI_VAULT_ERR_IO;
+    assert(tos_secret_save("/sdcard/TreaderOS/bt.bin", "tos-bt-v1", "x", 1) == ESP_FAIL);
+    write_error = WIFI_VAULT_OK;
+    assert(tos_secret_save("/sdcard/TreaderOS/bt.bin", "", "x", 1) == ESP_ERR_INVALID_ARG);
+    assert(!internal_stack);
+    puts("Sealed files on an internal stack, per-purpose keys and errors passed");
 }

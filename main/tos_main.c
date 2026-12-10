@@ -27,6 +27,7 @@
 #include "esp_heap_caps.h"
 #include "heap_diag.h"
 #include "tos_mem.h"
+#include "tos_mem_diag.h"
 #include "esp_psram.h"
 #include "esp_log.h"
 #include "esp_app_desc.h"
@@ -49,6 +50,7 @@
 #include "tos_crash.h"
 #include "tos_startup.h"
 #include "tos_board.h"
+#include "tos_bt.h"
 #include "book_image.h"
 #include "tos_transfer.h"
 #include "tos_ui.h"
@@ -69,8 +71,12 @@ static const char* TAG = "tos";
 // Apps/ on the TF card.
 extern const char launcher_js[] asm("_binary_launcher_js_start");
 
+// 桌面的 JS 堆：壁纸页最重（约 450 KB），加了蓝牙设置页以后首次编译又多二十几 KB，给 640 KB 留余量；它和别的应用
+// 不同时跑，用的是同一块应用区。/ The launcher's JS heap: the wallpaper page is the heaviest (about 450 KB) and the
+// Bluetooth pages add a couple dozen KB to the first compile, so 640 KB leaves headroom; it never runs alongside
+// another app and uses the same app area.
 static const tos_js_app_t APPS[] = {
-    {"os.launcher", "桌面", launcher_js, 512 * 1024, NULL},
+    {"os.launcher", "桌面", launcher_js, 640 * 1024, NULL},
 };
 
 static EpdiyHighlevelState s_hl;
@@ -219,6 +225,7 @@ static void launch(const tos_js_app_t* app, bool boot) {
     ESP_LOGI(TAG, "open %s (PSRAM free %u KB, largest %u KB)", app->id,
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
              (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    tos_mem_internal_log("open app");
 #ifdef TOS_HEAP_DIAG
     {
         // 诊断版：打开每个应用前打一份 PSRAM 清单（上一个应用已经退出）。/ Diagnostic builds: a PSRAM report before each
@@ -251,6 +258,24 @@ static void launch(const tos_js_app_t* app, bool boot) {
 // TF 卡能不能用（板子负责等探测、重新挂载）。/ Whether the TF card is usable (the board waits for the probe and
 // remounts).
 static bool card_ready(void) { return tos_board_card_ready(); }
+
+// 蓝牙的配对信息：TF 卡 TreaderOS/bt-<名字>.bin，和保存的 Wi-Fi 一样加密（同一个设备钥匙，另派生一把）。没插卡时读写都
+// 算失败，免得之后插上卡把卡上的配对盖掉。/ Bluetooth pairings: TreaderOS/bt-<name>.bin on the TF card, encrypted like
+// the saved Wi-Fi (the same device key, another derived key). Without a card both load and save fail, so a card
+// inserted later never has its pairings overwritten.
+static esp_err_t bt_store_load(const char* name, void* buf, size_t cap, size_t* len) {
+    if (!card_ready()) return ESP_FAIL;
+    char path[64];
+    snprintf(path, sizeof(path), "/sdcard/TreaderOS/bt-%s.bin", name);
+    return tos_secret_load(path, "tos-bt-v1", buf, cap, len);
+}
+static esp_err_t bt_store_save(const char* name, const void* data, size_t len) {
+    if (!card_ready()) return ESP_FAIL;
+    char path[64];
+    snprintf(path, sizeof(path), "/sdcard/TreaderOS/bt-%s.bin", name);
+    return tos_secret_save(path, "tos-bt-v1", data, len);
+}
+static const tos_bt_storage_t BT_STORE = {bt_store_load, bt_store_save};
 
 // 回到桌面（Home）或最近用过的应用：先让当前应用收尾——阅读页关掉并把位置交给它、键盘取消——再打开桌面。
 // Go to the launcher (Home) or the recent apps: first let the current app wind down (the reading page closes and
@@ -336,6 +361,7 @@ static void system_face(const char* line1, const char* line2) {
 static void power_down_busy(void) {
     system_face("暂时无法休眠", "短按电源键返回桌面");
     tos_board_light_sleep(false,tos_internal_call);
+    tos_bt_resume();
     tos_net_resume();
     launch(&APPS[0],false);
     app_touch_flush();
@@ -352,6 +378,7 @@ static void do_system(tos_sys_t what) {
     }
     system_face("已关机", "长按电源键约 1 秒开机");
     tos_crash_note_stage("power off");
+    tos_bt_suspend();
     if(tos_board_power_off()==ESP_ERR_NOT_FINISHED) { power_down_busy();return; }
     // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
     esp_restart();
@@ -614,6 +641,7 @@ static void deep_sleep(void) {
     tos_crash_note_stage("save wake face");
     wake_face_save();
     tos_crash_note_stage("deep sleep");
+    tos_bt_suspend();
     const esp_err_t result=tos_board_deep_sleep();
     if(result==ESP_ERR_NOT_FINISHED) {
         deep_mark_set(false);remove(WAKE_FACE); // explicit untouched/mounted contract
@@ -639,7 +667,10 @@ static void lock_and_sleep(void) {
         tos_net_status_t ns;
         tos_net_status(&ns);
         tos_crash_note_stage("light sleep");
+        // 蓝牙睡前停、醒后按设置恢复。/ Bluetooth stops before sleeping and comes back per Settings on waking.
+        tos_bt_suspend();
         tos_board_light_sleep(ns.pickup_wake, tos_internal_call);
+        tos_bt_resume();
     }
     tos_crash_note_stage("wake redraw");
     const int64_t woke = esp_timer_get_time();
@@ -682,6 +713,9 @@ static void ui_run(void) {
     tos_board_hw_t hw;
     tos_board_set_internal_call(tos_internal_call);
     if (tos_board_init(&hw) != ESP_OK) return;
+    tos_bt_set_internal_call(tos_internal_call);
+    tos_bt_init();
+    tos_bt_set_storage(&BT_STORE);
 
     s_hl = hw.hl;
     s_fb = hw.framebuffer;
@@ -724,6 +758,13 @@ static void ui_run(void) {
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
+    tos_mem_internal_log("boot");
+    // 有蓝牙的板子：趁还没联网、内存是整的，先把蓝牙要的内部内存拿到（不管设置开没开），之后随时开关都不看碎片的运气。
+    // 这份内存由收小的 Wi-Fi 固定缓冲腾出来（boards/read-pico/sdkconfig.defaults）。/ Boards with Bluetooth: take its
+    // internal memory now, before networking, while memory is whole (whether or not Settings has it on), so switching it on
+    // and off any time never depends on fragmentation. The room comes from the smaller fixed Wi-Fi buffers
+    // (boards/read-pico/sdkconfig.defaults).
+    tos_bt_prepare();
     tos_js_set_frontlight(frontlight_get,frontlight_set);
     tos_js_set_device(TOS_BOARD_NAME,TOS_BOARD_RELEASED!=0);
     {
@@ -823,6 +864,18 @@ static void ui_run(void) {
     }
     launch(&APPS[0], true);
     mark("launcher shown");
+    tos_mem_internal_log("launcher shown");
+    {
+        // 设置里开着蓝牙就起来（桌面先出来，不拖慢开机画面）。/ Bring Bluetooth up when Settings has it on (after the
+        // launcher shows, so boot is not slowed).
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        if (ns.bluetooth) {
+            const esp_err_t bt = tos_bt_boot(true);
+            ESP_LOGI(TAG, "bluetooth: %s", esp_err_to_name(bt));
+            mark("bluetooth");
+        }
+    }
     {
         // 壁纸缓存不在（刚升级、换了卡、在电脑上换了图）就现在补做，锁屏时只画不解码。/ Build a missing wallpaper
         // cache now (just upgraded, card swapped, picture replaced on a computer); locking only draws.
@@ -947,6 +1000,14 @@ static void ui_run(void) {
 
         tos_js_tick();
         pump(-1);
+        // 蓝牙遥控器：翻页键和左右滑一样翻页（阅读、看图、列表都认）。/ Bluetooth remotes: page keys turn pages like a
+        // left or right swipe (reading, pictures and lists all take it).
+        tos_bt_tick();
+        for (tos_bt_event_t bev; tos_bt_poll(&bev);) {
+            if (bev.type != TOS_BT_EV_PAGE || down) continue;
+            last_input_ms = now;
+            present(tos_ui_turn(bev.value > 0 ? 1 : -1));
+        }
         // 阅读页翻了几页或换了章：把位置报给应用。/ The reading page turned a few pages or changed chapter: report the
         // position to the app.
         if (tos_ui_read_take_report()) tos_js_event((tos_event_t){.handler = TOS_H_READ_PROGRESS, .index = 0});
@@ -954,6 +1015,8 @@ static void ui_run(void) {
         // changes show up on that round too).
         if (!down && now - last_status_ms >= 60000) {
             last_status_ms = now;
+            // 每分钟一行内部内存，串口上看它随使用怎么变。/ One internal RAM line a minute, to follow it on the serial port.
+            tos_mem_internal_log("minute");
             const tos_status_t st = read_status();
             present(tos_ui_set_status(&st));
         }

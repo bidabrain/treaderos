@@ -32,6 +32,7 @@
 #include "tos_transfer.h"
 #include "book_image.h"
 #include "book_source.h"
+#include "tos_bt.h"
 #include "sha256.h"
 
 extern tos_transfer_folder_t g_xfer_folders[];
@@ -829,6 +830,299 @@ static void ime_info_check(const tos_js_app_t* catalog, int count) {
     tos_js_set_catalog(catalog, count);
 }
 
+// os.info().bt 是能力名数组，os.bt 是状态；主机上没有提供者：空数组、不支持、没开、没有配对。/ os.info().bt is an
+// array of capability names and os.bt the state; the host has no provider: empty, unsupported, off, nothing paired.
+static void bt_info_check(const tos_js_app_t* catalog, int count) {
+    tos_js_app_t probe = {"demo.bt", "bt",
+        "const b=os.info().bt;const s=os.bt.state();ui.render({title:'蓝牙',body:[{type:'text',text:'蓝牙：'+"
+        "(Array.isArray(b)?b.length+' 项':'没有')+' '+os.bt.supported()+' '+s.on+' '+os.bt.bonds().length}]});",
+        256 * 1024, NULL};
+    tos_js_set_catalog(&probe, 1);
+    check("the bt probe starts", tos_js_start(&probe));
+    pump();
+    check("os.info().bt is an empty array without providers", tos_ui_has_text("蓝牙：0 项 false false 0"));
+    tos_js_stop();
+    tos_js_set_catalog(catalog, count);
+}
+
+/* ---- 蓝牙设置页 / Bluetooth settings ---- */
+
+// 假的蓝牙提供者：两台扫描到的设备，点了就连上、记进配对列表，学键时等测试替它“按一下”。/ A fake Bluetooth provider: two
+// scanned devices; a tap connects and records it as paired, and learning waits for the test to "press" for it.
+static bool fbt_scanning;
+static char fbt_conn[18];
+static int fbt_learn;
+static tos_bt_bond_t fbt_bonds[4];
+static int fbt_nbonds;
+static esp_err_t fbt_start(void) { return ESP_OK; }
+static void fbt_stop(void) { fbt_scanning = false; fbt_conn[0] = 0; }
+static esp_err_t fbt_scan(bool on) { fbt_scanning = on; return ESP_OK; }
+static int fbt_devices(tos_bt_device_t* out, int max) {
+    static const tos_bt_device_t DEV[] = {
+        {"aa:bb:cc:00:00:01", "无线翻页器 R1", -52, true, true, false},
+        {"aa:bb:cc:00:00:02", "客厅音箱", -71, true, false, false},
+    };
+    const int n = max < 2 ? max : 2;
+    memcpy(out, DEV, sizeof(DEV[0]) * n);
+    return n;
+}
+static esp_err_t fbt_connect(const char* addr) {
+    snprintf(fbt_conn, sizeof(fbt_conn), "%s", addr);
+    for (int i = 0; i < fbt_nbonds; i++)
+        if (!strcmp(fbt_bonds[i].addr, addr)) return ESP_OK;
+    snprintf(fbt_bonds[fbt_nbonds].addr, 18, "%s", addr);
+    snprintf(fbt_bonds[fbt_nbonds].name, 32, "%s", !strcmp(addr, "aa:bb:cc:00:00:01") ? "无线翻页器 R1" : "客厅音箱");
+    fbt_nbonds++;
+    return ESP_OK;
+}
+static void fbt_disconnect(void) { fbt_conn[0] = 0; }
+static int fbt_bonds_get(tos_bt_bond_t* out, int max) {
+    const int n = fbt_nbonds < max ? fbt_nbonds : max;
+    memcpy(out, fbt_bonds, sizeof(fbt_bonds[0]) * n);
+    return n;
+}
+static esp_err_t fbt_forget(const char* addr) {
+    for (int i = 0; i < fbt_nbonds; i++)
+        if (!strcmp(fbt_bonds[i].addr, addr)) {
+            memmove(&fbt_bonds[i], &fbt_bonds[i + 1], sizeof(fbt_bonds[0]) * (fbt_nbonds - i - 1));
+            fbt_nbonds--;
+            if (!strcmp(fbt_conn, addr)) fbt_conn[0] = 0;
+            return ESP_OK;
+        }
+    return ESP_ERR_NOT_FOUND;
+}
+static void fbt_state(tos_bt_state_t* out) {
+    out->running = true;
+    out->scanning = fbt_scanning;
+    out->connected = fbt_conn[0] != 0;
+    snprintf(out->addr, sizeof(out->addr), "%s", fbt_conn);
+    for (int i = 0; i < fbt_nbonds; i++)
+        if (!strcmp(fbt_bonds[i].addr, fbt_conn)) snprintf(out->name, sizeof(out->name), "%s", fbt_bonds[i].name);
+    out->learning = (int8_t)fbt_learn;
+}
+static esp_err_t fbt_learn_set(int dir) {
+    if (dir && !fbt_conn[0]) return ESP_ERR_INVALID_STATE;
+    fbt_learn = dir;
+    return ESP_OK;
+}
+// 当遥控器：开始就在广播；测试替盒子“连上”；记下最后发的键。/ Acting as a remote: advertising once started; the test
+// "connects" for the box; the last key sent is kept.
+static bool frem_active, frem_ready;
+static char frem_name[32], frem_last[16];
+static int frem_keys;
+static esp_err_t frem_start(const char* name) { frem_active = true; snprintf(frem_name, sizeof(frem_name), "%s", name); return ESP_OK; }
+static void frem_stop(void) { frem_active = frem_ready = false; }
+static esp_err_t frem_key(const char* key, int action) {
+    if (!frem_ready) return ESP_ERR_INVALID_STATE;
+    snprintf(frem_last, sizeof(frem_last), "%s", key);
+    frem_keys++;
+    return action == TOS_BT_KEY_TAP ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
+static int frem_pairs;
+static void frem_state(tos_bt_remote_t* out) {
+    out->active = frem_active;
+    out->advertising = frem_active && !frem_ready;
+    out->connected = out->ready = frem_ready;
+    out->pair_left = frem_pairs ? 57 : 0;
+}
+// 配对过的设备：第一台有名字、连着时是它；第二台没给名字。/ Paired devices: the first has a name and is the connected
+// one; the second gave no name.
+static tos_bt_host_t frem_hosts[2] = {{"11:22:33:44:55:66", "客厅电视", false}, {"aa:bb:cc:00:11:22", "", false}};
+static int frem_nhosts = 2;
+static int frem_hosts_get(tos_bt_host_t* out, int max) {
+    const int n = frem_nhosts < max ? frem_nhosts : max;
+    for (int i = 0; i < n; i++) {
+        out[i] = frem_hosts[i];
+        out[i].connected = frem_ready && !strcmp(frem_hosts[i].addr, "11:22:33:44:55:66");
+    }
+    return n;
+}
+static esp_err_t frem_forget(const char* addr) {
+    for (int i = 0; i < frem_nhosts; i++) {
+        if (strcmp(frem_hosts[i].addr, addr)) continue;
+        memmove(&frem_hosts[i], &frem_hosts[i + 1], sizeof(frem_hosts[0]) * (size_t)(frem_nhosts - i - 1));
+        frem_nhosts--;
+        return ESP_OK;
+    }
+    return ESP_ERR_NOT_FOUND;
+}
+static esp_err_t frem_pair_new(void) { frem_pairs++; frem_ready = false; return ESP_OK; }
+
+static const tos_bt_provider_t FAKE_BT = {
+    .name = "fake", .caps = TOS_BT_CAP_BLE_CENTRAL | TOS_BT_CAP_HID_BLE | TOS_BT_CAP_HID_DEVICE, .start = fbt_start,
+    .stop = fbt_stop,
+    .scan = fbt_scan, .devices = fbt_devices, .connect = fbt_connect, .disconnect = fbt_disconnect,
+    .bonds = fbt_bonds_get, .forget = fbt_forget, .state = fbt_state, .learn = fbt_learn_set,
+    .remote_start = frem_start, .remote_stop = frem_stop, .remote_key = frem_key, .remote_state = frem_state,
+    .remote_hosts = frem_hosts_get, .remote_forget = frem_forget, .remote_pair_new = frem_pair_new,
+};
+
+static void go_bt_settings(void) {
+    launcher();
+    tap_text("设置");
+    tap_find("蓝牙");
+}
+
+// 设置里的蓝牙：打开、搜索、连上、设翻页键、断开、忘记；三档显示大小都排得下。登记了假提供者以后就一直在，所以放在
+// 最后跑。/ Bluetooth in Settings: switch on, search, connect, set a page key, disconnect, forget; laid out at all three
+// sizes. The fake provider stays registered once added, so this runs last.
+static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
+    tos_bt_register(&FAKE_BT);
+    launcher();
+    tap_text("设置");
+    check("Settings lists Bluetooth when the board has it", find_any("蓝牙") && tos_ui_has_text("关闭"));
+    tap_find("蓝牙");
+    shot("bt_off");
+    check("the Bluetooth page starts off", tos_ui_has_text("连蓝牙翻页器、遥控器、键盘或鼠标，用它翻页") && !tos_ui_has_text("搜索设备"));
+    tap_text("使用蓝牙");
+    check("switching on shows the paired list and search", tos_bt_enabled() && tos_ui_has_text("配对过的设备") &&
+                                                           tos_ui_has_text("搜索设备"));
+    check("devices paired through the remote feature are listed", tos_ui_has_text("被遥控的设备") &&
+                                                                   find_any("客厅电视"));
+    shot("bt_on_empty");
+    tap_text("搜索设备");
+    for (int i = 0; i < 3; i++) settle_net();
+    check("searching lists remotes first and starts a scan", fbt_scanning && tos_ui_has_text("无线翻页器 R1") &&
+                                                             tos_ui_has_text("遥控器 / 键盘 / 鼠标"));
+    shot("bt_scan");
+    tap_text("无线翻页器 R1");
+    for (int i = 0; i < 3; i++) settle_net();
+    check("a tap connects, stops the search and goes back", !fbt_scanning && !strcmp(fbt_conn, "aa:bb:cc:00:00:01") &&
+                                                            tos_ui_has_text("已连接 无线翻页器 R1，翻页键可以翻页"));
+    shot("bt_connected");
+    tap_text("无线翻页器 R1");
+    check("the device page offers page keys", tos_ui_has_text("设下一页键") && tos_ui_has_text("断开"));
+    shot("bt_device");
+    tap_text("设下一页键");
+    check("learning waits for a press", fbt_learn == 1 && tos_ui_has_text("按一下遥控器上要用的那个键。"));
+    shot("bt_learning");
+    fbt_learn = 0;   // 遥控器按了一下 / The remote was pressed
+    for (int i = 0; i < 80; i++) {
+        usleep(15 * 1000);
+        settle_net();
+        if (tos_ui_has_text("“下一页”键设好了")) break;
+    }
+    check("a learned key is reported", tos_ui_has_text("“下一页”键设好了"));
+    tap_text("断开");
+    for (int i = 0; i < 80 && !tos_ui_has_text("连接"); i++) {
+        usleep(15 * 1000);
+        settle_net();
+    }
+    check("disconnecting offers to connect again", !fbt_conn[0] && tos_ui_has_text("已断开，不会再自动连它"));
+    tap_text("忘记这台设备");
+    check("forgetting asks first", tos_ui_has_text("忘记“无线翻页器 R1”？"));
+    tap_text("忘记");
+    check("forgetting returns to the list", fbt_nbonds == 0 && tos_ui_has_text("已忘记“无线翻页器 R1”"));
+    tos_js_event((tos_event_t){TOS_H_BACK, 0});
+    pump();
+    check("back from Bluetooth returns to Settings", tos_ui_has_text("宿主") && !tos_ui_has_text("配对过的设备"));
+
+    // 三档大小：连着一台时的蓝牙页和设备页。/ Three sizes: the Bluetooth and device pages with one connected.
+    fbt_connect("aa:bb:cc:00:00:01");
+    static const int scales[] = {115, 130, 100};
+    for (int k = 0; k < 3; k++) {
+        tos_ui_set_scale(scales[k]);
+        go_bt_settings();
+        char what[160], name[64];
+        snprintf(what, sizeof(what), "Bluetooth at %d%%: switch, paired device and search reachable", scales[k]);
+        check(what, find_any("使用蓝牙") && find_any("无线翻页器 R1") && find_any("搜索设备"));
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        snprintf(name, sizeof(name), "bt_%d", scales[k]);
+        shot(name);
+        tap_find("无线翻页器 R1");
+        snprintf(what, sizeof(what), "Bluetooth device at %d%%: page keys and forget reachable", scales[k]);
+        check(what, find_any("设上一页键") && find_any("设下一页键") && find_any("忘记这台设备"));
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        snprintf(name, sizeof(name), "bt_device_%d", scales[k]);
+        shot(name);
+    }
+
+    // 电视遥控应用：蓝牙关着时说明怎么开；开着就广播，连上后按键发出去；退出时系统停掉。/ The TV remote app:
+    // explains how to switch Bluetooth on while it is off; once on it advertises, keys go out after the box connects,
+    // and the system stops it on exit.
+    tos_ui_set_scale(100);
+    tos_bt_set_enabled(false);
+    put_inbox("tools.tvremote-current.tpk");
+    launcher();
+    tap_text("知道了");
+    shot("tvremote_icon");
+    open_app("tools.tvremote");
+    check("the TV remote asks for Bluetooth when it is off", tos_ui_has_text("蓝牙没开。到桌面的“设置 › 蓝牙”里打开“使用蓝牙”，再回来。"));
+    shot("tvremote_off");
+    tos_bt_set_enabled(true);
+    for (int i = 0; i < 80 && !frem_active; i++) {
+        usleep(15 * 1000);
+        settle_net();
+    }
+    for (int i = 0; i < 4; i++) settle_net();
+    check("with Bluetooth on the TV remote advertises its name", frem_active && !strcmp(frem_name, "TreaderOS 遥控") &&
+                                                                 find_any("确定"));
+    shot("tvremote_waiting");
+    tap_text("确定");
+    check("a key before anything connects says so", frem_keys == 0 && tos_ui_has_text("没发出去：还没连上"));
+    check("with paired devices it waits for them", tos_ui_has_text("等配对过的设备连上来…"));
+    frem_ready = true;
+    for (int i = 0; i < 80 && !tos_ui_has_text("已连上“客厅电视”，可以按了"); i++) {
+        usleep(15 * 1000);
+        settle_net();
+    }
+    check("the TV remote names the connected device", tos_ui_has_text("已连上“客厅电视”，可以按了"));
+    tap_text("上");
+    tap_text("确定");
+    check("keys go out to the box", frem_keys == 2 && !strcmp(frem_last, "ok"));
+    shot("tvremote_ready");
+    tap_text("数字键");
+    tap_text("7");
+    check("digits go out too", !strcmp(frem_last, "7") && find_any("0"));
+    shot("tvremote_digits");
+    // 设备页：列出配对过的设备，没名字的显示地址；配对新设备断开现在的、开始倒计时；点一台可以忘记。/ The devices
+    // tab: paired devices listed, an unnamed one by its address; pairing a new device drops the current one and starts
+    // the countdown; tapping one offers to forget it.
+    tap_text("设备");
+    check("the devices tab lists paired devices", find_any("客厅电视") && find_any("aa:bb:cc:00:11:22") &&
+                                                  tos_ui_has_text("已连接") && find_any("配对新设备"));
+    shot("tvremote_devices");
+    tap_text("配对新设备");
+    for (int i = 0; i < 4; i++) settle_net();
+    check("pairing a new device drops the current one and counts down",
+          frem_pairs == 1 && !frem_ready && tos_ui_has_text("等新设备来配对（还剩约 60 秒）。"));
+    shot("tvremote_pairing");
+    tap_text("aa:bb:cc:00:11:22");
+    check("tapping a device asks before forgetting", tos_ui_has_text("忘记“aa:bb:cc:00:11:22”？"));
+    tap_text("忘记");
+    for (int i = 0; i < 4; i++) settle_net();
+    check("forgetting removes it", frem_nhosts == 1 && !find_any("aa:bb:cc:00:11:22"));
+    frem_pairs = 0;
+    static const int rem_scales[] = {115, 130, 100};
+    for (int k = 0; k < 3; k++) {
+        tos_ui_set_scale(rem_scales[k]);
+        open_app("tools.tvremote");
+        for (int i = 0; i < 4; i++) settle_net();
+        char what[96], name[48];
+        snprintf(what, sizeof(what), "TV remote at %d%%: power, OK and volume reachable", rem_scales[k]);
+        check(what, find_any("电源") && find_any("确定") && find_any("音量 +"));
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        snprintf(name, sizeof(name), "tvremote_%d", rem_scales[k]);
+        shot(name);
+    }
+    launcher();
+    check("leaving the app stops acting as a remote", !frem_active);
+    // 没有 bluetooth 权限的应用碰不到。/ Apps without the bluetooth permission cannot reach it.
+    {
+        tos_js_app_t probe = {"demo.noremote", "no remote",
+            "let m='';try{os.bt.remote.start('x')}catch(e){m=e.message}ui.render({title:'x',body:[{type:'text',text:'拦住：'+m}]});",
+            256 * 1024, NULL};
+        tos_js_set_catalog(&probe, 1);
+        check("the probe starts", tos_js_start(&probe));
+        pump();
+        check("os.bt.remote needs the bluetooth permission", tos_ui_has_text("拦住：os.bt.remote needs the bluetooth permission") && !frem_active);
+        tos_js_stop();
+        tos_js_set_catalog(catalog, count);
+    }
+    tos_bt_set_enabled(false);
+    tos_js_stop();
+}
+
 // 宣传片页面（TOS_PROMO=1）。/ Promo pages (TOS_PROMO=1).
 #include "../promo/screens.inc"
 
@@ -863,7 +1157,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     static tos_js_app_t builtin[1];
-    builtin[0] = (tos_js_app_t){"os.launcher", "桌面", slurp("main/apps/launcher.js"), 512 * 1024, NULL};
+    builtin[0] = (tos_js_app_t){"os.launcher", "桌面", slurp("main/apps/launcher.js"), 640 * 1024, NULL};
     tos_js_set_catalog(builtin, 1);
     tos_js_set_data_root(ROOT);
     tos_pkg_set_root(ROOT);
@@ -871,6 +1165,7 @@ int main(int argc, char** argv) {
     frontlight_api_checks(builtin,1);
     handler_limit_checks(builtin, 1);
     ime_info_check(builtin, 1);
+    bt_info_check(builtin, 1);
     if (getenv("TOS_SHOWCASE")) return showcase();
     if (getenv("TOS_PROMO")) return promo_screens(builtin);
     if (getenv("TOS_DOUBAN_PREVIEW")) return douban_preview();
@@ -2878,6 +3173,7 @@ int main(int argc, char** argv) {
     check("uninstall removes the code and keeps the data",
           !tos_js_find("library.todo") && !exists(ROOT "/library.todo/code") && exists(ROOT "/library.todo/data/store.json"));
 
+    bt_settings_checks(builtin, 1);
     tos_js_stop();
     printf("apps: %d need a look\n", s_bad);
     return s_bad ? 1 : 0;

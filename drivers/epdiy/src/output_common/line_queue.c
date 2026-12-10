@@ -22,7 +22,10 @@ LineQueue_t lq_init(int queue_len, int element_size) {
 
     int elem_buf_size = ceil_div(element_size, 16) * 16;
 
-    queue.bufs = calloc(queue.size, elem_buf_size);
+    // 指针表在 IRAM 函数里读，要在内部内存；每项只是一个指针（上游按整行大小分配，白占几十 KB）。/ The pointer
+    // table is read by IRAM functions, so it must be internal; each entry is just a pointer (upstream allocated a whole
+    // line per entry, wasting tens of KB).
+    queue.bufs = heap_caps_calloc(queue.size, sizeof(uint8_t*), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     assert(queue.bufs != NULL);
 
     for (int i = 0; i < queue.size; i++) {
@@ -39,7 +42,7 @@ void lq_free(LineQueue_t* queue) {
         heap_caps_free(queue->bufs[i]);
     }
 
-    free(queue->bufs);
+    heap_caps_free(queue->bufs);
 }
 
 uint8_t* IRAM_ATTR lq_current(LineQueue_t* queue) {

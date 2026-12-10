@@ -31,6 +31,24 @@ set(COMPONENTS main)
 
 # 配置：共用的 sdkconfig.defaults 加上板子的。/ Configuration: the shared sdkconfig.defaults plus the board's.
 set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults" "${BOARD_DIR}/sdkconfig.defaults")
+# 蓝牙：board.cmake 的 BOARD_BT 是 none（没有）、ble（只有 BLE）或 dual（经典蓝牙加 BLE），不写就是 none。不是 none 时
+# 加上 sdkconfig.bt-<BOARD_BT>（打开对应的协议栈）。/ Bluetooth: BOARD_BT in board.cmake is none, ble (BLE only) or dual
+# (Classic plus BLE), none when unset. When it is not none, sdkconfig.bt-<BOARD_BT> is added (turning that stack on).
+if(NOT DEFINED BOARD_BT)
+    set(BOARD_BT none)
+endif()
+if(NOT BOARD_BT MATCHES "^(none|ble|dual)$")
+    message(FATAL_ERROR "board '${BOARD}': BOARD_BT is '${BOARD_BT}', expected none, ble or dual")
+endif()
+if(NOT BOARD_BT STREQUAL "none")
+    if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.bt-${BOARD_BT}")
+        message(FATAL_ERROR "board '${BOARD}': BOARD_BT=${BOARD_BT} needs sdkconfig.bt-${BOARD_BT}")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.bt-${BOARD_BT}")
+    # 只编 main 用到的组件时 bt 的配置项不会出现，要先把它列进来。/ With only main's components built, bt's options
+    # never appear, so list it up front.
+    list(APPEND COMPONENTS bt)
+endif()
 # PSRAM 诊断版再加上堆追踪的配置（main/heap_diag.h）。/ PSRAM diagnostic builds add the heap tracing settings
 # (main/heap_diag.h).
 if(TOS_HEAP_DIAG)
@@ -38,4 +56,7 @@ if(TOS_HEAP_DIAG)
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# 组件在早期展开依赖时看不到上面的普通变量，蓝牙类型经构建属性交给 tos_bt。/ Components cannot see the plain variables
+# above while their requirements expand early, so the Bluetooth kind reaches tos_bt as a build property.
+idf_build_set_property(TOS_BOARD_BT ${BOARD_BT})
 project(TreaderOS)

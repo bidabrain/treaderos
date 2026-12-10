@@ -25,6 +25,12 @@ let nearby = null;          // 扫描到的网络 / Scanned networks
 let scanning = false;
 let picking = null;         // 壁纸页上点了的那张 / Picture tapped on the wallpaper page
 let moving = null;          // 桌面排列里正在挪的应用 / App being moved on the order page
+let btPick = null;          // 点开的配对设备 {addr, name} / The paired device tapped open
+let btForget = null;        // 等确认要忘记的蓝牙设备 / Bluetooth device waiting for forget confirmation
+let btHostForget = null;    // 等确认要忘记的被遥控设备 / Controlled device waiting for forget confirmation
+let btTimer = 0;            // 蓝牙页每秒看一次状态 / The Bluetooth pages check the state every second
+let btSig = "";             // 上次画的蓝牙状态 / The Bluetooth state last drawn
+let btLearning = 0;         // 正在设的翻页键方向 / The page key direction being set
 
 const IDLE_MIN = [1, 2, 5, 10, 0];
 // 锁屏三选一，照 Treader。/ The three lock choices, after Treader.
@@ -390,7 +396,225 @@ function settingsPage() {
       onTap() { go("set_sound"); },
     });
   }
+  // 蓝牙：板子有才显示。/ Bluetooth: shown only when the board has it.
+  if (os.bt && os.bt.supported()) {
+    const bt = os.bt.state();
+    body.splice(body.length - 1, 0, {
+      type: "row",
+      icon: "bluetooth",
+      text: "蓝牙",
+      sub: !bt.on ? "关闭" : bt.connected ? "已连接 · " + bt.name : bt.connecting ? "正在连接 " + bt.name : "已打开",
+      chevron: true,
+      onTap() { go("set_bt"); },
+    });
+  }
   ui.render({ title: "设置", back: true, body });
+}
+
+/* ---- 蓝牙 / Bluetooth ---- */
+
+// 状态变了才重画（墨水屏，不每秒刷）。/ Redraw only when the state changed (e-ink: no refresh every second).
+function btSignature() {
+  const st = os.bt.state();
+  const devs = page === "bt_scan" ? os.bt.devices().map((d) => d.addr + d.name + d.bonded).join() : "";
+  return JSON.stringify(st) + os.bt.bonds().map((b) => b.addr + b.name).join() + devs +
+    JSON.stringify(btHosts());
+}
+
+// 用遥控功能配对过的设备（老固件没有这个接口时是空的）。/ Devices paired through the remote feature (empty on
+// older firmware without the call).
+function btHosts() {
+  return os.bt.remote && os.bt.remote.hosts ? os.bt.remote.hosts() : [];
+}
+
+function btWatch(on) {
+  if (on && !btTimer) {
+    btSig = btSignature();
+    btTimer = setInterval(() => {
+      const sig = btSignature();
+      if (sig !== btSig) draw();
+    }, 1000);
+  } else if (!on && btTimer) {
+    clearInterval(btTimer);
+    btTimer = 0;
+  }
+}
+
+function btStatusText(st) {
+  if (st.passkey) return "配对码 " + String(st.passkey).padStart(6, "0") + "：请在对方设备上核对";
+  if (st.learning) return "按一下遥控器上当作“" + (st.learning < 0 ? "上一页" : "下一页") + "”的键";
+  if (st.connected) return "已连接 " + st.name + "，翻页键可以翻页";
+  if (st.connecting) return "正在连接 " + st.name + "…";
+  return "";
+}
+
+// 蓝牙：开关、配对过的设备（点开可连接、断开、设置翻页键、忘记）、搜索新设备。/ Bluetooth: the switch, paired
+// devices (tap for connect, disconnect, page keys, forget) and searching for new ones.
+function btPage() {
+  const st = os.bt.state();
+  btSig = btSignature();
+  const body = [];
+  body.push({
+    type: "row",
+    text: "使用蓝牙",
+    sub: "连蓝牙翻页器、遥控器、键盘或鼠标，用它翻页",
+    check: st.on,
+    onTap() {
+      busy = st.on ? "" : "正在打开蓝牙…";
+      draw();
+      os.bt.setEnabled(!st.on);
+      busy = "";
+      draw();
+    },
+  });
+  if (busy) body.push({ type: "text", text: busy });
+  if (st.error) body.push({ type: "text", text: st.error });
+  if (note) body.push({ type: "text", text: note });
+  if (st.on) {
+    const line = btStatusText(st);
+    if (line) body.push({ type: "text", text: line });
+    const bonds = os.bt.bonds().slice().reverse();
+    body.push({ type: "section", text: "配对过的设备" });
+    if (!bonds.length) body.push({ type: "text", text: "还没有。点下面的“搜索设备”，把遥控器调到配对状态后选它。" });
+    for (const b of bonds) {
+      const here = st.addr === b.addr;
+      body.push({
+        type: "row",
+        text: b.name,
+        value: here && st.connected ? "已连接" : here && st.connecting ? "连接中" : "",
+        chevron: true,
+        onTap() { btPick = b; go("bt_dev"); },
+      });
+    }
+    body.push({ type: "button", text: "搜索设备", primary: !bonds.length, onTap() { note = ""; os.bt.scan(true); go("bt_scan"); } });
+    // 把这台当遥控器配对过的设备：点一下可以忘记。/ Devices paired with this one as their remote: a tap offers to
+    // forget.
+    const hosts = btHosts();
+    if (hosts.length) {
+      body.push({ type: "section", text: "被遥控的设备" });
+      body.push({ type: "text", text: "用遥控功能配对过的设备，只有它们能连上来。" });
+      for (const h of hosts) {
+        body.push({
+          type: "row",
+          text: h.name || h.addr,
+          sub: h.name ? h.addr : "",
+          value: h.connected ? "已连接" : "",
+          onTap() { btHostForget = h; draw(); },
+        });
+      }
+    }
+  }
+  let dialog = null;
+  if (btHostForget) {
+    const h = btHostForget;
+    const label = h.name || h.addr;
+    dialog = {
+      title: "忘记“" + label + "”？",
+      text: "删掉它的配对；以后要遥控它得重新配对。",
+      buttons: [
+        { text: "取消", onTap() { btHostForget = null; draw(); } },
+        {
+          text: "忘记",
+          primary: true,
+          onTap() {
+            note = os.bt.remote.forget(h.addr) ? "已忘记“" + label + "”" : "没删掉";
+            btHostForget = null;
+            draw();
+          },
+        },
+      ],
+    };
+  } else if (st.learning) {
+    dialog = {
+      title: st.learning < 0 ? "设上一页键" : "设下一页键",
+      text: "按一下遥控器上要用的那个键。",
+      buttons: [{ text: "取消", onTap() { os.bt.learn(0); draw(); } }],
+    };
+  }
+  ui.render({ title: "蓝牙", back: true, body, dialog });
+}
+
+// 一台配对过的设备：连接或断开、设翻页键、忘记。/ One paired device: connect or disconnect, set page keys, forget.
+function btDevPage() {
+  const st = os.bt.state();
+  btSig = btSignature();
+  const pick = btPick;
+  if (!pick) { page = "set_bt"; return btPage(); }
+  const here = st.addr === pick.addr;
+  // 学完了（不是取消的）：报一声。/ Learning finished (not cancelled): say so.
+  if (btLearning && !st.learning) {
+    note = "“" + (btLearning < 0 ? "上一页" : "下一页") + "”键设好了";
+    btLearning = 0;
+  }
+  const body = [];
+  body.push({ type: "row", text: "状态", value: here && st.connected ? "已连接" : here && st.connecting ? "连接中" : "没连着" });
+  const line = btStatusText(st);
+  if (here && line && !st.learning) body.push({ type: "text", text: line });
+  if (st.error) body.push({ type: "text", text: st.error });
+  if (note) body.push({ type: "text", text: note });
+  if (here && st.connected) {
+    body.push({ type: "section", text: "翻页键" });
+    body.push({ type: "text", text: "上下左右、PageUp/PageDown、空格、回车本来就能翻页，鼠标是左键下一页、右键上一页、滚轮上下翻；别的键可以在这里设。" });
+    body.push({ type: "row", text: "设上一页键", chevron: true, onTap() { btLearning = os.bt.learn(-1) ? -1 : 0; note = btLearning ? "" : "没连着，设不了"; draw(); } });
+    body.push({ type: "row", text: "设下一页键", chevron: true, onTap() { btLearning = os.bt.learn(1) ? 1 : 0; note = btLearning ? "" : "没连着，设不了"; draw(); } });
+    body.push({ type: "button", text: "断开", onTap() { os.bt.disconnect(); note = "已断开，不会再自动连它"; draw(); } });
+  } else if (!(here && st.connecting)) {
+    body.push({ type: "button", text: "连接", primary: true, onTap() { note = os.bt.connect(pick.addr) ? "" : "连不上，再试一次"; draw(); } });
+  }
+  body.push({ type: "button", text: "忘记这台设备", onTap() { btForget = pick; draw(); } });
+  let dialog = null;
+  if (btForget) {
+    const f = btForget;
+    dialog = {
+      title: "忘记“" + f.name + "”？",
+      text: "删掉它的配对和设过的翻页键；以后要用得重新配对。",
+      buttons: [
+        { text: "取消", onTap() { btForget = null; draw(); } },
+        {
+          text: "忘记",
+          primary: true,
+          onTap() {
+            note = os.bt.forget(f.addr) ? "已忘记“" + f.name + "”" : "没删掉";
+            btForget = null;
+            btPick = null;
+            page = "set_bt";
+            draw();
+          },
+        },
+      ],
+    };
+  } else if (st.learning) {
+    dialog = {
+      title: st.learning < 0 ? "设上一页键" : "设下一页键",
+      text: "按一下遥控器上要用的那个键。",
+      buttons: [{ text: "取消", onTap() { btLearning = 0; os.bt.learn(0); draw(); } }],
+    };
+  }
+  ui.render({ title: pick.name, back: true, body, dialog });
+}
+
+// 搜索设备：遥控器、键盘、鼠标排前面；点一下就连，连上自动记住。/ Searching: remotes and keyboards first; a tap connects,
+// and a connected device is remembered.
+function btScanPage() {
+  const st = os.bt.state();
+  btSig = btSignature();
+  const devs = os.bt.devices().slice().sort((a, b) => (b.hid - a.hid) || (b.named - a.named) || (b.rssi - a.rssi));
+  const body = [{ type: "text", text: st.scanning ? "正在搜索。把遥控器调到配对状态（多半是长按某个键几秒）。" : "没在搜索。" }];
+  for (const d of devs) {
+    if (!d.named && !d.hid) continue;
+    body.push({
+      type: "row",
+      text: d.name,
+      sub: (d.hid ? "遥控器 / 键盘 / 鼠标" : "其他设备") + (d.bonded ? " · 配对过" : ""),
+      onTap() {
+        os.bt.scan(false);
+        note = os.bt.connect(d.addr) ? "" : "连不上，再试一次";
+        go("set_bt");
+      },
+    });
+  }
+  const actions = st.scanning ? [] : [{ text: "搜索", icon: "refresh", onTap() { os.bt.scan(true); draw(); } }];
+  ui.render({ title: "搜索蓝牙设备", back: true, body, actions });
 }
 
 // 宿主：地址、配对、同步。/ Host: the address, pairing and sync.
@@ -968,6 +1192,12 @@ function wallpaperPage() {
 }
 
 function draw() {
+  // 离开蓝牙的两页就不再盯状态；离开搜索页就停止搜索。/ Leaving the two Bluetooth pages stops watching; leaving the
+  // search page stops searching.
+  if (os.bt) {
+    btWatch(page === "set_bt" || page === "bt_scan" || page === "bt_dev");
+    if (page !== "bt_scan" && os.bt.state().scanning) os.bt.scan(false);
+  }
   if (page === "manage") managePage();
   else if (page === "settings") settingsPage();
   else if (page === "set_host") hostPage();
@@ -975,6 +1205,9 @@ function draw() {
   else if (page === "frontlight") frontlightPage();
   else if (page === "set_sleep") sleepPage();
   else if (page === "set_sound") soundPage();
+  else if (page === "set_bt") btPage();
+  else if (page === "bt_scan") btScanPage();
+  else if (page === "bt_dev") btDevPage();
   else if (page === "set_about") aboutPage();
   else if (page === "set_time") timePage();
   else if (page === "set_tz") zonePage();
@@ -995,6 +1228,10 @@ app.onBack(() => {
   else if (picking) { picking = null; delArm = false; }
   else if (moving) moving = null;
   else if (pairing) stopPairing();
+  else if (btForget) btForget = null;
+  else if (btHostForget) btHostForget = null;
+  else if ((page === "set_bt" || page === "bt_dev") && os.bt.state().learning) { btLearning = 0; os.bt.learn(0); }
+  else if (page === "bt_scan" || page === "bt_dev") { page = "set_bt"; btPick = null; }
   else if (page === "wallpaper" || page === "order" || page === "frontlight") page = "set_display";
   else if (page === "update") page = "set_about";
   else if (page === "set_tz" || page === "set_tset") page = "set_time";

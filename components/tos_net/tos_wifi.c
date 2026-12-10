@@ -60,7 +60,8 @@ static uint32_t now_or_zero(void) {
 
 // 取一个命名空间里的设备钥匙并派生文件钥匙；create 时没有就新建（只对 tos）。/ Get the device key from a namespace and
 // derive the file key; with create, make one when missing (tos only).
-static bool key_get_direct(const char* ns, const char* name, uint8_t key[WIFI_VAULT_KEY_LEN], bool create) {
+static bool key_get_direct(const char* ns, const char* name, const char* purpose, uint8_t key[WIFI_VAULT_KEY_LEN],
+                           bool create) {
     uint8_t dev[WIFI_VAULT_KEY_LEN];
     nvs_handle_t h;
     size_t n = sizeof(dev);
@@ -83,7 +84,7 @@ static bool key_get_direct(const char* ns, const char* name, uint8_t key[WIFI_VA
         }
         ESP_LOGI(TAG, "wifi key created=%d", ok);
     }
-    if (ok) ok = wifi_vault_derive(dev, key) == WIFI_VAULT_OK;
+    if (ok) ok = (purpose ? wifi_vault_derive_for(dev, purpose, key) : wifi_vault_derive(dev, key)) == WIFI_VAULT_OK;
     wifi_vault_wipe(dev, sizeof(dev));
     return ok;
 }
@@ -91,18 +92,19 @@ static bool key_get_direct(const char* ns, const char* name, uint8_t key[WIFI_VA
 typedef struct {
     const char* ns;
     const char* name;
+    const char* purpose;
     uint8_t* key;
     bool create, ok;
 } key_arg_t;
 
 static void key_get_call(void* p) {
     key_arg_t* a = p;
-    a->ok = key_get_direct(a->ns, a->name, a->key, a->create);
+    a->ok = key_get_direct(a->ns, a->name, a->purpose, a->key, a->create);
 }
 
 // 碰 NVS，经 tos_internal_call。/ Touches NVS, so it goes through tos_internal_call.
 static bool key_get(const char* ns, const char* name, uint8_t key[WIFI_VAULT_KEY_LEN], bool create) {
-    key_arg_t a = {ns, name, key, create, false};
+    key_arg_t a = {ns, name, NULL, key, create, false};
     tos_internal_call(key_get_call, &a);
     return a.ok;
 }
@@ -162,6 +164,59 @@ static void own_write_call(void* p) {
 static esp_err_t own_write(const wifi_vault_t* v) {
     vault_write_arg_t a = {v, ESP_FAIL};
     tos_internal_call(own_write_call, &a);
+    return a.err;
+}
+
+/* ---- 别的加密文件 / Other sealed files ---- */
+
+// 同一个设备钥匙按用途派生出另一把文件钥匙，格式见 wifi_vault_blob_*。都在内部内存栈上做（S31 的 AES 要求）。
+// The same device key derives another file key per purpose; the format is wifi_vault_blob_*. Everything runs on an
+// internal stack (an S31 AES requirement).
+typedef struct {
+    const char* path;
+    const char* purpose;
+    const void* data;
+    void* buf;
+    size_t len, cap;
+    size_t* got;
+    esp_err_t err;
+} secret_arg_t;
+
+static void secret_save_call(void* p) {
+    secret_arg_t* a = p;
+    uint8_t key[WIFI_VAULT_KEY_LEN];
+    a->err = ESP_FAIL;
+    if (!key_get_direct("tos", "wkey", a->purpose, key, true)) return;
+    mkdir("/sdcard/TreaderOS", 0755);
+    a->err = wifi_vault_blob_save(a->path, key, a->data, a->len) == WIFI_VAULT_OK ? ESP_OK : ESP_FAIL;
+    wifi_vault_wipe(key, sizeof(key));
+}
+
+static void secret_load_call(void* p) {
+    secret_arg_t* a = p;
+    uint8_t key[WIFI_VAULT_KEY_LEN];
+    *a->got = 0;
+    if (!key_get_direct("tos", "wkey", a->purpose, key, false)) {
+        a->err = ESP_ERR_NOT_FOUND;
+        return;
+    }
+    const wifi_vault_err_t err = wifi_vault_blob_load(a->path, key, a->buf, a->cap, a->got);
+    wifi_vault_wipe(key, sizeof(key));
+    a->err = err == WIFI_VAULT_OK ? ESP_OK : err == WIFI_VAULT_ERR_IO ? ESP_FAIL : ESP_ERR_NOT_FOUND;
+    if (err != WIFI_VAULT_OK && err != WIFI_VAULT_ERR_NOENT) ESP_LOGW(TAG, "%s unreadable: %d", a->path, (int)err);
+}
+
+esp_err_t tos_secret_save(const char* path, const char* purpose, const void* data, size_t len) {
+    if (!path || !purpose || !purpose[0] || (!data && len) || len > WIFI_VAULT_BLOB_MAX) return ESP_ERR_INVALID_ARG;
+    secret_arg_t a = {.path = path, .purpose = purpose, .data = data, .len = len, .err = ESP_FAIL};
+    tos_internal_call(secret_save_call, &a);
+    return a.err;
+}
+
+esp_err_t tos_secret_load(const char* path, const char* purpose, void* buf, size_t cap, size_t* len) {
+    if (!path || !purpose || !purpose[0] || !buf || !len) return ESP_ERR_INVALID_ARG;
+    secret_arg_t a = {.path = path, .purpose = purpose, .buf = buf, .cap = cap, .got = len, .err = ESP_FAIL};
+    tos_internal_call(secret_load_call, &a);
     return a.err;
 }
 

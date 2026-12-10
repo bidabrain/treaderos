@@ -67,6 +67,28 @@ A missing capability is never an error: no key area always answers -1, no gauge 
 sensing light sleep waits for the power key only, and without sound hardware `tos_board_sound_ready()` is false and
 playing returns `ESP_ERR_NOT_SUPPORTED` (Settings hides the sound switch and apps see `os.sound.available()` false).
 
+## 蓝牙 / Bluetooth
+
+蓝牙不在 `tos_board.h` 里，走系统组件 `components/tos_bt`：系统和应用只看能力（`ble-central`、`ble-peripheral`、
+`hid-ble`、`hid-classic`、`audio-out`、`spp`、`hid-device`），能力由“提供者”给。`board.cmake` 的 `BOARD_BT` 选这块板编进哪套协议栈：
+`none`（默认，没有蓝牙）、`ble`（只有 BLE，NimBLE：连遥控器、翻页器、键盘、鼠标，也能自己当遥控器给电视盒子用）、`dual`（经典蓝牙加 BLE，
+还没做）；不是 `none` 时根目录要有对应的 `sdkconfig.bt-<BOARD_BT>`，`bt` 组件会自动列进编译。板上另有蓝牙模块（比如带
+蓝牙的音频芯片）时，板子在开机时用 `tos_bt_register()` 登记自己的提供者。没有提供者时一切能力都是“没有”，设置里不显示
+蓝牙，应用看到 `os.info().bt` 是 `[]`。
+
+| 板型 / Board | `BOARD_BT` | 说明 / Notes |
+| --- | --- | --- |
+| `read-pico` | `ble` | ESP32-S3 只有 BLE / BLE only |
+| `metalio-e-ink4-plus` | `ble` | ESP32-S31 也有经典蓝牙，先用同一套 BLE；`dual` 和板上音频模块的蓝牙待实机核对 / The S31 also has Classic; it uses the same BLE for now, with `dual` and the audio module's Bluetooth pending device checks |
+
+Bluetooth is not part of `tos_board.h`; it goes through the system component `components/tos_bt`. The system and apps
+see only capabilities, which come from providers. `BOARD_BT` in `board.cmake` picks the stack: `none` (the default),
+`ble` (BLE only on NimBLE: remotes, page turners, keyboards and mice, and acting as a remote for a TV box) or `dual` (Classic plus
+BLE, not built yet); for anything but `none` the root needs the matching `sdkconfig.bt-<BOARD_BT>`, and the `bt`
+component joins the build. A board with its own Bluetooth module registers its provider at boot with
+`tos_bt_register()`. Without providers every capability is absent, Settings shows no Bluetooth and apps see
+`os.info().bt` as `[]`.
+
 ## 加一块板 / Adding a board
 
 1. 新建 `boards/<板型>/`，写 `board.cmake`、`sdkconfig.defaults` 和 `README.md`（硬件、芯片、引脚）。

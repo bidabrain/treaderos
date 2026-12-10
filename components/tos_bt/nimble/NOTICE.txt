@@ -1,0 +1,47 @@
+蓝牙 HID 主机（components/tos_bt/nimble/）的来源与许可 / Sources and licenses of the Bluetooth HID host
+
+- hid_host.c 改编自 read-pico-reader 的 components/ble_page_turner/src/ble_page_turner.c
+  （https://github.com/wegooo-cell/read-pico-reader，提交 2026-12-07 版，文件头 Copyright 2026 mindreset，
+  Apache-2.0）。改动：去掉板型分支和崩溃日志，按键改成 tos_bt 事件，配对密钥、配对列表和学过的键改存 TF 卡
+  加密文件（经 tos_bt_store_*，不写 NVS），启动失败保护交给 tos_bt，生命周期改由 tos_bt 驱动。
+  hid_host.c is adapted from read-pico-reader's components/ble_page_turner/src/ble_page_turner.c (the 2026-12-07
+  revision, file notice Copyright 2026 mindreset, Apache-2.0). Changes: board branches and crash breadcrumbs removed,
+  keys become tos_bt events, bond keys, the paired list and learned keys go to an encrypted TF-card file through
+  tos_bt_store_* (no NVS), the start-failure guard moved into tos_bt, and the lifecycle is driven by tos_bt.
+- 其中 HID 报告解析、原始按键边沿、自动连发和配对持久化的逻辑由上游移植自 CrossMux 的 BleKeyboardHost（MIT，全文见下）。
+  Its report parsing, raw edges, auto-repeat and bond persistence were ported upstream from CrossMux's
+  BleKeyboardHost (MIT, full text below).
+- supported_remotes.h 原样来自同一仓库，是 CloudZao/Metalio-E-INK4-Plus 遥控器解码的 C 改写（MIT，声明在文件头）。
+  supported_remotes.h comes unchanged from the same repository, a C adaptation of CloudZao/Metalio-E-INK4-Plus
+  remote decoders (MIT, notice in its header).
+
+- hid_device.c（当遥控器）和 hid_mouse.h（鼠标翻页）是本仓库新写的（Apache-2.0）；报告格式和键码参照 HK1box-AOSP 遥控
+  App 的蓝牙模式。/ hid_device.c (acting as a remote) and hid_mouse.h (mouse page turning) are original to this
+  repository (Apache-2.0); the report layout and key codes follow the HK1box-AOSP remote app's Bluetooth mode.
+
+---- CrossMux (https://github.com/0x1abin/crossmux) ----
+
+MIT License
+
+Copyright (c) 2025 Dave Allie
+Copyright (c) 2026 FreeInk
+Copyright (c) 2026 EEGO A4 Template Firmware contributors
+Copyright (c) 2025 CrossPoint Reader organization
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

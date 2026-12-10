@@ -69,6 +69,28 @@ wifi_vault_err_t wifi_vault_load(const char* path, const uint8_t key[WIFI_VAULT_
 /// 写入列表：先写 .tmp，再换下正式文件，成功后删掉 .bak（不留下已删网络的旧密码）。
 /// Save the list: write .tmp, swap out the current file, then delete .bak so no forgotten password lingers.
 wifi_vault_err_t wifi_vault_save(const char* path, const uint8_t key[WIFI_VAULT_KEY_LEN], const wifi_vault_t* v);
+/* ---- 通用加密文件 / Generic sealed files ---- */
+
+/// 通用加密文件最多装多少字节。/ Most bytes a generic sealed file holds.
+#define WIFI_VAULT_BLOB_MAX 8192
+
+/// 按用途派生文件钥匙（HKDF-SHA256，info 是用途字符串，和 Wi-Fi 列表的钥匙不同）。/ Derive a file key for a purpose
+/// (HKDF-SHA256 with the purpose string as info, so it differs from the Wi-Fi list's key).
+wifi_vault_err_t wifi_vault_derive_for(const uint8_t dev[WIFI_VAULT_KEY_LEN], const char* purpose,
+                                       uint8_t key[WIFI_VAULT_KEY_LEN]);
+
+/// 读一个通用加密文件（格式和 Wi-Fi 列表一样是 AES-256-GCM，换了文件头）；正式文件读不开时依次试 .tmp、.bak。
+/// 成功时 *len 是内容长度；失败时 buf 清零。/ Read a generic sealed file (AES-256-GCM like the Wi-Fi list, with its
+/// own header); when the file will not open, try .tmp then .bak. On success *len is the content length; on failure
+/// buf is zeroed.
+wifi_vault_err_t wifi_vault_blob_load(const char* path, const uint8_t key[WIFI_VAULT_KEY_LEN], void* buf, size_t cap,
+                                      size_t* len);
+
+/// 写一个通用加密文件：先写 .tmp，再换下正式文件，成功后删掉 .bak。/ Write a generic sealed file: .tmp first, then
+/// swap out the current file and delete .bak.
+wifi_vault_err_t wifi_vault_blob_save(const char* path, const uint8_t key[WIFI_VAULT_KEY_LEN], const void* data,
+                                      size_t len);
+
 /// 取随机数；拿不到时清零并返回 false。/ Random bytes; zeroed with false when unavailable.
 bool wifi_vault_random(uint8_t* out, size_t n);
 /// 擦掉内存，编译器不会省掉。/ Wipe memory in a way the compiler keeps.

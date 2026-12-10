@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 
 #include "driver/sdmmc_host.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
@@ -37,6 +38,18 @@ static read_pico_sd_info_t cached_info;
 static volatile uint32_t s_generation;
 
 uint32_t read_pico_sd_generation(void) { return s_generation; }
+
+// TF 卡 DMA 中转缓冲。文件缓冲在 PSRAM，SDMMC 读写时每次都要临时借一块内部 DMA 内存（默认一次 8 KB）再还，
+// 内部内存因此被切碎；这里第一次挂载时拿 4 KB 一直留着反复用，拿不到就照旧临时借。/ TF-card DMA bounce buffer. File
+// buffers live in PSRAM, so every SDMMC transfer otherwise borrows internal DMA memory (8 KB by default) and gives it
+// back, fragmenting internal RAM; this takes 4 KB on the first mount and keeps reusing it, falling back to borrowing
+// when it cannot be had.
+#define SD_DMA_BOUNCE 4096
+static void* sd_dma_bounce(void) {
+    static void* buf;
+    if (!buf) buf = heap_caps_malloc(SD_DMA_BOUNCE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    return buf;
+}
 
 // 失效只影响快照，消费者释放句柄前不得卸载卡。/ Invalidation changes snapshots only; consumers must close handles before unmount.
 static void observe_media_locked(bool present) {
@@ -100,6 +113,7 @@ static void host_slot(sdmmc_host_t* host, sdmmc_slot_config_t* slot) {
     // / 1-bit only buys bandwidth by raising the clock. 20 MHz is too slow for
     // random small reads; 40 MHz holds on most cards.
     host->max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    host->dma_aligned_buffer = sd_dma_bounce();
 
     *slot = (sdmmc_slot_config_t)SDMMC_SLOT_CONFIG_DEFAULT();
     slot->width = 1;

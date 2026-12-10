@@ -26,6 +26,13 @@ listed above.
   output_common/riscv_ve.c (S31 only), the S31 pixel order and 64K pixel-pair LUT in lut.c / render_context.c, and
   S31 branches in rmt_compat.c, render.c, highlevel.c, epd_board.h and render_method.h. Based on Free-Ink epdiy
   (esp32s31 branch, edc78157, LGPL-3.0) and the Metalio E-Ink4-Plus stock firmware.
+- render_lcd.c / line_queue.c / highlevel.c：行中断和 IRAM 函数用到的缓冲（static_line_buffer、行队列指针表）
+  以及 dirtyness、dirty_lines 显式申请内部内存，不再靠普通 malloc 落在内部（系统把普通 malloc 改成先去 PSRAM）；
+  行队列指针表按指针大小分配，上游按整行大小分配。
+  Buffers used by the line interrupt and IRAM functions (static_line_buffer, the line-queue pointer table) plus
+  dirtyness and dirty_lines are allocated from internal RAM explicitly instead of relying on plain malloc landing
+  there (the system now sends plain malloc to PSRAM first); the line-queue pointer table is sized by pointers
+  instead of upstream's whole line per entry.
 
 The full text of the GNU Lesser General Public License version 3 is available at
 https://www.gnu.org/licenses/lgpl-3.0.txt and applies to all files in this

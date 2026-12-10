@@ -5,7 +5,14 @@
 # buffers live there.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+# 内部内存只给必须用它的（DMA、驱动、任务栈、蓝牙控制器），普通 malloc 不管大小都先去 PSRAM（默认是 16 KB 以下
+# 都进内部，网络、JSON 这些拿了就还的小块把内部内存切碎，Wi-Fi 加 HTTPS 后最低只剩 1.8 KB）；只有不到 16 字节的
+# 小对象留在内部。保留区 64 KB 只给明确要内部 / DMA 的申请。/ Internal RAM is for what needs it (DMA, drivers, task
+# stacks, the Bluetooth controller); plain malloc of any size goes to PSRAM first (the default sent everything under
+# 16 KB to internal, where short-lived network and JSON blocks fragmented it until Wi-Fi plus HTTPS left 1.8 KB at the
+# low point); only objects under 16 bytes stay internal. The 64 KB reserve serves explicit internal / DMA requests only.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
 # 主任务只起帮手和界面任务；界面（QuickJS、解图）的 48 KB 栈在 PSRAM（tos_main.c 的 UI_STACK）。/ The main task only starts the helper and UI tasks; the UI (QuickJS, image decoding) has its 48 KB stack in PSRAM (UI_STACK in tos_main.c).
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # 允许任务栈放 PSRAM（界面任务用）。/ Allow task stacks in PSRAM (used by the UI task).

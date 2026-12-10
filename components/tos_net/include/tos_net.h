@@ -57,6 +57,7 @@ typedef struct {
     bool time_auto;         ///< 联网时自动校时（默认开）/ Sync the clock when online (on by default)
     int tz;                 ///< 时区序号，见 tos_time.h（默认 0）/ Zone index, see tos_time.h (0 by default)
     bool tarot;             ///< 锁屏显示今日塔罗（默认关）/ Show the daily tarot on the lock screen (off by default)
+    bool bluetooth;         ///< 设置里打开了蓝牙（默认关）/ Bluetooth is on in Settings (off by default)
     bool sound;             ///< 应用可以发声（默认开）/ Apps may make sounds (on by default)
     bool touch_sound;       ///< 触摸音（默认关）/ Touch click sound (off by default)
     int volume;             ///< 音量：1 低、2 中、3 高（默认 2）/ Volume: 1 low, 2 medium, 3 high (2 by default)
@@ -85,6 +86,7 @@ typedef struct {
     int time_auto;           ///< 自动校时：0 不改，1 关，2 开 / Auto time: 0 keeps, 1 off, 2 on
     int tz;                  ///< 时区：0 不改，n 是第 n-1 个 / Zone: 0 keeps, n is zone n-1
     int tarot;               ///< 今日塔罗：0 不改，1 关，2 开 / Daily tarot: 0 keeps, 1 off, 2 on
+    int bluetooth;           ///< 蓝牙：0 不改，1 关，2 开 / Bluetooth: 0 keeps, 1 off, 2 on
     int sound;               ///< 声音：0 不改，1 关，2 开 / Sound: 0 keeps, 1 off, 2 on
     int touch_sound;         ///< 触摸音：0 不改，1 关，2 开 / Touch sound: 0 keeps, 1 off, 2 on
     int volume;              ///< 音量：0 不改，1 低、2 中、3 高 / Volume: 0 keeps, 1 low, 2 medium, 3 high
@@ -193,6 +195,16 @@ void tos_net_free(tos_net_result_t* r);
 /// a task whose stack is in PSRAM (the launcher and app loop). Hardware AES-GCM also requires DMA-capable stack
 /// buffers. These operations go through here. Call tos_internal_start() at boot first.
 void tos_internal_call(void (*fn)(void* arg), void* arg);
+
+/// 写 TF 卡上的加密文件：和保存的 Wi-Fi 用同一个设备钥匙，按 purpose 派生另一把文件钥匙（AES-256-GCM，先写 .tmp
+/// 再换下）。最多 8 KB。/ Write an encrypted file on the TF card: the same device key as the saved Wi-Fi, with another
+/// file key derived from purpose (AES-256-GCM, written to .tmp and swapped in). At most 8 KB.
+esp_err_t tos_secret_save(const char* path, const char* purpose, const void* data, size_t len);
+
+/// 读 tos_secret_save 写的文件。没有文件、钥匙不对或坏了都返回 ESP_ERR_NOT_FOUND（当没有），读卡失败返回
+/// ESP_FAIL（这时不能覆盖）。/ Read a file written by tos_secret_save. A missing, wrong-key or corrupt file returns
+/// ESP_ERR_NOT_FOUND (treat as none); a card read failure returns ESP_FAIL (do not overwrite then).
+esp_err_t tos_secret_load(const char* path, const char* purpose, void* buf, size_t cap, size_t* len);
 /// 起帮手任务（开机调一次）。/ Start the helper task (once at boot).
 esp_err_t tos_internal_start(void);
 

@@ -215,6 +215,12 @@ static const prim_t G_SOUND[] = {
     ARC(0.00f, 0.00f, 0.36f, 0.14f, 315, 360), ARC(0.00f, 0.00f, 0.36f, 0.14f, 0, 45),
     ARC(0.00f, 0.00f, 0.66f, 0.14f, 315, 360), ARC(0.00f, 0.00f, 0.66f, 0.14f, 0, 45),
 };
+// 蓝牙：竖线加两个折角。/ Bluetooth: the upright with its two bent arms.
+static const prim_t G_BT[] = {
+    SEG(0.00f, -0.80f, 0.00f, 0.80f, 0.14f),
+    SEG(0.00f, -0.80f, 0.42f, -0.40f, 0.14f), SEG(0.42f, -0.40f, -0.42f, 0.40f, 0.14f),
+    SEG(0.00f, 0.80f, 0.42f, 0.40f, 0.14f),   SEG(0.42f, 0.40f, -0.42f, -0.40f, 0.14f),
+};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -250,7 +256,7 @@ static const struct {
     G("list", G_LIST),       G("grid", G_GRID),
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
     G("clock", G_CLOCK),
-    G("sound", G_SOUND),
+    G("sound", G_SOUND),     G("bluetooth", G_BT),
     GT("x", G_X, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xE4, 0xE4, 0x00, 0x80, NULL),

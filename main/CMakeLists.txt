@@ -21,6 +21,7 @@ idf_component_register(
         tos_book
         tos_font
         tos_board
+        tos_bt
         board
         epdiy
         app_update

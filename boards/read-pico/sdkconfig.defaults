@@ -29,3 +29,18 @@ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Wi-Fi 的固定缓冲（内部内存，开机联网时拿、不还）收小，给蓝牙控制器让出内部内存。动态接收缓冲在 PSRAM
+# （SPIRAM_TRY_ALLOCATE_WIFI_LWIP），保持默认 32 个，否则收不下 32 KB 的 TCP 窗口，丢包重传会把 HTTPS 建连拖到
+# 半分钟（实测）；接收聚合窗口不大于固定接收缓冲数。/ Smaller fixed Wi-Fi buffers (internal RAM, taken when first
+# online and kept) leave internal RAM for the Bluetooth controller. Dynamic RX buffers live in PSRAM
+# (SPIRAM_TRY_ALLOCATE_WIFI_LWIP) and stay at the default 32: fewer cannot hold the 32 KB TCP window, and the drops and
+# retransmits stretched HTTPS connects to half a minute (measured). The RX aggregation window is no larger than the
+# fixed RX buffer count.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_RX_BA_WIN=8
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=16

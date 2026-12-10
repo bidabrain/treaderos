@@ -229,6 +229,7 @@ const PERM = {
   comics: ["漫画 comics/", "Comics comics/"],
   pictures: ["图片 pictures/", "Pictures pictures/"],
   files: ["整张 TF 卡", "The whole TF card"],
+  bluetooth: ["蓝牙（当遥控器）", "Bluetooth (as a remote)"],
 };
 const perm = (p) => (PERM[p] ? T(PERM[p][0], PERM[p][1]) : p);
 const pick = (o) => (o ? (zh() ? o.zh || o.en : o.en || o.zh) || "" : "");

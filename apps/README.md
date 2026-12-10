@@ -20,6 +20,7 @@ No host needed. The five `library.*` apps also ship with the [TF card template](
 | [library.comics](library.comics) 漫画 | `comics/` 里的系列和 CBZ；手机扫码经宿主优化后传入 / Series and CBZ in `comics/`; phone uploads optimised by the host | 漫画阅读、逐话进度、后台做封面、`ctx.upload` 上传链接、`ctx.image.comicPages` / Comic reading, per-episode progress, upload links, comic page optimising |
 | [library.pictures](library.pictures) 图库 | 看 `pictures/` 里的图、设锁屏壁纸 / Pictures and the lock wallpaper | 图片阅读、长按菜单、`pictures:` 权限 / Picture viewing |
 | [library.files](library.files) 文件管理 | 整张卡的文件 / Files on the whole card | `card:` 权限、`fs.copy` / `fs.removeTree` 后台进度 / Background file jobs |
+| [tools.tvremote](tools.tvremote) 电视遥控 | 当蓝牙遥控器控制电视盒子 / A Bluetooth remote for a TV box | `os.bt.remote`、`bluetooth` 权限、`stack` 排按键、老固件降级 / `os.bt.remote`, the `bluetooth` permission, keys in `stack` rows, older-firmware fallback |
 
 ## 设备 + 宿主 / Device and host
 

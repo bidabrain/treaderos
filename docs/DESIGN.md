@@ -459,6 +459,28 @@ number, and when newer shows the version, the changelog sections newer than this
 `<!-- changelog -->` markers (written from `docs/CHANGELOG.md` by `tools/release_notes.py` in CI) and a QR code for the
 web flasher. It never downloads or installs; no OTA.
 
+**蓝牙**（0.0.26 之后，板子有蓝牙才显示）：“设置 › 蓝牙”里打开（默认关，存在 `config.json` 的 `bluetooth`）。打开后可以“搜索设备”（遥控器、键盘、鼠标排前面），点一台就连，连上自动记住；配对过的设备点开能连接或断开、设“上一页键”“下一页键”（按一下遥控器上要用的键）、忘记。上下左右、PageUp / PageDown、空格、回车本来就能翻页，认得的几种翻页器（按名字）用专门的解码；蓝牙鼠标按报告映射找出按键和滚轮，左键下一页、右键上一页、滚轮上下翻，移动不管（`nimble/hid_mouse.h`）。遥控器的翻页键交给主循环，和左右滑一样翻页（阅读、看图、列表都认）。开着时会自动连最近用的那台，掉线后按 4 秒起、最长 30 秒的间隔重试；锁屏前停掉蓝牙，醒来再起。配对密钥、配对列表和设过的键存在卡上 `TreaderOS/bt-hid.bin`，和保存的 Wi-Fi 一样 AES-256-GCM 加密（同一个 NVS 设备钥匙，按用途另派生一把），不写 NVS、不写内部 flash；没插卡时不读也不写。连续三次启动后没跑稳（启动失败或启动后崩溃重启，计数放 RTC 内存）就不再自动打开，设置页写明原因，用户再打开一次才重试。**当遥控器**：同一套 NimBLE 还能当 BLE 遥控器（HID over GATT 设备：设备信息、电量、HID 服务，键盘报告 1 加消费类报告 2，键码同 HK1box-AOSP 遥控 App 的蓝牙模式），给应用用（`os.bt.remote`，要 `bluetooth` 权限，`apps/tools.tvremote`）。开始后广播（名字在扫描回应里），电视盒子这类主机在自己的蓝牙设置里配对，用 Just Works 加安全连接、双方交换身份密钥（对方用随机地址也认得回来），密钥和连遥控器的存在同一个卡上文件里；断开后接着广播，配对过的主机自己连回。连遥控器和当遥控器两条连接可以同时在（`MAX_CONNECTIONS=2`）。应用退出时系统停掉，锁屏醒来按原来的名字接着当。实现见 `components/tos_bt`（系统接口和提供者登记）与 `components/tos_bt/nimble/`（NimBLE 的 HID 主机，改编自 read-pico-reader，来源见其 `NOTICE.txt`）。
+
+Bluetooth (after 0.0.26, shown only on boards that have it): switched on in Settings › Bluetooth (off by default,
+`bluetooth` in `config.json`). Search lists remotes and keyboards first; a tap connects and remembers the device. A
+paired device can be connected or disconnected, given a previous-page and next-page key (press the key to use), or
+forgotten. Arrows, PageUp / PageDown, space and enter turn pages out of the box, a few known page turners (by name) get
+their own decoder, and a Bluetooth mouse turns pages with left click (next), right click (previous) and the wheel,
+ignoring movement (`nimble/hid_mouse.h`). Remote page keys go to the main loop and turn pages like a swipe. While on it reconnects to the
+most recent device, retrying from 4 s up to 30 s apart; locking stops Bluetooth and waking brings it back. Bond keys,
+the paired list and learned keys live in `TreaderOS/bt-hid.bin` on the card, AES-256-GCM encrypted like the saved
+Wi-Fi (the same NVS device key with a key derived per purpose), never in NVS or internal flash, and nothing is read or
+written without a card. After three starts in a row that never ran steadily (a failed start or a crash after it,
+counted in RTC memory) it stops switching on by itself, Settings says why, and turning it on by hand retries. The same NimBLE stack can also act as a BLE remote
+(an HID over GATT device with device information, battery and HID services; keyboard report 1 and consumer report 2,
+codes as in the HK1box-AOSP remote app's Bluetooth mode) for apps through `os.bt.remote` (the `bluetooth` permission;
+`apps/tools.tvremote`). It advertises (name in the scan response), a host such as a TV box pairs it with Just Works
+over Secure Connections and identity keys exchanged both ways, the keys share the card file with the remotes',
+advertising resumes after a disconnect so a paired host reconnects, and both links may be up at once
+(`MAX_CONNECTIONS=2`). The system stops it when the app exits and restarts it under the same name after a wake. See
+`components/tos_bt` (system interface and provider registry) and `components/tos_bt/nimble/` (the NimBLE HID host and
+device, the host adapted from read-pico-reader; sources in its `NOTICE.txt`).
+
 键盘：英文布局左下角“ABC / abc”切大小写，数字符号布局左下角“#+= / 123”切第二页符号（`[]{}#%^*+=`、``\|~<>$` ``、引号和下划线），够输入常见的 Wi-Fi 密码。`ui.keyboard({title, value, placeholder, chinese})` 不经输入框直接打开键盘，返回 `Promise<string|null>`，取消得到 `null`。
 
 ### 7.14 图片解码和内存 / Picture decoding and memory

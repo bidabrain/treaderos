@@ -1,0 +1,40 @@
+# 蓝牙 BOARD_BT=ble：只有 BLE，用 NimBLE 协议栈：central 连遥控器、翻页器、键盘、鼠标，peripheral 自己当遥控器给电视
+# 盒子这类主机用（两条连接可以同时在）。参数照
+# read-pico-reader 在小纸 Pico 上调好的那组（Apache-2.0）。/ Bluetooth for BOARD_BT=ble: BLE only on the NimBLE stack,
+# central only (remotes, page turners, keyboards). Values follow the set read-pico-reader tuned on Read Pico
+# (Apache-2.0). Peripheral lets the device act as a remote for a host such as a TV box; both links may be up at once.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=n
+CONFIG_BT_NIMBLE_ENABLED=y
+# 主机的动态内存都放 PSRAM，内部内存留给屏幕 DMA。/ The host allocates from PSRAM, leaving internal RAM to the panel DMA.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+CONFIG_BT_NIMBLE_GATT_SERVER=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
+CONFIG_BT_NIMBLE_MAX_BONDS=8
+# 配对密钥不进 NVS：tos_bt 自己存到 TF 卡的加密文件。/ Bond keys stay out of NVS: tos_bt keeps them in an encrypted
+# file on the TF card.
+CONFIG_BT_NIMBLE_NVS_PERSIST=n
+CONFIG_BT_NIMBLE_MAX_CCCDS=8
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=23
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=6
+CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=6
+CONFIG_BT_NIMBLE_ACL_BUF_COUNT=6
+CONFIG_BT_NIMBLE_ATT_MAX_PREP_ENTRIES=4
+# 建链回调和报告解析跑在 NimBLE 任务上，4 KB 栈不够。/ Bring-up callbacks and report parsing run on the NimBLE task;
+# 4 KB of stack is not enough.
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192
+CONFIG_BT_NIMBLE_TASK_STACK_SIZE=8192
+# 控制器只能用内部内存。扫描和建连各占一个活动，压到 1 会互相排斥。下面两项是 ESP32-S3 控制器的，S31 上没有、
+# 编译时提示后忽略。/ The controller lives in internal RAM. Scanning and connecting each take one activity; squeezing to
+# 1 makes them exclusive. MAX_ACT and DUP_FILT are ESP32-S3 controller options; the S31 lacks them and they are
+# ignored with a note.
+CONFIG_BT_CTRL_BLE_MAX_ACT=4
+CONFIG_BT_CTRL_BLE_ADV_REPORT_FLOW_CTRL_NUM=50
+CONFIG_BT_CTRL_ADV_DUP_FILT_MAX=10
+CONFIG_BLE_MESH=n
+# 和 Wi-Fi 分时共用射频。/ Share the radio with Wi-Fi.
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
