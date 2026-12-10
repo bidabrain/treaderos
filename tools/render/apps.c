@@ -1055,10 +1055,12 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
         settle_net();
     }
     for (int i = 0; i < 4; i++) settle_net();
-    check("with Bluetooth on the TV remote advertises its name", frem_active && !strcmp(frem_name, "TreaderOS 遥控") &&
-                                                                 find_any("确定"));
+    int dx = 0, dy = 0, dw = 0, dh = 0;
+    check("with Bluetooth on the TV remote advertises its name and shows the disc",
+          frem_active && !strcmp(frem_name, "TreaderOS 遥控") && tos_ui_has_text("确定") &&
+              tos_ui_canvas_rect(&dx, &dy, &dw, &dh) && dw == 560 && dh == 560);
     shot("tvremote_waiting");
-    tap_text("确定");
+    tap_xy(dx + 280, dy + 280);
     check("a key before anything connects says so", frem_keys == 0 && tos_ui_has_text("没发出去：还没连上"));
     check("with paired devices it waits for them", tos_ui_has_text("等配对过的设备连上来…"));
     frem_ready = true;
@@ -1067,9 +1069,40 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
         settle_net();
     }
     check("the TV remote names the connected device", tos_ui_has_text("已连上“客厅电视”，可以按了"));
-    tap_text("上");
-    tap_text("确定");
-    check("keys go out to the box", frem_keys == 2 && !strcmp(frem_last, "ok"));
+    // 圆盘：按角度分四瓣，圆外的角落也算；靠近圆心是确定。按下的那瓣反黑，只刷变了的几块，过一会儿还原。
+    // The disc: four petals by angle, the corners outside the circle count too; near the middle is OK. The pressed
+    // petal turns black, refreshing only the tiles that changed, and returns after a moment.
+    tos_ui_canvas_rect(&dx, &dy, &dw, &dh);
+    tap_xy(dx + 280, dy + 40);
+    check("the top of the disc is up", frem_keys == 1 && !strcmp(frem_last, "up"));
+    // 发出去以后“没发出去”那行没了，圆盘上移；等反黑还原。/ Once a key goes out the "not sent" line goes and the disc
+    // moves up; wait for the flash to end.
+    for (int i = 0; i < 40; i++) {
+        usleep(10 * 1000);
+        settle_net();
+    }
+    tos_ui_canvas_rect(&dx, &dy, &dw, &dh);
+    tap_xy(dx + 540, dy + 300);
+    check("the right of the disc is right", !strcmp(frem_last, "right") && fb_px(dx + 500, dy + 280) < 64);
+    {
+        long total = (long)s_last_commit.area.width * s_last_commit.area.height;
+        for (int k = 0; k < s_last_commit.more_n; k++) total += (long)s_last_commit.more[k].width * s_last_commit.more[k].height;
+        check("a press refreshes only the petal", total > 0 && total <= 224L * 560);
+    }
+    shot("tvremote_pressed");
+    tap_xy(dx + 4, dy + 556);
+    check("a corner outside the circle still counts", !strcmp(frem_last, "left") || !strcmp(frem_last, "down"));
+    tap_xy(dx + 300, dy + 530);
+    check("the bottom of the disc is down", !strcmp(frem_last, "down"));
+    tap_xy(dx + 30, dy + 260);
+    check("the left of the disc is left", !strcmp(frem_last, "left"));
+    tap_xy(dx + 280 + 60, dy + 280 - 60);
+    check("keys go out to the box", frem_keys == 6 && !strcmp(frem_last, "ok"));
+    for (int i = 0; i < 40; i++) {
+        usleep(10 * 1000);
+        settle_net();
+    }
+    check("the pressed look goes back", fb_px(dx + 500, dy + 280) > 160 && fb_px(dx + 280, dy + 280 + 50) < 64);
     shot("tvremote_ready");
     tap_text("数字键");
     tap_text("7");
@@ -1100,7 +1133,7 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
         for (int i = 0; i < 4; i++) settle_net();
         char what[96], name[48];
         snprintf(what, sizeof(what), "TV remote at %d%%: power, OK and volume reachable", rem_scales[k]);
-        check(what, find_any("电源") && find_any("确定") && find_any("音量 +"));
+        check(what, find_any("电源") && tos_ui_has_text("确定") && find_any("音量 +"));
         while (tos_ui_page() > 0) tos_ui_turn(-1);
         snprintf(name, sizeof(name), "tvremote_%d", rem_scales[k]);
         shot(name);

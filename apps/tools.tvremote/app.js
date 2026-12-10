@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // 中文：电视遥控。阅读器当蓝牙遥控器（os.bt.remote，要 bluetooth 权限）：打开就开始广播，在要遥控的设备的蓝牙设置里
 // 配对；配对过的设备自己连回来，而且平时只让它们连。按键和 HK1box-AOSP 遥控 App 的蓝牙模式一样：方向键、数字按键盘键，
-// 确定、返回、主页、菜单、音量、电源按消费类键。“设备”页列出配对过的设备（可忘记）和“配对新设备”；固件没有这些接口时
-// 不显示这一页。老固件没有 os.bt.remote，只显示说明。
+// 确定、返回、主页、菜单、音量、电源按消费类键。方向键是画布上的大圆盘（图集 assets/dial.png，由
+// tools/gen_tvremote_dial.py 生成）：整块画布按点的角度分四瓣，靠近圆心是确定，没有缝；按下的那一瓣反黑一下，只刷
+// 变了的几块。“设备”页列出配对过的设备（可忘记）和“配对新设备”；固件没有这些接口时不显示这一页。老固件没有
+// os.bt.remote，只显示说明。
 // English: TV remote. The reader acts as a Bluetooth remote (os.bt.remote, needs the bluetooth permission): opening
 // the app starts advertising, and the device to control pairs it in its Bluetooth settings; paired devices reconnect
 // by themselves and are the only ones allowed to connect. Keys match the HK1box-AOSP remote app's Bluetooth mode:
@@ -17,6 +19,24 @@ let tab = 0;          // 0 方向键，1 数字键，2 设备 / 0 arrows, 1 digi
 let note = "";        // 上一次按键没发出去的说明 / Why the last key did not go out
 let sig = "";         // 上次画的状态 / The state last drawn
 let forgetting = null; // 等确认要忘记的设备 / The device waiting for forget confirmation
+let pressed = "idle";  // 圆盘上按下的那瓣 / The pressed part of the disc
+let unpress = 0;       // 松开的定时器 / The timer that releases it
+
+// 圆盘每种样子用图集里的哪些块（5×5，从左到右、从上到下），由 tools/gen_tvremote_dial.py 打印。/ The sheet tiles of
+// each disc look (5x5, left to right, top to bottom), printed by tools/gen_tvremote_dial.py.
+const DIAL = {
+  idle: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+  up: [25, 26, 27, 28, 29, 5, 30, 31, 32, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+  right: [0, 1, 2, 3, 33, 5, 6, 7, 34, 35, 10, 11, 12, 36, 37, 15, 16, 17, 38, 39, 20, 21, 22, 23, 40],
+  down: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 41, 42, 43, 19, 44, 45, 46, 47, 48],
+  left: [49, 1, 2, 3, 4, 50, 51, 7, 8, 9, 52, 53, 12, 13, 14, 54, 55, 17, 18, 19, 56, 21, 22, 23, 24],
+  ok: [0, 1, 2, 3, 4, 5, 57, 58, 59, 9, 10, 60, 61, 62, 14, 15, 63, 64, 65, 19, 20, 21, 22, 23, 24],
+};
+const DISC = 560;          // 圆盘边长（屏幕像素）/ Disc side in screen pixels
+const CELL = 56;           // 图集里一块的边长，画时放大 2 倍 / Sheet tile side, drawn at scale 2
+const OK_HIT = 96;         // 离圆心这么近算确定（比画出来的圆大一圈）/ Within this of the middle is OK (a ring wider
+                           // than the drawn circle)
+const FLASH_MS = 250;      // 按下反黑多久 / How long a press shows
 
 // 广播名：设备名加“遥控”，放不下（24 字节）就用通用的。/ The advertised name: the device name plus 遥控, or a generic
 // one when it does not fit in 24 bytes.
@@ -51,6 +71,43 @@ function send(key) {
   // 发出去了就不重画（墨水屏少刷）；状态变了才画。/ A key that went out draws nothing (less e-ink refresh); only a
   // change of state redraws.
   if (note !== was) draw();
+}
+
+// 点在圆盘画布上的哪里：离圆心近是确定，否则看角度落在哪一瓣。/ Where a tap on the disc canvas lands: near the
+// middle is OK, otherwise the petal its angle falls in.
+function dialKey(x, y) {
+  const dx = x - DISC / 2, dy = y - DISC / 2;
+  if (dx * dx + dy * dy <= OK_HIT * OK_HIT) return "ok";
+  if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? "up" : "down";
+  return dx > 0 ? "right" : "left";
+}
+
+function press(key) {
+  send(key);
+  pressed = key;
+  draw();
+  if (unpress) clearTimeout(unpress);
+  unpress = setTimeout(() => {
+    unpress = 0;
+    pressed = "idle";
+    draw();
+  }, FLASH_MS);
+}
+
+function dial() {
+  const ops = DIAL[pressed].map((tile, i) => ({ tile, x: i % 5, y: Math.floor(i / 5) }));
+  const ok = pressed === "ok";
+  ops.push({ text: "确定", px: DISC / 2 - 40, py: DISC / 2 - 27, size: 40, gray: ok ? 0 : 15 });
+  return {
+    type: "canvas",
+    width: DISC,
+    height: DISC,
+    sheet: "app:assets/dial.png",
+    cell: CELL,
+    scale: 2,
+    ops,
+    onTap(x, y) { press(dialKey(x, y)); },
+  };
 }
 
 const btn = (text, key, primary) => ({ type: "button", text, primary: !!primary, onTap() { send(key); } });
@@ -142,13 +199,13 @@ function draw() {
   if (note) body.push({ type: "text", text: note });
   const tabs = HOSTS ? ["方向键", "数字键", "设备"] : ["方向键", "数字键"];
   if (tab >= tabs.length) tab = 0;
-  if (tab < 2) body.push(row(btn("电源", "power"), btn("静音", "mute")));
   body.push({ type: "tabs", items: tabs, value: tab, onChange(i) { tab = i; draw(); } });
+  if (tab === 1) body.push(row(btn("电源", "power"), btn("静音", "mute")));
   if (tab === 0) {
-    body.push(row(btn("返回", "back"), btn("上", "up"), btn("主页", "home")));
-    body.push(row(btn("左", "left"), btn("确定", "ok", true), btn("右", "right")));
-    body.push(row(btn("菜单", "menu"), btn("下", "down"), btn("播放/暂停", "playpause")));
-    body.push(row(btn("音量 −", "voldown"), btn("音量 +", "volup")));
+    // 两排各四个，和圆盘一屏放得下。/ Two rows of four fit on one screen with the disc.
+    body.push(row(btn("电源", "power"), btn("静音", "mute"), btn("音量 −", "voldown"), btn("音量 +", "volup")));
+    body.push(dial());
+    body.push(row(btn("返回", "back"), btn("主页", "home"), btn("菜单", "menu"), btn("播放/暂停", "playpause")));
   } else if (tab === 1) {
     body.push(row(btn("1", "1"), btn("2", "2"), btn("3", "3")));
     body.push(row(btn("4", "4"), btn("5", "5"), btn("6", "6")));
