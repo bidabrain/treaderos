@@ -3,15 +3,17 @@
 // 中文：电视遥控。阅读器当蓝牙遥控器（os.bt.remote，要 bluetooth 权限）：打开就开始广播，在要遥控的设备的蓝牙设置里
 // 配对；配对过的设备自己连回来，而且平时只让它们连。按键和 HK1box-AOSP 遥控 App 的蓝牙模式一样：方向键、数字按键盘键，
 // 确定、返回、主页、菜单、音量、电源按消费类键。方向键是画布上的大圆盘（图集 assets/dial-*.png，由
-// tools/gen_tvremote_dial.py 生成）：整块画布按点的角度分四瓣，靠近圆心是确定，没有缝。点了只发键、不刷屏
-// （画布是灰度局部刷新，每次几百毫秒，刷屏时下一下点按要排队，连点就慢；刷屏还会让固件晚发“松开”，对方当成按住连发）。“设备”页列出配对过的设备（可忘记）和“配对新设备”；固件没有这些接口时不显示这一页。老固件没有
-// os.bt.remote，只显示说明。
+// tools/gen_tvremote_dial.py 生成）：整块画布按点的角度分四瓣，靠近圆心是确定，没有缝；右下角圆外的“长按确定”
+// 按住确定约 1 秒（对方弹长按菜单）。点了只发键、不刷屏（画布是灰度局部刷新，每次几百毫秒，刷屏时下一下点按要排队，
+// 连点就慢；刷屏还会让固件晚发“松开”，对方当成按住连发）。“设备”页列出配对过的设备（可忘记）和“配对新设备”；
+// 固件没有这些接口时不显示这一页。老固件没有 os.bt.remote，只显示说明。
 // English: TV remote. The reader acts as a Bluetooth remote (os.bt.remote, needs the bluetooth permission): opening
 // the app starts advertising, and the device to control pairs it in its Bluetooth settings; paired devices reconnect
 // by themselves and are the only ones allowed to connect. Keys match the HK1box-AOSP remote app's Bluetooth mode:
 // arrows and digits as keyboard keys; OK, back, home, menu, volume and power as consumer keys. The arrows are a big
 // disc on a canvas (sheets assets/dial-*.png, made by tools/gen_tvremote_dial.py): the whole canvas splits into four
-// petals by the angle of the tap, near the middle is OK, with no gaps. A tap only sends the key and draws nothing (the
+// petals by the angle of the tap, near the middle is OK, with no gaps; "长按确定" in the bottom-right corner outside the
+// circle holds OK for about a second (the other side's long-press menu). A tap only sends the key and draws nothing (the
 // canvas refreshes in gray, a few hundred ms each, and taps wait during a refresh, so quick taps would lag; a refresh
 // also delays the firmware's release so the other side sees a held key that repeats). The Devices tab lists
 // paired devices (to forget) and "pair a new device"; it is hidden on firmware without those calls. Older firmware has
@@ -73,8 +75,33 @@ function signature() {
   return JSON.stringify(Object.assign({}, s, { pairLeft: left })) + JSON.stringify(hosts());
 }
 
+// 长按确定：按住约 1 秒再松开，对方当成长按（比如弹出长按菜单）。老固件没有 press / release 就不显示。
+// Long OK: hold about a second, then release, which the other side takes as a long press (a long-press menu, say).
+// Hidden on firmware without press / release.
+const LONG = !!(REMOTE && os.bt.remote.press && os.bt.remote.release);
+const LONG_MS = 1000;
+let longTimer = 0;    // 长按确定松开的定时器 / The timer that ends a long OK
+
+function letGo() {
+  if (!longTimer) return;
+  clearTimeout(longTimer);
+  longTimer = 0;
+  os.bt.remote.release("ok");
+}
+
+function longOk() {
+  letGo();
+  const ok = os.bt.remote.press("ok");
+  if (ok) longTimer = setTimeout(letGo, LONG_MS);
+  showNote(ok);
+}
+
 function send(key) {
-  const ok = os.bt.remote.key(key);
+  letGo();
+  showNote(os.bt.remote.key(key));
+}
+
+function showNote(ok) {
   const was = note;
   note = ok ? "" : "没发出去：还没连上";
   // 发出去了就不重画（墨水屏少刷）；状态变了才画。/ A key that went out draws nothing (less e-ink refresh); only a
@@ -82,10 +109,33 @@ function send(key) {
   if (note !== was) draw();
 }
 
-// 点在圆盘画布上的哪里：离圆心近是确定，否则看角度落在哪一瓣。/ Where a tap on the disc canvas lands: near the
-// middle is OK, otherwise the petal its angle falls in.
-function dialKey(x, y, side) {
-  const dx = x - side / 2, dy = y - side / 2, ok = OK_HIT * side;
+// 画布占满一行宽（屏宽减两边各 32 像素页边距），圆盘居中，两边的空白也能点。/ The canvas takes the full row width
+// (the screen width less the 32 px side margins), the disc centred, and the space beside it is tappable too.
+function canvasWidth(side) {
+  const caps = ui.frameCaps ? ui.frameCaps() : null;
+  const w = caps && caps.maxWidth ? caps.maxWidth - 64 : 620;
+  return Math.max(side, w);
+}
+
+// 右下角圆外的“长按确定”框：贴着画布右下角，左上角刚好在圆外，伸进圆盘旁边的空白。/ The "long OK" box in the
+// bottom-right corner: against the canvas corner, its top-left just outside the circle, reaching into the space beside
+// the disc.
+function longBox(side, width) {
+  const ox = (width - side) / 2;
+  const h = Math.round(side * 0.13), y = side - 2 - h;
+  const yoff = y - side / 2, r = side * 0.502;
+  const x = Math.ceil(ox + side / 2 + Math.sqrt(Math.max(0, r * r - yoff * yoff)) + 4);
+  const w = width - 2 - x;
+  const ts = Math.min(Math.round(h * 0.55), Math.floor((w - 8) / 4));
+  return { x, y, w, h, ts };
+}
+
+// 点在圆盘画布上的哪里：右下角的框是长按确定；离圆心近是确定，否则看角度落在哪一瓣。/ Where a tap on the disc canvas
+// lands: the bottom-right box is a long OK; near the middle is OK, otherwise the petal its angle falls in.
+function dialKey(x, y, side, width) {
+  const b = longBox(side, width), pad = Math.round(side * 0.02);
+  if (LONG && x >= b.x - pad && y >= b.y - pad) return "longok";
+  const dx = x - width / 2, dy = y - side / 2, ok = OK_HIT * side;
   if (dx * dx + dy * dy <= ok * ok) return "ok";
   if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? "up" : "down";
   return dx > 0 ? "right" : "left";
@@ -93,19 +143,30 @@ function dialKey(x, y, side) {
 
 function dial() {
   const side = discSide();
-  const d = DIALS[side];
-  const ops = d.tiles.map((tile, i) => ({ tile, x: i % d.per, y: Math.floor(i / d.per) }));
+  const width = canvasWidth(side);
+  const ox = Math.floor((width - side) / 2);
+  const d = DIALS[side], step = d.cell * 2;
+  const ops = d.tiles.map((tile, i) => ({ tile, px: ox + (i % d.per) * step, py: Math.floor(i / d.per) * step }));
   const size = Math.round(side / 12);
-  ops.push({ text: "确定", px: side / 2 - size, py: Math.round(side / 2 - size * 0.68), size, gray: 15 });
+  ops.push({ text: "确定", px: ox + side / 2 - size, py: Math.round(side / 2 - size * 0.68), size, gray: 15 });
+  if (LONG) {
+    const b = longBox(side, width);
+    ops.push({ rect: [b.x, b.y, b.w, b.h], stroke: 0, width: 3 });
+    ops.push({ text: "长按确定", px: b.x + Math.round((b.w - b.ts * 4) / 2), py: b.y + Math.round((b.h - b.ts) / 2), size: b.ts, gray: 0 });
+  }
   return {
     type: "canvas",
-    width: side,
+    width,
     height: side,
     sheet: "app:assets/dial-" + side + ".png",
     cell: d.cell,
     scale: 2,
     ops,
-    onTap(x, y) { send(dialKey(x, y, side)); },
+    onTap(x, y) {
+      const key = dialKey(x, y, side, width);
+      if (key === "longok") longOk();
+      else send(key);
+    },
   };
 }
 

@@ -910,17 +910,20 @@ static esp_err_t fbt_learn_set(int dir) {
 static bool frem_active, frem_ready;
 static char frem_name[32], frem_last[16];
 static int frem_keys, frem_ups;
+static bool frem_held;   // press 按下还没 release / Pressed with press and not yet released
 static esp_err_t frem_start(const char* name) { frem_active = true; snprintf(frem_name, sizeof(frem_name), "%s", name); return ESP_OK; }
 static void frem_stop(void) { frem_active = frem_ready = false; }
 static esp_err_t frem_key(const char* key, int action) {
     if (!frem_ready) return ESP_ERR_INVALID_STATE;
     if (action == TOS_BT_KEY_UP) {
         frem_ups++;
+        frem_held = false;
         return ESP_OK;
     }
     snprintf(frem_last, sizeof(frem_last), "%s", key);
     frem_keys++;
-    return action == TOS_BT_KEY_TAP ? ESP_OK : ESP_ERR_INVALID_ARG;
+    frem_held = action == TOS_BT_KEY_DOWN;
+    return ESP_OK;
 }
 static int frem_pairs;
 static void frem_state(tos_bt_remote_t* out) {
@@ -1062,7 +1065,7 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
     int dx = 0, dy = 0, dw = 0, dh = 0;
     check("with Bluetooth on the TV remote advertises its name and shows the disc",
           frem_active && !strcmp(frem_name, "TreaderOS 遥控") && tos_ui_has_text("确定") &&
-              tos_ui_canvas_rect(&dx, &dy, &dw, &dh) && dw == 560 && dh == 560);
+              tos_ui_canvas_rect(&dx, &dy, &dw, &dh) && dw == 620 && dh == 560);
     shot("tvremote_waiting");
     tap_xy(dx + 280, dy + 280);
     check("a key before anything connects says so", frem_keys == 0 && tos_ui_has_text("没发出去：还没连上"));
@@ -1078,7 +1081,9 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
     // The disc: four petals by angle, the corners outside the circle count too; near the middle is OK. A tap only
     // sends the key and draws nothing (a refresh would make quick taps queue and delay the release so the other side
     // repeats). Coordinates are shares of the side.
-#define DISC(fx, fy) (dx + (int)((fx) * dw)), (dy + (int)((fy) * dw))
+// 画布占满一行宽，圆盘（边长 = 画布高）居中。/ The canvas is a full row wide with the disc (side = canvas height)
+// centred.
+#define DISC(fx, fy) (dx + (dw - dh) / 2 + (int)((fx) * dh)), (dy + (int)((fy) * dh))
     tos_ui_canvas_rect(&dx, &dy, &dw, &dh);
     tap_xy(DISC(0.5, 0.07));
     check("the top of the disc is up", frem_keys == 1 && !strcmp(frem_last, "up"));
@@ -1103,6 +1108,19 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
     check("the left of the disc is left", !strcmp(frem_last, "left"));
     tap_xy(DISC(0.6, 0.4));
     check("keys go out to the box", frem_keys == 6 && !strcmp(frem_last, "ok") && s_last_commit.mode == TOS_REFRESH_NONE);
+    // 右下角“长按确定”：按住确定，约 1 秒后松开。/ "长按确定" in the bottom-right corner: OK held, released after
+    // about a second.
+    check("the long OK box is drawn", tos_ui_has_text("长按确定"));
+    {
+        const int ups0 = frem_ups;
+        tap_xy(dx + dw - 30, dy + dh - 20);
+        check("long OK holds OK", !strcmp(frem_last, "ok") && frem_held && frem_ups == ups0);
+        for (int i = 0; i < 60 && frem_held; i++) {
+            usleep(25 * 1000);
+            settle_net();
+        }
+        check("and lets go after about a second", !frem_held && frem_ups == ups0 + 1);
+    }
 #undef DISC
     shot("tvremote_ready");
     tap_text("数字键");
