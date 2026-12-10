@@ -3,13 +3,17 @@
 // 中文：电视遥控。阅读器当蓝牙遥控器（os.bt.remote，要 bluetooth 权限）：打开就开始广播，在要遥控的设备的蓝牙设置里
 // 配对；配对过的设备自己连回来，而且平时只让它们连。按键和 HK1box-AOSP 遥控 App 的蓝牙模式一样：方向键、数字按键盘键，
 // 确定、返回、主页、菜单、音量、电源按消费类键。方向键是画布上的大圆盘（图集 assets/dial-*.png，由
-// tools/gen_tvremote_dial.py 生成）：整块画布按点的角度分四瓣，靠近圆心是确定，没有缝；按下的那一瓣反黑一下，只刷
-// 变了的几块。“设备”页列出配对过的设备（可忘记）和“配对新设备”；固件没有这些接口时不显示这一页。老固件没有
+// tools/gen_tvremote_dial.py 生成）：整块画布按点的角度分四瓣，靠近圆心是确定，没有缝。点了只发键、不刷屏
+// （画布是灰度局部刷新，每次几百毫秒，刷屏时下一下点按要排队，连点就慢；刷屏还会让固件晚发“松开”，对方当成按住连发）。“设备”页列出配对过的设备（可忘记）和“配对新设备”；固件没有这些接口时不显示这一页。老固件没有
 // os.bt.remote，只显示说明。
 // English: TV remote. The reader acts as a Bluetooth remote (os.bt.remote, needs the bluetooth permission): opening
 // the app starts advertising, and the device to control pairs it in its Bluetooth settings; paired devices reconnect
 // by themselves and are the only ones allowed to connect. Keys match the HK1box-AOSP remote app's Bluetooth mode:
-// arrows and digits as keyboard keys; OK, back, home, menu, volume and power as consumer keys. The Devices tab lists
+// arrows and digits as keyboard keys; OK, back, home, menu, volume and power as consumer keys. The arrows are a big
+// disc on a canvas (sheets assets/dial-*.png, made by tools/gen_tvremote_dial.py): the whole canvas splits into four
+// petals by the angle of the tap, near the middle is OK, with no gaps. A tap only sends the key and draws nothing (the
+// canvas refreshes in gray, a few hundred ms each, and taps wait during a refresh, so quick taps would lag; a refresh
+// also delays the firmware's release so the other side sees a held key that repeats). The Devices tab lists
 // paired devices (to forget) and "pair a new device"; it is hidden on firmware without those calls. Older firmware has
 // no os.bt.remote and gets an explanation only.
 
@@ -19,8 +23,6 @@ let tab = 0;          // 0 方向键，1 数字键，2 设备 / 0 arrows, 1 digi
 let note = "";        // 上一次按键没发出去的说明 / Why the last key did not go out
 let sig = "";         // 上次画的状态 / The state last drawn
 let forgetting = null; // 等确认要忘记的设备 / The device waiting for forget confirmation
-let pressed = "idle";  // 圆盘上按下的那瓣 / The pressed part of the disc
-let unpress = 0;       // 松开的定时器 / The timer that releases it
 
 // 圆盘有三种边长，按显示大小挑，三档都和按钮排在一页里。每种样子用图集里的哪些块（从左到右、从上到下）由
 // tools/gen_tvremote_dial.py 写在下面两行标记之间，别手改。/ The disc comes in three sides picked by display size so
@@ -28,38 +30,13 @@ let unpress = 0;       // 松开的定时器 / The timer that releases it
 // between the two marker lines below by tools/gen_tvremote_dial.py; do not edit by hand.
 // <dial-tables>
 const DIALS = {
-  560: { cell: 56, per: 5, looks: {
-    idle: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
-    up: [25, 26, 27, 28, 29, 5, 30, 31, 32, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
-    right: [0, 1, 2, 3, 33, 5, 6, 7, 34, 35, 10, 11, 12, 36, 37, 15, 16, 17, 38, 39, 20, 21, 22, 23, 40],
-    down: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 41, 42, 43, 19, 44, 45, 46, 47, 48],
-    left: [49, 1, 2, 3, 4, 50, 51, 7, 8, 9, 52, 53, 12, 13, 14, 54, 55, 17, 18, 19, 56, 21, 22, 23, 24],
-    ok: [0, 1, 2, 3, 4, 5, 57, 58, 59, 9, 10, 60, 61, 62, 14, 15, 63, 64, 65, 19, 20, 21, 22, 23, 24],
-  } },
-  504: { cell: 42, per: 6, looks: {
-    idle: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 10, 25, 26, 7, 27, 28, 29, 30, 31, 32, 33],
-    up: [34, 35, 36, 37, 38, 39, 6, 40, 41, 42, 43, 11, 12, 13, 44, 45, 16, 17, 18, 19, 20, 21, 22, 23, 24, 10, 25, 26, 7, 27, 28, 29, 30, 31, 32, 33],
-    right: [0, 1, 2, 3, 4, 46, 6, 7, 8, 9, 47, 48, 12, 13, 14, 49, 50, 51, 18, 19, 20, 52, 53, 54, 24, 10, 25, 26, 40, 55, 28, 29, 30, 31, 32, 56],
-    down: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 57, 58, 22, 23, 24, 47, 59, 60, 61, 27, 62, 63, 64, 65, 66, 67],
-    left: [68, 1, 2, 3, 4, 5, 69, 61, 8, 9, 10, 11, 70, 71, 72, 15, 16, 17, 73, 74, 75, 21, 22, 23, 76, 43, 25, 26, 7, 27, 77, 29, 30, 31, 32, 33],
-    ok: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 78, 79, 16, 17, 18, 19, 80, 81, 22, 23, 24, 10, 25, 26, 7, 27, 28, 29, 30, 31, 32, 33],
-  } },
-  448: { cell: 56, per: 4, looks: {
-    idle: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-    up: [16, 17, 18, 19, 4, 20, 21, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-    right: [0, 1, 2, 22, 4, 5, 23, 24, 8, 9, 25, 26, 12, 13, 14, 27],
-    down: [0, 1, 2, 3, 4, 5, 6, 7, 8, 28, 29, 11, 30, 31, 32, 33],
-    left: [34, 1, 2, 3, 35, 36, 6, 7, 37, 38, 10, 11, 39, 13, 14, 15],
-    ok: [0, 1, 2, 3, 4, 40, 41, 7, 8, 42, 43, 11, 12, 13, 14, 15],
-  } },
+  560: { cell: 56, per: 5, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] },
+  504: { cell: 42, per: 6, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 10, 25, 26, 7, 27, 28, 29, 30, 31, 32, 33] },
+  448: { cell: 56, per: 4, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
 };
 // </dial-tables>
 const OK_HIT = 96 / 560;   // 离圆心这么近算确定（按边长比例，比画出来的圆大一圈）/ Within this of the middle is OK (a
                            // share of the side, a ring wider than the drawn circle)
-const FLASH_WAIT_MS = 120; // 先让“松开”发出去再反黑：刷屏时主循环忙，松开晚了对方会当成按住连发 / Let the release go
-                           // out before the flash: the main loop is busy while the screen refreshes, and a late
-                           // release looks like a held key that repeats
-const FLASH_MS = 250;      // 反黑多久 / How long the flash shows
 
 // 按显示大小挑圆盘边长；读不到时当 100%。/ The disc side for the display size; 100% when it cannot be read.
 function discSide() {
@@ -114,29 +91,12 @@ function dialKey(x, y, side) {
   return dx > 0 ? "right" : "left";
 }
 
-// 先发键；稍后补一次松开（没松的话）再反黑，过一会儿还原。/ Send the key; a moment later release it (if still held)
-// and flash, then go back.
-function press(key) {
-  send(key);
-  if (unpress) clearTimeout(unpress);
-  unpress = setTimeout(() => {
-    if (os.bt.remote.release) os.bt.remote.release(key);
-    pressed = key;
-    draw();
-    unpress = setTimeout(() => {
-      unpress = 0;
-      pressed = "idle";
-      draw();
-    }, FLASH_MS);
-  }, FLASH_WAIT_MS);
-}
-
 function dial() {
   const side = discSide();
   const d = DIALS[side];
-  const ops = d.looks[pressed].map((tile, i) => ({ tile, x: i % d.per, y: Math.floor(i / d.per) }));
+  const ops = d.tiles.map((tile, i) => ({ tile, x: i % d.per, y: Math.floor(i / d.per) }));
   const size = Math.round(side / 12);
-  ops.push({ text: "确定", px: side / 2 - size, py: Math.round(side / 2 - size * 0.68), size, gray: pressed === "ok" ? 0 : 15 });
+  ops.push({ text: "确定", px: side / 2 - size, py: Math.round(side / 2 - size * 0.68), size, gray: 15 });
   return {
     type: "canvas",
     width: side,
@@ -145,7 +105,7 @@ function dial() {
     cell: d.cell,
     scale: 2,
     ops,
-    onTap(x, y) { press(dialKey(x, y, side)); },
+    onTap(x, y) { send(dialKey(x, y, side)); },
   };
 }
 

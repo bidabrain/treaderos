@@ -1073,38 +1073,28 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
         settle_net();
     }
     check("the TV remote names the connected device", tos_ui_has_text("已连上“客厅电视”，可以按了"));
-    // 圆盘：按角度分四瓣，圆外的角落也算；靠近圆心是确定。键马上发出去；稍后先补一次松开再反黑（刷屏时主循环忙，
-    // 松开晚了对方会当成按住连发），只刷变了的几块，过一会儿还原。坐标按边长比例算。
-    // The disc: four petals by angle, the corners outside the circle count too; near the middle is OK. The key goes out
-    // at once; a moment later a release goes out before the flash (the main loop is busy while the screen refreshes,
-    // and a late release looks like a held key that repeats), refreshing only the tiles that changed, then it goes
-    // back. Coordinates are shares of the side.
+    // 圆盘：按角度分四瓣，圆外的角落也算；靠近圆心是确定。点了只发键、不刷屏（刷屏会让连点排队变慢，还会让
+    // 松开晚发、对方连发）。坐标按边长比例算。
+    // The disc: four petals by angle, the corners outside the circle count too; near the middle is OK. A tap only
+    // sends the key and draws nothing (a refresh would make quick taps queue and delay the release so the other side
+    // repeats). Coordinates are shares of the side.
 #define DISC(fx, fy) (dx + (int)((fx) * dw)), (dy + (int)((fy) * dw))
     tos_ui_canvas_rect(&dx, &dy, &dw, &dh);
     tap_xy(DISC(0.5, 0.07));
-    check("the top of the disc is up, sent at once", frem_keys == 1 && !strcmp(frem_last, "up"));
-    // 发出去以后“没发出去”那行没了，圆盘上移；等反黑还原。/ Once a key goes out the "not sent" line goes and the disc
-    // moves up; wait for the flash to end.
-    for (int i = 0; i < 60; i++) {
-        usleep(10 * 1000);
-        settle_net();
-    }
+    check("the top of the disc is up", frem_keys == 1 && !strcmp(frem_last, "up"));
+    // 发出去以后“没发出去”那行没了，圆盘上移。/ Once a key goes out the "not sent" line goes and the disc moves up.
+    for (int i = 0; i < 4; i++) settle_net();
     tos_ui_canvas_rect(&dx, &dy, &dw, &dh);
     const int ups = frem_ups;
+    s_last_commit.mode = TOS_REFRESH_NONE;
     tap_xy(DISC(0.96, 0.54));
-    check("the right of the disc is right", !strcmp(frem_last, "right"));
-    check("the flash waits for the release", frem_ups == ups && fb_px(DISC(0.9, 0.5)) > 160);
-    for (int i = 0; i < 15; i++) {
+    for (int i = 0; i < 30; i++) {
         usleep(10 * 1000);
         settle_net();
     }
-    check("then the release goes out and the petal flashes", frem_ups == ups + 1 && fb_px(DISC(0.9, 0.5)) < 64);
-    {
-        long total = (long)s_last_commit.area.width * s_last_commit.area.height;
-        for (int k = 0; k < s_last_commit.more_n; k++) total += (long)s_last_commit.more[k].width * s_last_commit.more[k].height;
-        check("a flash refreshes only the petal", total > 0 && total <= (long)dw * dw * 2 / 5);
-    }
-    shot("tvremote_pressed");
+    check("the right of the disc is right", !strcmp(frem_last, "right"));
+    check("a tap draws nothing and leaves the release to the firmware",
+          s_last_commit.mode == TOS_REFRESH_NONE && frem_ups == ups);
     tap_xy(DISC(0.01, 0.99));
     check("a corner outside the circle still counts", !strcmp(frem_last, "left") || !strcmp(frem_last, "down"));
     tap_xy(DISC(0.54, 0.95));
@@ -1112,12 +1102,7 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
     tap_xy(DISC(0.05, 0.46));
     check("the left of the disc is left", !strcmp(frem_last, "left"));
     tap_xy(DISC(0.6, 0.4));
-    check("keys go out to the box", frem_keys == 6 && !strcmp(frem_last, "ok"));
-    for (int i = 0; i < 60; i++) {
-        usleep(10 * 1000);
-        settle_net();
-    }
-    check("the pressed look goes back", fb_px(DISC(0.9, 0.5)) > 160 && fb_px(DISC(0.5, 0.59)) < 64);
+    check("keys go out to the box", frem_keys == 6 && !strcmp(frem_last, "ok") && s_last_commit.mode == TOS_REFRESH_NONE);
 #undef DISC
     shot("tvremote_ready");
     tap_text("数字键");

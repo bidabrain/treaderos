@@ -9,15 +9,13 @@ tile tables into app.js.
   python tools/gen_tvremote_dial.py
 
 圆盘有几种边长（屏幕像素），应用按显示大小挑一种，三档都能和按钮排在一页里。每种四瓣（上、右、下、左）加中间的
-“确定”；六种样子（平时、四瓣各按下一瓣、按下确定）各切成 n×n 块，相同的块只存一份。画布按块比较，按下时只刷
-变了的那几块。图集存半分辨率，画布放大 2 倍（560 的设备上解开约 0.4 MB）。块号表写在 app.js 的
-“<dial-tables>”两行标记之间。“确定”两个字由画布的文字指令画，不在图里。
+“确定”，切成 n×n 块，相同的块只存一份。图集存半分辨率，画布放大 2 倍。块号表写在 app.js 的“<dial-tables>”两行
+标记之间。“确定”两个字由画布的文字指令画，不在图里。点了不刷屏，所以只有平时一种样子。
 The disc comes in a few sides (screen pixels); the app picks one by display size so all three sizes fit on one page
-with the buttons. Each has four petals (up, right, down, left) and OK in the middle; six looks (idle, each petal
-pressed, OK pressed) are each cut into n x n tiles, identical tiles stored once. The canvas compares tile by tile, so a
-press refreshes only the tiles that changed. Sheets are half resolution drawn at scale 2 (about 0.4 MB decoded for
-560). The tile tables go between the two "<dial-tables>" marker lines in app.js. The word 确定 is drawn by a canvas
-text op, not in the image.
+with the buttons. Each has four petals (up, right, down, left) and OK in the middle, cut into n x n tiles, identical
+tiles stored once. Sheets are half resolution drawn at scale 2. The tile tables go between the two "<dial-tables>"
+marker lines in app.js. The word 确定 is drawn by a canvas text op, not in the image. A tap draws nothing, so there is
+only the idle look.
 """
 import json
 import re
@@ -30,7 +28,7 @@ SIDES = {560: 5, 504: 6, 448: 4}   # 边长：每边几块（半分辨率能整�
 SCALE = 2          # 画布放大倍数 / Canvas enlargement
 SS = 4             # 超采样倍数 / Supersampling
 FILL = 220         # 瓣平时的浅灰 / Petal idle light gray
-LOOKS = ["idle", "up", "right", "down", "left", "ok"]
+LOOKS = ["idle"]
 SHEET_COLS = 10
 MAX_PIXELS = 1024 * 1024
 ROOT = Path(__file__).resolve().parent.parent / "apps" / "tools.tvremote"
@@ -105,7 +103,7 @@ def sheet(d, per):
     path = ROOT / "assets" / f"dial-{d}.png"
     out.save(path, optimize=True)
     print(f"{path.name}: {len(tiles)} tiles of {cell}, {out.size[0]}x{out.size[1]}, {path.stat().st_size} bytes")
-    return {"cell": cell, "per": per, "looks": table}
+    return {"cell": cell, "per": per, "tiles": table["idle"]}
 
 
 def main():
@@ -115,10 +113,8 @@ def main():
         old.unlink()
     lines = ["const DIALS = {"]
     for d, t in tables.items():
-        lines.append(f"  {d}: {{ cell: {t['cell']}, per: {t['per']}, looks: {{")
-        for name, ids in t["looks"].items():
-            lines.append(f"    {name}: {json.dumps(ids, separators=(', ', ': '))},")
-        lines.append("  } },")
+        tiles = json.dumps(t["tiles"], separators=(", ", ": "))
+        lines.append(f"  {d}: {{ cell: {t['cell']}, per: {t['per']}, tiles: {tiles} }},")
     lines.append("};")
     app = ROOT / "app.js"
     src = app.read_text(encoding="utf-8")
