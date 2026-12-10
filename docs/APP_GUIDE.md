@@ -577,7 +577,7 @@ Bluetooth (firmware after 0.0.26): remotes and page turners belong to the system
 pages like a swipe, with no app code. Apps can only read the state through `os.bt.supported()`, `os.bt.state()` and
 `os.bt.bonds()`; the rest is for Settings and launcher only. Older firmware has no `os.bt`, so check `os.bt &&`.
 
-`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。
+`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。例外：`os.display.scale()` 只读，哪个应用都能调，返回显示大小 `100`、`115` 或 `130`；画布不跟显示大小缩放，应用可以按它挑画布尺寸，好和按钮排在一页里（见 `apps/tools.tvremote`）。
 
 前光为可选新增能力：`os.frontlight.get()` 返回 `{available, enabled, brightness, warmth}`，亮度和暖色比例均为 0..100。
 只有桌面能调用 `os.frontlight.set({enabled?, brightness?, warmth?})`；省略字段保留原值，成功返回 true，
