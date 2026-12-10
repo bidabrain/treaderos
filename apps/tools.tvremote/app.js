@@ -4,7 +4,7 @@
 // 配对；配对过的设备自己连回来，而且平时只让它们连。按键和 HK1box-AOSP 遥控 App 的蓝牙模式一样：方向键、数字按键盘键，
 // 确定、返回、主页、菜单、音量、电源按消费类键。方向键是画布上的大圆盘（图集 assets/dial-*.png，由
 // tools/gen_tvremote_dial.py 生成）：整块画布按点的角度分四瓣，靠近圆心是确定，没有缝；右下角圆外的“长按确定”
-// 按住确定约 1 秒（对方弹长按菜单）。点了只发键、不刷屏（画布是灰度局部刷新，每次几百毫秒，刷屏时下一下点按要排队，
+// 圆键按住确定约 1 秒（对方弹长按菜单）。点了只发键、不刷屏（画布是灰度局部刷新，每次几百毫秒，刷屏时下一下点按要排队，
 // 连点就慢；刷屏还会让固件晚发“松开”，对方当成按住连发）。“设备”页列出配对过的设备（可忘记）和“配对新设备”；
 // 固件没有这些接口时不显示这一页。老固件没有 os.bt.remote，只显示说明。
 // English: TV remote. The reader acts as a Bluetooth remote (os.bt.remote, needs the bluetooth permission): opening
@@ -12,8 +12,8 @@
 // by themselves and are the only ones allowed to connect. Keys match the HK1box-AOSP remote app's Bluetooth mode:
 // arrows and digits as keyboard keys; OK, back, home, menu, volume and power as consumer keys. The arrows are a big
 // disc on a canvas (sheets assets/dial-*.png, made by tools/gen_tvremote_dial.py): the whole canvas splits into four
-// petals by the angle of the tap, near the middle is OK, with no gaps; "长按确定" in the bottom-right corner outside the
-// circle holds OK for about a second (the other side's long-press menu). A tap only sends the key and draws nothing (the
+// petals by the angle of the tap, near the middle is OK, with no gaps; the round "长按确定" key in the bottom-right corner outside
+// the circle holds OK for about a second (the other side's long-press menu). A tap only sends the key and draws nothing (the
 // canvas refreshes in gray, a few hundred ms each, and taps wait during a refresh, so quick taps would lag; a refresh
 // also delays the firmware's release so the other side sees a held key that repeats). The Devices tab lists
 // paired devices (to forget) and "pair a new device"; it is hidden on firmware without those calls. Older firmware has
@@ -32,9 +32,12 @@ let forgetting = null; // 等确认要忘记的设备 / The device waiting for f
 // between the two marker lines below by tools/gen_tvremote_dial.py; do not edit by hand.
 // <dial-tables>
 const DIALS = {
-  560: { cell: 56, per: 5, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] },
-  504: { cell: 42, per: 6, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 10, 25, 26, 7, 27, 28, 29, 30, 31, 32, 33] },
-  448: { cell: 56, per: 4, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+  560: { cell: 56, per: 5, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+    key: { r: 53, m: 2, per: 1, tiles: [25] } },
+  504: { cell: 42, per: 6, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 10, 25, 26, 7, 27, 28, 29, 30, 31, 32, 33],
+    key: { r: 57, m: 2, per: 2, tiles: [34, 35, 36, 37] } },
+  448: { cell: 56, per: 4, tiles: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    key: { r: 62, m: 2, per: 2, tiles: [-1, 16, 17, 18] } },
 };
 // </dial-tables>
 const OK_HIT = 96 / 560;   // 离圆心这么近算确定（按边长比例，比画出来的圆大一圈）/ Within this of the middle is OK (a
@@ -117,24 +120,18 @@ function canvasWidth(side) {
   return Math.max(side, w);
 }
 
-// 右下角圆外的“长按确定”框：贴着画布右下角，左上角刚好在圆外，伸进圆盘旁边的空白。/ The "long OK" box in the
-// bottom-right corner: against the canvas corner, its top-left just outside the circle, reaching into the space beside
-// the disc.
-function longBox(side, width) {
-  const ox = (width - side) / 2;
-  const h = Math.round(side * 0.13), y = side - 2 - h;
-  const yoff = y - side / 2, r = side * 0.502;
-  const x = Math.ceil(ox + side / 2 + Math.sqrt(Math.max(0, r * r - yoff * yoff)) + 4);
-  const w = width - 2 - x;
-  const ts = Math.min(Math.round(h * 0.55), Math.floor((w - 8) / 4));
-  return { x, y, w, h, ts };
+// 右下角圆外的“长按确定”圆键：图块贴画布右下角，圆心、半径按生成器写的表算。/ The round "long OK" key in the
+// bottom-right corner outside the disc: tiles against the canvas corner, centre and radius from the generated table.
+function longKey(side, width) {
+  const k = DIALS[side].key, r = k.r;
+  return { cx: width - k.m - r, cy: side - k.m - r, r, ts: Math.round(r * 0.56) };
 }
 
-// 点在圆盘画布上的哪里：右下角的框是长按确定；离圆心近是确定，否则看角度落在哪一瓣。/ Where a tap on the disc canvas
-// lands: the bottom-right box is a long OK; near the middle is OK, otherwise the petal its angle falls in.
+// 点在圆盘画布上的哪里：右下角的圆键是长按确定；离圆心近是确定，否则看角度落在哪一瓣。/ Where a tap on the disc canvas
+// lands: the bottom-right round key is a long OK; near the middle is OK, otherwise the petal its angle falls in.
 function dialKey(x, y, side, width) {
-  const b = longBox(side, width), pad = Math.round(side * 0.02);
-  if (LONG && x >= b.x - pad && y >= b.y - pad) return "longok";
+  const b = longKey(side, width), kx = x - b.cx, ky = y - b.cy, kr = b.r + Math.round(side * 0.02);
+  if (LONG && kx * kx + ky * ky <= kr * kr) return "longok";
   const dx = x - width / 2, dy = y - side / 2, ok = OK_HIT * side;
   if (dx * dx + dy * dy <= ok * ok) return "ok";
   if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? "up" : "down";
@@ -150,9 +147,14 @@ function dial() {
   const size = Math.round(side / 12);
   ops.push({ text: "确定", px: ox + side / 2 - size, py: Math.round(side / 2 - size * 0.68), size, gray: 15 });
   if (LONG) {
-    const b = longBox(side, width);
-    ops.push({ rect: [b.x, b.y, b.w, b.h], stroke: 0, width: 3 });
-    ops.push({ text: "长按确定", px: b.x + Math.round((b.w - b.ts * 4) / 2), py: b.y + Math.round((b.h - b.ts) / 2), size: b.ts, gray: 0 });
+    const k = d.key, kstep = k.per * step, b = longKey(side, width);
+    k.tiles.forEach((tile, i) => {
+      if (tile >= 0) ops.push({ tile, px: width - kstep + (i % k.per) * step, py: side - kstep + Math.floor(i / k.per) * step });
+    });
+    // 两行字：“长按”“确定”。/ Two lines: 长按 and 确定.
+    const lh = Math.round(b.ts * 1.15), tx = b.cx - b.ts, ty = Math.round(b.cy - b.ts * 0.68);
+    ops.push({ text: "长按", px: tx, py: ty - Math.round(lh / 2), size: b.ts, gray: 0 });
+    ops.push({ text: "确定", px: tx, py: ty + Math.round(lh / 2), size: b.ts, gray: 0 });
   }
   return {
     type: "canvas",

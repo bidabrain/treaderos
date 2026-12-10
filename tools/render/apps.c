@@ -1108,12 +1108,12 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
     check("the left of the disc is left", !strcmp(frem_last, "left"));
     tap_xy(DISC(0.6, 0.4));
     check("keys go out to the box", frem_keys == 6 && !strcmp(frem_last, "ok") && s_last_commit.mode == TOS_REFRESH_NONE);
-    // 右下角“长按确定”：按住确定，约 1 秒后松开。/ "长按确定" in the bottom-right corner: OK held, released after
+    // 右下角“长按确定”圆键：按住确定，约 1 秒后松开。/ "长按确定" in the bottom-right corner: OK held, released after
     // about a second.
-    check("the long OK box is drawn", tos_ui_has_text("长按确定"));
+    check("the round long OK key is drawn", tos_ui_has_text("长按") && tos_ui_has_text("确定"));
     {
         const int ups0 = frem_ups;
-        tap_xy(dx + dw - 30, dy + dh - 20);
+        tap_xy(dx + dw - 58, dy + dh - 58);
         check("long OK holds OK", !strcmp(frem_last, "ok") && frem_held && frem_ups == ups0);
         for (int i = 0; i < 60 && frem_held; i++) {
             usleep(25 * 1000);

@@ -11,11 +11,14 @@ tile tables into app.js.
 圆盘有几种边长（屏幕像素），应用按显示大小挑一种，三档都能和按钮排在一页里。每种四瓣（上、右、下、左）加中间的
 “确定”，切成 n×n 块，相同的块只存一份。图集存半分辨率，画布放大 2 倍。块号表写在 app.js 的“<dial-tables>”两行
 标记之间。“确定”两个字由画布的文字指令画，不在图里。点了不刷屏，所以只有平时一种样子。
+右下角圆外还有一个和瓣同样式的小圆键（长按确定），按画布宽 620 算出能放下的最大半径，圆外透明，贴在角上。
 The disc comes in a few sides (screen pixels); the app picks one by display size so all three sizes fit on one page
 with the buttons. Each has four petals (up, right, down, left) and OK in the middle, cut into n x n tiles, identical
 tiles stored once. Sheets are half resolution drawn at scale 2. The tile tables go between the two "<dial-tables>"
 marker lines in app.js. The word 确定 is drawn by a canvas text op, not in the image. A tap draws nothing, so there is
 only the idle look.
+A small round key in the petals' style (long OK) sits in the bottom-right corner outside the disc: the largest radius
+that fits on a 620-wide canvas, transparent outside the circle, against the corner.
 """
 import json
 import re
@@ -31,6 +34,10 @@ FILL = 220         # 瓣平时的浅灰 / Petal idle light gray
 LOOKS = ["idle"]
 SHEET_COLS = 10
 MAX_PIXELS = 1024 * 1024
+WIDTH = 620        # 画布宽（屏宽减页边距）/ Canvas width (screen width less the margins)
+KEY_GAP = 10       # 圆键和圆盘之间至少空这么多 / Least space between the round key and the disc
+KEY_MARGIN = 2     # 圆键离画布边 / Round key to the canvas edge
+KEY_MAX = 64       # 圆键半径上限 / Round key radius cap
 ROOT = Path(__file__).resolve().parent.parent / "apps" / "tools.tvremote"
 
 
@@ -76,34 +83,80 @@ def look(d, pressed):
     return im.resize((d // SCALE, d // SCALE), Image.LANCZOS)
 
 
+def key_radius(d):
+    # 圆键半径：贴角放、离圆盘至少 KEY_GAP 的最大整数。/ The round key radius: the largest integer that fits in the
+    # corner at least KEY_GAP from the disc.
+    r_out = geometry(d)["r_out"]
+    best = 0
+    for r in range(8, KEY_MAX + 1):
+        cx, cy = WIDTH / 2 - r - KEY_MARGIN, d / 2 - r - KEY_MARGIN
+        if (cx * cx + cy * cy) ** 0.5 >= r_out + r + KEY_GAP:
+            best = r
+    return best
+
+
+def round_key(d, cell):
+    # 圆键放在 n×n 块的右下角，圆外透明；返回半分辨率的灰度加透明图。/ The round key in the bottom-right of n x n
+    # tiles, transparent outside; returns a half-resolution gray plus alpha image.
+    r = key_radius(d)
+    n = -(-(2 * r + KEY_MARGIN) // (cell * SCALE))
+    size = n * cell * SCALE * SS
+    c = size - (r + KEY_MARGIN) * SS - 0.5
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32)
+    dist = np.hypot(x - c, y - c)
+    line = geometry(d)["line"]
+    # 圆外先画成白底再缩小，边缘就是平滑过渡到白；透明只从圆外两像素起，挨不到圆盘。/ Outside the circle is white
+    # before shrinking, so the edge blends smoothly into white; transparency starts two pixels out, clear of the disc.
+    gray = np.full((size, size), FILL, np.uint8)
+    gray[dist > (r - line) * SS] = 0
+    gray[dist > r * SS] = 255
+    alpha = np.where(dist <= (r + 2) * SS, 255, 0).astype(np.uint8)
+    im = Image.merge("LA", [Image.fromarray(gray, "L"), Image.fromarray(alpha, "L")])
+    return r, n, im.resize((n * cell, n * cell), Image.LANCZOS)
+
+
 def sheet(d, per):
     half = d // SCALE
     assert half % per == 0, f"{d}: {half} does not split into {per}"
     cell = half // per
     tiles, index, table = [], {}, {}
-    for i, name in enumerate(LOOKS):
-        im = look(d, i)
+
+    def cut(im, n):
         ids = []
-        for ty in range(per):
-            for tx in range(per):
+        for ty in range(n):
+            for tx in range(n):
                 t = im.crop((tx * cell, ty * cell, (tx + 1) * cell, (ty + 1) * cell))
+                if t.getextrema()[1][1] < 128:
+                    ids.append(-1)   # 全透明的块不画 / Fully transparent tiles are not drawn
+                    continue
                 key = t.tobytes()
                 if key not in index:
                     index[key] = len(tiles)
                     tiles.append(t)
                 ids.append(index[key])
-        table[name] = ids
+        return ids
+
+    for i, name in enumerate(LOOKS):
+        im = look(d, i).convert("LA")
+        table[name] = cut(im, per)
+    kr, kn, kim = round_key(d, cell)
+    # 透明边缘量化成 1 位（固件 alpha 小于一半不画）。/ Alpha to one bit (the firmware skips alpha under half).
+    g, a = kim.split()
+    kim = Image.merge("LA", [g, a.point(lambda v: 255 if v >= 128 else 0)])
+    key_tiles = cut(kim, kn)
     rows = (len(tiles) + SHEET_COLS - 1) // SHEET_COLS
-    out = Image.new("L", (SHEET_COLS * cell, rows * cell), 255)
+    out = Image.new("LA", (SHEET_COLS * cell, rows * cell), (255, 0))
     for i, t in enumerate(tiles):
         out.paste(t, ((i % SHEET_COLS) * cell, (i // SHEET_COLS) * cell))
     assert out.width * out.height <= MAX_PIXELS, f"{d}: sheet {out.size} is over the canvas limit"
     # 只有 16 级灰：先量化，PNG 也更小。/ Only 16 grays: quantise first, which also shrinks the PNG.
-    out = out.point(lambda v: round(v / 17) * 17)
+    g, a = out.split()
+    out = Image.merge("LA", [g.point(lambda v: round(v / 17) * 17), a])
     path = ROOT / "assets" / f"dial-{d}.png"
     out.save(path, optimize=True)
     print(f"{path.name}: {len(tiles)} tiles of {cell}, {out.size[0]}x{out.size[1]}, {path.stat().st_size} bytes")
-    return {"cell": cell, "per": per, "tiles": table["idle"]}
+    return {"cell": cell, "per": per, "tiles": table["idle"],
+            "key": {"r": kr, "m": KEY_MARGIN, "per": kn, "tiles": key_tiles}}
 
 
 def main():
@@ -114,7 +167,9 @@ def main():
     lines = ["const DIALS = {"]
     for d, t in tables.items():
         tiles = json.dumps(t["tiles"], separators=(", ", ": "))
-        lines.append(f"  {d}: {{ cell: {t['cell']}, per: {t['per']}, tiles: {tiles} }},")
+        k = t["key"]
+        lines.append(f"  {d}: {{ cell: {t['cell']}, per: {t['per']}, tiles: {tiles},")
+        lines.append(f"    key: {{ r: {k['r']}, m: {k['m']}, per: {k['per']}, tiles: {json.dumps(k['tiles'])} }} }},")
     lines.append("};")
     app = ROOT / "app.js"
     src = app.read_text(encoding="utf-8")
