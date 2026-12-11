@@ -3674,6 +3674,21 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
+        // 另一个相册：大小写混着的名字（后面用）。/ Another album with mixed-case names (used later).
+        mkdir("/sdcard/pictures/大小写", 0755);
+        static const char* const mixed[] = {"zz.png", "IMG_1.png", "image(3).png"};
+        for (int i = 0; i < 3; i++) {
+            char from[128], to[128];
+            snprintf(from, sizeof(from), "build/tpk-test/pics/pic-%d.png", i + 1);
+            snprintf(to, sizeof(to), "/sdcard/pictures/大小写/%s", mixed[i]);
+            FILE* in = fopen(from, "rb");
+            FILE* out = fopen(to, "wb");
+            char buf[4096];
+            size_t n;
+            while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+            if (in) fclose(in);
+            if (out) fclose(out);
+        }
         put_inbox("library.pictures-current.tpk");
         launcher();
         tap_text("知道了");
@@ -3725,6 +3740,24 @@ int main(int argc, char** argv) {
         check("leaving the picture returns to the album", !tos_ui_read_active() && on("library.pictures"));
         int gx, gy;
         check("the album lists what is left", tos_ui_find_text("pic-2", &gx, &gy) && !tos_ui_find_text("pic-3", &gx, &gy));
+        // 大小写混着的名字：缩略图的顺序要和系统看图的一样（不分大小写的自然顺序），点哪张开哪张。/ Mixed-case names:
+        // the thumbnails follow the viewer's order (natural, ignoring case), so a tap opens that very picture.
+        tap_xy(40, 50);
+        settle_net();
+        tap_text("大小写");
+        tap_text("image(3)");
+        char cur[400] = "";
+        tos_ui_read_picture(cur, sizeof(cur));
+        check("a mixed-case thumbnail opens that picture", !strcmp(cur, "/sdcard/pictures/大小写/image(3).png"));
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        for (int i = 0; i < 3; i++) {
+            char to[128];
+            snprintf(to, sizeof(to), "/sdcard/pictures/大小写/%s", mixed[i]);
+            remove(to);
+        }
+        rmdir("/sdcard/pictures/大小写");
         const tos_net_config_t clear = {.wallpaper = "", .lock_idle = -1, .lock_mode = -1};
         tos_net_configure(&clear);
         for (int i = 1; i <= 3; i++) {

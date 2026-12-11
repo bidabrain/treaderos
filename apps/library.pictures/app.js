@@ -20,25 +20,19 @@ let album = null; // 打开的相册 {name, dir, files} / The open album
 let albums = [];
 let note = "";
 
-function natural(a, b) {
-  const ra = a.match(/\d+|\D+/g) || [];
-  const rb = b.match(/\d+|\D+/g) || [];
-  for (let i = 0; i < Math.min(ra.length, rb.length); i++) {
-    const x = ra[i], y = rb[i];
-    if (/^\d/.test(x) && /^\d/.test(y)) {
-      const d = parseInt(x, 10) - parseInt(y, 10);
-      if (d) return d;
-    } else if (x !== y) return x < y ? -1 : 1;
-  }
-  return ra.length - rb.length;
-}
-
 // 自然顺序的大列表排序：数字补到 10 位做成键，交给引擎自带的排序（按普通字符串比就是自然顺序）。不用 JS 比较函数：
 // 几百上千项要比几千次，每次调一个 JS 函数，在设备上会超过执行时限，应用被结束。/ Sorting big lists naturally: digits
 // padded to 10 places make keys for the engine's own sort (plain string order is then natural order). No JS
 // comparator: hundreds or thousands of items take thousands of comparisons, each a JS call, which runs past the time
 // limit on the device and ends the app.
-const natKey = (s) => String(s).replace(/\d+/g, (d) => d.padStart(10, "0"));
+// 和系统看图的顺序一模一样（固件 natural_cmp）：只把 ASCII 大写字母当小写比，数字去掉前导零按数值比。点缩略图是按位置
+// 打开系统看图的，两边顺序不一样就会打开旁边那张。/ Exactly the system viewer's order (the firmware's natural_cmp):
+// only ASCII capitals compare as lower case, and digits compare by value without leading zeros. A thumbnail opens the
+// viewer by position, so any difference opens the neighbouring picture.
+const natKey = (s) =>
+  String(s)
+    .replace(/[A-Z]/g, (c) => c.toLowerCase())
+    .replace(/\d+/g, (d) => d.replace(/^0+(?=\d)/, "").padStart(20, "0"));
 function sortBy(arr, keyOf) {
   const keyed = arr.map((x, i) => keyOf(x) + "\u0000" + String(i).padStart(7, "0"));
   keyed.sort();

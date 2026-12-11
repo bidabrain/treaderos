@@ -2,7 +2,7 @@
   "id": "library.pictures",
   "name": { "zh": "图库", "en": "Gallery", "ja": "ギャラリー", "ko": "갤러리" },
   "description": { "zh": "看卡上 pictures/ 里的图片，设锁屏壁纸", "en": "View pictures in pictures/ on the card and set the lock-screen wallpaper" },
-  "version": "1.0.5",
+  "version": "1.0.6",
   "icon": "picture",
   "runtime": 1,
   "permissions": ["storage", "pictures"],
