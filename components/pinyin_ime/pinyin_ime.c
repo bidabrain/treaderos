@@ -543,6 +543,40 @@ static void scan_user(ime_work_t* w, int start) {
     }
 }
 
+/* 词库由 pypinyin 生成，只收 shui 不收 shei（“谁”的常用口语读音）。查询前做等长异读替换；
+   等长保证 consumed 不变。表可以按需加条目，此处只补 shei 一条。
+   The lexicon only has shui, not the common spoken reading shei. Substitute equal-length aliases before querying;
+   equal length keeps consumed unchanged. The table is extensible; only shei is added here. */
+typedef struct { const char* from; const char* to; } ime_alias_t;
+static const ime_alias_t s_aliases[] = {
+    { "shei", "shui" }, // “谁”：口语 shei，词库只有 shui / shei -> shui for 谁
+};
+
+// 在规范化编码串上替换；用户显式分词符隔开的音节不替换（she'i 仍按 she + i 查）。
+// Substitute on the normalized code; never cross an explicit separator (she'i stays she + i).
+static void apply_aliases(ime_work_t* w) {
+    char from[PINYIN_IME_MAX_INPUT + 1], to[PINYIN_IME_MAX_INPUT + 1];
+    for (size_t k = 0; k < sizeof(s_aliases) / sizeof(s_aliases[0]); k++) {
+        const char* a = s_aliases[k].from;
+        const char* b = s_aliases[k].to;
+        size_t len = strlen(a);
+        if (!len || len != strlen(b) || len > PINYIN_IME_MAX_INPUT) continue;
+        // 九键输入是数字串，别名也按数字替换：7434 -> 7484。
+        // T9 input is digits, so derive the digit form of both sides: 7434 -> 7484.
+        for (size_t i = 0; i < len; i++) {
+            from[i] = w->t9 ? pinyin_ime_t9_digit(a[i]) : a[i];
+            to[i] = w->t9 ? pinyin_ime_t9_digit(b[i]) : b[i];
+        }
+        from[len] = to[len] = 0;
+        for (int i = 0; i + (int)len <= w->n;) {
+            bool match = !memcmp(w->input + i, from, len);
+            for (size_t j = 1; match && j < len; j++) if (w->boundary[i + (int)j]) match = false;
+            if (match) memcpy(w->input + i, to, len);
+            i += match ? (int)len : 1;
+        }
+    }
+}
+
 int pinyin_ime_query(const char* composition, pinyin_ime_mode_t mode, pinyin_ime_cand_t* out, int max) {
     if (!s_blob || !composition || !out || max <= 0) return 0;
     // 工作区约 3 KB，放静态区，避免压主循环栈。/ ~3 KB workspace kept static to spare the loop stack.
@@ -561,6 +595,7 @@ int pinyin_ime_query(const char* composition, pinyin_ime_mode_t mode, pinyin_ime
         w.raw_end[w.n++] = (uint8_t)(i + 1);
     }
     if (!w.n) return 0;
+    apply_aliases(&w);
     // 末尾分词符随候选一起消耗。/ A trailing separator is consumed with its candidate.
     w.raw_end[w.n - 1] = (uint8_t)strlen(composition);
     for (int i = 0; i <= w.n; i++) w.path[i].cost = IME_INF;
