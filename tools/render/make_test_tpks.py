@@ -40,7 +40,7 @@ for d in sorted([*Path("apps").iterdir(), *Path("tools/render/test-apps").iterdi
         pack(d, OUT)
 # 测试用到的官方应用另存一份不带版本号的，测试按名字取，升版本不用改测试。/ Official apps the test uses also get a copy
 # without the version, which the test opens by name, so a version bump needs no test change.
-for app_id in ("douban.movies", "xhs.notes", "weibo.posts", "x.posts", "hupu.bbs", "tomato.books", "webtoon.comics", "jjwxc.books", "qidian.books", "dongqiudi.news", "arxiv.papers", "weread.web", "weather.now", "tools.calendar", "flight.status", "demo.board",
+for app_id in ("douban.movies", "xhs.notes", "weibo.posts", "x.posts", "hupu.bbs", "tomato.books", "webtoon.comics", "jjwxc.books", "qidian.books", "dongqiudi.news", "arxiv.papers", "weread.web", "weather.now", "tools.calendar", "tools.map", "flight.status", "demo.board",
                "library.books", "library.comics", "library.pictures", "library.files", "library.todo", "tools.tvremote"):
     (OUT / f"{app_id}-current.tpk").write_bytes(next(OUT.glob(f"{app_id}-[0-9]*.tpk")).read_bytes())
 
@@ -127,5 +127,9 @@ def tfrm(w, h, bars):
     return head + b"".join(chunks)
 for i in range(3):
     (OUT / f"arxiv-screen-{i}.tfrm").write_bytes(tfrm(684, 1136, i + 1))
+# 地图用的测试帧：三档显示大小下地图的高度（100% 1052、115% 1028、130% 1003），白底两条黑杠。/ Test frames for the
+# map: the map's height at the three display sizes (1052 at 100%, 1028 at 115%, 1003 at 130%), white with two bars.
+for h in (1052, 1028, 1003):
+    (OUT / f"map-{h}.tfrm").write_bytes(tfrm(684, h, 2))
 # 微读取回的测试书：两章。/ The test book WeRead Web collects: two chapters.
 (OUT / "weread-web-book.txt").write_text("第1章 【001】第一章\n\n山门外的雪下了一夜。\n\n第2章 【002】第二章\n\n第二天天亮了。\n", encoding="utf-8")

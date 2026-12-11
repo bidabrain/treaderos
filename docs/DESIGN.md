@@ -405,6 +405,78 @@ only on request, caching a place for ten minutes; weather codes become picture n
 切换" dock. Thirteen weather pictures ship in the package and show through `app:` paths (firmware 0.0.11); older
 firmware gets a text-only layout chosen by `os.info().version`.
 
+### 7.8.5 地图 / Map
+
+`apps/tools.map`，独立的 tpk（runtime 3）。设备没有 GPS，也不导航：搜一个地点看它在哪、周围有什么，或者查两个地点之间怎么走。数据都来自 OpenStreetMap，不用注册、不用 key：搜地点和长按“这是哪里”用 Photon（中文、日文、韩文地名比 Nominatim 准），底图用 OSM 瓦片；路线用 OSRM：默认是 FOSSGIS 维护的 `routing.openstreetmap.de`（openstreetmap.org 网页查路线用的也是它，全球数据），步行、骑车、开车各一个实例，没有公交换乘。这几个地址都能在宿主设置里换成自建的服务（自建 OSRM 直接接 `/route/v1`，三种走法共用）。宿主照公共服务的规矩做：带应用标识，搜索和路线各自每秒最多一次、只在用户点了才查、同样的问题一天内不再问，瓦片同时最多两路、缓存在宿主上（30 天后重取，超过上限先删最旧的）。出图不用浏览器：纯 JS 解 PNG（含调色板），256 像素瓦片放大 2 倍拼成一屏（墨水屏点距细，原尺寸的路名太小）。灰度按颜色分：OSM 样式里各级道路是粉、橙、黄等浅色，直接按亮度转灰会和底色糊在一起，所以暖色浅色一律成白、路的描边压黑，水面中灰、绿地浅灰，其余拉开对比（底色白、建筑中灰、字黑）。再画选中地点的大头针、收藏的小圆点、比例尺和右下角的放大缩小按钮，交给 `ctx.frame` 编成 TFRM。
+
+点“搜索”先到搜地点页：输入新的（系统键盘不带候选，从空白开始）、查路线，或者点最近搜过的 10 个词直接搜。
+
+查路线页选起点、终点（地图上标着的地点、收藏、最近看过，或者现搜一个）和走法。宿主调 `route`：查 OSRM，把路线存到 `routes/<id>.json`（留最近 100 条），回给设备 id、全程距离、用时、能装下整条路线的视图和逐段说明（OSRM 的转向按系统语言写成一句话）。之后设备每次要画面都带上这个 id，宿主把路线画成白边粗黑线、起点是白心黑圈、终点是大头针，所以平移、缩放、最近画面和离线保存里都有路线。看路线时底栏是路线说明、离线保存、查路线、列表；“回到地点”回到整条路线；说明里点一段把地图挪到那里放大。看路线时点“离线保存”存整条路线：总览那一屏，加上沿线放大的屏（宿主从 16 级往下挑第一个不超过 40 屏的级别，按四分之一屏的间隔沿线取点算出经过哪些屏；OSM 公共瓦片不欢迎大量下载，所以有上限）。离线保存的屏都按同一种网格编号（每级以保存中心为 (0, 0)，第 (i, j) 屏的中心是中心加 (i·W, j·H)），一片地方是 3×3，路线的屏列在 `cells` 里，设备按位置换算找屏。离线时打开这条路线先看总览，放大到沿线那级，点靠边翻到相邻存了的屏，路线说明照样能看，点一段跳到存着的那一屏。
+
+设备上地图是整屏 `frame` 加一行说明和底栏（收藏、离线保存、搜索、列表）。地图里画着按钮：右下角一列回到地点（回到这个地点刚打开时的位置和级别）、放大、缩小（系统底栏没有减号、定位图标）；这一列连同周围整块只当按钮用，点在里面不会挪地图。设备按同样的位置认点击，离线保存的画面里也有，用不了的是灰的，高度按显示大小算好，老固件排版高度对不上时自动矮一点重来。点地图把那一点挪到中间，宿主用 `copy` 让设备搬动旧画面、只补新露出来的部分；长按问这是哪里。
+
+三种东西分开存：
+- **收藏**存在宿主的 `kv` 里，设备和面板共用一份，设备留一份名单（没联网也能列出来，点了直接开地图、不用再搜）；宿主面板能管理收藏，也能在电脑上搜好直接收藏。加、删收藏要联网。宿主改了名单不会通知设备，所以设备在打开应用、回到首页、停在首页时每分钟和点右上角刷新时去拉一次，名单没变不重画。
+- **离线保存**（地图底栏）：宿主在后台以当前位置为中心画 3×3 屏、当前级别和放大一级（`offlineStart`，每屏一张独立关键帧），设备边问进度（`offlineStatus`）边下到 `data:off/<id>/`，一个地点约 1.5～2 MB。离线页点画面靠边翻到相邻一屏，地图上的放大、缩小在两级之间切，“联网看”回到在线地图。只有用户在首页“管理”里能删，不自动清理。
+- **最近看过的画面**：在线地图停下 4 秒后宿主另画一张关键帧存到 `data:recent/`，最多 20 屏，多了先删最旧的。
+
+联网失败时先找离线保存里覆盖这个位置的那一屏，再找最近看过的同一屏，都没有才报错。显示大小变了，画面尺寸对不上：最近看过的开应用时直接删，离线保存的标出“要重新保存”。
+
+Map: a standalone tpk (runtime 3). The device has no GPS and does not navigate: look a place up to see where it is and
+what is around it, or find how to get between two places. All data comes from OpenStreetMap with no sign-up or key: Photon for search and the long-press
+"what is here" (better than Nominatim on Chinese, Japanese and Korean names) and OSM tiles for the map; both addresses
+can point at self-hosted services. Routes use OSRM: by default FOSSGIS's `routing.openstreetmap.de` (also behind
+openstreetmap.org's directions, worldwide), one instance each for walking, cycling and driving, with no public
+transport; a self-hosted OSRM takes `/route/v1` directly for all three modes. The host follows the public services' rules: an app identifier, at most one search a
+second and only when Search is pressed, repeats answered from memory for a day, at most two tile connections and a host
+tile cache (refetched after 30 days, oldest dropped past the limit). No browser: plain-JS PNG decoding, 256-pixel tiles
+enlarged twice into one screen. Gray is chosen by colour: OSM draws road classes in light pinks, oranges and yellows that
+blur into the background when grayed by brightness, so warm light colours become white with black casings, water mid
+gray, green light gray, and the rest is stretched (white background, mid-gray buildings, black text). A pin, favourite
+dots, a scale bar and zoom buttons in the bottom-right corner are added and `ctx.frame` encodes the result.
+
+Search opens a search page: type a new query (the system keyboard has no suggestions and starts empty), find a
+route, or tap one of the last 10 queries.
+
+The route page takes a start and an end (the place marked on the map, favourites, recent places or a fresh search)
+and a mode. The host's `route` asks OSRM, keeps the line in `routes/<id>.json` (the last 100) and returns the id,
+distance, time, a view fitting the whole route and the steps (OSRM's maneuvers written as sentences in the system
+language). The device sends the id with every screen request and the host draws a thick black line with a white edge,
+a ring at the start and the pin at the end, so panning, zooming, recent screens and offline saves all carry the
+route. While a route shows the dock has directions, save offline, route and list; back-to-place returns to the whole
+route; tapping a step moves the map there, zoomed in. Saving offline on a route keeps the whole route: the overview screen plus closer screens
+along the line (the host picks the first level from 16 down that needs at most 40 screens, sampling the line every
+quarter screen; the public OSM tiles do not welcome bulk downloads, hence the cap). Every offline save numbers its
+screens on one grid (each level has the save's centre as (0, 0) and screen (i, j) centred at the centre plus
+(i·W, j·H)); an area is 3×3 and a route lists its screens in `cells`, which the device maps positions onto. Offline,
+the route opens on its overview, zooms to the line's level, turns to neighbouring saved screens on edge taps and keeps
+its directions, a step jumping to its saved screen.
+
+On the device the map is a full-screen `frame` with a caption and a dock (favourite, save offline, search, list). Buttons
+are drawn into the picture: back-to-place (the view the place opened with), zoom in and zoom out in the bottom-right
+corner (the dock has no minus or locate icon); the whole column and its surroundings belong to the buttons, so taps
+there never pan. The device recognises taps at the same spots and offline screens carry them too, with unusable ones
+gray, sized for the display size and retried shorter when older firmware lays it out differently. A tap moves that spot
+to the middle and the host uses `copy` so only the new strip is sent; a long press asks what is there.
+
+Three things are kept apart:
+- **Favourites** live in the host's `kv`, shared by devices and the panel; the device keeps a copy of the list (shown
+  offline, opening the map without a new search). The host panel manages them and can search and add from the
+  computer. Adding and removing need the network. The host cannot tell the device
+  about changes, so the device fetches the list on opening, on returning home, every minute while home shows and from
+  the refresh button, redrawing only when it changed.
+- **Save offline** (map dock): the host draws 3×3 screens around the current position at the current zoom and one level
+  in, in the background (`offlineStart`, one standalone keyframe per screen), and the device downloads them as it polls
+  (`offlineStatus`) into `data:off/<id>/`, about 1.5-2 MB a place. The offline page turns to the neighbouring screen on
+  a tap near an edge, zooms between the two levels and returns online with "联网看". Only the user deletes them (Manage
+  on the home page); nothing cleans them up automatically.
+- **Recent screens**: four seconds after the online map rests the host draws a keyframe kept in `data:recent/`, 20 at
+  most, oldest dropped first.
+
+When the network fails the device looks for an offline save covering the position, then a matching recent screen, and
+only then reports the error. A display-size change breaks the picture size: recent screens are deleted when the app
+opens and offline saves are marked to be saved again.
+
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
 三个独立的 tpk（`apps/xhs.notes`、`apps/weibo.posts`、`apps/x.posts`），设备部分同一个写法：分段列表（离线能看上次的）、刷新（宿主后台取，按各自的防风控节奏）、正文和评论、看图（宿主把图转灰度装进整屏、长图按屏切，打成 CBZ，一条帖子一个文件，设备存进 `data:cache/` 用阅读页看，最多留 30 条、合计不超过 48 MB，旧的先删；列表只有文字，不下缩略图；宿主上打好的图包设备取走就删，6 小时没取走也删；工具条“存图”把当前这张存进共享图片 `pictures/小红书/`、`pictures/微博/`、`pictures/X/`，可以拿来当锁屏壁纸）、暂停时显示原因和“继续”。都用宿主的共享浏览器，不加镜像：

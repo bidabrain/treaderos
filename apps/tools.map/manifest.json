@@ -1,0 +1,136 @@
+{
+  "id": "tools.map",
+  "name": {
+    "zh": "地图",
+    "en": "Map",
+    "ja": "地図",
+    "ko": "지도"
+  },
+  "description": {
+    "zh": "在设备上搜地点、查路线（步行、骑车、开车）、看地图；收藏存在宿主上（也能在宿主面板里搜好加进来），想离线看的地方点“离线保存”存到卡上。宿主用 OpenStreetMap 查地点、路线、画地图，不用注册、不用 key。不导航",
+    "en": "Search places, find walking, cycling or driving routes and browse the map; favourites live on the host and Save offline keeps an area on the card. OpenStreetMap, no sign-up or key. No navigation"
+  },
+  "version": "0.2.2",
+  "icon": "assets/icon.png",
+  "runtime": 3,
+  "permissions": [
+    "storage",
+    "remote"
+  ],
+  "memory": "1M",
+  "remote": {
+    "functions": [
+      "search",
+      "reverse",
+      "view",
+      "snapshot",
+      "offlineStart",
+      "offlineStatus",
+      "favs",
+      "fav",
+      "route"
+    ]
+  },
+  "server": {
+    "hosts": [
+      "openstreetmap.org",
+      "komoot.io",
+      "openstreetmap.de"
+    ],
+    "settingHosts": [
+      "tiles",
+      "search",
+      "route"
+    ]
+  },
+  "settings": [
+    {
+      "key": "s1",
+      "type": "section",
+      "label": {
+        "zh": "地图服务（不填用 OpenStreetMap 的公共服务）",
+        "en": "Map services (blank uses the public OpenStreetMap services)",
+        "ja": "地図サービス（空欄なら OpenStreetMap の公開サービス）",
+        "ko": "지도 서비스(비우면 OpenStreetMap 공개 서비스)"
+      }
+    },
+    {
+      "key": "tiles",
+      "type": "string",
+      "label": {
+        "zh": "瓦片地址",
+        "en": "Tile URL",
+        "ja": "タイルの URL",
+        "ko": "타일 주소"
+      },
+      "help": {
+        "zh": "自建或别的瓦片服务，写成 https://…/{z}/{x}/{y}.png（256 像素 PNG）；不填用 tile.openstreetmap.org",
+        "en": "A self-hosted or other tile service as https://…/{z}/{x}/{y}.png (256-pixel PNG); blank uses tile.openstreetmap.org",
+        "ja": "自前または別のタイルサービスを https://…/{z}/{x}/{y}.png の形で（256 ピクセルの PNG）。空欄なら tile.openstreetmap.org",
+        "ko": "자체 또는 다른 타일 서비스를 https://…/{z}/{x}/{y}.png 형식으로(256픽셀 PNG). 비우면 tile.openstreetmap.org"
+      }
+    },
+    {
+      "key": "search",
+      "type": "string",
+      "label": {
+        "zh": "地点搜索地址（Photon）",
+        "en": "Place search (Photon)",
+        "ja": "場所検索（Photon）",
+        "ko": "장소 검색(Photon)"
+      },
+      "help": {
+        "zh": "自建的 Photon，比如 http://192.168.1.5:2322；不填用 photon.komoot.io（公共服务，请别频繁查）",
+        "en": "A self-hosted Photon such as http://192.168.1.5:2322; blank uses photon.komoot.io (a public service; please go easy on it)",
+        "ja": "自前の Photon（例：http://192.168.1.5:2322）。空欄なら photon.komoot.io（公開サービスなので控えめに）",
+        "ko": "자체 Photon(예: http://192.168.1.5:2322). 비우면 photon.komoot.io(공개 서비스이니 과하게 쓰지 마세요)"
+      }
+    },
+    {
+      "key": "route",
+      "type": "string",
+      "label": {
+        "zh": "路线地址（OSRM）",
+        "en": "Routes (OSRM)",
+        "ja": "経路（OSRM）",
+        "ko": "경로(OSRM)"
+      },
+      "help": {
+        "zh": "自建的 OSRM，比如 http://192.168.1.5:5000（只有一种走法时步行、骑车、开车都用它）；不填用 routing.openstreetmap.de（FOSSGIS 的公共服务，openstreetmap.org 查路线也用它，请别频繁查）",
+        "en": "A self-hosted OSRM such as http://192.168.1.5:5000 (one profile serves walking, cycling and driving); blank uses routing.openstreetmap.de (FOSSGIS's public service, also used by openstreetmap.org; please go easy on it)",
+        "ja": "自前の OSRM（例：http://192.168.1.5:5000。プロファイルが一つなら徒歩・自転車・車すべてに使用）。空欄なら routing.openstreetmap.de（FOSSGIS の公開サービス、openstreetmap.org の経路検索も使用。控えめに）",
+        "ko": "자체 OSRM(예: http://192.168.1.5:5000, 프로필이 하나면 도보·자전거·자동차 모두 사용). 비우면 routing.openstreetmap.de(FOSSGIS 공개 서비스, openstreetmap.org 길찾기도 사용. 과하게 쓰지 마세요)"
+      }
+    },
+    {
+      "key": "s2",
+      "type": "section",
+      "label": {
+        "zh": "缓存",
+        "en": "Cache",
+        "ja": "キャッシュ",
+        "ko": "캐시"
+      }
+    },
+    {
+      "key": "cacheMB",
+      "type": "number",
+      "label": {
+        "zh": "宿主上的瓦片缓存最多多大（MB）",
+        "en": "Max tile cache on the host (MB)",
+        "ja": "ホスト上のタイルキャッシュ上限（MB）",
+        "ko": "호스트의 타일 캐시 최대 크기(MB)"
+      },
+      "default": 300,
+      "min": 20,
+      "max": 20000
+    }
+  ],
+  "panel": {
+    "functions": [
+      "panelSearch",
+      "addFav",
+      "removeFav"
+    ]
+  }
+}

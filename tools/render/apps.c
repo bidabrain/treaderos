@@ -242,6 +242,79 @@ static const char* calendar_host(const char* path) {
     if (strstr(path, "/call/range")) return "{\"result\":{\"from\":\"2026-11-30\",\"to\":\"2027-01-10\",\"today\":\"2026-12-11\",\"weekStart\":1,\"cals\":[{\"n\":1,\"name\":\"Google\"}],\"events\":[{\"id\":\"daily-old|2026-12-01T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-02\",\"st\":\"07:00\",\"ed\":\"2026-12-02\",\"et\":\"08:00\"},{\"id\":\"weekly1|2026-12-03T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-04\",\"st\":\"10:00\",\"ed\":\"2026-12-04\",\"et\":\"11:00\"},{\"id\":\"daily-old|2026-12-05T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-06\",\"st\":\"07:00\",\"ed\":\"2026-12-06\",\"et\":\"08:00\"},{\"id\":\"daily-old|2026-12-08T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-09\",\"st\":\"07:00\",\"ed\":\"2026-12-09\",\"et\":\"08:00\"},{\"id\":\"utc1|2026-12-11T15:00:00Z\",\"c\":1,\"title\":\"Zoom\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-12\",\"st\":\"00:00\",\"ed\":\"2026-12-12\",\"et\":\"01:00\"},{\"id\":\"daily-old|2026-12-12T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-13\",\"st\":\"07:00\",\"ed\":\"2026-12-13\",\"et\":\"08:00\"},{\"id\":\"x1|2026-12-15\",\"c\":1,\"title\":\"KIAS 续签材料截止\",\"loc\":\"\",\"note\":\"\",\"allday\":true,\"sd\":\"2026-12-15\",\"ed\":\"2026-12-15\",\"st\":\"\",\"et\":\"\"},{\"id\":\"x2|2026-12-15T01:00:00Z\",\"c\":1,\"title\":\"和 Isaac 讨论 filament\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-15\",\"st\":\"10:00\",\"ed\":\"2026-12-15\",\"et\":\"11:00\"},{\"id\":\"x3|2026-12-15T10:00:00Z\",\"c\":1,\"title\":\"踢球\",\"loc\":\"清凉里体育场\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-15\",\"st\":\"19:00\",\"ed\":\"2026-12-15\",\"et\":\"21:00\"},{\"id\":\"daily-old|2026-12-15T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-16\",\"st\":\"07:00\",\"ed\":\"2026-12-16\",\"et\":\"08:00\"},{\"id\":\"weekly1|2026-12-17T22:00:00\",\"c\":1,\"title\":\"组会（改时间）\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-18\",\"st\":\"12:00\",\"ed\":\"2026-12-18\",\"et\":\"13:00\"},{\"id\":\"daily-old|2026-12-19T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-20\",\"st\":\"07:00\",\"ed\":\"2026-12-20\",\"et\":\"08:00\"},{\"id\":\"daily-old|2026-12-22T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-23\",\"st\":\"07:00\",\"ed\":\"2026-12-23\",\"et\":\"08:00\"},{\"id\":\"allday|2026-12-24\",\"c\":1,\"title\":\"圣诞假期\",\"loc\":\"\",\"note\":\"\",\"allday\":true,\"sd\":\"2026-12-24\",\"ed\":\"2026-12-26\",\"st\":\"\",\"et\":\"\"},{\"id\":\"weekly1|2026-12-24T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-25\",\"st\":\"10:00\",\"ed\":\"2026-12-25\",\"et\":\"11:00\"},{\"id\":\"daily-old|2026-12-26T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-27\",\"st\":\"07:00\",\"ed\":\"2026-12-27\",\"et\":\"08:00\"},{\"id\":\"x4|2026-12-30\",\"c\":1,\"title\":\"回上海\",\"loc\":\"\",\"note\":\"\",\"allday\":true,\"sd\":\"2026-12-30\",\"ed\":\"2027-01-02\",\"st\":\"\",\"et\":\"\"},{\"id\":\"daily-old|2026-12-29T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-30\",\"st\":\"07:00\",\"ed\":\"2026-12-30\",\"et\":\"08:00\"},{\"id\":\"weekly1|2026-12-31T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-01\",\"st\":\"10:00\",\"ed\":\"2027-01-01\",\"et\":\"11:00\"},{\"id\":\"daily-old|2027-01-02T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-03\",\"st\":\"07:00\",\"ed\":\"2027-01-03\",\"et\":\"08:00\"},{\"id\":\"daily-old|2027-01-05T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-06\",\"st\":\"07:00\",\"ed\":\"2027-01-06\",\"et\":\"08:00\"},{\"id\":\"weekly1|2027-01-07T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-08\",\"st\":\"10:00\",\"ed\":\"2027-01-08\",\"et\":\"11:00\"},{\"id\":\"daily-old|2027-01-09T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-10\",\"st\":\"07:00\",\"ed\":\"2027-01-10\",\"et\":\"08:00\"}],\"warn\":[],\"at\":0}}";
     return NULL;
 }
+// 一个文件夹里（含子文件夹）有几个文件。/ How many files a folder holds, subfolders included.
+static int count_files(const char* dir) {
+    DIR* d = opendir(dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent* e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[512];
+        snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(p, &st)) continue;
+        n += S_ISDIR(st.st_mode) ? count_files(p) : 1;
+    }
+    closedir(d);
+    return n;
+}
+// 地图用的宿主回答：两个搜索结果、“这是哪里”、每一屏换一个 blob（内容是当前显示大小的测试帧）、收藏名单（宿主上
+// 的，s_map_fav 表示收藏了北京南站）、离线保存一次做完 18 屏、最近画面；s_map_offline 时一律不回答（没联网）。
+// Host answers for the map: two search results, "what is here", a new blob for every screen (the test frame for the
+// current display size), the favourites on the host (s_map_fav means 北京南站 is saved), an offline save finished at
+// once with 18 screens, and recent screens; nothing answers while s_map_offline is set (offline).
+static int s_map_h = 1052, s_map_views, s_map_offline, s_map_fav, s_map_snaps, s_map_route_save;
+#define MAP_FAV "{\"id\":\"f1\",\"name\":\"北京南站\",\"sub\":\"北京南站路, 右安门街道, 北京市, 中国\",\"lat\":39.8641006,\"lon\":116.3733186,\"z\":17}"
+static const char* map_host(const char* path) {
+    static char buf[4096];
+    if (s_map_offline) return NULL;
+    if (strstr(path, "/call/search"))
+        return "{\"result\":{\"items\":[{\"name\":\"北京南站\",\"sub\":\"北京南站路, 右安门街道, 北京市, 中国\",\"lat\":39.8641006,"
+               "\"lon\":116.3733186,\"z\":17,\"m\":4595},{\"name\":\"北京南站路\",\"sub\":\"西罗园街道, 北京市, 中国\",\"lat\":39.863651,"
+               "\"lon\":116.3812968,\"z\":17,\"m\":4345}]}}";
+    if (strstr(path, "/call/reverse"))
+        return "{\"result\":{\"name\":\"北京南站12站台13站台\",\"sub\":\"北京南站路, 右安门街道, 北京市, 中国\",\"lat\":39.8651,\"lon\":116.3733}}";
+    if (strstr(path, "/call/view")) {
+        s_map_views++;
+        snprintf(buf, sizeof(buf), "{\"result\":{\"blob\":\"%064x\",\"seq\":1,\"missing\":0,\"scale\":50}}", s_map_views);
+        return buf;
+    }
+    if (strstr(path, "/call/snapshot")) {
+        s_map_snaps++;
+        return "{\"result\":{\"blob\":{\"$blob\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"},\"missing\":0,\"scale\":50}}";
+    }
+    if (strstr(path, "/call/route"))
+        return "{\"result\":{\"id\":\"00ab00ab00ab00ab\",\"mode\":\"foot\",\"dist\":1234,\"time\":900,\"lat\":39.864,\"lon\":116.377,"
+               "\"z\":15,\"steps\":[{\"text\":\"出发\",\"m\":60,\"lat\":39.8641,\"lon\":116.3733},{\"text\":\"左转，进入北京南站路\","
+               "\"m\":800,\"lat\":39.8645,\"lon\":116.374},{\"text\":\"到达终点\",\"m\":0,\"lat\":39.8636,\"lon\":116.3813}]}}";
+    if (strstr(path, "/call/favs")) return s_map_fav ? "{\"result\":{\"items\":[" MAP_FAV "]}}" : "{\"result\":{\"items\":[]}}";
+    if (strstr(path, "/call/fav")) {
+        s_map_fav = !s_map_fav;
+        return s_map_fav ? "{\"result\":{\"items\":[" MAP_FAV "]}}" : "{\"result\":{\"items\":[]}}";
+    }
+    if (s_map_route_save && (strstr(path, "/call/offlineStart") || strstr(path, "/call/offlineStatus"))) {
+        // 整条路线：总览 15 级一屏，16 级沿线三屏。/ A whole route: one overview screen at 15, three along it at 16.
+        int n = snprintf(buf, sizeof(buf), "{\"result\":{\"total\":4,\"levels\":[15,16],\"cells\":{\"15\":[\"0_0\"],"
+                         "\"16\":[\"-1_0\",\"0_0\",\"1_0\"]},\"running\":false,\"error\":\"\",\"items\":[");
+        static const int cz[] = {15, 16, 16, 16}, ci[] = {0, -1, 0, 1};
+        for (int k = 0; k < 4; k++)
+            n += snprintf(buf + n, sizeof(buf) - n, "%s{\"z\":%d,\"i\":%d,\"j\":0,\"blob\":{\"$blob\":\"%064x\"},\"missing\":0}",
+                          k ? "," : "", cz[k], ci[k], 0x2000 + k);
+        snprintf(buf + n, sizeof(buf) - n, "]}}");
+        return buf;
+    }
+    if (strstr(path, "/call/offlineStart") || strstr(path, "/call/offlineStatus")) {
+        int n = snprintf(buf, sizeof(buf), "{\"result\":{\"total\":18,\"running\":false,\"error\":\"\",\"items\":[");
+        for (int k = 0; k < 18; k++)
+            n += snprintf(buf + n, sizeof(buf) - n, "%s{\"z\":%d,\"i\":%d,\"j\":%d,\"blob\":{\"$blob\":\"%064x\"},\"missing\":0}",
+                          k ? "," : "", 17 + k / 9, k % 3 - 1, (k % 9) / 3 - 1, 0x1000 + k);
+        snprintf(buf + n, sizeof(buf) - n, "]}}");
+        return buf;
+    }
+    if (strstr(path, "/blob/")) return snprintf(buf, sizeof(buf), "@file:build/tpk-test/map-%d.tfrm", s_map_h), buf;
+    return NULL;
+}
 // 航班用的宿主回答：一班已起飞的航班（机场名故意长，看截短）。/ Host answer for the flights app: one departed flight
 // (airport names deliberately long to exercise shortening).
 static const char* flight_host(const char* path) {
@@ -2402,6 +2475,268 @@ int main(int argc, char** argv) {
         settle_net();
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
+    }
+    // 地图：搜地点、看地图（点一下平移、长按问这是哪里）、收藏（在宿主上）、地图停下后存一屏最近画面、离线保存
+    // 18 屏、没联网时自动改看离线保存的并能翻到相邻一屏和换级、删离线保存、三档显示大小地图都在一页里。
+    // Map: search, the map (a tap pans, a long press asks what is here), favourites (on the host), a recent screen kept
+    // after the map rests, an offline save of 18 screens, switching to it offline with neighbouring screens and the
+    // second zoom, deleting the save, and the map on one page at all three display sizes.
+    {
+        static uint8_t px[684 * 1216];
+        int fw = 0, fh = 0, dark = 0;
+        put_inbox("tools.map-current.tpk");
+        launcher();
+        g_net_answer = map_host;
+        open_app("tools.map");
+        settle_net();
+        shot("map_home");
+        check("the map app opens empty", on("tools.map") && tos_ui_has_text("地图数据 © OpenStreetMap 贡献者"));
+        // 宿主面板上加、删的收藏，点右上角刷新就跟上。/ Favourites added or removed in the host panel show up after
+        // the refresh button at the top right.
+        s_map_fav = 1;
+        tap_text("刷新");
+        settle_net();
+        check("refresh picks up a favourite added on the host", find_any("北京南站") && tos_ui_has_text("收藏"));
+        s_map_fav = 0;
+        tap_text("刷新");
+        settle_net();
+        check("refresh drops a favourite removed on the host", !find_any("北京南站"));
+        tap_text("搜索");
+        pump();
+        check("search opens the search page with a route entry", find_any("输入要找的地方") && find_any("查路线"));
+        tap_text("输入要找的地方");
+        pump();
+        check("search opens the keyboard", tos_ui_kbd_active());
+        type_keys("abc");
+        type_keys("\n");
+        settle_net();
+        shot("map_results");
+        check("results show the distance", find_any("北京南站") && tos_ui_has_text("4.6 公里 · 北京南站路, 右安门街道, 北京市, 中国"));
+        // 再点搜索：先到搜地点页，最近搜过的词点一下直接搜。/ Search again: the search page lists the last query and a
+        // tap runs it.
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("搜索");
+        pump();
+        shot("map_find");
+        // 键盘是拼音模式，打出来的是“啊bc”。/ The keyboard is in pinyin mode, so the query is "啊bc".
+        check("search shows recent queries", !tos_ui_kbd_active() && tos_ui_has_text("最近搜过") && find_any("啊bc"));
+        tap_text("啊bc");
+        settle_net();
+        check("a recent query searches at once", find_any("北京南站") && find_any("北京南站路"));
+        tap_text("北京南站");
+        for (int k = 0; k < 4; k++) settle_net();
+        if (tos_ui_frame_pixels("map", px, sizeof(px), &fw, &fh))
+            for (int k = 0; k < fw * fh; k++) dark += px[k] == 0;
+        printf("      map frame %dx%d, %d dark\n", fw, fh, dark);
+        shot("map_view");
+        check("the map frame fills the width at 100%", fw == 684 && fh == 1052 && dark == 604 * 40 * 2);
+        check("the caption names the place, scale and source", tos_ui_has_text("北京南站 · 比例尺 50 米 · © OpenStreetMap"));
+        check("the map fits one page", tos_ui_pages() == 1);
+        // 停下 4 秒以后存一屏最近画面。/ A recent screen is kept after four seconds of rest.
+        usleep(4300 * 1000);
+        for (int k = 0; k < 3; k++) settle_net();
+        check("a resting map keeps a recent screen", s_map_snaps == 1);
+        const int views = s_map_views;
+        tap_xy(500, 300);
+        for (int k = 0; k < 4; k++) settle_net();
+        check("a tap pans and fetches a new screen", s_map_views == views + 1);
+        {
+            tos_event_t lev;
+            tos_present_t lo, ro;
+            tos_ui_press(300, 500);
+            check("holding the map gives a long", tos_ui_frame_hold(&lev, &lo));
+            tos_js_event(lev);
+            pump();
+            tos_ui_release(true, &ro);
+            for (int k = 0; k < 3; k++) settle_net();
+        }
+        shot("map_here");
+        check("a long press asks what is here", tos_ui_has_text("北京南站12站台13站台") && find_any("标在这里"));
+        tap_text("关闭");
+        pump();
+        check("close dismisses it", !find_any("标在这里"));
+        tap_text("收藏");
+        for (int k = 0; k < 3; k++) settle_net();
+        check("saving a favourite goes to the host", s_map_fav && tos_ui_has_text("已收藏") && find_any("取消收藏"));
+        {
+            const int before = s_map_views;
+            tap_xy(626, 990); // 地图右下角画着的“－” / The "-" drawn in the map's bottom-right corner
+            for (int k = 0; k < 4; k++) settle_net();
+            check("the drawn minus zooms out", s_map_views == before + 1 && tos_ui_has_text("比例尺"));
+            tap_xy(400, 526); // 点地图挪过去 / A tap pans the map
+            for (int k = 0; k < 4; k++) settle_net();
+            check("a tap moves the map away from the place", s_map_views == before + 2);
+            tap_xy(626, 802); // 回到地点 / Back to the place
+            for (int k = 0; k < 4; k++) settle_net();
+            check("back-to-place fetches the opening view", s_map_views == before + 3);
+            tap_xy(626, 802);
+            for (int k = 0; k < 2; k++) settle_net();
+            check("back-to-place does nothing at the opening view", s_map_views == before + 3);
+            // 再缩小一级，后面的离线保存从 16 级开始。/ Zoom out once more so the offline save below starts at 16.
+            tap_xy(626, 990);
+            for (int k = 0; k < 4; k++) settle_net();
+        }
+        tap_text("离线保存");
+        for (int k = 0; k < 8; k++) settle_net();
+        shot("map_saved_offline");
+        check("save offline downloads 18 screens", tos_ui_has_text("已离线保存（") && count_files(ROOT "/tools.map/data/off") == 18);
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        shot("map_home_saved");
+        check("home lists the favourite marked offline, the offline map and recent places",
+              tos_ui_has_text("离线地图") && tos_ui_has_text("最近看过") && tos_ui_has_text("离线") && find_any("北京南站"));
+        // 没联网：打开收藏自动改看离线保存的。/ Offline: opening the favourite switches to the offline save.
+        s_map_offline = 1;
+        tap_text("北京南站");
+        for (int k = 0; k < 4; k++) settle_net();
+        dark = 0;
+        if (tos_ui_frame_pixels("map", px, sizeof(px), &fw, &fh))
+            for (int k = 0; k < fw * fh; k++) dark += px[k] == 0;
+        shot("map_offline");
+        check("offline switches to the offline save", tos_ui_has_text("没联网，改看离线保存的地图") && tos_ui_has_text("离线 2/2 级") && dark == 604 * 40 * 2);
+        tap_xy(648, 526); // 靠右边点：翻到右边一屏 / A tap near the right edge turns right
+        tap_xy(648, 526);
+        check("edge taps turn screens until the saved area ends", tos_ui_has_text("离线范围外"));
+        // 收藏在 17 级、离线保存从 16 级开始（前面缩小过一级），所以先看到第二级。/ The favourite is at zoom 17 and the
+        // save starts at 16 (zoomed out once before), so the second level shows first.
+        tap_xy(626, 990); // 地图右下角画着的“－” / The "-" drawn in the map's bottom-right corner
+        check("the drawn minus switches to the first offline level", tos_ui_has_text("离线 1/2 级"));
+        tap_xy(626, 898); // “＋” / The "+"
+        check("the drawn plus switches back to the second level", tos_ui_has_text("离线 2/2 级"));
+        s_map_offline = 0;
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("管理");
+        pump();
+        check("manage marks rows for deletion", tos_ui_has_text("点一个删掉"));
+        // 收藏和离线地图同名：第一下删掉收藏（宿主上），第二下删掉离线地图（卡上的文件）。/ The favourite and the
+        // offline map share a name: the first tap removes the favourite (on the host), the second the offline map (the
+        // files on the card).
+        tap_text("北京南站");
+        settle_net();
+        check("deleting the favourite goes to the host", !s_map_fav);
+        tap_text("北京南站");
+        settle_net();
+        check("deleting the offline map removes its files", count_files(ROOT "/tools.map/data/off") == 0 && !tos_ui_has_text("离线地图"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        // 查路线：起点从最近看过选，终点搜出来选，查到后地图上画路线、底栏换成路线说明。/ Routes: the start from
+        // recent places, the end from a search; the map then shows the route and the dock offers the instructions.
+        tap_text("搜索");
+        pump();
+        tap_text("查路线");
+        pump();
+        shot("map_route_empty");
+        check("the route page asks for both ends", find_any("起点") && find_any("终点") && find_any("步行"));
+        tap_text("起点");
+        pump();
+        check("picking offers recent places", tos_ui_has_text("最近看过") && find_any("北京南站"));
+        tap_text("北京南站");
+        pump();
+        tap_text("终点");
+        pump();
+        tap_text("搜一个地点");
+        pump();
+        type_keys("abc");
+        type_keys("\n");
+        settle_net();
+        tap_text("北京南站路");
+        pump();
+        tap_text("开车");
+        pump();
+        shot("map_route_ready");
+        check("both ends and the mode are set", tos_ui_has_text("北京南站路") && tos_ui_has_text("北京南站"));
+        tap_text("查路线");
+        for (int k = 0; k < 5; k++) settle_net();
+        shot("map_route");
+        check("the route shows with its length and time", tos_ui_has_text("步行 1.2 公里 · 约 15 分钟") && find_any("路线说明"));
+        // 看路线时离线保存存整条路线；断网后打开路线看存的总览，放大到沿线那级、往右翻到头。/ Saving offline on a
+        // route keeps the whole route; offline, the route opens on the saved overview, zooms to the line's level and
+        // turns right to its end.
+        s_map_route_save = 1;
+        tap_text("离线保存");
+        for (int k = 0; k < 6; k++) settle_net();
+        s_map_route_save = 0;
+        check("a route saves its screens", tos_ui_has_text("已离线保存（"));
+        s_map_offline = 1;
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("北京南站 → 北京南站路");
+        for (int k = 0; k < 4; k++) settle_net();
+        shot("map_route_offline");
+        check("offline, the route opens its saved overview", tos_ui_has_text("离线 1/2 级") && find_any("路线说明"));
+        tap_xy(626, 898); // ＋
+        check("zoom in goes to the screens along the route", tos_ui_has_text("离线 2/2 级"));
+        tap_xy(648, 526);
+        tap_xy(648, 526);
+        check("the saved route ends to the right", tos_ui_has_text("离线范围外"));
+        tap_text("路线说明");
+        pump();
+        check("directions open offline", find_any("左转，进入北京南站路"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from directions returns to the offline map", tos_ui_has_text("离线 2/2 级"));
+        s_map_offline = 0;
+        tap_text("联网看");
+        for (int k = 0; k < 4; k++) settle_net();
+        check("going online keeps the route", find_any("路线说明") && tos_ui_has_text("步行 1.2 公里"));
+        tap_text("路线说明");
+        pump();
+        shot("map_route_steps");
+        check("the steps page lists each turn", find_any("左转，进入北京南站路") && tos_ui_has_text("800 米"));
+        tap_text("左转，进入北京南站路");
+        for (int k = 0; k < 4; k++) settle_net();
+        check("a step opens the map there", find_any("路线说明"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from the route map returns to the route page", find_any("终点") && tos_ui_has_text("刚查到的"));
+        // 路线地图上再点“查路线”，返回键不能在两页之间来回跳。/ Opening the route page again from the route map must
+        // not make back bounce between the two.
+        tap_text("北京南站 → 北京南站路");
+        for (int k = 0; k < 4; k++) settle_net();
+        tap_text("查路线");
+        pump();
+        check("the route map opens the route page", find_any("终点"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from the route page reaches the home page", find_any("管理") && tos_ui_has_text("最近看过"));
+        // 从地点地图进查路线，查完以后返回也回首页。/ From a place's map into routes: after finding, back also
+        // reaches home.
+        tap_text("北京南站");
+        for (int k = 0; k < 4; k++) settle_net();
+        tap_text("搜索");
+        pump();
+        tap_text("查路线");
+        pump();
+        tap_text("查路线");
+        for (int k = 0; k < 5; k++) settle_net();
+        for (int k = 0; k < 2; k++) {
+            tos_js_event((tos_event_t){TOS_H_BACK, 0});
+            pump();
+        }
+        check("back after a route found from a place map reaches home", find_any("管理"));
+        static const int map_scales[] = {115, 130, 100};
+        static const int map_heights[] = {1028, 1003, 1052};
+        for (int k = 0; k < 3; k++) {
+            tos_ui_set_scale(map_scales[k]);
+            s_map_h = map_heights[k];
+            open_app("tools.map");
+            settle_net();
+            tap_text("北京南站");
+            for (int i = 0; i < 4; i++) settle_net();
+            fw = fh = 0;
+            tos_ui_frame_pixels("map", px, sizeof(px), &fw, &fh);
+            char what[96], name[32];
+            snprintf(what, sizeof(what), "map at %d%%: the frame is %dx%d and the caption and dock fit", map_scales[k], fw, fh);
+            check(what, fw == 684 && fh == map_heights[k] && tos_ui_has_text("© OpenStreetMap") && find_any("列表") && tos_ui_pages() == 1);
+            snprintf(name, sizeof(name), "map_%d", map_scales[k]);
+            shot(name);
+        }
+        launcher();
+        g_net_answer = NULL;
     }
     // 天气：搜索地点保存，新固件用包里的天气图（app: 路径换成应用的代码目录），老固件换成纯文字；切换页能看到地点。
     // 豆瓣影视：电影和剧集的分段、详情、影评、想看、搜索（仓库样例，占位海报）。/ Douban Movies & TV: film and
