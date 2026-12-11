@@ -170,6 +170,27 @@ function retryAt(st) {
   return st.paused && CFG.retryHours > 0 && st.pausedAt ? st.pausedAt + CFG.retryHours * 3600000 : 0;
 }
 
+// 网页给的图片地址带时间戳和签名（…/202612011322/<签名>/spectrum/<图片编号>!nc_…），过几天就 403。按图片编号拼
+// ci.xiaohongshu.com 的固定地址（服务器缩成 width 宽的 JPEG），先取它，不行再用原地址。/ The web's image addresses
+// carry a timestamp and a signature (…/202612011322/<sig>/spectrum/<image id>!nc_…) and turn 403 after some days. A
+// fixed ci.xiaohongshu.com address built from the image id (scaled by the server to a JPEG `width` wide) is tried
+// first, then the original address.
+export function stableImage(url, width) {
+  const m = String(url || "").match(/^https?:\/\/[^/]+\/(?:\d{12}\/[0-9a-f]{32}\/)?((?:spectrum\/)?[0-9a-z]{20,})(?:[!?]|$)/i);
+  return m ? "https://ci.xiaohongshu.com/" + m[1] + "?imageView2/2/w/" + width + "/format/jpg" : "";
+}
+
+async function fetchImage(ctx, url, width) {
+  const tries = [stableImage(url, width), String(url).replace(/^http:/, "https:")].filter(Boolean);
+  let last = "";
+  for (const u of tries) {
+    const r = await ctx.fetch(u, { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });
+    if (r.ok) return Buffer.from(await r.arrayBuffer());
+    last = "HTTP " + r.status;
+  }
+  throw new Error(last || "no address");
+}
+
 function noteOf(item, source) {
   const card = item.noteCard || item.note_card || item;
   if (!card || (card.type && card.type !== "normal")) return null;   // 视频不要 / No videos
@@ -258,6 +279,7 @@ async function followRound(ctx) {
   st.lastRound = Date.now();
   prune(st);
   await save(ctx, st);
+  await keepThumbsQuietly(ctx, st);
 }
 
 async function recRound(ctx) {
@@ -279,6 +301,7 @@ async function recRound(ctx) {
   st.recAt = Date.now();
   prune(st);
   await save(ctx, st);
+  await keepThumbsQuietly(ctx, st);
 }
 
 async function detailOf(ctx, id, wanted) {
@@ -324,8 +347,11 @@ async function imagesOf(ctx, id) {
   const n = st.notes[id];
   if (!n || !n.detail) throw fail("没取到这条笔记", 400);
   const images = await fetchAll(n.detail.images, async (url) => {
-    const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });
-    return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+    try {
+      return await fetchImage(ctx, url, 1280);
+    } catch {
+      return null;
+    }
   });
   const { cbz, pages } = await packImages(ctx, images);
   const blob = await ctx.blob.put(cbz, "application/vnd.comicbook+zip");
@@ -769,6 +795,77 @@ export async function restore(ctx) {
 // {blob: null}。/ The cover on the left of a Xiaohongshu list card (as Treader): fill-crop it to a 300x400 gray baseline JPEG, best effort.
 // 设备存好后调 thumbDone 删掉宿主这份；一天没取走的下次顺手清掉。/ thumbDone removes the host copy once the device saved
 // it; copies left for a day are cleared on the next call.
+/* ---- 宿主上存好的缩略图 / Thumbnails kept on the host ---- */
+
+// 缩略图在拉取时就做好（这时图片地址还新鲜），存成 files 里的 thumbs/<id>.jpg，跟着条目一起删；设备要时直接给，
+// 不用现去下载。没做到的（老条目、拉取时没取到）设备要时再现做，做好也存下。/ Thumbnails are made while pulling
+// (when the image addresses are fresh) and kept as thumbs/<id>.jpg in files, removed along with their items; the
+// device gets them straight away without a download. Those missing (old items, a failed fetch while pulling) are made
+// when the device asks, and kept too.
+const THUMB_DIR = "thumbs";
+const thumbName = (id) => THUMB_DIR + "/" + id + ".jpg";
+const THUMBS_PER_ROUND = 80;
+
+async function storedThumbs(ctx) {
+  const have = new Set();
+  for (const f of (await ctx.files.list()) || []) {
+    const m = String(f).replace(/\\/g, "/").match(/^thumbs\/([\w.-]+)\.jpg$/);
+    if (m) have.add(m[1]);
+  }
+  return have;
+}
+
+// 一条的缩略图：存着的就读，没有就现做并存下；这条没有图给 null。/ One item's thumbnail: read when kept, else made and
+// kept; null when the item has no picture.
+async function thumbFor(ctx, id, st) {
+  try {
+    return await ctx.files.read(thumbName(id));
+  } catch {}
+  const jpg = await thumbJpg(ctx, { id }, st);
+  if (jpg) await ctx.files.write(thumbName(id), jpg);
+  return jpg;
+}
+
+// 拉完一轮：删掉条目已经不在的缩略图，给列表里还没有的做好（三路同时，一轮最多 THUMBS_PER_ROUND 张）。取不到的
+// 只记一行，留给设备要时再试。/ After a round: remove thumbnails whose items are gone and make the missing ones for the
+// lists (three at a time, at most THUMBS_PER_ROUND a round). Failures log one line and are retried when the device asks.
+async function keepThumbs(ctx, st) {
+  const have = await storedThumbs(ctx);
+  for (const id of have) if (!st.notes[id]) await ctx.files.remove(thumbName(id));
+  const todo = [...new Set([...(st.follow || []), ...(st.rec || [])])]
+    .filter((id) => /^[\w.-]{1,60}$/.test(id) && st.notes[id] && !have.has(id))
+    .slice(0, THUMBS_PER_ROUND);
+  let next = 0;
+  let made = 0;
+  let failed = 0;
+  let why = "";
+  async function worker() {
+    while (next < todo.length) {
+      const id = todo[next++];
+      try {
+        const jpg = await thumbJpg(ctx, { id }, st);
+        if (jpg) {
+          await ctx.files.write(thumbName(id), jpg);
+          made++;
+        }
+      } catch (e) {
+        failed++;
+        why = String((e && e.message) || e).slice(0, 60);
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  if (failed) ctx.warn("拉取后做缩略图：" + made + " 张做好，" + failed + " 张没取到（" + why + "），设备要时再试");
+}
+
+async function keepThumbsQuietly(ctx, st) {
+  try {
+    await keepThumbs(ctx, st);
+  } catch (e) {
+    ctx.warn("拉取后做缩略图出错：" + String((e && e.message) || e).slice(0, 80));
+  }
+}
+
 export async function thumb(ctx, { id } = {}) {
   const st = await load(ctx);
   const p = st.notes[String(id || "")];
@@ -786,9 +883,8 @@ export async function thumb(ctx, { id } = {}) {
   }
   let jpg;
   try {
-    const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    jpg = await ctx.image.gray(Buffer.from(await r.arrayBuffer()), { width: 300, height: 400, fit: "cover", quality: 80 });
+    jpg = /^[\w.-]{1,60}$/.test(String(id)) ? await thumbFor(ctx, String(id), st) : null;
+    if (!jpg) throw new Error("no picture");
   } catch (e) {
     // 取图失败写进面板日志（只写图床主机和原因），设备也会在串口记一行。/ A failed fetch goes to the panel log (image
     // host and reason only); the device also logs a line on serial.
@@ -824,7 +920,7 @@ export async function thumbs(ctx, { items = [] } = {}) {
       const it = list[next++] || {};
       const id = String(it.id ?? "");
       try {
-        const jpg = /^[\w.-]{1,60}$/.test(id) ? await thumbJpg(ctx, it, st) : null;
+        const jpg = /^[\w.-]{1,60}$/.test(id) ? await thumbFor(ctx, id, st) : null;
         if (jpg) files.push([id + ".jpg", jpg]);
         else missing.push(id);
       } catch (e) {
@@ -844,9 +940,7 @@ async function thumbJpg(ctx, it, st) {
   const p = st.notes[String(it.id || "")];
   const url = p ? (p.cover || (p.detail && p.detail.images[0]) || "") : "";
   if (!url) return null;
-  const r = await ctx.fetch(url.replace(/^http:/, "https:"), { headers: { "user-agent": "Mozilla/5.0", referer: BASE + "/" } });
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  return ctx.image.gray(Buffer.from(await r.arrayBuffer()), { width: 300, height: 400, fit: "cover", quality: 80 });
+  return ctx.image.gray(await fetchImage(ctx, url, 600), { width: 300, height: 400, fit: "cover", quality: 80 });
 }
 
 export async function thumbDone(ctx, { id } = {}) {

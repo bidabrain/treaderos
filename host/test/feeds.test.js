@@ -18,9 +18,18 @@ function fakeCtx(pages, settings) {
   const tasks = [];
   const running = new Set();
   const visited = [];
+  const files = new Map();
+  const warns = [];
   let human = null;
   const ctx = {
     settings: () => settings,
+    warn: (m) => warns.push(m),
+    files: {
+      read: async (n) => { if (!files.has(n)) throw new Error("ENOENT " + n); return files.get(n); },
+      write: async (n, d) => { files.set(n, Buffer.from(d)); },
+      list: async () => [...files.keys()].map((n) => n.replace(/\//g, "\\")),
+      remove: async (n) => { files.delete(n); },
+    },
     kv: { get: async (k) => kv[k], set: async (k, v) => { kv[k] = v; } },
     blob: {
       put: async (d) => { const sha = String(blobs.size + 1).padStart(64, "0"); blobs.set(sha, Buffer.from(d)); return { $blob: sha }; },
@@ -52,10 +61,10 @@ function fakeCtx(pages, settings) {
       done: () => { human = null; },
     },
   };
-  return { ctx, kv, blobs, tasks, visited, human: () => human };
+  return { ctx, kv, blobs, tasks, visited, files, warns, human: () => human };
 }
 
-const card = (id, title, type = "normal") => ({ id, xsecToken: "tok" + id, noteCard: { type, displayTitle: title, user: { nickname: "作者" }, interactInfo: { likedCount: "12" }, cover: { width: 300, height: 400 } } });
+const card = (id, title, type = "normal") => ({ id, xsecToken: "tok" + id, noteCard: { type, displayTitle: title, user: { nickname: "作者" }, interactInfo: { likedCount: "12" }, cover: { width: 300, height: 400, urlDefault: "http://sns-web-i10.rednotecdn.com/202612011322/0123456789abcdef0123456789abcdef/spectrum/1040g" + id + "!nc_n_webp_mw_1" } } });
 
 test("xiaohongshu: follow round, recommendations, details, images, pause and limits", async () => {
   const xhs = await import("../../apps/xhs.notes/server.js");
@@ -166,6 +175,7 @@ test("weibo: visitor cookie from the browser, follow and hot rounds, long text, 
   await Promise.all(f.tasks);
   const feed = await wb.feed(f.ctx, { seg: "follow" });
   assert.deepEqual(feed.posts.map((p) => p.id).sort(), ["5000000001", "5000000003"], "video skipped");
+  assert.deepEqual([...f.files.keys()].sort(), ["thumbs/5000000001.jpg", "thumbs/5000000003.jpg"], "thumbnails made while pulling");
   assert.ok(calls[0].endsWith("SUB=s1; XSRF-TOKEN=x1"), "visitor cookie from the browser");
   assert.equal((await wb.refresh(f.ctx, { seg: "follow" })).started, false, "rounds at least 30 minutes apart");
   await wb.refresh(f.ctx, { seg: "hot" });
@@ -256,6 +266,7 @@ test("x: timeline from captured GraphQL, ads dropped, retweets, replies, pauses 
   await Promise.all(f.tasks);
   const feed = await x.feed(f.ctx, { seg: "following" });
   assert.deepEqual(feed.posts.map((p) => p.id), ["1001", "1005"], "ads dropped, retweet keeps the original");
+  assert.deepEqual([...f.files.keys()].sort(), ["thumbs/1001.jpg", "thumbs/1005.jpg"], "thumbnails made while pulling");
   assert.match(feed.posts[1].title, /原帖内容/);
   assert.equal((await x.refresh(f.ctx, { seg: "following" })).started, false, "at least 60 minutes apart");
   assert.equal((await x.note(f.ctx, { id: "1001" })).pending, true);
@@ -401,4 +412,42 @@ test("webdav backups match Treader's rednote_backup.json and weibox_backup.json"
   assert.equal(wbk.users[0].id, "1669879400");
   assert.equal(wbk.users[0].screen_name, "老关注");
   assert.deepEqual(wbk.special_followed, ["1669879400"]);
+});
+
+// 缩略图在拉取时就做好存在宿主上（小红书用图片编号拼的固定地址），设备要时直接给、不再下载；条目删掉缩略图跟着删；
+// 没做到的设备要时现做并存下。/ Thumbnails are made while pulling and kept on the host (Xiaohongshu via the fixed
+// address built from the image id); the device gets them without a download; they go with their items; missing ones
+// are made on request and kept.
+test("thumbnails: made while pulling, served from the host, removed with their items", async () => {
+  const xhs = await import("../../apps/xhs.notes/server.js?thumbs");
+  xhs.__setTimeScale(0);
+  const A = "a".repeat(24), N1 = "1".repeat(24), N2 = "2".repeat(24), N3 = "3".repeat(24);
+  let notes = [card(N1, "一"), card(N2, "二")];
+  const f = fakeCtx((url) => (url.includes("/user/profile/") ? { user: { loggedIn: ref(true), notes: ref([notes]) } } : { user: { loggedIn: ref(true) } }), { creators: A, keep: 2 });
+  const fetched = [];
+  const plain = f.ctx.fetch;
+  f.ctx.fetch = async (url, o) => {
+    fetched.push(url);
+    return url.startsWith("https://ci.xiaohongshu.com/") ? plain(url, o) : new Response("", { status: 403 });
+  };
+  await xhs.refresh(f.ctx, { seg: "follow" });
+  await Promise.all(f.tasks);
+  assert.deepEqual([...f.files.keys()].sort(), ["thumbs/" + N1 + ".jpg", "thumbs/" + N2 + ".jpg"], "made while pulling");
+  assert.ok(fetched.every((u) => u.startsWith("https://ci.xiaohongshu.com/spectrum/1040g")), "fixed address, not the signed one");
+  fetched.length = 0;
+  const got = await xhs.thumbs(f.ctx, { items: [{ id: N1 }, { id: N2 }] });
+  assert.deepEqual(got.missing, []);
+  assert.equal(fetched.length, 0, "served from the host without a download");
+  assert.deepEqual([...unzip(f.blobs.get(got.blob.$blob)).keys()].sort(), [N1 + ".jpg", N2 + ".jpg"]);
+  // 新笔记顶掉最旧的：它的缩略图跟着删。/ A new note pushes out the oldest: its thumbnail goes too.
+  f.files.delete("thumbs/" + N2 + ".jpg");
+  notes = [card(N3, "三")];
+  await new Promise((r) => setTimeout(r, 5));
+  const st = f.kv.state;
+  st.lastRound = 0;
+  await xhs.pull(f.ctx);
+  await Promise.all(f.tasks);
+  const kept = Object.keys(st.notes).sort();
+  assert.equal(kept.length, 2);
+  assert.deepEqual([...f.files.keys()].map((n) => n.slice(7, -4)).sort(), kept, "thumbnails follow the kept notes");
 });

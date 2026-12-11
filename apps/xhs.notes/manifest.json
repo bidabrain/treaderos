@@ -5,7 +5,7 @@
     "en": "Xiaohongshu"
   },
   "description": { "zh": "小红书关注和推荐，一屏一张看图，正文和评论", "en": "Xiaohongshu following and recommendations, one picture per screen, text and comments" },
-  "version": "0.3.23",
+  "version": "0.3.24",
   "icon": "xhs",
   "runtime": 1,
   "permissions": [
