@@ -6,6 +6,13 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.30
+
+- 桌面翻页再快一些：桌面换用 8 级灰度的刷新方式，每次刷屏约 460 ms → 370 ms，看书不受影响。
+- 拼音能打“谁”的口语读音 shei（全拼 shei、九键 7434），“谁家”“谁知”也能打。
+- 拼音候选条翻到后面几页后，左边多一个箭头，可以一页页翻回去。
+- Wi-Fi 传应用包、传书、传漫画时，安卓手机点“选文件”不再直接打开相册（小米浏览器里选不了 .tpk 的问题）；传图片照旧能从相册选、在手机上先缩小转灰度。
+
 ## 0.0.29
 
 - 桌面翻页快了一倍：图标缓存从 24 个加到 64 个，应用多到两页时来回翻页不再每次从卡上重读图标（每次重画约 400 ms → 200 ms），翻页时点了没反应的情况也少了。
