@@ -4,4 +4,4 @@ This Font Software is licensed under the SIL Open Font License, Version 1.1. Thi
 
 http://scripts.sil.org/OFL
 
-This subset of Noto Serif CJK SC (variable) is TreaderOS's built-in font, made with tools/make_builtin_font.py.
+This subset of Noto Serif CJK SC (variable, pinned at weight 500) is TreaderOS's built-in font, made with tools/make_builtin_font.py.
