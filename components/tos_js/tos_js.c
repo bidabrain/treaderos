@@ -4049,6 +4049,23 @@ bool tos_js_take_xfer(tos_xfer_view_t* out) {
     return true;
 }
 
+// 只有收图片扩展名的目录才默认开启相册转换；应用包、书籍这类目录不该把 image/* 混进 accept。
+// Default album conversion only for folders that accept pictures; app/book folders must not pull image/* into accept.
+static bool xfer_exts_have_picture(const char* list) {
+    static const char* const pics[] = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp" };
+    const char* p = list;
+    while (*p) {
+        const char* end = p;
+        while (*end && *end != ' ') end++;
+        size_t len = (size_t)(end - p);
+        for (size_t k = 0; k < sizeof(pics) / sizeof(pics[0]); k++) {
+            if (strlen(pics[k]) == len && !strncmp(p, pics[k], len)) return true;
+        }
+        p = *end ? end + 1 : end;
+    }
+    return false;
+}
+
 static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     if (X.on) return JS_ThrowTypeError(c, "a transfer is already open");
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.transfer({folders})");
@@ -4122,7 +4139,9 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
         {
             JSValue fo = JS_GetPropertyUint32(c, fl, (uint32_t)i);
             JSValue cv = JS_GetPropertyStr(c, fo, "convert");
-            d->convert = !(JS_IsBool(cv) && !JS_ToBool(c, cv));
+            // 显式 convert: true/false 照旧；只有没写时才按收不收图片决定默认值。
+            // Explicit convert: true/false is honored; only the default depends on extensions.
+            d->convert = JS_IsBool(cv) ? (bool)JS_ToBool(c, cv) : xfer_exts_have_picture(list);
             JS_FreeValue(c, cv);
             JS_FreeValue(c, fo);
         }
