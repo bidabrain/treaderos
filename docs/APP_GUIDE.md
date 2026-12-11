@@ -629,11 +629,16 @@ throw Object.assign(new Error(tr(ctx, "先在宿主面板里填地址")), { code
 - **一句话一个键**：文字里夹着变量时用 `{占位}` 写成整句（`t("共 {n} 章", { n })`），别拼成 `"共 " + n + " 章"`，不然别的语言没法调语序。
 - **工具只认字面量**：`t("…")`、`N_("…")`、`tr(ctx, "…")`、`ctx.t("…")` 的第一个文字参数必须是一个普通字符串，不能是模板字符串或拼接。
 - **生成和检查**：`python tools/i18n.py app apps/<id>` 把新出现的文字加进 `i18n/*.json`（没翻的值是空串）并报告漏译；`python tools/i18n.py app-check` 检查所有应用的占位是否一致、设备字体有没有这些字（日文用 JIS X 0208、韩文用 KS X 1001 里的常用字）。
-- **名字和设置**：`manifest.name` 写成 `{"zh", "en", "ja", "ko"}`；`settings` 里的 `label`、`help` 和选项的 `label` 也可以写成这样的对象，宿主面板按面板语言显示。
+- **名字、设置和定时任务**：`manifest.name` 写成 `{"zh", "en", "ja", "ko"}`；`settings` 里的 `label`、`help` 和选项的 `label`，`schedule` 里每个任务的 `label`，也可以写成这样的对象，宿主面板按面板语言显示。缺的语言退回英文、再退回中文。
+- **只面向中文网站的应用**（内容全是中文，比如抓中文论坛、书城）可以不翻界面，但最好把 `name` 写出英文（`{"zh": "番茄书库", "en": "Tomato"}`），换成别的语言时桌面上还认得出来。
+- **什么时候生效**：应用第一次调用 `t()` 时读这个语言的 `i18n/*.json`，退出时释放；换了系统语言，下次打开应用才变。中文系统什么都不读，不多占内存。字典不是越大越好：大应用的译文解析后会占几十 KB 的 JS 堆。
+- **canvas 应用**：自己排版、截短文字时按译文估宽度，别按中文字数算：中日韩字和符号算一个字号宽，拉丁字母、数字大约 0.56 个（写法见 `apps/tools.calendar/app.js` 的 `fit()`）；按钮、表头留出英文的长度，放不下就换短一点的译文。
+- **版本**：加或改翻译要升应用的 `version`，让已装的设备收到更新；`runtime` 不用动，老固件、老宿主用上面的兼容函数照样显示中文。
+- **自己试一遍**：设备上“设置 › 语言”换成 English、日本語、한국어 各看一遍，特别是标题、按钮会不会被截断；宿主面板右上角也能换语言，看设置页和定时任务的名字。
 - 设备字体小、屏幕窄，译文尽量短；英文一般比中文长一半到一倍，长句子留好折行。
 - 完整写法见 `apps/library.todo`、`apps/weather.now`。
 
-Key points: wrap your own UI text in `t()` (Chinese stays the key) and ship `i18n/{en,ja,ko}.json`; use `{placeholders}` for whole sentences; content from the network is never translated; the extraction tool only sees plain string literals; `tools/i18n.py app` and `app-check` generate and check the dictionaries; `manifest.name` and settings labels may be `{zh, en, ja, ko}` objects. On firmware or hosts without `os.t` / `ctx.t` the small fallback helpers above keep showing Chinese, so no `runtime` bump is needed.
+Key points: wrap your own UI text in `t()` (Chinese stays the key) and ship `i18n/{en,ja,ko}.json`; use `{placeholders}` for whole sentences; content from the network is never translated; the extraction tool only sees plain string literals; `tools/i18n.py app` and `app-check` generate and check the dictionaries; `manifest.name`, settings labels and schedule labels may be `{zh, en, ja, ko}` objects. Apps about Chinese-only sites may skip translating but should give `name` an English form. Dictionaries load on the first `t()` call and are freed when the app stops (nothing loads on a Chinese system), so a language change shows on the next opening; canvas apps should estimate the translated text's width (CJK about one em, Latin about 0.56; see `fit()` in `apps/tools.calendar/app.js`) rather than count Chinese characters. Bump `version` when adding translations and try each language on the device and in the panel. On firmware or hosts without `os.t` / `ctx.t` the small fallback helpers above keep showing Chinese, so no `runtime` bump is needed.
 
 ## 4. 权限 / Permissions
 
