@@ -10,6 +10,7 @@
  * read; package paths may never escape their folder.
  */
 #include "tos_pkg.h"
+#include "tos_i18n.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -161,13 +162,15 @@ static void* load(const char* path, size_t max, size_t* len) {
 
 /* ---- manifest：只读顶层几个字段 / manifest: a few top-level fields only ---- */
 
-// 名字可以是字符串，也可以是 {"zh": …, "en": …}（先取中文）。/ The name is a string or {"zh": …, "en": …} (Chinese
-// first).
+// 名字可以是字符串，也可以是 {"zh": …, "en": …, "ja": …, "ko": …}：先取系统语言，再英文，再中文。/ The name is a
+// string or {"zh": …, "en": …, "ja": …, "ko": …}: the system language first, then English, then Chinese.
 static bool jget_name(const char* obj, char* out, size_t cap) {
     const char* v = tos_json_find(obj, "name");
     if (!v) return false;
     if (*v == '"') return tos_json_read_str(v, out, cap) != NULL;
-    return *v == '{' && (tos_json_get_str(v, "zh", out, cap) || tos_json_get_str(v, "en", out, cap));
+    if (*v != '{') return false;
+    if (tos_json_get_str(v, tos_lang_code(tos_lang()), out, cap) && out[0]) return true;
+    return tos_json_get_str(v, "en", out, cap) || tos_json_get_str(v, "zh", out, cap);
 }
 
 // "1.5M"、"768K" 或数字（字节）→ KB。/ "1.5M", "768K" or a number of bytes, to KB.

@@ -15,6 +15,6 @@ endif()
 idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
-    PRIV_REQUIRES ${reqs}
+    PRIV_REQUIRES tos_i18n ${reqs}
 )
 target_compile_definitions(${COMPONENT_LIB} PRIVATE TOS_BT_KIND="${BOARD_BT}")

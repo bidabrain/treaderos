@@ -208,6 +208,11 @@ static const prim_t G_CLOCK[] = {
 static const prim_t G_INFO[] = {
     ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), DISC(0.00f, -0.36f, 0.11f), SEG(0.00f, -0.08f, 0.00f, 0.42f, 0.17f),
 };
+// 地球（语言）：圆、赤道、中轴和左右两条经线。/ Globe (language): a circle, the equator, the axis and two meridians.
+static const prim_t G_GLOBE[] = {
+    ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), SEG(-0.72f, 0.00f, 0.72f, 0.00f, 0.12f), SEG(0.00f, -0.72f, 0.00f, 0.72f, 0.12f),
+    ARC(0.52f, 0.00f, 0.88f, 0.12f, 125, 235), ARC(-0.52f, 0.00f, 0.88f, 0.12f, 305, 360), ARC(-0.52f, 0.00f, 0.88f, 0.12f, 0, 55),
+};
 // 喇叭（声音）：小方块加喇叭口，右边两道声波。/ Speaker (sound): a small box and a cone with two waves on the right.
 static const prim_t G_SOUND[] = {
     RECT(-0.78f, -0.24f, -0.42f, 0.24f, 0.04f),
@@ -255,7 +260,7 @@ static const struct {
     G("search", G_SEARCH),   G("refresh", G_REFRESH), G("trash", G_TRASH), G("store", G_STORE),
     G("list", G_LIST),       G("grid", G_GRID),
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
-    G("clock", G_CLOCK),
+    G("clock", G_CLOCK),      G("globe", G_GLOBE),
     G("sound", G_SOUND),     G("bluetooth", G_BT),
     GT("x", G_X, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x00, 0x00, 0xFF, 0xFF, NULL),

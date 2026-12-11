@@ -14,6 +14,7 @@
  */
 #include "sdkconfig.h"
 #include "tos_net.h"
+#include "tos_i18n.h"
 #include "tos_net_jobs.h"
 #include "tos_net_job.h"
 #include "tos_net_download.h"
@@ -177,6 +178,11 @@ void tos_net_reload(void) {
         if (li) lock_idle = atoi(li);
         const char* lm = tos_json_find(cfg, "lock_mode");
         if (lm) lock_mode = atoi(lm) >= 0 && atoi(lm) <= 2 ? atoi(lm) : 0;
+        // 系统语言（没写就是中文）。/ The system language (Chinese when absent).
+        char lang[8] = "";
+        tos_json_get_str(cfg, "lang", lang, sizeof(lang));
+        const int li_ = tos_lang_parse(lang);
+        tos_lang_set(li_ >= 0 ? (tos_lang_t)li_ : TOS_LANG_ZH);
         memset(cfg, 0, strlen(cfg));
         heap_caps_free(cfg);
     }
@@ -243,7 +249,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     char host[160] = "", ssid[33] = "", pass[65] = "";
     bool wifi = false;
     int scale = 0;
-    char wallpaper[200] = "";
+    char wallpaper[200] = "", lang[8] = "";
     int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0, bluetooth = -1;
     char* cfg = NULL;
     // 文件内容不合规（手改坏了、带 BOM、超长）照样宽松读、照样能改，写回前把原文件备份成 config.json.bak；只有读卡
@@ -283,6 +289,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (lm) lock_mode = atoi(lm);
         const char* sc = tos_json_find(cfg, "scale");
         scale = sc ? atoi(sc) : 0;
+        tos_json_get_str(cfg, "lang", lang, sizeof(lang));
         const char* w = tos_json_find(cfg, "wifi");
         if (w && *w == '{' && tos_json_get_str(w, "ssid", ssid, sizeof(ssid)) && ssid[0]) {
             tos_json_get_str(w, "password", pass, sizeof(pass));
@@ -298,6 +305,11 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->frontlight_warmth) frontlight.warmth=c->frontlight_warmth-1;
     bool wifi_changed = false;
     if (c->host) snprintf(host, sizeof(host), "%s", c->host);
+    if (c->lang) {
+        const int l = tos_lang_parse(c->lang);
+        if (l < 0) return ESP_ERR_INVALID_ARG;
+        snprintf(lang, sizeof(lang), "%s", tos_lang_code((tos_lang_t)l));
+    }
     if (c->scale) scale = c->scale;
     if (c->wallpaper) snprintf(wallpaper, sizeof(wallpaper), "%s", c->wallpaper);
     if (c->lock_idle >= 0) lock_idle = c->lock_idle;
@@ -336,6 +348,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         fputs("{\n  \"host\": ", f);
         put_json_str(f, host);
         if (scale) fprintf(f, ",\n  \"scale\": %d", scale);
+        if (lang[0]) fprintf(f, ",\n  \"lang\": \"%s\"", lang);
         if (lock_idle >= 0) fprintf(f, ",\n  \"lock_idle\": %d", lock_idle);
         if (lock_mode >= 0) fprintf(f, ",\n  \"lock_mode\": %d", lock_mode);
         if (text_depth >= 0) fprintf(f, ",\n  \"text_depth\": %d", text_depth);
@@ -1139,7 +1152,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     memset(auth, 0, sizeof(auth));
     set_header(c, "X-App-Hash", j->app_hash);
     set_header(c, "If-None-Match", j->inm);
-    esp_http_client_set_header(c, "X-Device-Lang", "zh");
+    esp_http_client_set_header(c, "X-Device-Lang", tos_lang_code(tos_lang()));
     const int body_len = j->body ? (int)strlen(j->body) : 0;
     set_header(c, "Content-Type", j->body ? "application/json" : NULL);
     esp_err_t err = ESP_FAIL, tls_err = ESP_OK;

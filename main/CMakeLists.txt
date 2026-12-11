@@ -13,6 +13,7 @@ idf_component_register(
         "assets/splash.png"
     REQUIRES
         tos_js
+        tos_i18n
         tos_mem
         tos_net
         tos_pkg

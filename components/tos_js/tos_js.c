@@ -16,6 +16,7 @@
  */
 
 #include "tos_js.h"
+#include "tos_i18n.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1435,7 +1436,7 @@ static JSValue js_apps(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     for (int i = 1; i < s_catalog_n; i++) {
         JSValue o = JS_NewObject(c);
         put_str(c, o, "id", s_catalog[i].id);
-        put_str(c, o, "name", s_catalog[i].name);
+        put_str(c, o, "name", T(s_catalog[i].name));
         JS_SetPropertyStr(c, o, "builtin", JS_NewBool(c, true));
         JS_SetPropertyUint32(c, arr, k++, o);
     }
@@ -2680,6 +2681,184 @@ static JSValue js_bt_remote_forget(JSContext* c, JSValueConst t, int argc, JSVal
 static JSValue js_bt_remote_pair_new(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     if (!bt_allowed(c)) return JS_EXCEPTION;
     return JS_NewBool(c, tos_bt_remote_pair_new() == ESP_OK);
+}
+
+/* ---- 多语言 / Languages ---- */
+
+// 应用的翻译：包里的 i18n/<语言>.json 和 i18n/en.json（{"中文原文": "译文"}），第一次 os.t 时读，应用退出时放掉。
+// 内置应用（桌面）没有包，只用系统表。/ App translations: i18n/<lang>.json and i18n/en.json in the package
+// ({"Chinese original": "translation"}), read on the first os.t and freed when the app exits. Built-in apps (the
+// launcher) have no package and use the system table only.
+static JSValue s_tr_dict[2] = {JS_UNDEFINED, JS_UNDEFINED};   // [0] 系统语言 / system language, [1] 英文 / English
+static int s_tr_loaded = -1;   // 读过的是哪个语言，-1 没读 / Which language was loaded, -1 none
+
+static JSValue tr_read(JSContext* c, const char* code) {
+    if (!s_app || !s_app->dir || s_app->code) return JS_UNDEFINED;
+    char p[240];
+    snprintf(p, sizeof(p), "%s/i18n/%s.json", s_app->dir, code);
+    char* txt = read_text(p, 256 * 1024);
+    if (!txt) return JS_UNDEFINED;
+    JSValue v = JS_ParseJSON(c, txt, strlen(txt), p);
+    heap_caps_free(txt);
+    if (JS_IsException(v)) {
+        JS_FreeValue(c, JS_GetException(c));
+        ESP_LOGW(TAG, "%s: %s is not valid JSON", s_app->id, p);
+        return JS_UNDEFINED;
+    }
+    return v;
+}
+
+static void tr_free(JSContext* c) {
+    for (int i = 0; i < 2; i++) {
+        JS_FreeValue(c, s_tr_dict[i]);
+        s_tr_dict[i] = JS_UNDEFINED;
+    }
+    s_tr_loaded = -1;
+}
+
+static void tr_ensure(JSContext* c) {
+    const tos_lang_t lang = tos_lang();
+    if (s_tr_loaded == (int)lang) return;
+    tr_free(c);
+    s_tr_loaded = lang;
+    if (lang == TOS_LANG_ZH) return;
+    s_tr_dict[0] = tr_read(c, tos_lang_code(lang));
+    if (lang != TOS_LANG_EN) s_tr_dict[1] = tr_read(c, "en");
+}
+
+// 字典里的非空字符串译文，没有返回 JS_UNDEFINED。/ A non-empty string translation from a dictionary, else undefined.
+static JSValue tr_dict_get(JSContext* c, JSValueConst dict, const char* key) {
+    if (!JS_IsObject(dict)) return JS_UNDEFINED;
+    JSValue v = JS_GetPropertyStr(c, dict, key);
+    if (JS_IsString(v)) {
+        size_t n = 0;
+        const char* s = JS_ToCStringLen(c, &n, v);
+        if (s) JS_FreeCString(c, s);
+        if (n) return v;
+    }
+    JS_FreeValue(c, v);
+    return JS_UNDEFINED;
+}
+
+// 把 {名字} 换成 args.名字（没有这个键的原样留着）。/ Replace {name} with args.name (unknown keys stay as written).
+static JSValue tr_fill(JSContext* c, JSValue str, JSValueConst args) {
+    size_t n = 0;
+    const char* s = JS_ToCStringLen(c, &n, str);
+    if (!s) return str;
+    if (!strchr(s, '{')) {
+        JS_FreeCString(c, s);
+        return str;
+    }
+    size_t cap = n + 64, len = 0;
+    char* out = heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!out) {
+        JS_FreeCString(c, s);
+        return str;
+    }
+    for (size_t i = 0; i < n;) {
+        const char* piece = s + i;
+        size_t plen = 1;
+        char* rep = NULL;
+        const char* rs = NULL;
+        size_t rn = 0;
+        JSValue rv = JS_UNDEFINED;
+        if (s[i] == '{') {
+            size_t j = i + 1;
+            while (j < n && j - i <= 32 && (isalnum((unsigned char)s[j]) || s[j] == '_')) j++;
+            if (j < n && s[j] == '}' && j > i + 1) {
+                char name[34];
+                memcpy(name, s + i + 1, j - i - 1);
+                name[j - i - 1] = 0;
+                JSValue v = JS_GetPropertyStr(c, args, name);
+                if (!JS_IsUndefined(v)) {
+                    rv = JS_ToString(c, v);
+                    rs = JS_IsException(rv) ? NULL : JS_ToCStringLen(c, &rn, rv);
+                    plen = j - i + 1;
+                }
+                JS_FreeValue(c, v);
+            }
+        }
+        if (rs) {
+            piece = rs;
+        } else {
+            rn = plen;
+        }
+        if (len + rn + 1 > cap) {
+            cap = (len + rn + 1) * 2;
+            rep = heap_caps_realloc(out, cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (!rep) {
+                if (rs) JS_FreeCString(c, rs);
+                JS_FreeValue(c, rv);
+                break;
+            }
+            out = rep;
+        }
+        memcpy(out + len, piece, rn);
+        len += rn;
+        if (rs) {
+            JS_FreeCString(c, rs);
+        }
+        JS_FreeValue(c, rv);
+        i += plen;
+    }
+    JS_FreeCString(c, s);
+    JSValue res = JS_NewStringLen(c, out, len);
+    heap_caps_free(out);
+    JS_FreeValue(c, str);
+    return res;
+}
+
+// os.t(中文, {占位}) → 当前语言的文字：应用的 i18n/<语言>.json、系统表，再退回英文（应用的、系统的），最后中文原文；
+// {名字} 换成第二个参数里的值（固件 0.0.28 起）。/ os.t(chinese, {placeholders}) -> text in the current language: the
+// app's i18n/<lang>.json, the system table, then English (the app's, the system's), finally the Chinese original;
+// {name} is replaced from the second argument (from firmware 0.0.28).
+static JSValue js_os_t(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (argc < 1) return JS_NewString(c, "");
+    if (!JS_IsString(argv[0])) return JS_ToString(c, argv[0]);
+    JSValue out = JS_UNDEFINED;
+    const tos_lang_t lang = tos_lang();
+    if (lang != TOS_LANG_ZH) {
+        const char* key = JS_ToCString(c, argv[0]);
+        if (!key) return JS_EXCEPTION;
+        tr_ensure(c);
+        out = tr_dict_get(c, s_tr_dict[0], key);
+        if (JS_IsUndefined(out)) {
+            const char* sys = tos_tr_exact(key, lang);
+            if (sys) out = JS_NewString(c, sys);
+        }
+        if (JS_IsUndefined(out) && lang != TOS_LANG_EN) {
+            out = tr_dict_get(c, s_tr_dict[1], key);
+            if (JS_IsUndefined(out)) {
+                const char* sys = tos_tr_exact(key, TOS_LANG_EN);
+                if (sys) out = JS_NewString(c, sys);
+            }
+        }
+        JS_FreeCString(c, key);
+    }
+    if (JS_IsUndefined(out)) out = JS_DupValue(c, argv[0]);
+    if (argc >= 2 && JS_IsObject(argv[1])) out = tr_fill(c, out, argv[1]);
+    return out;
+}
+
+// os.lang() → "zh" | "en" | "ja" | "ko"（固件 0.0.28 起）。/ os.lang(), from firmware 0.0.28.
+static JSValue js_os_lang(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewString(c, tos_lang_code(tos_lang()));
+}
+
+// os.setLang(代码) 改系统语言并存进 config.json，只有桌面能改；应用名跟着重读。/ os.setLang(code) changes the system
+// language and saves it to config.json, launcher only; app names are reread.
+static JSValue js_os_set_lang(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* code = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!code) return JS_EXCEPTION;
+    const int l = tos_lang_parse(code);
+    JS_FreeCString(c, code);
+    if (l < 0) return JS_ThrowRangeError(c, "language is zh, en, ja or ko");
+    tos_lang_set((tos_lang_t)l);
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .lang = tos_lang_code((tos_lang_t)l)};
+    const bool ok = tos_net_configure(&cfg) == ESP_OK;
+    tos_js_refresh_apps();
+    return JS_NewBool(c, ok);
 }
 
 // os.display.scale() 读显示大小；os.display.setScale(100 | 115 | 130) 改并存进 config.json，只有桌面能改。
@@ -4009,6 +4188,9 @@ static void install_api(void) {
     put_fn(host, "reload", js_host_reload, 0);
     put_fn(host, "configure", js_host_configure, 1);
     put_fn(os, "info", js_info, 0);
+    put_fn(os, "t", js_os_t, 2);
+    put_fn(os, "lang", js_os_lang, 0);
+    put_fn(os, "setLang", js_os_set_lang, 1);
     JSValue display = JS_NewObject(s_ctx);
     put_fn(display, "scale", js_display_scale, 0);
     put_fn(display, "setScale", js_display_set_scale, 1);
@@ -4268,6 +4450,7 @@ void tos_js_stop(void) {
     JS_FreeValue(s_ctx, s_on_back);
     JS_FreeValue(s_ctx, s_on_key);
     s_on_key = JS_UNDEFINED;
+    tr_free(s_ctx);
     fjs_clear();
     JS_FreeValue(s_ctx, s_kbd_fn);
     JS_FreeValue(s_ctx, s_kbd_resolve);

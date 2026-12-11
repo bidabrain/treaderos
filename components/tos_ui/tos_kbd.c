@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 
 #include "pinyin_ime.h"
+#include "tos_i18n.h"
 #include "tos_ui_priv.h"
 #include "ttf_font.h"
 
@@ -45,6 +46,10 @@ static struct {
     char comp[PINYIN_IME_MAX_INPUT + 8];
     mode_t_ mode, letters;
     bool ime_ok, want_ime;
+    // 系统语言是中文才有拼音（全拼、九键）；别的语言只有英文键盘，没有切换键（日文、韩文键盘以后加）。/ Pinyin (full
+    // and T9) only when the system language is Chinese; other languages get the English keyboard alone with no switch
+    // key (Japanese and Korean keyboards come later).
+    bool zh;
     bool caps;   // 英文大写 / English upper case
     bool sym2;   // 第二页符号 / Second symbol page
     pinyin_ime_cand_t cands[CANDS];
@@ -141,8 +146,13 @@ static int layout(key_t_* keys) {
     const int mode_w = avail * 120 / 600, go_w = avail * 160 / 600, space_w = avail - 2 * mode_w - go_w;
     const int x_lang = KB_EDGE + mode_w + gap, x_space = x_lang + mode_w + gap, x_go = x_space + space_w + gap;
     keys[n++] = (key_t_){{KB_EDGE, row_y(3), mode_w, KEY_H}, K_MODE};
-    keys[n++] = (key_t_){{x_lang, row_y(3), mode_w, KEY_H}, K_LANG};
-    keys[n++] = (key_t_){{x_space, row_y(3), space_w, KEY_H}, K_SPACE};
+    if (K.zh) {
+        keys[n++] = (key_t_){{x_lang, row_y(3), mode_w, KEY_H}, K_LANG};
+        keys[n++] = (key_t_){{x_space, row_y(3), space_w, KEY_H}, K_SPACE};
+    } else {
+        // 只有一种键盘：语言键的位置给空格。/ One keyboard only: the language key's room goes to the space bar.
+        keys[n++] = (key_t_){{x_lang, row_y(3), x_go - gap - x_lang, KEY_H}, K_SPACE};
+    }
     keys[n++] = (key_t_){{x_go, row_y(3), W - KB_EDGE - x_go, KEY_H}, K_GO};
     return n;
 }
@@ -153,8 +163,8 @@ static const char* key_label(int id, char buf[4]) {
         if (composing()) return "分词";
         if (K.mode == M_SYMBOL) return K.sym2 ? "123" : "#+=";
         return K.caps ? "abc" : "ABC";
-    case K_BACK: return "删除";
-    case K_CLEAR: return "清空";
+    case K_BACK: return T("删除");
+    case K_CLEAR: return T("清空");
     case K_MODE:
         if (K.mode != M_SYMBOL) return "123";
         return K.letters == M_ENGLISH ? "abc" : "拼音";
@@ -162,8 +172,8 @@ static const char* key_label(int id, char buf[4]) {
         const mode_t_ m = K.mode == M_SYMBOL ? K.letters : K.mode;
         return m == M_PINYIN ? "全拼" : m == M_T9 ? "九键" : "英文";
     }
-    case K_SPACE: return "空格";
-    case K_GO: return "确定";
+    case K_SPACE: return T("空格");
+    case K_GO: return T("确定");
     default:
         if (K.mode == M_T9 && id >= '2' && id <= '9') return T9_LETTERS[id - '0'];
         buf[0] = (char)(K.mode == M_ENGLISH && K.caps && id >= 'a' && id <= 'z' ? id - 32 : id);
@@ -256,6 +266,7 @@ static void backspace_text(void) {
 }
 
 static void next_language(void) {
+    if (!K.zh) return;
     commit_comp();
     K.comp[0] = 0;
     if (!K.ime_ok && K.mode == M_ENGLISH) {
@@ -274,11 +285,12 @@ static void next_language(void) {
 
 void tkbd_open(const tkbd_open_t* o) {
     memset(&K, 0, sizeof(K));
-    snprintf(K.title, sizeof(K.title), "%s", o->title && o->title[0] ? o->title : "输入");
+    snprintf(K.title, sizeof(K.title), "%s", o->title && o->title[0] ? o->title : T("输入"));
     snprintf(K.placeholder, sizeof(K.placeholder), "%s", o->placeholder ? o->placeholder : "");
     snprintf(K.text, sizeof(K.text), "%s", o->value ? o->value : "");
-    K.want_ime = o->chinese;
-    K.ime_ok = o->chinese && pinyin_ime_load(NULL);
+    K.zh = tos_lang() == TOS_LANG_ZH;
+    K.want_ime = o->chinese && K.zh;
+    K.ime_ok = K.want_ime && pinyin_ime_load(NULL);
     if (K.ime_ok) pinyin_ime_user_load(IME_USER_PATH);
     K.mode = K.ime_ok ? M_PINYIN : M_ENGLISH;
     K.letters = K.mode;

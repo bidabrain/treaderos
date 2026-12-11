@@ -19,7 +19,7 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "." "vendor"
     REQUIRES epdiy
-    PRIV_REQUIRES tos_pkg tos_font esp_rom esp_timer heap log freertos
+    PRIV_REQUIRES tos_i18n tos_pkg tos_font esp_rom esp_timer heap log freertos
 )
 set_source_files_properties("book_image.c" "vendor/tjpgd.c" PROPERTIES COMPILE_OPTIONS "-fwrapv")
 set_source_files_properties("vendor/jpegdec/jpegdec.c" PROPERTIES COMPILE_OPTIONS "-w;-fwrapv")

@@ -92,6 +92,7 @@ typedef struct {
     int volume;              ///< 音量：0 不改，1 低、2 中、3 高 / Volume: 0 keeps, 1 low, 2 medium, 3 high
     int frontlight_enabled;   ///< 0 keeps, 1 off, 2 on
     int frontlight_brightness, frontlight_warmth; ///< 0 keeps, n stores n-1 (1..101)
+    const char* lang;        ///< 系统语言 "zh"、"en"、"ja"、"ko"，NULL 不改 / System language, NULL keeps
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
 

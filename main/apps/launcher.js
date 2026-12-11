@@ -10,6 +10,15 @@
 // the lock wallpaper from the shared pictures/ on the card, shows system info, restarts and powers off. Settings live
 // on the card in TreaderOS/config.json, Wi-Fi encrypted in TreaderOS/wifi.bin and the order in the launcher's data.
 
+// 界面文字照旧写中文，用 t() 包起来：不是中文时由系统表换成当前语言（tools/i18n.py）。/ UI text stays in Chinese
+// wrapped in t(): for other languages the system table swaps it (tools/i18n.py).
+const t = os.t;
+// N_("…") 只给工具做记号（常量数组里的文字），用的时候再 t()。/ N_("…") only marks text for the tool (strings in
+// constant arrays), translated with t() where used.
+const N_ = (s) => s;
+// 可选的语言，名字用各自的文字写，不翻译。/ The languages to choose from, each named in its own script, untranslated.
+const LANGS = [["zh", "中文"], ["en", "English"], ["ja", "日本語"], ["ko", "한국어"]];
+
 let results = os.install();
 // 右键（最近用过的应用）打开桌面时直接到“最近”页。/ Opened by the right key (recent apps), start on Recents.
 let page = os.startPage() === "recents" ? "recents" : "home"; // home | recents | manage | settings | wifi | wallpaper | order
@@ -373,6 +382,14 @@ function settingsPage() {
     },
     {
       type: "row",
+      icon: "globe",
+      text: "语言",
+      sub: (LANGS.find((l) => l[0] === os.lang()) || LANGS[0])[1],
+      chevron: true,
+      onTap() { go("set_lang"); },
+    },
+    {
+      type: "row",
       icon: "info",
       text: "关于 TreaderOS",
       sub: "版本 " + info.version + " · 字体" + (info.font || "内置"),
@@ -409,6 +426,20 @@ function settingsPage() {
     });
   }
   ui.render({ title: "设置", back: true, body });
+}
+
+// 语言：四选一，选了马上生效（系统界面立刻换，打开的应用下次打开时换）。/ Language: one of four, effective at once
+// (the system UI switches now, apps on their next opening).
+function langPage() {
+  const cur = os.lang();
+  const body = LANGS.map(([code, name]) => ({
+    type: "row",
+    text: name,
+    check: code === cur,
+    onTap() { if (code !== cur) os.setLang(code); draw(); },
+  }));
+  body.push({ type: "text", text: "应用跟着系统语言显示；还没翻译的应用照旧显示中文。" });
+  ui.render({ title: "语言", back: true, body });
 }
 
 /* ---- 蓝牙 / Bluetooth ---- */
@@ -1202,6 +1233,7 @@ function draw() {
   else if (page === "settings") settingsPage();
   else if (page === "set_host") hostPage();
   else if (page === "set_display") displayPage();
+  else if (page === "set_lang") langPage();
   else if (page === "frontlight") frontlightPage();
   else if (page === "set_sleep") sleepPage();
   else if (page === "set_sound") soundPage();

@@ -20,6 +20,8 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #endif
+#include "../../components/tos_i18n/tos_i18n.c"
+#include "../../components/tos_i18n/tos_i18n_table.c"
 #include "../../components/tos_net/tos_net.c"
 #if defined(__clang__)
 #pragma clang diagnostic pop
