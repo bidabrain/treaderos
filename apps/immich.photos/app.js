@@ -14,7 +14,13 @@
 //   "存图" saves into pictures/Immich/. Viewed ranges stay in the app cache, the last 6 only.
 // - Videos show their cover only, marked "视频" in the grid.
 
-const SEGS = [["timeline", "时间线"], ["albums", "相册"]];
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
+const SEGS = [["timeline", N_("时间线")], ["albums", N_("相册")]];
 const GROUP = 12;          // 一段最多几张，和宿主一样 / Most photos per range, as on the host
 const KEEP = 600;          // 一个列表最多留几张 / Most photos kept per list
 const GROUPS_KEPT = 6;     // 卡上留几段大图 / Picture ranges kept on the card
@@ -40,9 +46,9 @@ function save() {
 
 function when(ms) {
   if (!ms) return "";
-  const t = new Date(ms);
+  const d = new Date(ms);
   const p = (n) => String(n).padStart(2, "0");
-  return t.getFullYear() + "-" + p(t.getMonth() + 1) + "-" + p(t.getDate());
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
 }
 
 /* ---- 列表 / Lists ---- */
@@ -52,7 +58,7 @@ function emptyList(album) {
 }
 
 async function more(list, fresh) {
-  busy = "正在取照片…";
+  busy = t("正在取照片…");
   note = "";
   draw();
   try {
@@ -66,7 +72,7 @@ async function more(list, fresh) {
     list.page = page;
     list.more = !!r.more;
   } catch (e) {
-    note = "没取到：" + e.message;
+    note = t("没取到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -74,21 +80,21 @@ async function more(list, fresh) {
 }
 
 async function loadAlbums(fresh) {
-  busy = "正在取相册…";
+  busy = t("正在取相册…");
   note = "";
   draw();
   try {
     albums = (await remote.call("albums", { fresh: !!fresh })).albums || [];
   } catch (e) {
-    note = "没取到：" + e.message;
+    note = t("没取到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
 }
 
 function current() {
-  const t = top();
-  return t ? t.list : seg === "timeline" ? timeline : null;
+  const tp = top();
+  return tp ? tp.list : seg === "timeline" ? timeline : null;
 }
 
 // 后台一张张取缩略图，每到六张重画；换了列表就停。/ Fetch thumbnails one by one in the background, redrawing every
@@ -215,7 +221,7 @@ let opening = false;
 async function view(list, i) {
   if (opening) return;
   opening = true;
-  if (ui.note) ui.note("正在打开…");
+  if (ui.note) ui.note(t("正在打开…"));
   let start = i, count = 1, offset = 0;
   try {
     for (;;) {
@@ -223,7 +229,7 @@ async function view(list, i) {
       try {
         name = await fetchRange(list, start, count);
       } catch (e) {
-        note = "照片没取到：" + e.message;
+        note = t("照片没取到：{msg}", { msg: e.message });
         return draw();
       }
       prefetch(list, start + count);
@@ -233,7 +239,7 @@ async function view(list, i) {
         fs.remove(groupPath(name));
         groups = groups.filter((x) => x !== name);
         save();
-        note = "打不开：" + r.error;
+        note = t("打不开：{msg}", { msg: r.error });
         return draw();
       }
       if (r.action === "next") {
@@ -263,26 +269,26 @@ function head(body) {
 }
 
 function grid(body, list) {
-  if (list.skipped) body.push({ type: "section", text: "前面 " + list.skipped + " 张已收起，点刷新回到最新" });
+  if (list.skipped) body.push({ type: "section", text: t("前面 {n} 张已收起，点刷新回到最新", { n: list.skipped }) });
   body.push({
     type: "grid",
     cells: list.items.map((x, i) => ({
       text: when(x.at),
-      badge: x.video ? "视频" : undefined,
+      badge: x.video ? t("视频") : undefined,
       image: thumbPath(x.id),
       onTap: () => view(list, i),
     })),
   });
   if (list.items.length && !busy) {
-    if (list.more) body.push({ type: "button", text: "加载更多", onTap: () => more(list, false) });
-    else body.push({ type: "section", text: "没有更多了" });
+    if (list.more) body.push({ type: "button", text: t("加载更多"), onTap: () => more(list, false) });
+    else body.push({ type: "section", text: t("没有更多了") });
   }
 }
 
 function mainPage() {
   const body = [{
     type: "tabs",
-    items: SEGS.map(([, t]) => t),
+    items: SEGS.map(([, s]) => t(s)),
     value: Math.max(0, SEGS.findIndex(([k]) => k === seg)),
     onChange(i) {
       seg = SEGS[i][0];
@@ -298,12 +304,12 @@ function mainPage() {
   }];
   head(body);
   if (seg === "albums") {
-    if (albums && !albums.length) body.push({ type: "text", text: "Immich 里还没有相册。" });
+    if (albums && !albums.length) body.push({ type: "text", text: t("Immich 里还没有相册。") });
     for (const a of albums || []) {
       body.push({
         type: "row",
         text: a.name,
-        value: a.count + " 张",
+        value: t("{n} 张", { n: a.count }),
         chevron: true,
         onTap() {
           const me = { kind: "album", album: a, list: emptyList(a.id) };
@@ -313,27 +319,27 @@ function mainPage() {
       });
     }
   } else if (timeline) {
-    if (!timeline.items.length && !busy && !timeline.more) body.push({ type: "text", text: "Immich 里还没有照片。" });
+    if (!timeline.items.length && !busy && !timeline.more) body.push({ type: "text", text: t("Immich 里还没有照片。") });
     grid(body, timeline);
   }
   // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
   // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => (seg === "albums" ? loadAlbums(true) : more(timeline, true)) }];
+  const actions = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: () => (seg === "albums" ? loadAlbums(true) : more(timeline, true)) }];
   ui.render({ title: "Immich", back: true, body, actions }, { keepPage: "main-" + seg });
 }
 
 function albumPage(me) {
   const body = [];
   head(body);
-  if (!me.list.items.length && !busy && !me.list.more) body.push({ type: "text", text: "这个相册是空的。" });
+  if (!me.list.items.length && !busy && !me.list.more) body.push({ type: "text", text: t("这个相册是空的。") });
   grid(body, me.list);
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => more(me.list, true) }];
+  const actions = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: () => more(me.list, true) }];
   ui.render({ title: me.album.name, back: true, body, actions }, { keepPage: "album-" + me.album.id });
 }
 
 function draw() {
-  const t = top();
-  if (t && t.kind === "album") return albumPage(t);
+  const tp = top();
+  if (tp && tp.kind === "album") return albumPage(tp);
   return mainPage();
 }
 

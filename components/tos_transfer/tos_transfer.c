@@ -25,6 +25,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "tos_i18n.h"
 #include "transfer_rules.h"
 
 static const char* TAG = "tos_transfer";
@@ -166,12 +167,12 @@ static esp_err_t on_upload(httpd_req_t* req) {
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
         httpd_query_key_value(query, "to", key, sizeof(key)) != ESP_OK ||
         httpd_query_key_value(query, "name", raw, sizeof(raw)) != ESP_OK || !transfer_url_decode(raw, name, sizeof(name)))
-        return reply_error(req, "400 Bad Request", "请求不完整");
+        return reply_error(req, "400 Bad Request", T("请求不完整"));
     const tos_transfer_folder_t* t = open_folder(key);
-    if (!t) return reply_error(req, "400 Bad Request", "这个目录现在不收文件");
-    if (!transfer_name_ok(name, t->exts)) return reply_error(req, "400 Bad Request", "文件名或类型不对");
+    if (!t) return reply_error(req, "400 Bad Request", T("这个目录现在不收文件"));
+    if (!transfer_name_ok(name, t->exts)) return reply_error(req, "400 Bad Request", T("文件名或类型不对"));
     const uint64_t total = req->content_len;
-    if (!total) return reply_error(req, "400 Bad Request", "文件是空的");
+    if (!total) return reply_error(req, "400 Bad Request", T("文件是空的"));
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool busy = s_st.uploading || s_stopping;
@@ -183,7 +184,7 @@ static esp_err_t on_upload(httpd_req_t* req) {
         s_st.error[0] = 0;
     }
     xSemaphoreGive(s_lock);
-    if (busy) return reply_error(req, "409 Conflict", "正在收另一个文件，等它传完");
+    if (busy) return reply_error(req, "409 Conflict", T("正在收另一个文件，等它传完"));
 
     mkdirs(t->dir);
     char path[400], part[410];
@@ -237,8 +238,8 @@ static esp_err_t on_upload(httpd_req_t* req) {
     }
     xSemaphoreGive(s_lock);
     ESP_LOGI(TAG, "upload %s: %s (%llu bytes)", path, ok ? "ok" : "failed", (unsigned long long)got);
-    if (!ok && full) return reply_error(req, "507 Insufficient Storage", "TF 卡空间不够，这个文件没存");
-    if (!ok) return reply_error(req, "500 Internal Server Error", "没收完或写不进 TF 卡");
+    if (!ok && full) return reply_error(req, "507 Insufficient Storage", T("TF 卡空间不够，这个文件没存"));
+    if (!ok) return reply_error(req, "500 Internal Server Error", T("没收完或写不进 TF 卡"));
     return reply_json(req, "200 OK", "{\"ok\":true}");
 }
 
@@ -247,8 +248,8 @@ static esp_err_t on_upload(httpd_req_t* req) {
 // the phone learns at once instead of waiting.
 static esp_err_t on_too_long(httpd_req_t* req, httpd_err_code_t err) {
     ESP_LOGW(TAG, "request refused: %s", err == HTTPD_414_URI_TOO_LONG ? "address too long" : "headers too long");
-    set_error("文件名太长");
-    httpd_resp_send_err(req, err, "文件名太长");
+    set_error(T("文件名太长"));
+    httpd_resp_send_err(req, err, T("文件名太长"));
     return ESP_FAIL;
 }
 

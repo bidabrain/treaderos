@@ -45,6 +45,7 @@
 #include "hid_mouse.h"
 #include "supported_remotes.h"
 #include "tos_bt.h"
+#include "tos_i18n.h"
 #include "tos_mem_diag.h"
 
 static const char* TAG = "bt_hid";
@@ -168,7 +169,7 @@ static uint8_t s_own_addr_type;
 static char s_conn_addr[18], s_conn_name[32];
 static uint8_t s_conn_addr_type = BLE_ADDR_PUBLIC;
 static bool s_peer_remembered;
-static char s_error[96];
+static char s_error[160];
 static bool s_user_connect;  // 用户点的连接（失败才报给界面） / A connect the user asked for (only its failures show)
 static volatile uint32_t s_passkey;
 static char s_reconnect_addr[18];
@@ -1180,16 +1181,16 @@ static void step_poll(void) {
                         break;
                     }
                 }
-                step_fail("连接失败");
+                step_fail(T("连接失败"));
             }
             break;
         case STEP_DISCOVER:
             if (!s_discovery_started && !s_discovery_done && step_over(2500)) start_discovery();
             if (s_discovery_done) {
-                if (!s_hid_found) step_fail("这台设备不是遥控器或键盘");
+                if (!s_hid_found) step_fail(T("这台设备不是遥控器或键盘"));
                 else step_begin(STEP_SECURE);
             } else if (step_over(12000)) {
-                step_fail("找服务超时");
+                step_fail(T("找服务超时"));
             }
             break;
         case STEP_SECURE:
@@ -1198,7 +1199,7 @@ static void step_poll(void) {
             break;
         case STEP_SETUP:
             if (s_connected) step_begin(STEP_READY);
-            else if (step_over(8000)) step_fail("没有能收的按键报告");
+            else if (step_over(8000)) step_fail(T("没有能收的按键报告"));
             break;
         default:
             break;
@@ -1348,7 +1349,7 @@ static esp_err_t hid_connect_addr(const char* addr, bool user) {
         return ESP_OK;
     }
     if (rc != 0) {
-        if (user) snprintf(s_error, sizeof(s_error), "发起连接失败（%d）", rc);
+        if (user) snprintf(s_error, sizeof(s_error), T("发起连接失败（%d）"), rc);
         return ESP_FAIL;
     }
     step_begin(STEP_LINK);
@@ -1609,7 +1610,7 @@ static esp_err_t hid_start(void) {
     if (free_internal < min_free || largest < min_largest || free_psram < MIN_FREE_PSRAM) {
         ESP_LOGW(TAG, "not enough memory: internal %u / largest %u, psram %u", (unsigned)free_internal,
                  (unsigned)largest, (unsigned)free_psram);
-        snprintf(s_error, sizeof(s_error), "内存不够（内部 %uK，最大块 %uK）", (unsigned)(free_internal / 1024),
+        snprintf(s_error, sizeof(s_error), T("内存不够（内部 %uK，最大块 %uK）"), (unsigned)(free_internal / 1024),
                  (unsigned)(largest / 1024));
         return ESP_ERR_NO_MEM;
     }

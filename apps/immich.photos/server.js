@@ -18,6 +18,11 @@
 // - Caching: everything handed to the device is a blob removed once collected, or after an hour otherwise; the host's
 //   list cache files have a total cap too, oldest out first.
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+
 const PAGE = 60;             // 列表一页几张 / Photos per list page
 export const GROUP = 12;     // 看大图时一组几张 / Photos per viewing group
 const SCREEN_W = 684, SCREEN_H = 1216;
@@ -46,7 +51,7 @@ function cfg(ctx) {
 
 async function api(ctx, method, path, body, as = "json") {
   const c = cfg(ctx);
-  if (!c.url || !c.key) throw fail("还没设置 Immich：在宿主面板“应用 › Immich › 设置”里填地址和 API Key", 400);
+  if (!c.url || !c.key) throw fail(tr(ctx, "还没设置 Immich：在宿主面板“应用 › Immich › 设置”里填地址和 API Key"), 400);
   let r;
   try {
     r = await ctx.fetch(c.url + "/api" + path, {
@@ -56,11 +61,11 @@ async function api(ctx, method, path, body, as = "json") {
       signal: AbortSignal.timeout(60e3),
     });
   } catch (e) {
-    throw fail("连不上 Immich（" + String(e.cause?.code || e.message).slice(0, 60) + "）");
+    throw fail(tr(ctx, "连不上 Immich（{err}）", { err: String(e.cause?.code || e.message).slice(0, 60) }));
   }
-  if (r.status === 401 || r.status === 403) throw fail("Immich 不认这个 API Key（或者它没有读照片的权限）", 401);
-  if (r.status === 404) throw fail("Immich 上找不到（照片或相册可能被删了）", 404);
-  if (!r.ok) throw fail("Immich 返回 " + r.status);
+  if (r.status === 401 || r.status === 403) throw fail(tr(ctx, "Immich 不认这个 API Key（或者它没有读照片的权限）"), 401);
+  if (r.status === 404) throw fail(tr(ctx, "Immich 上找不到（照片或相册可能被删了）"), 404);
+  if (!r.ok) throw fail(tr(ctx, "Immich 返回 {status}", { status: r.status }));
   return as === "json" ? r.json() : Buffer.from(await r.arrayBuffer());
 }
 
@@ -151,14 +156,14 @@ export async function done(ctx, { key } = {}) {
 export async function photos(ctx, { album = "", page = 1, fresh = false } = {}) {
   cfg(ctx);
   album = str(album);
-  if (album && !/^[0-9a-f-]{36}$/i.test(album)) throw fail("相册编号不对", 400);
+  if (album && !/^[0-9a-f-]{36}$/i.test(album)) throw fail(tr(ctx, "相册编号不对"), 400);
   page = Math.max(1, Math.min(10000, Number(page) || 1));
   return cached(ctx, "p_" + (album || "all") + "_" + page, fresh, async () => {
     const body = { page, size: PAGE, order: "desc", withDeleted: false };
     if (album) body.albumIds = [album];
     const r = await api(ctx, "POST", "/search/metadata", body);
     const a = r && r.assets;
-    if (!a || !Array.isArray(a.items)) throw fail("Immich 回复的格式变了，请更新应用");
+    if (!a || !Array.isArray(a.items)) throw fail(tr(ctx, "Immich 回复的格式变了，请更新应用"));
     return { items: a.items.map(brief), more: !!a.nextPage, total: Number(a.total) || 0, page };
   });
 }
@@ -167,10 +172,10 @@ export async function albums(ctx, { fresh = false } = {}) {
   cfg(ctx);
   return cached(ctx, "albums", fresh, async () => {
     const list = await api(ctx, "GET", "/albums");
-    if (!Array.isArray(list)) throw fail("Immich 回复的格式变了，请更新应用");
+    if (!Array.isArray(list)) throw fail(tr(ctx, "Immich 回复的格式变了，请更新应用"));
     return {
       albums: list
-        .map((a) => ({ id: str(a.id), name: str(a.albumName) || "（无名相册）", count: Number(a.assetCount) || 0, cover: str(a.albumThumbnailAssetId) }))
+        .map((a) => ({ id: str(a.id), name: str(a.albumName) || tr(ctx, "（无名相册）"), count: Number(a.assetCount) || 0, cover: str(a.albumThumbnailAssetId) }))
         .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)),
     };
   });
@@ -238,7 +243,7 @@ async function thumbJpg(ctx, it, st) {
 export async function group(ctx, { ids = [] } = {}) {
   cfg(ctx);
   ids = (Array.isArray(ids) ? ids : []).map(str).filter(idOk).slice(0, GROUP);
-  if (!ids.length) throw fail("没有照片", 400);
+  if (!ids.length) throw fail(tr(ctx, "没有照片"), 400);
   const key = "g_" + ids[0] + "_" + ids.length;
   const files = [];
   let n = 0;
@@ -252,7 +257,7 @@ export async function group(ctx, { ids = [] } = {}) {
     }
     files.push([String(++n).padStart(3, "0") + ".jpg", jpg]);
   }
-  if (!files.length) throw fail("这组照片一张都没取到");
+  if (!files.length) throw fail(tr(ctx, "这组照片一张都没取到"));
   return { blob: await hand(ctx, key, ctx.zip(files), "application/vnd.comicbook+zip"), key, count: files.length };
 }
 
@@ -260,20 +265,20 @@ export async function group(ctx, { ids = [] } = {}) {
 
 export async function panel(ctx) {
   const c = cfg(ctx);
-  if (!c.url || !c.key) return { blocks: [{ type: "text", muted: true, text: "先在“设置”里填 Immich 地址（比如 http://192.168.1.10:2283）和 API Key。API Key 在 Immich 网页“账户设置 › API 密钥”里新建，只勾读取照片、相册的权限就够了。只读，不会改 Immich 里的东西。" }] };
+  if (!c.url || !c.key) return { blocks: [{ type: "text", muted: true, text: tr(ctx, "先在“设置”里填 Immich 地址（比如 http://192.168.1.10:2283）和 API Key。API Key 在 Immich 网页“账户设置 › API 密钥”里新建，只勾读取照片、相册的权限就够了。只读，不会改 Immich 里的东西。") }] };
   let line = "";
   try {
     // 只用读照片的权限试一下（不需要读账号信息的权限）。/ Try with photo-read permission only (no user permission
     // needed).
     const r = await api(ctx, "POST", "/search/metadata", { page: 1, size: 1 });
-    line = r && r.assets ? "已连上" : "Immich 回复的格式不对";
+    line = r && r.assets ? tr(ctx, "已连上") : tr(ctx, "Immich 回复的格式不对");
   } catch (e) {
     line = e.message;
   }
   return {
     blocks: [
       { type: "row", text: "Immich", sub: line },
-      { type: "button", text: "清空缓存", fn: "clearCache", confirm: "清空宿主上 Immich 的缓存？Immich 里的照片不受影响。" },
+      { type: "button", text: tr(ctx, "清空缓存"), fn: "clearCache", confirm: tr(ctx, "清空宿主上 Immich 的缓存？Immich 里的照片不受影响。") },
     ],
   };
 }
@@ -284,5 +289,5 @@ export async function clearCache(ctx) {
   const ready = (await ctx.kv.get("ready")) || {};
   for (const v of Object.values(ready)) await ctx.blob.remove(v.blob).catch(() => {});
   await ctx.kv.set("ready", {});
-  return { ok: true, message: "已清空" };
+  return { ok: true, message: tr(ctx, "已清空") };
 }

@@ -1,8 +1,8 @@
 {
   "id": "immich.photos",
-  "name": { "zh": "Immich", "en": "Immich" },
+  "name": { "zh": "Immich", "en": "Immich", "ja": "Immich", "ko": "Immich" },
   "description": { "zh": "看自己 Immich 里的时间线和相册，一屏一张大图，可以存到卡上", "en": "Your own Immich timeline and albums, one photo per screen, saved to the card if you like" },
-  "version": "0.1.4",
+  "version": "0.1.5",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote", "pictures"],
@@ -15,12 +15,12 @@
     "settingHosts": ["url"]
   },
   "settings": [
-    { "key": "s1", "type": "section", "label": "连接" },
-    { "key": "url", "type": "string", "label": "Immich 地址", "help": "比如 http://192.168.1.10:2283，和浏览器里打开 Immich 的地址一样" },
-    { "key": "apiKey", "type": "secret", "label": "API Key", "help": "在 Immich 网页“账户设置 › API 密钥”里新建；只勾读照片（asset.read、asset.view）和相册（album.read）就够了" },
-    { "key": "s2", "type": "section", "label": "缓存" },
-    { "key": "listTtl", "type": "number", "label": "照片列表缓存多久（分钟）", "default": 5, "min": 1, "max": 60 },
-    { "key": "cacheMB", "type": "number", "label": "宿主上的列表缓存最多占多少 MB", "default": 200, "min": 20, "max": 5000 }
+    { "key": "s1", "type": "section", "label": { "zh": "连接", "en": "Connection", "ja": "接続", "ko": "연결" } },
+    { "key": "url", "type": "string", "label": { "zh": "Immich 地址", "en": "Immich address", "ja": "Immich のアドレス", "ko": "Immich 주소" }, "help": { "zh": "比如 http://192.168.1.10:2283，和浏览器里打开 Immich 的地址一样", "en": "For example http://192.168.1.10:2283, the same address you open Immich with in a browser", "ja": "例：http://192.168.1.10:2283（ブラウザで Immich を開くときと同じアドレス）", "ko": "예: http://192.168.1.10:2283 (브라우저에서 Immich를 여는 주소와 같아요)" } },
+    { "key": "apiKey", "type": "secret", "label": { "zh": "API Key", "en": "API key", "ja": "API キー", "ko": "API 키" }, "help": { "zh": "在 Immich 网页“账户设置 › API 密钥”里新建；只勾读照片（asset.read、asset.view）和相册（album.read）就够了", "en": "Create one in the Immich web app under Account Settings › API Keys; read access to photos (asset.read, asset.view) and albums (album.read) is enough", "ja": "Immich のウェブ画面「アカウント設定 › API キー」で作成します。写真の読み取り（asset.read、asset.view）とアルバム（album.read）だけで十分です", "ko": "Immich 웹의 '계정 설정 › API 키'에서 만드세요. 사진 읽기(asset.read, asset.view)와 앨범(album.read) 권한만 있으면 돼요" } },
+    { "key": "s2", "type": "section", "label": { "zh": "缓存", "en": "Cache", "ja": "キャッシュ", "ko": "캐시" } },
+    { "key": "listTtl", "type": "number", "label": { "zh": "照片列表缓存多久（分钟）", "en": "Keep photo lists cached for (minutes)", "ja": "写真リストのキャッシュ時間（分）", "ko": "사진 목록 캐시 유지 시간(분)" }, "default": 5, "min": 1, "max": 60 },
+    { "key": "cacheMB", "type": "number", "label": { "zh": "宿主上的列表缓存最多占多少 MB", "en": "Max list cache on the host (MB)", "ja": "ホスト上のリストキャッシュ上限（MB）", "ko": "호스트의 목록 캐시 최대 크기(MB)" }, "default": 200, "min": 20, "max": 5000 }
   ],
   "panel": { "functions": ["clearCache"] }
 }

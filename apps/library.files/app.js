@@ -8,6 +8,12 @@
 // another folder and tap "粘贴到这里". Copying and deleting run bit by bit in the system background with progress.
 // No uploads. Device only; no host.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const VIEW = /\.(txt|epub|cbz|zip|jpe?g|png)$/i;
 let dir = "";          // 当前目录，相对卡根，"" 是根 / Current folder relative to the card root, "" for the root
 let entries = [];
@@ -65,32 +71,34 @@ function go(d) {
 
 async function open(e) {
   if (!VIEW.test(e.name)) {
-    note = e.name + "：" + size(e.size) + "，这种文件不能直接打开";
+    note = t("{name}：{size}，这种文件不能直接打开", { name: e.name, size: size(e.size) });
     return draw();
   }
   const r = await ui.read({ src: card(join(dir, e.name)) });
-  note = r.error ? "打不开：" + r.error : "";
+  note = r.error ? t("打不开：{error}", { error: r.error }) : "";
   scan();
   draw();
 }
 
 function progress(verb) {
   return (p) => {
-    busy = verb + " " + p.done + "/" + p.total + (p.bytes ? "（" + size(p.bytes) + "）" : "");
+    busy = p.bytes
+      ? t("{verb} {done}/{total}（{size}）", { verb, done: p.done, total: p.total, size: size(p.bytes) })
+      : t("{verb} {done}/{total}", { verb, done: p.done, total: p.total });
     draw();
   };
 }
 
 async function paste() {
   const c = clip;
-  busy = "正在复制…";
+  busy = t("正在复制…");
   draw();
   try {
-    const r = await fs.copy(card(c.path), card(dir), { onProgress: progress("正在复制") });
-    note = "已粘贴“" + r.name + "”（" + r.files + " 个文件）";
+    const r = await fs.copy(card(c.path), card(dir), { onProgress: progress(t("正在复制")) });
+    note = t("已粘贴“{name}”（{n} 个文件）", { name: r.name, n: r.files });
     clip = null;
   } catch (e) {
-    note = "复制失败：" + e.message;
+    note = t("复制失败：{error}", { error: e.message });
   }
   busy = "";
   scan();
@@ -98,16 +106,16 @@ async function paste() {
 }
 
 async function remove(e) {
-  busy = "正在删除…";
+  busy = t("正在删除…");
   picked = null;
   confirm = false;
   draw();
   try {
-    const r = await fs.removeTree(card(join(dir, e.name)), { onProgress: progress("正在删除") });
-    note = "已删除“" + e.name + "”" + (e.dir ? "（" + r.files + " 个文件）" : "");
+    const r = await fs.removeTree(card(join(dir, e.name)), { onProgress: progress(t("正在删除")) });
+    note = e.dir ? t("已删除“{name}”（{n} 个文件）", { name: e.name, n: r.files }) : t("已删除“{name}”", { name: e.name });
     if (clip && (clip.path === join(dir, e.name) || clip.path.startsWith(join(dir, e.name) + "/"))) clip = null;
   } catch (err) {
-    note = "删除失败：" + err.message;
+    note = t("删除失败：{error}", { error: err.message });
   }
   busy = "";
   scan();
@@ -119,16 +127,16 @@ function draw() {
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   if (clip && !busy) {
-    body.push({ type: "row", text: "粘贴到这里", sub: "复制的：" + clip.name, chevron: true, onTap: paste });
-    body.push({ type: "row", text: "不粘贴了", onTap() { clip = null; draw(); } });
+    body.push({ type: "row", text: t("粘贴到这里"), sub: t("复制的：{name}", { name: clip.name }), chevron: true, onTap: paste });
+    body.push({ type: "row", text: t("不粘贴了"), onTap() { clip = null; draw(); } });
   }
-  body.push({ type: "section", text: (select ? "点一项复制或删除 · " : "") + entries.length + " 项" });
-  if (!entries.length) body.push({ type: "text", text: "这个文件夹是空的。" });
+  body.push({ type: "section", text: (select ? t("点一项复制或删除") + " · " : "") + t("{n} 项", { n: entries.length }) });
+  if (!entries.length) body.push({ type: "text", text: t("这个文件夹是空的。") });
   for (const e of entries) {
     body.push({
       type: "row",
       text: e.name,
-      sub: e.dir ? "文件夹" : size(e.size),
+      sub: e.dir ? t("文件夹") : size(e.size),
       chevron: e.dir && !select,
       onTap() {
         if (busy) return;
@@ -145,26 +153,26 @@ function draw() {
   let dialog = null;
   if (picked && confirm) {
     dialog = {
-      title: "删掉“" + picked.name + "”？",
-      text: (picked.dir ? "文件夹和里面的所有文件" : "这个文件") + "会从 TF 卡上删掉，删了找不回来。",
+      title: t("删掉“{name}”？", { name: picked.name }),
+      text: picked.dir ? t("文件夹和里面的所有文件会从 TF 卡上删掉，删了找不回来。") : t("这个文件会从 TF 卡上删掉，删了找不回来。"),
       buttons: [
-        { text: "取消", onTap() { picked = null; confirm = false; draw(); } },
-        { text: "删除", primary: true, onTap() { remove(picked); } },
+        { text: t("取消"), onTap() { picked = null; confirm = false; draw(); } },
+        { text: t("删除"), primary: true, onTap() { remove(picked); } },
       ],
     };
   } else if (picked) {
     dialog = {
       title: picked.name,
-      text: picked.dir ? "文件夹" : size(picked.size),
+      text: picked.dir ? t("文件夹") : size(picked.size),
       buttons: [
-        { text: "取消", onTap() { picked = null; draw(); } },
-        { text: "删除", onTap() { confirm = true; draw(); } },
+        { text: t("取消"), onTap() { picked = null; draw(); } },
+        { text: t("删除"), onTap() { confirm = true; draw(); } },
         {
-          text: "复制",
+          text: t("复制"),
           primary: true,
           onTap() {
             clip = { path: join(dir, picked.name), name: picked.name };
-            note = "已复制“" + picked.name + "”，到要放的文件夹点“粘贴到这里”";
+            note = t("已复制“{name}”，到要放的文件夹点“粘贴到这里”", { name: picked.name });
             picked = null;
             select = false;
             draw();
@@ -174,10 +182,10 @@ function draw() {
     };
   }
   ui.render({
-    title: dir ? "/" + dir : "TF 卡",
+    title: dir ? "/" + dir : t("TF 卡"),
     back: true,
     body,
-    dock: [{ text: select ? "完成" : "选择", icon: select ? "check" : "list", onTap() { select = !select; picked = null; draw(); } }],
+    dock: [{ text: select ? t("完成") : t("选择"), icon: select ? "check" : "list", onTap() { select = !select; picked = null; draw(); } }],
     dialog,
   });
 }

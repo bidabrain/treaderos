@@ -55,6 +55,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "zip_reader.h"
+#include "tos_i18n.h"
 #include "tos_ui_priv.h"
 #include "ttf_font.h"
 
@@ -229,7 +230,7 @@ static struct {
     html_text_t text;      // 当前章的正文和块表（排版借用）/ The chapter's text and blocks (borrowed by layout)
     int turns;
     int toc_first;
-    char error[96];
+    char error[160];
     bool moved;            // 翻页以来位置变了，下次报进度 / Position moved since the last report
     int since_report;
     // 漫画 / Comic
@@ -406,7 +407,7 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
     html_text_t loaded = {0};
     esp_err_t err = book_chapter_load_blocks(chapter, &loaded);
     if (err != ESP_OK) {
-        snprintf(R.error, sizeof(R.error), "这一章读不出来（%s）", esp_err_to_name(err));
+        snprintf(R.error, sizeof(R.error), T("这一章读不出来（%s）"), esp_err_to_name(err));
         return false;
     }
     book_layout_free();
@@ -417,7 +418,7 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
         ok = book_layout_extend(2);
     if (!ok) {
         html_text_free(&loaded);
-        snprintf(R.error, sizeof(R.error), "排版失败：内存不足或章节太长");
+        snprintf(R.error, sizeof(R.error), "%s", T("排版失败：内存不足或章节太长"));
         return false;
     }
     pre_drop();
@@ -427,7 +428,7 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
     R.chapter = chapter;
     R.page = last ? book_layout_page_count() - 1 : book_layout_page_for_offset(offset);
     if (book_chapter_title(chapter, R.title, sizeof(R.title)) != ESP_OK || !R.title[0])
-        snprintf(R.title, sizeof(R.title), "第 %u 节", (unsigned)chapter + 1);
+        snprintf(R.title, sizeof(R.title), T("第 %u 节"), (unsigned)chapter + 1);
     R.moved = true;
     return true;
 }
@@ -495,7 +496,7 @@ static bool is_pic(const char* name) {
 static bool comic_open(const char* path, size_t page) {
     const int64_t t0 = esp_timer_get_time();
     if (zip_open(path, &R.zip) != ESP_OK) {
-        snprintf(R.error, sizeof(R.error), "打不开这个漫画包");
+        snprintf(R.error, sizeof(R.error), "%s", T("打不开这个漫画包"));
         return false;
     }
     const size_t n = zip_entry_count(R.zip);
@@ -503,7 +504,7 @@ static bool comic_open(const char* path, size_t page) {
     for (size_t i = 0; R.pics && i < n; i++)
         if (is_pic(zip_entry_name(R.zip, (int)i))) R.pics[R.npics++] = (int)i;
     if (!R.npics) {
-        snprintf(R.error, sizeof(R.error), "漫画包里没有图片");
+        snprintf(R.error, sizeof(R.error), "%s", T("漫画包里没有图片"));
         return false;
     }
     s_sort_zip = R.zip;
@@ -732,7 +733,7 @@ static void comic_draw_page(void) {
     ESP_LOGI(TAG, "page %u/%d: read %u KB %lld ms, decode+draw %lld ms", (unsigned)R.page + 1, R.npics, (unsigned)(len / 1024),
              (long long)((t1 - t0) / 1000), (long long)((esp_timer_get_time() - t1) / 1000));
     if (!ok) {
-        tui_text(W / 2, H / 2 - S(60), S(30), "这一页解不开", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
+        tui_text(W / 2, H / 2 - S(60), S(30), T("这一页解不开"), EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
         const char* why = book_image_last_error();
         ESP_LOGW(TAG, "page %u cannot be decoded (%u bytes): %s", (unsigned)R.page + 1, (unsigned)len,
                  why && why[0] ? why : "no reason given");
@@ -743,7 +744,7 @@ static void comic_draw_page(void) {
         // 共享图片里的单张图：提示用 Wi-Fi 重新传，上传时会自动缩小转好。/ A single picture: suggest re-sending it over
         // Wi-Fi, which shrinks and converts it on the way.
         if (!R.zip)
-            tui_text(W / 2, H / 2 + S(44), S(22), "用“Wi-Fi 传图”重新传一次，会自动缩小转好", EPD_DRAW_ALIGN_CENTER,
+            tui_text(W / 2, H / 2 + S(44), S(22), T("用“Wi-Fi 传图”重新传一次，会自动缩小转好"), EPD_DRAW_ALIGN_CENTER,
                      TUI_GRAY, TUI_WHITE, false);
     }
 }
@@ -767,7 +768,7 @@ static int name_cmp(const void* a, const void* b) { return natural_cmp(*(char* c
 static bool picture_open(const char* path, size_t page) {
     struct stat st;
     if (stat(path, &st) != 0) {
-        snprintf(R.error, sizeof(R.error), "找不到这张图");
+        snprintf(R.error, sizeof(R.error), "%s", T("找不到这张图"));
         return false;
     }
     snprintf(R.pic_path, sizeof(R.pic_path), "%s", path);
@@ -793,7 +794,7 @@ static bool picture_open(const char* path, size_t page) {
     }
     if (d) closedir(d);
     if (!R.npics) {
-        snprintf(R.error, sizeof(R.error), "这个文件夹里没有图片");
+        snprintf(R.error, sizeof(R.error), "%s", T("这个文件夹里没有图片"));
         return false;
     }
     qsort(R.files, (size_t)R.npics, sizeof(char*), name_cmp);
@@ -896,13 +897,13 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
     esp_err_t err = book_open_ex(path, chapter == 0 && offset == 0);
     const int64_t t_index = esp_timer_get_time();
     if (err != ESP_OK) {
-        snprintf(R.error, sizeof(R.error), "打不开这本书（%s）", esp_err_to_name(err));
+        snprintf(R.error, sizeof(R.error), T("打不开这本书（%s）"), esp_err_to_name(err));
         return false;
     }
     R.chapters = book_chapter_count();
     if (!R.chapters) {
         book_close();
-        snprintf(R.error, sizeof(R.error), "这本书里没有内容");
+        snprintf(R.error, sizeof(R.error), "%s", T("这本书里没有内容"));
         return false;
     }
     if (chapter >= R.chapters) chapter = 0, offset = 0;
@@ -1017,11 +1018,11 @@ static void draw_bar(void) {
         // 漫画（照 Treader）：第一行“上一话 / 页码条 / 下一话”（应用说有才亮），第二行左边页码、右边“存图”。
         // Comics (after Treader): "上一话 / page track / 下一话" on the first row (lit only when the app has them), the
         // page number on the left and "存图" on the right of the second.
-        static const char* const EP[2] = {"‹ 上一话", "下一话 ›"};
+        static const char* const EP[2] = {N_("‹ 上一话"), N_("下一话 ›")};
         for (int i = 0; i < 2; i++) {
             const EpdRect r = chap_btn(i ? 1 : -1);
             const bool ok = i ? R.has_next : R.has_prev;
-            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), EP[i], EPD_DRAW_ALIGN_CENTER,
+            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), T(EP[i]), EPD_DRAW_ALIGN_CENTER,
                      ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
         }
         {
@@ -1032,8 +1033,8 @@ static void draw_bar(void) {
             const int fx = R.rtl ? line.x + line.width - line.width * frac / 1000 : line.x + line.width * frac / 1000;
             tui_fill_round((EpdRect){fx - S(12), line.y + line.height / 2 - S(12), S(24), S(24)}, S(12), TUI_BLACK);
         }
-        char label[48];
-        snprintf(label, sizeof(label), "%u / %d%s", (unsigned)R.page + 1, R.npics, R.rtl ? "  从右往左" : "");
+        char label[96];
+        snprintf(label, sizeof(label), "%u / %d%s", (unsigned)R.page + 1, R.npics, R.rtl ? T("  从右往左") : "");
         const int ly = b.y + S(110) + (S(72) - S(32)) / 2;
         tui_text(32, ly, S(30), label, EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, true);
         if (!R.save_dir[0]) return;
@@ -1041,15 +1042,15 @@ static void draw_bar(void) {
         const EpdRect r = tool_btn(3);
         if (R.saved) tui_fill_round(r, r.height / 2, TUI_BLACK);
         else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), R.saved ? "已存" : "存图", EPD_DRAW_ALIGN_CENTER,
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), R.saved ? T("已存") : T("存图"), EPD_DRAW_ALIGN_CENTER,
                  R.saved ? TUI_WHITE : TUI_BLACK, R.saved ? TUI_BLACK : TUI_WHITE, true);
         return;
     }
-    static const char* const CHAP[2] = {"‹ 上一章", "下一章 ›"};
+    static const char* const CHAP[2] = {N_("‹ 上一章"), N_("下一章 ›")};
     for (int i = 0; i < 2; i++) {
         const EpdRect r = chap_btn(i ? 1 : -1);
         const bool ok = i ? R.chapter + 1 < R.chapters : R.chapter > 0;
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), CHAP[i], EPD_DRAW_ALIGN_CENTER,
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), T(CHAP[i]), EPD_DRAW_ALIGN_CENTER,
                  ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
     }
     // 进度条：全书百分比，点哪里跳到那附近的章。/ The track: whole-book percent; a tap jumps to the chapter near there.
@@ -1065,7 +1066,7 @@ static void draw_bar(void) {
                        TUI_BLACK);
         tui_fill_round((EpdRect){fx - S(12), line.y + line.height / 2 - S(12), S(24), S(24)}, S(12), TUI_BLACK);
     }
-    static const char* const LABELS[4] = {"目录", "A−", "A+", "排版"};
+    static const char* const LABELS[4] = {N_("目录"), "A−", "A+", N_("排版")};
     for (int i = 0; i < 4; i++) {
         const EpdRect r = tool_btn(i);
         // 字号到头的那一边变灰，点了不动也看得出来。/ The size button at its limit turns gray, so a tap that does
@@ -1073,7 +1074,7 @@ static void draw_bar(void) {
         // 目录还在后台扫时“目录”也变灰。/ "目录" is gray too while the index scans in the background.
         const bool off = (i == 0 && book_index_pending()) || (i == 1 && R.px - 4 < PX_MIN) || (i == 2 && R.px + 4 > PX_MAX);
         tui_bold(!off);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(32)) / 2, S(30), LABELS[i], EPD_DRAW_ALIGN_CENTER,
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(32)) / 2, S(30), T(LABELS[i]), EPD_DRAW_ALIGN_CENTER,
                  off ? TUI_GRAY : TUI_BLACK, TUI_WHITE, !off);
         tui_bold(false);
     }
@@ -1095,28 +1096,28 @@ static EpdRect ts_done(void) {
 }
 
 static void draw_typeset(void) {
-    static const char* const NAMES[TYPESET_ROWS] = {"行距", "段距", "页边距", "首行缩进", "下划线", "空行"};
+    static const char* const NAMES[TYPESET_ROWS] = {N_("行距"), N_("段距"), N_("页边距"), N_("首行缩进"), N_("下划线"), N_("空行")};
     static const char* const CHOICES[TYPESET_ROWS][3] = {
-        {"紧凑", "标准", "宽松"}, {"无", "小", "大"}, {"窄", "中", "宽"}, {"按原文", "缩进两字", ""}, {"无", "有", ""},
-        {"忽略", "保留", ""},
+        {N_("紧凑"), N_("标准"), N_("宽松")}, {N_("无"), N_("小"), N_("大")}, {N_("窄"), N_("中"), N_("宽")},
+        {N_("按原文"), N_("缩进两字"), ""}, {N_("无"), N_("有"), ""}, {N_("忽略"), N_("保留"), ""},
     };
     const EpdRect p = ts_panel();
     tui_fill(p, TUI_WHITE);
     tui_fill((EpdRect){0, p.y, W, 2}, TUI_BLACK);
     tui_bold(true);
-    tui_text(32, p.y + S(30), S(32), "排版", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_text(32, p.y + S(30), S(32), T("排版"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
     const EpdRect d = ts_done();
     tui_fill_round(d, d.height / 2, TUI_BLACK);
-    tui_text(d.x + d.width / 2, d.y + (d.height - S(28)) / 2, S(26), "完成", EPD_DRAW_ALIGN_CENTER, TUI_WHITE, TUI_BLACK, true);
+    tui_text(d.x + d.width / 2, d.y + (d.height - S(28)) / 2, S(26), T("完成"), EPD_DRAW_ALIGN_CENTER, TUI_WHITE, TUI_BLACK, true);
     for (int row = 0; row < TYPESET_ROWS; row++) {
-        tui_text(32, p.y + S(96) + row * ts_row_h() + S(14), S(28), NAMES[row], EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+        tui_text(32, p.y + S(96) + row * ts_row_h() + S(14), S(28), T(NAMES[row]), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
         for (int opt = 0; opt < ts_choices(row); opt++) {
             const EpdRect r = ts_pill(row, opt);
             const bool on = s_style[row] == opt;
             if (on) tui_fill_round(r, r.height / 2, TUI_BLACK);
             else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), CHOICES[row][opt], EPD_DRAW_ALIGN_CENTER,
+            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), T(CHOICES[row][opt]), EPD_DRAW_ALIGN_CENTER,
                      on ? TUI_WHITE : TUI_BLACK, on ? TUI_BLACK : TUI_WHITE, true);
         }
     }
@@ -1129,9 +1130,12 @@ static int toc_row_h(void) { return (H - S(110) - S(110)) / TOC_ROWS; }
 // page turns to it, "第一章" on the last page goes back to page one; absent for a one-page TOC.
 static int toc_pages(void) { return (int)((R.chapters + TOC_ROWS - 1) / TOC_ROWS); }
 static bool toc_on_last(void) { return R.toc_first / TOC_ROWS + 1 >= toc_pages(); }
-static const char* toc_jump_label(void) { return toc_on_last() ? "第一章" : "最后一章"; }
+static const char* toc_jump_label(void) { return toc_on_last() ? T("第一章") : T("最后一章"); }
 static EpdRect toc_jump_rect(void) {
-    const int w = ttf_text_width_px(S(26), "最后一章") + S(40), h = S(56);
+    // 按两种写法里宽的那个定宽，翻到最后一页按钮不变宽窄。/ Sized by the wider of the two labels so the button keeps
+    // its width on the last page.
+    const int w1 = ttf_text_width_px(S(26), T("最后一章")), w2 = ttf_text_width_px(S(26), T("第一章"));
+    const int w = (w1 > w2 ? w1 : w2) + S(40), h = S(56);
     return (EpdRect){W - 32 - w, S(30), w, h};
 }
 
@@ -1140,7 +1144,7 @@ static void draw_toc(void) {
     const EpdRect back = tui_back_rect();
     tui_chevron(back.x + S(24), S(30) + back.height / 2, S(36), -1, S(4), TUI_BLACK);
     tui_bold(true);
-    tui_text(back.x + back.width + S(4), S(36), S(36), "目录", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_text(back.x + back.width + S(4), S(36), S(36), T("目录"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
     if (toc_pages() > 1) {
         const EpdRect j = toc_jump_rect();
@@ -1155,7 +1159,7 @@ static void draw_toc(void) {
     for (int i = 0; i < TOC_ROWS && R.toc_first + i < (int)R.chapters; i++) {
         const size_t ch = (size_t)(R.toc_first + i);
         if (book_chapter_title(ch, title, sizeof(title)) != ESP_OK || !title[0])
-            snprintf(title, sizeof(title), "第 %u 节", (unsigned)ch + 1);
+            snprintf(title, sizeof(title), T("第 %u 节"), (unsigned)ch + 1);
         const int y = top + i * rh;
         tui_bold(ch == R.chapter);
         tui_text(32, y + (rh - S(30)) / 2, S(30), tui_fit(title, S(30), W - 64, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
@@ -1191,20 +1195,20 @@ static void draw_panel(void) {
     if (R.files) snprintf(name, sizeof(name), "%s", R.files[R.page]);
     else snprintf(name, sizeof(name), "%s", R.title);
     tui_bold(true);
-    tui_text(p.x + S(32), p.y + S(28), S(34), menu ? tui_fit(name, S(34), p.width - S(64), buf, sizeof(buf)) : "删掉这张图？",
+    tui_text(p.x + S(32), p.y + S(28), S(34), menu ? tui_fit(name, S(34), p.width - S(64), buf, sizeof(buf)) : T("删掉这张图？"),
              EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
-    tui_text(p.x + S(32), p.y + S(88), S(26), menu ? "删除，或者设成锁屏壁纸。" : "从 TF 卡上删掉，删了找不回来。",
+    tui_text(p.x + S(32), p.y + S(88), S(26), menu ? T("删除，或者设成锁屏壁纸。") : T("从 TF 卡上删掉，删了找不回来。"),
              EPD_DRAW_ALIGN_LEFT, TUI_GRAY, TUI_WHITE, false);
-    static const char* const MENU[3] = {"取消", "删除", "设为壁纸"};
-    static const char* const CONFIRM[2] = {"取消", "删除"};
+    static const char* const MENU[3] = {N_("取消"), N_("删除"), N_("设为壁纸")};
+    static const char* const CONFIRM[2] = {N_("取消"), N_("删除")};
     const int n = panel_buttons();
     for (int i = 0; i < n; i++) {
         const EpdRect r = panel_btn(i);
         const bool primary = i == n - 1;
         if (primary) tui_fill_round(r, r.height / 2, TUI_BLACK);
         else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), menu ? MENU[i] : CONFIRM[i],
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), T(menu ? MENU[i] : CONFIRM[i]),
                  EPD_DRAW_ALIGN_CENTER, primary ? TUI_WHITE : TUI_BLACK, primary ? TUI_BLACK : TUI_WHITE, true);
     }
 }
@@ -1318,7 +1322,7 @@ static tread_result_t delete_current(void) {
     current_picture(p, sizeof(p));
     if (strncmp(p, "/sdcard/pictures/", 17) || remove(p) != 0) {
         ESP_LOGW(TAG, "cannot delete %s", p);
-        R.note = "这张图删不掉";
+        R.note = T("这张图删不掉");
         tread_draw();
         return TREAD_REDRAW;
     }
@@ -1330,7 +1334,7 @@ static tread_result_t delete_current(void) {
     if (R.page >= (size_t)R.npics) R.page = (size_t)R.npics - 1;
     R.saved = false;
     R.moved = true;
-    R.note = "已删除";
+    R.note = T("已删除");
     tread_draw();
     return TREAD_DELETED;
 }
@@ -1432,7 +1436,7 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
         // save, "删除" asks once more, anywhere else cancels.
         const bool set = in_rect(panel_btn(2), x, y), del = in_rect(panel_btn(1), x, y);
         R.view = del ? V_DELETE : V_PAGE;
-        R.note = set ? "已设为锁屏壁纸" : NULL;
+        R.note = set ? T("已设为锁屏壁纸") : NULL;
         tread_draw();
         return set ? TREAD_WALLPAPER : TREAD_REDRAW;
     }
@@ -1526,7 +1530,7 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
                 }
                 if (!R.save_dir[0] || R.saved || !in_rect(tool_btn(3), x, y)) return TREAD_NONE;
                 if (!comic_save_page()) {
-                    snprintf(R.error, sizeof(R.error), "这张图存不进 TF 卡");
+                    snprintf(R.error, sizeof(R.error), "%s", T("这张图存不进 TF 卡"));
                     return TREAD_NONE;
                 }
                 R.saved = true;

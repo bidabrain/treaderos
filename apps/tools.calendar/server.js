@@ -16,6 +16,12 @@
 
 import ICAL from "./ical.js";
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s; // 只做记号，用的时候再 tr() / Marker only; tr() where used
+
 const SLOTS = [1, 2, 3, 4];
 const MAX_EVENTS = 1500; // 一次最多给设备这么多条 / at most this many occurrences per answer
 const MAX_STEPS = 20000; // 每个重复事件最多迭代这么多次 / iteration cap per repeating event
@@ -34,9 +40,17 @@ function feeds(ctx) {
     let url = String(s["ics" + n] || "").trim();
     if (!url) continue;
     url = url.replace(/^webcals?:\/\//i, "https://");
-    out.push({ n, url, name: String(s["name" + n] || "").trim() || "日历 " + n });
+    // 没填名字或还是默认的“日历 n”时按语言写。/ No name, or still the default "日历 n": written in the language.
+    const name = String(s["name" + n] || "").trim();
+    out.push({ n, url, name: !name || name === "日历 " + n ? tr(ctx, "日历 {n}", { n }) : name });
   }
   return out;
+}
+
+// 拉取出错存成 {s: 中文, a: 占位}，给谁看时再按谁的语言写（老数据是字符串）。/ Pull errors are kept as
+// {s: Chinese, a: placeholders} and written in the reader's language when shown (old data holds strings).
+function errText(ctx, e) {
+  return typeof e === "string" ? e : tr(ctx, e.s, e.a);
 }
 
 async function metaAll(ctx) {
@@ -56,14 +70,14 @@ async function pull(ctx, f, meta) {
     if (r.status === 304) {
       m = { ...m, at: Date.now(), error: null };
     } else if (!r.ok) {
-      const why = r.status === 404 ? "地址不存在（404），链接可能被重置了"
-        : r.status === 401 || r.status === 403 ? "没有权限（" + r.status + "），检查是不是私密 / 公开链接"
+      const why = r.status === 404 ? { s: N_("地址不存在（404），链接可能被重置了") }
+        : r.status === 401 || r.status === 403 ? { s: N_("没有权限（{status}），检查是不是私密 / 公开链接"), a: { status: r.status } }
         : "HTTP " + r.status;
       m = { ...m, at: Date.now(), error: why };
     } else {
       const text = await r.text();
       if (!/BEGIN:VCALENDAR/i.test(text.slice(0, 2000))) {
-        m = { ...m, at: Date.now(), error: "返回的不是日历（ICS）文件" };
+        m = { ...m, at: Date.now(), error: { s: N_("返回的不是日历（ICS）文件") } };
       } else {
         await ctx.files.write("feed-" + f.n + ".ics", text);
         m = {
@@ -79,9 +93,9 @@ async function pull(ctx, f, meta) {
     }
   } catch (e) {
     const msg = String((e && e.message) || e);
-    m = { ...m, at: Date.now(), error: /blocked/.test(msg) ? "地址的主机没被放行：" + msg.slice(0, 80) : "连不上（" + msg.slice(0, 60) + "）" };
+    m = { ...m, at: Date.now(), error: /blocked/.test(msg) ? { s: N_("地址的主机没被放行：{msg}"), a: { msg: msg.slice(0, 80) } } : { s: N_("连不上（{msg}）"), a: { msg: msg.slice(0, 60) } } };
   }
-  if (m.error) ctx.warn("日历 " + f.n + "：" + m.error);
+  if (m.error) ctx.warn("日历 " + f.n + "：" + errText({}, m.error));
   meta[f.n] = m;
   return m;
 }
@@ -103,10 +117,14 @@ async function pullAll(ctx, list, { onlyStale = false } = {}) {
 
 export async function refreshAll(ctx) {
   const list = feeds(ctx);
-  if (!list.length) return { message: "还没填日历地址" };
+  if (!list.length) return { message: tr(ctx, "还没填日历地址") };
   const meta = await pullAll(ctx, list);
   const bad = list.filter((f) => meta[f.n] && meta[f.n].error);
-  return { message: bad.length ? bad.map((f) => f.name + "：" + meta[f.n].error).join("；") : "已拉取 " + list.length + " 个日历" };
+  return {
+    message: bad.length
+      ? bad.map((f) => tr(ctx, "{name}：{error}", { name: f.name, error: errText(ctx, meta[f.n].error) })).join(tr(ctx, "；"))
+      : tr(ctx, "已拉取 {n} 个日历", { n: list.length }),
+  };
 }
 
 // ---------- 解析 / Parsing ----------
@@ -221,8 +239,8 @@ function partsOf(t, tz, zone) {
   return { d: dateOf(t), t: String(t.hour).padStart(2, "0") + ":" + String(t.minute).padStart(2, "0") };
 }
 
-function occurrence(item, start, end, cal, tz) {
-  const title = item.summary || "（无标题）";
+function occurrence(ctx, item, start, end, cal, tz) {
+  const title = item.summary || tr(ctx, "（无标题）");
   const loc = item.location || "";
   const note = String(item.description || "").replace(/\s+\n/g, "\n").trim().slice(0, 400);
   const base = { id: (item.uid || title) + "|" + start.toString(), c: cal, title, loc, note };
@@ -245,8 +263,8 @@ function occurrence(item, start, end, cal, tz) {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function range(ctx, { from, to } = {}) {
-  if (!DATE_RE.test(String(from)) || !DATE_RE.test(String(to)) || from > to) throw fail("日期范围不对", 400);
-  if (utcMs(to) - utcMs(from) > 62 * DAY) throw fail("一次最多取两个月", 400);
+  if (!DATE_RE.test(String(from)) || !DATE_RE.test(String(to)) || from > to) throw fail(tr(ctx, "日期范围不对"), 400);
+  if (utcMs(to) - utcMs(from) > 62 * DAY) throw fail(tr(ctx, "一次最多取两个月"), 400);
   const s = ctx.settings() || {};
   const tz = String(s.tz || "").trim();
   const list = feeds(ctx);
@@ -261,7 +279,7 @@ export async function range(ctx, { from, to } = {}) {
     at: Date.now(),
   };
   if (!list.length) {
-    out.warn.push("还没在宿主面板填日历地址（应用 › 日历 › 设置）");
+    out.warn.push(tr(ctx, "还没在宿主面板填日历地址（应用 › 日历 › 设置）"));
     return out;
   }
   const meta = await pullAll(ctx, list, { onlyStale: true });
@@ -274,12 +292,15 @@ export async function range(ctx, { from, to } = {}) {
 
   for (const f of list) {
     const m = meta[f.n];
-    if (m && m.error) out.warn.push(f.name + "：" + m.error + (m.changed ? "（显示的是上次拉到的）" : ""));
+    if (m && m.error) {
+      const a = { name: f.name, error: errText(ctx, m.error) };
+      out.warn.push(m.changed ? tr(ctx, "{name}：{error}（显示的是上次拉到的）", a) : tr(ctx, "{name}：{error}", a));
+    }
     let events;
     try {
       events = await load(ctx, f, m);
     } catch (e) {
-      out.warn.push(f.name + "：解析失败（" + String(e.message).slice(0, 60) + "）");
+      out.warn.push(tr(ctx, "{name}：解析失败（{msg}）", { name: f.name, msg: String(e.message).slice(0, 60) }));
       continue;
     }
     if (!events) continue;
@@ -290,7 +311,7 @@ export async function range(ctx, { from, to } = {}) {
           if (!ev.startDate) continue;
           const end = ev.endDate || ev.startDate;
           if (ev.startDate.compare(hi) >= 0 || end.compare(lo) < 0) continue;
-          const o = occurrence(ev, ev.startDate, end, f.n, tz);
+          const o = occurrence(ctx, ev, ev.startDate, end, f.n, tz);
           if (keep(o)) out.events.push(o);
           continue;
         }
@@ -299,7 +320,7 @@ export async function range(ctx, { from, to } = {}) {
           if (t.compare(hi) >= 0) break;
           const d = ev.getOccurrenceDetails(t);
           if (d.endDate.compare(lo) < 0) continue;
-          const o = occurrence(d.item, d.startDate, d.endDate, f.n, tz);
+          const o = occurrence(ctx, d.item, d.startDate, d.endDate, f.n, tz);
           if (keep(o)) out.events.push(o);
           if (out.events.length >= MAX_EVENTS) break;
         }
@@ -308,37 +329,42 @@ export async function range(ctx, { from, to } = {}) {
       }
     }
   }
-  if (out.events.length >= MAX_EVENTS) out.warn.push("日程太多，只给了前 " + MAX_EVENTS + " 条");
+  if (out.events.length >= MAX_EVENTS) out.warn.push(tr(ctx, "日程太多，只给了前 {n} 条", { n: MAX_EVENTS }));
   out.events.sort((a, b) => (a.sd < b.sd ? -1 : a.sd > b.sd ? 1 : a.allday !== b.allday ? (a.allday ? -1 : 1) : a.st < b.st ? -1 : a.st > b.st ? 1 : 0));
   return out;
 }
 
 // ---------- 面板 / Panel ----------
 
-function ago(ms) {
-  if (!ms) return "从没拉到过";
+function ago(ctx, ms) {
+  if (!ms) return tr(ctx, "从没拉到过");
   const min = Math.round((Date.now() - ms) / 60e3);
-  return min < 1 ? "刚刚" : min < 60 ? min + " 分钟前" : min < 1440 ? Math.round(min / 60) + " 小时前" : Math.round(min / 1440) + " 天前";
+  if (min < 1) return tr(ctx, "刚刚");
+  if (min < 60) return tr(ctx, "{n} 分钟前", { n: min });
+  if (min < 1440) return tr(ctx, "{n} 小时前", { n: Math.round(min / 60) });
+  return tr(ctx, "{n} 天前", { n: Math.round(min / 1440) });
 }
 
 export async function panel(ctx) {
   const list = feeds(ctx);
   const meta = await metaAll(ctx);
-  const blocks = [{ type: "section", text: "订阅（" + list.length + "）" }];
-  if (!list.length) blocks.push({ type: "notice", text: "还没填日历地址。在“设置”里填 ICS 链接，最多 4 个。" });
+  const blocks = [{ type: "section", text: tr(ctx, "订阅（{n}）", { n: list.length }) }];
+  if (!list.length) blocks.push({ type: "notice", text: tr(ctx, "还没填日历地址。在“设置”里填 ICS 链接，最多 4 个。") });
   for (const f of list) {
     const m = meta[f.n] || {};
     blocks.push({
       type: "row",
       text: f.name,
-      sub: m.error ? "出错：" + m.error : "上次检查 " + ago(m.at) + " · 内容更新于 " + ago(m.changed) + (m.bytes ? " · " + Math.round(m.bytes / 1024) + " KB" : ""),
+      sub: m.error
+        ? tr(ctx, "出错：{error}", { error: errText(ctx, m.error) })
+        : tr(ctx, "上次检查 {checked} · 内容更新于 {changed}", { checked: ago(ctx, m.at), changed: ago(ctx, m.changed) }) + (m.bytes ? " · " + Math.round(m.bytes / 1024) + " KB" : ""),
     });
   }
-  blocks.push({ type: "button", text: "立即拉取", primary: true, fn: "refreshAll" });
+  blocks.push({ type: "button", text: tr(ctx, "立即拉取"), primary: true, fn: "refreshAll" });
   blocks.push({ type: "divider" });
-  blocks.push({ type: "section", text: "怎么拿 ICS 地址" });
-  blocks.push({ type: "text", muted: true, text: "Google：网页版日历 › 设置 › 选中日历 › 集成日历 › “iCal 格式的私密地址”。拿到链接的人都能看，泄露了在同一处重置。" });
-  blocks.push({ type: "text", muted: true, text: "iCloud：日历 App 里把日历设成“公开日历”，复制链接（webcal:// 开头也可以）。这是公开链接，介意的话单独建一个只放要同步内容的日历。" });
-  blocks.push({ type: "text", muted: true, text: "这个应用只读：要加、改日程回手机上做，宿主下一轮拉取后设备上就能看到。" });
+  blocks.push({ type: "section", text: tr(ctx, "怎么拿 ICS 地址") });
+  blocks.push({ type: "text", muted: true, text: tr(ctx, "Google：网页版日历 › 设置 › 选中日历 › 集成日历 › “iCal 格式的私密地址”。拿到链接的人都能看，泄露了在同一处重置。") });
+  blocks.push({ type: "text", muted: true, text: tr(ctx, "iCloud：日历 App 里把日历设成“公开日历”，复制链接（webcal:// 开头也可以）。这是公开链接，介意的话单独建一个只放要同步内容的日历。") });
+  blocks.push({ type: "text", muted: true, text: tr(ctx, "这个应用只读：要加、改日程回手机上做，宿主下一轮拉取后设备上就能看到。") });
   return { blocks };
 }

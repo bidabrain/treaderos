@@ -21,6 +21,7 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { t } from "./i18n.js";
 import { PackageError, RUNTIME_VERSION, readPackage } from "./pkg.js";
 
 export const DEFAULT_SOURCE = "https://bidabrain.github.io/treaderos/";
@@ -62,14 +63,14 @@ export function compareInstalled(app, cur) {
   return d > 0 ? "update" : d < 0 ? "newer" : "modified";
 }
 
-function normalizeSource(url) {
+function normalizeSource(url, lang = "zh") {
   let u;
   try {
     u = new URL(String(url || "").trim());
   } catch {
-    throw new StoreError(400, "商店地址不是有效的网址 / the store address is not a valid URL");
+    throw new StoreError(400, t(lang, "商店地址不是有效的网址 / the store address is not a valid URL"));
   }
-  if (u.protocol !== "https:" && u.protocol !== "http:") throw new StoreError(400, "商店地址只能是 http 或 https / http or https only");
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new StoreError(400, t(lang, "商店地址只能是 http 或 https / http or https only"));
   u.hash = "";
   u.search = "";
   if (!u.pathname.endsWith("/")) u.pathname += "/";
@@ -95,9 +96,10 @@ export class AppStore {
     return DEFAULT_SOURCE;
   }
 
-  // 改商店地址；空的就回到默认。/ Change the store address; empty goes back to the default.
-  setSource(url) {
-    const source = String(url || "").trim() ? normalizeSource(url) : DEFAULT_SOURCE;
+  // 改商店地址；空的就回到默认。lang 是报错的语言（面板的）。/ Change the store address; empty goes back to the
+  // default. lang is the language for errors (the panel's); the same holds for the methods below.
+  setSource(url, lang = "zh") {
+    const source = String(url || "").trim() ? normalizeSource(url, lang) : DEFAULT_SOURCE;
     const tmp = this.file + ".tmp";
     writeFileSync(tmp, JSON.stringify({ source }, null, 2));
     renameSync(tmp, this.file);
@@ -107,31 +109,31 @@ export class AppStore {
     return source;
   }
 
-  async get(url, max, what) {
+  async get(url, max, what, lang = "zh") {
     let r;
     try {
       r = await this.fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "follow" });
     } catch (e) {
-      throw new StoreError(502, `连不上商店（${what}）：${e.message} / cannot reach the store`);
+      throw new StoreError(502, t(lang, "连不上商店（{what}）：{error} / cannot reach the store", { what, error: e.message }));
     }
-    if (!r.ok) throw new StoreError(502, `商店返回 ${r.status}（${what}） / the store answered ${r.status}`);
+    if (!r.ok) throw new StoreError(502, t(lang, "商店返回 {status}（{what}） / the store answered {status}", { status: r.status, what }));
     const len = Number(r.headers.get("content-length") || 0);
-    if (len > max) throw new StoreError(502, `${what} 太大 / too large`);
+    if (len > max) throw new StoreError(502, t(lang, "{what} 太大 / too large", { what }));
     const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length > max) throw new StoreError(502, `${what} 太大 / too large`);
+    if (buf.length > max) throw new StoreError(502, t(lang, "{what} 太大 / too large", { what }));
     return buf;
   }
 
   // 读商店列表（每次都重新读）。只留认得的应用：id 合法、有版本、哈希是 16 位十六进制、有下载地址。/ Read the store list
   // (fresh each time). Only well-formed entries stay: a valid id, a version, a 16-hex hash and a download address.
-  async catalog() {
+  async catalog(lang = "zh") {
     const source = this.source();
-    const buf = await this.get(new URL(LIST_PATH, source).href, LIST_MAX, "apps.json");
+    const buf = await this.get(new URL(LIST_PATH, source).href, LIST_MAX, "apps.json", lang);
     let data;
     try {
       data = JSON.parse(buf.toString("utf8"));
     } catch {
-      throw new StoreError(502, "商店列表不是合法的 JSON / the store list is not valid JSON");
+      throw new StoreError(502, t(lang, "商店列表不是合法的 JSON / the store list is not valid JSON"));
     }
     const apps = (Array.isArray(data?.apps) ? data.apps : []).filter((a) =>
       a && typeof a.id === "string" && ID_RE.test(a.id) && a.version !== undefined && /^[0-9a-f]{16}$/.test(a.hash || "") &&
@@ -141,8 +143,8 @@ export class AppStore {
   }
 
   // 列表加上宿主上的安装状态，给面板显示。/ The list with each app's state on this host, for the panel.
-  async overview() {
-    const { source, generated, apps } = await this.catalog();
+  async overview(lang = "zh") {
+    const { source, generated, apps } = await this.catalog(lang);
     return {
       source,
       generated,
@@ -171,18 +173,18 @@ export class AppStore {
   }
 
   // 下载并核对一个应用的包。/ Download and check one app's package.
-  async fetchPackage(a, source) {
-    const buf = await this.get(new URL(a.download, source).href, PKG_MAX, a.id + " 的应用包");
+  async fetchPackage(a, source, lang = "zh") {
+    const buf = await this.get(new URL(a.download, source).href, PKG_MAX, t(lang, "{id} 的应用包", { id: a.id }), lang);
     let pkg;
     try {
-      pkg = readPackage(buf);
+      pkg = readPackage(buf, lang);
     } catch (e) {
-      if (e instanceof PackageError) throw new StoreError(422, `${a.id}：${e.message}`);
+      if (e instanceof PackageError) throw new StoreError(422, t(lang, "{id}：{error}", { id: a.id, error: e.message }));
       throw e;
     }
-    if (pkg.manifest.id !== a.id) throw new StoreError(422, `${a.id}：包里的 id 是 ${pkg.manifest.id}，和商店列表不一致`);
-    if (pkg.short !== a.hash) throw new StoreError(422, `${a.id}：下载的包内容哈希对不上商店列表，没有安装`);
-    if (String(pkg.manifest.version || "") !== String(a.version)) throw new StoreError(422, `${a.id}：包里的版本和商店列表不一致`);
+    if (pkg.manifest.id !== a.id) throw new StoreError(422, t(lang, "{id}：包里的 id 是 {got}，和商店列表不一致", { id: a.id, got: pkg.manifest.id }));
+    if (pkg.short !== a.hash) throw new StoreError(422, t(lang, "{id}：下载的包内容哈希对不上商店列表，没有安装", { id: a.id }));
+    if (String(pkg.manifest.version || "") !== String(a.version)) throw new StoreError(422, t(lang, "{id}：包里的版本和商店列表不一致", { id: a.id }));
     return buf;
   }
 
@@ -194,8 +196,9 @@ export class AppStore {
   }
 
   // 一次只做一件事（安装或检查更新）。/ One operation at a time (an install or an update check).
-  async exclusive(what, fn) {
-    if (this.busy) throw new StoreError(409, `正在${this.busy}，稍后再试 / busy`);
+  // what：install 或 update。/ what: install or update.
+  async exclusive(what, fn, lang = "zh") {
+    if (this.busy) throw new StoreError(409, this.busy === "install" ? t(lang, "正在安装，稍后再试 / busy") : t(lang, "正在检查更新，稍后再试 / busy"));
     this.busy = what;
     try {
       return await fn();
@@ -206,22 +209,22 @@ export class AppStore {
 
   // 从商店装一个应用（已经装了也会装成商店的这一版）。/ Install one app from the store (an installed one becomes the
   // store's version).
-  install(id) {
-    return this.exclusive("安装", async () => {
-      const { source, apps } = await this.catalog();
+  install(id, lang = "zh") {
+    return this.exclusive("install", async () => {
+      const { source, apps } = await this.catalog(lang);
       const a = apps.find((x) => x.id === id);
-      if (!a) throw new StoreError(404, "商店里没有这个应用 / not in the store");
-      if (Number(a.runtime || 1) > RUNTIME_VERSION) throw new StoreError(409, "这个应用要更新宿主才能装 / needs a newer host");
-      const r = this.installBuffer(await this.fetchPackage(a, source), "installed");
+      if (!a) throw new StoreError(404, t(lang, "商店里没有这个应用 / not in the store"));
+      if (Number(a.runtime || 1) > RUNTIME_VERSION) throw new StoreError(409, t(lang, "这个应用要更新宿主才能装 / needs a newer host"));
+      const r = this.installBuffer(await this.fetchPackage(a, source, lang), "installed");
       return { id: r.id, name: r.name, version: r.version, short: r.short, upgraded: r.upgraded };
-    });
+    }, lang);
   }
 
   // 检查更新：把装着的商店应用更新到商店的最新版，一个失败不影响别的。/ Check for updates: bring installed store apps to
   // the store's latest; one failure does not stop the rest.
-  updateAll() {
-    return this.exclusive("检查更新", async () => {
-      const { source, apps } = await this.catalog();
+  updateAll(lang = "zh") {
+    return this.exclusive("update", async () => {
+      const { source, apps } = await this.catalog(lang);
       const out = { updated: [], skipped: [], failed: [], upToDate: 0 };
       for (const a of apps) {
         const cur = this.store.current(a.id);
@@ -230,12 +233,12 @@ export class AppStore {
         const from = cur.manifest?.version || "";
         const state = compareInstalled(a, cur);
         if (state === "same") out.upToDate++;
-        else if (state === "newer") out.skipped.push({ id: a.id, name, why: `宿主上的 ${from} 比商店的 ${a.version} 新，不降级` });
-        else if (state === "modified") out.skipped.push({ id: a.id, name, why: `版本都是 ${from}，但内容和商店不同（改过），不覆盖` });
-        else if (Number(a.runtime || 1) > RUNTIME_VERSION) out.skipped.push({ id: a.id, name, why: `${a.version} 要更新宿主才能装` });
+        else if (state === "newer") out.skipped.push({ id: a.id, name, why: t(lang, "宿主上的 {from} 比商店的 {to} 新，不降级", { from, to: a.version }) });
+        else if (state === "modified") out.skipped.push({ id: a.id, name, why: t(lang, "版本都是 {from}，但内容和商店不同（改过），不覆盖", { from }) });
+        else if (Number(a.runtime || 1) > RUNTIME_VERSION) out.skipped.push({ id: a.id, name, why: t(lang, "{version} 要更新宿主才能装", { version: a.version }) });
         else {
           try {
-            this.installBuffer(await this.fetchPackage(a, source), "updated to");
+            this.installBuffer(await this.fetchPackage(a, source, lang), "updated to");
             out.updated.push({ id: a.id, name, from, to: String(a.version) });
           } catch (e) {
             out.failed.push({ id: a.id, name, error: e.message });
@@ -245,8 +248,9 @@ export class AppStore {
       }
       this.logs.add("_host", "info", `app store update check: ${out.updated.length} updated, ${out.skipped.length} skipped, ${out.failed.length} failed, ${out.upToDate} up to date`);
       return out;
-    });
+    }, lang);
   }
+
 
   // 商店里的图标，经宿主转给面板（面板的内容安全策略只许本站图片）。/ A store icon relayed to the panel (the panel's
   // content security policy allows same-origin images only).

@@ -15,6 +15,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { blobStore } from "./blob-store.js";
 import { frameApi } from "./frame.js";
 import { comicPages, grayJpeg, imageSize, StripPager } from "./image.js";
+import { appTranslator, normLang } from "./i18n.js";
 import { ZipFile, zipStored } from "./zip.js";
 
 const { id, codeDir, dataDir, pythonDir, hosts, settingHosts, functions, panelFunctions, scheduleFunctions, uploadFunctions } = workerData;
@@ -157,6 +158,8 @@ setInterval(() => {
     blobs.sweep(true);
   } catch {}
 }, 5 * 60e3).unref();
+
+const translate = appTranslator(codeDir);
 
 const ctx = {
   settings: () => settings,
@@ -377,7 +380,10 @@ parentPort.on("message", async (m) => {
     const app = await load();
     const fn = app[m.fn];
     if (typeof fn !== "function") throw Object.assign(new Error("function not exported: " + m.fn), { code: 404 });
-    const value = await fn({ ...ctx, device: m.device, via }, m.args ?? {});
+    // ctx.lang 是这次调用的语言（设备的系统语言或面板的语言），ctx.t 按它查包里的 i18n/。/ ctx.lang is this call's
+    // language (the device's system language or the panel's), and ctx.t looks up the package's i18n/ by it.
+    const lang = normLang(m.device?.lang || m.lang);
+    const value = await fn({ ...ctx, device: m.device, via, lang, t: (s, a) => translate(lang, s, a) }, m.args ?? {});
     parentPort.postMessage({ type: "result", callId: m.callId, ok: true, value: value === undefined ? null : value });
   } catch (e) {
     log("error", [`${m.fn}: ${e?.stack || e}`]);

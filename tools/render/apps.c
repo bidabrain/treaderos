@@ -34,6 +34,7 @@
 #include "book_source.h"
 #include "tos_bt.h"
 #include "sha256.h"
+#include "tos_i18n.h"
 
 extern tos_transfer_folder_t g_xfer_folders[];
 extern int g_xfer_n;
@@ -969,6 +970,36 @@ static const tos_bt_provider_t FAKE_BT = {
     .remote_start = frem_start, .remote_stop = frem_stop, .remote_key = frem_key, .remote_state = frem_state,
     .remote_hosts = frem_hosts_get, .remote_forget = frem_forget, .remote_pair_new = frem_pair_new,
 };
+
+// 换成英文：桌面、设置、语言页、键盘（没有拼音和切换键）、装好的应用（名字和界面按 i18n/ 换）；最后换回中文。
+// Switch to English: launcher, Settings, the Language page, the keyboard (no pinyin, no switch key) and an installed
+// app (name and UI swapped through i18n/); back to Chinese at the end.
+static void lang_checks(void) {
+    tos_lang_set(TOS_LANG_EN);
+    tos_js_refresh_apps();
+    launcher();
+    check("English: the dock says Settings", find_any("Settings") && !find_any("设置"));
+    tap_text("Settings");
+    check("English: the settings page is in English", find_any("Language") && !find_any("语言"));
+    tap_find("Language");
+    shot("lang_en_settings");
+    check("English: the Language page lists every language", tos_ui_has_text("English") && tos_ui_has_text("中文") &&
+                                                              tos_ui_has_text("日本語") && tos_ui_has_text("한국어"));
+    const tos_js_app_t* todo = tos_js_find("library.todo");
+    check("English: app names follow the system language", todo && !strcmp(todo->name, "To-do"));
+    open_app("library.todo");
+    shot("lang_en_todo");
+    check("English: a translated app shows English", on("library.todo") && find_any("Delete completed") && !find_any("删除已完成"));
+    tos_lang_set(TOS_LANG_JA);
+    launcher();
+    tap_text("設定");
+    shot("lang_ja_settings");
+    check("Japanese: the settings page is in Japanese", find_any("言語") && !find_any("语言"));
+    tos_lang_set(TOS_LANG_ZH);
+    tos_js_refresh_apps();
+    launcher();
+    check("back in Chinese", find_any("设置"));
+}
 
 static void go_bt_settings(void) {
     launcher();
@@ -3291,6 +3322,8 @@ int main(int argc, char** argv) {
         shot("boot_splash");
         free(png);
     }
+
+    lang_checks();
 
     // 卸载（保留数据）。/ Uninstall, keeping data.
     tos_pkg_uninstall("library.todo", true);

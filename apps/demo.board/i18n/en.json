@@ -1,0 +1,7 @@
+{
+ "第 {n} 手 · 白方走": "Move {n} · White to play",
+ "第 {n} 手 · 黑方走": "Move {n} · Black to play",
+ "画布棋盘": "Canvas Board",
+ "撤销": "Undo",
+ "清空": "Clear"
+}

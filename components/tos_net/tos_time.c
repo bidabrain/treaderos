@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include "esp_log.h"
+#include "tos_i18n.h"
 #ifdef ESP_PLATFORM
 #include "esp_netif_sntp.h"
 #include "freertos/FreeRTOS.h"
@@ -29,21 +30,21 @@ static const struct {
     const char* offset;
     const char* posix;
 } ZONES[] = {
-    {"北京、上海", "UTC+8", "CST-8"},
-    {"香港、台北", "UTC+8", "HKT-8"},
-    {"东京、首尔", "UTC+9", "JST-9"},
-    {"新加坡、吉隆坡", "UTC+8", "SGT-8"},
-    {"曼谷、河内", "UTC+7", "ICT-7"},
-    {"新德里", "UTC+5:30", "IST-5:30"},
-    {"迪拜", "UTC+4", "GST-4"},
-    {"莫斯科", "UTC+3", "MSK-3"},
-    {"柏林、巴黎", "UTC+1/+2", "CET-1CEST,M3.5.0,M10.5.0/3"},
-    {"伦敦", "UTC+0/+1", "GMT0BST,M3.5.0/1,M10.5.0"},
-    {"协调世界时", "UTC", "UTC0"},
-    {"纽约", "UTC-5/-4", "EST5EDT,M3.2.0,M11.1.0"},
-    {"芝加哥", "UTC-6/-5", "CST6CDT,M3.2.0,M11.1.0"},
-    {"洛杉矶", "UTC-8/-7", "PST8PDT,M3.2.0,M11.1.0"},
-    {"悉尼", "UTC+10/+11", "AEST-10AEDT,M10.1.0,M4.1.0/3"},
+    {N_("北京、上海"), "UTC+8", "CST-8"},
+    {N_("香港、台北"), "UTC+8", "HKT-8"},
+    {N_("东京、首尔"), "UTC+9", "JST-9"},
+    {N_("新加坡、吉隆坡"), "UTC+8", "SGT-8"},
+    {N_("曼谷、河内"), "UTC+7", "ICT-7"},
+    {N_("新德里"), "UTC+5:30", "IST-5:30"},
+    {N_("迪拜"), "UTC+4", "GST-4"},
+    {N_("莫斯科"), "UTC+3", "MSK-3"},
+    {N_("柏林、巴黎"), "UTC+1/+2", "CET-1CEST,M3.5.0,M10.5.0/3"},
+    {N_("伦敦"), "UTC+0/+1", "GMT0BST,M3.5.0/1,M10.5.0"},
+    {N_("协调世界时"), "UTC", "UTC0"},
+    {N_("纽约"), "UTC-5/-4", "EST5EDT,M3.2.0,M11.1.0"},
+    {N_("芝加哥"), "UTC-6/-5", "CST6CDT,M3.2.0,M11.1.0"},
+    {N_("洛杉矶"), "UTC-8/-7", "PST8PDT,M3.2.0,M11.1.0"},
+    {N_("悉尼"), "UTC+10/+11", "AEST-10AEDT,M10.1.0,M4.1.0/3"},
 };
 #define ZONE_N ((int)(sizeof(ZONES) / sizeof(ZONES[0])))
 
@@ -54,7 +55,8 @@ static bool s_sntp;
 #endif
 
 int tos_time_zone_count(void) { return ZONE_N; }
-const char* tos_time_zone_name(int i) { return i >= 0 && i < ZONE_N ? ZONES[i].name : ""; }
+// 名字按当前语言给（表里是中文）。/ The name in the current language (the table holds Chinese).
+const char* tos_time_zone_name(int i) { return i >= 0 && i < ZONE_N ? T(ZONES[i].name) : ""; }
 const char* tos_time_zone_offset(int i) { return i >= 0 && i < ZONE_N ? ZONES[i].offset : ""; }
 
 void tos_time_apply(int zone, bool auto_sync) {

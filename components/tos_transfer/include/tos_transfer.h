@@ -34,7 +34,7 @@ typedef struct {
     uint64_t got, total;    ///< 已收 / 总字节 / Bytes received and expected
     int done;               ///< 这次收好了几个 / Files completed this session
     char last[128];         ///< 最近收好的文件名 / The last completed file
-    char error[96];         ///< 最近的错误（给人看）/ The last error (for people)
+    char error[160];        ///< 最近的错误（给人看）/ The last error (for people)
 } tos_transfer_status_t;
 
 #define TOS_TRANSFER_MAX_FOLDERS 6

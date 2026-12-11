@@ -11,6 +11,12 @@
 // old. Weather pictures ship in the app package (app:assets/<name>.png, firmware 0.0.11 on) with nothing to download;
 // old firmware does not know app: and gets a text-only layout.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const STALE = 60 * 60e3;    // 打开时超过一小时就更新 / Update on opening when older than an hour
 const MAX_PLACES = 12;
 
@@ -41,10 +47,10 @@ const deg = (v) => (v === null || v === undefined ? "—" : v + "°");
 
 // 更新于：今天的写时分，别的写月日时分。/ Updated: hours and minutes today, else month, day and time.
 function when(ms) {
-  const t = new Date(ms), now = new Date(Date.now());
+  const d = new Date(ms), now = new Date(Date.now());
   const p = (n) => String(n).padStart(2, "0");
-  const hm = p(t.getHours()) + ":" + p(t.getMinutes());
-  return t.toDateString() === now.toDateString() ? "今天 " + hm : p(t.getMonth() + 1) + "-" + p(t.getDate()) + " " + hm;
+  const hm = p(d.getHours()) + ":" + p(d.getMinutes());
+  return d.toDateString() === now.toDateString() ? t("今天 {time}", { time: hm }) : p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + hm;
 }
 
 /* ---- 联网 / Network ---- */
@@ -52,35 +58,35 @@ function when(ms) {
 async function update(quiet) {
   const p = place();
   if (!p) return draw();
-  busy = quiet ? "" : "正在更新“" + p.name + "”的天气…";
+  busy = quiet ? "" : t("正在更新“{name}”的天气…", { name: p.name });
   note = "";
   draw();
   try {
     const v = await remote.call("forecast", { lat: p.lat, lon: p.lon });
     weather[p.id] = { v, t: Date.now() };
     save();
-    if (!quiet) note = "已更新";
+    if (!quiet) note = t("已更新");
   } catch (e) {
     // 悄悄更新失败就不说了，照样显示上次的。/ A quiet update that fails says nothing and keeps showing the last copy.
-    if (!quiet) note = "没更新成：" + e.message + (weather[p.id] ? "（显示的是上次的）" : "");
+    if (!quiet) note = weather[p.id] ? t("没更新成：{msg}（显示的是上次的）", { msg: e.message }) : t("没更新成：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
 }
 
 async function doSearch() {
-  const q = await ui.keyboard({ title: "搜索地点", placeholder: "城市或区县，比如 上海、海淀" });
+  const q = await ui.keyboard({ title: t("搜索地点"), placeholder: t("城市或区县，比如 上海、海淀") });
   if (q === null || !q.trim()) return draw();
   page = "results";
   results = [];
-  busy = "正在搜索“" + q.trim() + "”…";
+  busy = t("正在搜索“{q}”…", { q: q.trim() });
   note = "";
   draw();
   try {
     results = (await remote.call("search", { q: q.trim() })).places;
-    if (!results.length) note = "没有找到，换个写法试试（比如只写城市名）";
+    if (!results.length) note = t("没有找到，换个写法试试（比如只写城市名）");
   } catch (e) {
-    note = "搜索失败：" + e.message;
+    note = t("搜索失败：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -105,9 +111,9 @@ function addPlace(p) {
 /* ---- 页面 / Pages ---- */
 
 const dock = () => [
-  { text: "搜索", icon: "search", onTap: doSearch },
-  { text: "更新", icon: "refresh", onTap() { page = "main"; update(false); } },
-  { text: "切换", icon: "list", onTap() { page = "places"; note = ""; draw(); } },
+  { text: t("搜索"), icon: "search", onTap: doSearch },
+  { text: t("更新"), icon: "refresh", onTap() { page = "main"; update(false); } },
+  { text: t("切换"), icon: "list", onTap() { page = "places"; note = ""; draw(); } },
 ];
 
 function mainPage() {
@@ -116,24 +122,24 @@ function mainPage() {
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   if (!p) {
-    body.push({ type: "text", text: "还没有地点。点下面的“搜索”，输入城市或区县的名字，选一个就会保存下来。" });
-    return ui.render({ title: "天气", back: true, body, dock: dock() });
+    body.push({ type: "text", text: t("还没有地点。点下面的“搜索”，输入城市或区县的名字，选一个就会保存下来。") });
+    return ui.render({ title: t("天气"), back: true, body, dock: dock() });
   }
   const w = weather[p.id];
   if (!w) {
-    if (!busy) body.push({ type: "text", text: "还没有“" + p.name + "”的天气，点“更新”联网取一次。" });
+    if (!busy) body.push({ type: "text", text: t("还没有“{name}”的天气，点“更新”联网取一次。", { name: p.name }) });
     return ui.render({ title: p.name, back: true, body, dock: dock() });
   }
   const v = w.v, n = v.now, today = v.days[0] || {};
   // 当前天气：图片版是一大格天气图，文字版直接写。/ Now: a large weather picture, or plain text on old firmware.
   if (appImages) body.push({ type: "grid", cells: [{ text: "", image: pic(n.icon) }] });
-  else body.push({ type: "section", text: "现在" });
-  body.push({ type: "row", text: n.text + "  " + deg(n.temp), value: "今天 " + deg(today.min) + " / " + deg(today.max) });
-  body.push({ type: "row", text: "体感", value: deg(n.feels) });
-  body.push({ type: "row", text: "湿度", value: n.humidity === null ? "—" : n.humidity + "%" });
-  body.push({ type: "row", text: "风", value: n.wind });
-  if (today.sunrise) body.push({ type: "row", text: "日出 / 日落", value: today.sunrise + " / " + today.sunset });
-  body.push({ type: "section", text: "未来 7 天" });
+  else body.push({ type: "section", text: t("现在") });
+  body.push({ type: "row", text: n.text + "  " + deg(n.temp), value: t("今天 {min} / {max}", { min: deg(today.min), max: deg(today.max) }) });
+  body.push({ type: "row", text: t("体感"), value: deg(n.feels) });
+  body.push({ type: "row", text: t("湿度"), value: n.humidity === null ? "—" : n.humidity + "%" });
+  body.push({ type: "row", text: t("风"), value: n.wind });
+  if (today.sunrise) body.push({ type: "row", text: t("日出 / 日落"), value: today.sunrise + " / " + today.sunset });
+  body.push({ type: "section", text: t("未来 7 天") });
   if (appImages) {
     body.push({
       type: "grid",
@@ -142,11 +148,11 @@ function mainPage() {
   } else {
     for (const d of v.days) body.push({ type: "row", text: d.label + "  " + d.text, value: deg(d.min) + " / " + deg(d.max) });
   }
-  body.push({ type: "section", text: "接下来 12 小时" });
+  body.push({ type: "section", text: t("接下来 12 小时") });
   for (const h of v.hours) {
-    body.push({ type: "row", text: h.time + "  " + h.text, value: deg(h.temp) + (h.rain ? "  降水 " + h.rain + "%" : "") });
+    body.push({ type: "row", text: h.time + "  " + h.text, value: deg(h.temp) + (h.rain ? "  " + t("降水 {n}%", { n: h.rain }) : "") });
   }
-  body.push({ type: "text", text: "更新于 " + when(w.t) + " · 数据来自 Open-Meteo" + (appImages ? "" : "\n升级固件到 0.0.11 以后能显示天气图") });
+  body.push({ type: "text", text: t("更新于 {time} · 数据来自 Open-Meteo", { time: when(w.t) }) + (appImages ? "" : "\n" + t("升级固件到 0.0.11 以后能显示天气图")) });
   // 翻到别的页再回来停在原处。/ Coming back keeps the page turned to.
   ui.render({ title: p.name, back: true, body, dock: dock() }, { keepPage: "main-" + p.id });
 }
@@ -157,46 +163,46 @@ function resultsPage() {
   if (note) body.push({ type: "text", text: note });
   for (const r of results) {
     const saved = places.some((x) => x.id === r.id);
-    body.push({ type: "row", text: r.name, sub: r.region, value: saved ? "已保存" : "添加", chevron: true, onTap() { addPlace(r); } });
+    body.push({ type: "row", text: r.name, sub: r.region, value: saved ? t("已保存") : t("添加"), chevron: true, onTap() { addPlace(r); } });
   }
-  ui.render({ title: "搜索结果", back: true, body, dock: dock() });
+  ui.render({ title: t("搜索结果"), back: true, body, dock: dock() });
 }
 
 function placesPage() {
   const body = [];
   if (note) body.push({ type: "text", text: note });
-  if (!places.length) body.push({ type: "text", text: "还没有保存的地点，点“搜索”添加。" });
+  if (!places.length) body.push({ type: "text", text: t("还没有保存的地点，点“搜索”添加。") });
   places.forEach((p, i) => {
     const w = weather[p.id];
     body.push({
       type: "row",
       text: p.name,
       sub: [p.region, w ? w.v.now.text + " " + deg(w.v.now.temp) : ""].filter(Boolean).join(" · "),
-      value: i === cur ? "当前" : "",
+      value: i === cur ? t("当前") : "",
       chevron: true,
       onTap() { picking = i; draw(); },
     });
   });
   const dialog = picking !== null && places[picking] && {
-    title: "“" + places[picking].name + "”",
+    title: t("“{name}”", { name: places[picking].name }),
     text: places[picking].region || "",
     buttons: [
-      { text: "取消", onTap() { picking = null; draw(); } },
+      { text: t("取消"), onTap() { picking = null; draw(); } },
       {
-        text: "删除",
+        text: t("删除"),
         onTap() {
           const gone = places.splice(picking, 1)[0];
           delete weather[gone.id];
           if (cur >= places.length) cur = Math.max(0, places.length - 1);
           else if (picking < cur) cur--;
           picking = null;
-          note = "已删除“" + gone.name + "”";
+          note = t("已删除“{name}”", { name: gone.name });
           save();
           draw();
         },
       },
       {
-        text: "切换到这里",
+        text: t("切换到这里"),
         primary: true,
         onTap() {
           cur = picking;
@@ -210,7 +216,7 @@ function placesPage() {
       },
     ],
   };
-  ui.render({ title: "保存的地点", back: true, body, dialog, dock: dock() });
+  ui.render({ title: t("保存的地点"), back: true, body, dialog, dock: dock() });
 }
 
 function draw() {

@@ -19,6 +19,12 @@
 // paired devices (to forget) and "pair a new device"; it is hidden on firmware without those calls. Older firmware has
 // no os.bt.remote and gets an explanation only.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const REMOTE = os.bt && os.bt.remote;
 const HOSTS = !!(REMOTE && os.bt.remote.hosts && os.bt.remote.pairNew);
 let tab = 0;          // 0 方向键，1 数字键，2 设备 / 0 arrows, 1 digits, 2 devices
@@ -56,9 +62,9 @@ function discSide() {
 // one when it does not fit in 24 bytes.
 function remoteName() {
   const device = (os.info().device || "").trim();
-  const name = device ? device + " 遥控" : "";
+  const name = device ? t("{device} 遥控", { device }) : "";
   const bytes = unescape(encodeURIComponent(name)).length;
-  return name && bytes <= 24 ? name : "TreaderOS 遥控";
+  return name && bytes <= 24 ? name : t("TreaderOS 遥控");
 }
 
 function state() {
@@ -106,7 +112,7 @@ function send(key) {
 
 function showNote(ok) {
   const was = note;
-  note = ok ? "" : "没发出去：还没连上";
+  note = ok ? "" : t("没发出去：还没连上");
   // 发出去了就不重画（墨水屏少刷）；状态变了才画。/ A key that went out draws nothing (less e-ink refresh); only a
   // change of state redraws.
   if (note !== was) draw();
@@ -138,6 +144,14 @@ function dialKey(x, y, side, width) {
   return dx > 0 ? "right" : "left";
 }
 
+// 画布上一行字的大致宽度，好居中：汉字、假名、韩文按一个字号宽，其余按半个多一点。/ The rough width of a line of
+// canvas text, for centring: CJK and kana / hangul count one font size each, the rest a little over half.
+function textW(s, size) {
+  let w = 0;
+  for (let i = 0; i < s.length; i++) w += s.charCodeAt(i) >= 0x2e80 ? 1 : 0.55;
+  return Math.round(w * size);
+}
+
 function dial() {
   const side = discSide();
   const width = canvasWidth(side);
@@ -145,16 +159,18 @@ function dial() {
   const d = DIALS[side], step = d.cell * 2;
   const ops = d.tiles.map((tile, i) => ({ tile, px: ox + (i % d.per) * step, py: Math.floor(i / d.per) * step }));
   const size = Math.round(side / 12);
-  ops.push({ text: "确定", px: ox + side / 2 - size, py: Math.round(side / 2 - size * 0.68), size, gray: 15 });
+  const okText = t("确定");
+  ops.push({ text: okText, px: ox + side / 2 - textW(okText, size) / 2, py: Math.round(side / 2 - size * 0.68), size, gray: 15 });
   if (LONG) {
     const k = d.key, kstep = k.per * step, b = longKey(side, width);
     k.tiles.forEach((tile, i) => {
       if (tile >= 0) ops.push({ tile, px: width - kstep + (i % k.per) * step, py: side - kstep + Math.floor(i / k.per) * step });
     });
     // 两行字：“长按”“确定”。/ Two lines: 长按 and 确定.
-    const lh = Math.round(b.ts * 1.15), tx = b.cx - b.ts, ty = Math.round(b.cy - b.ts * 0.68);
-    ops.push({ text: "长按", px: tx, py: ty - Math.round(lh / 2), size: b.ts, gray: 0 });
-    ops.push({ text: "确定", px: tx, py: ty + Math.round(lh / 2), size: b.ts, gray: 0 });
+    const lh = Math.round(b.ts * 1.15), ty = Math.round(b.cy - b.ts * 0.68);
+    const hold = t("长按"), ok = t("确定");
+    ops.push({ text: hold, px: b.cx - textW(hold, b.ts) / 2, py: ty - Math.round(lh / 2), size: b.ts, gray: 0 });
+    ops.push({ text: ok, px: b.cx - textW(ok, b.ts) / 2, py: ty + Math.round(lh / 2), size: b.ts, gray: 0 });
   }
   return {
     type: "canvas",
@@ -181,34 +197,34 @@ function connectedName(list) {
 }
 
 function statusLine(s, list) {
-  if (s.passkey) return "配对码 " + String(s.passkey).padStart(6, "0") + "：在对方设备上核对";
+  if (s.passkey) return t("配对码 {code}：在对方设备上核对", { code: String(s.passkey).padStart(6, "0") });
   if (s.ready) {
     const who = connectedName(list);
-    return (who ? "已连上“" + who + "”" : "已连上") + "，可以按了";
+    return who ? t("已连上“{who}”，可以按了", { who }) : t("已连上，可以按了");
   }
-  if (s.connected) return "已连上，等对方准备好…";
-  const how = "在要遥控的设备的蓝牙设置里添加遥控器（或蓝牙设备），选“" + remoteName() + "”。";
-  if (s.pairLeft) return "等新设备来配对（还剩约 " + Math.ceil(s.pairLeft / 10) * 10 + " 秒）。" + how;
-  if (s.advertising) return list.length ? "等配对过的设备连上来…" : "等设备来配对。" + how + "配对过的设备会自己连上。";
-  return "正在准备蓝牙…";
+  if (s.connected) return t("已连上，等对方准备好…");
+  const how = t("在要遥控的设备的蓝牙设置里添加遥控器（或蓝牙设备），选“{name}”。", { name: remoteName() });
+  if (s.pairLeft) return t("等新设备来配对（还剩约 {n} 秒）。{how}", { n: Math.ceil(s.pairLeft / 10) * 10, how });
+  if (s.advertising) return list.length ? t("等配对过的设备连上来…") : t("等设备来配对。{how}配对过的设备会自己连上。", { how });
+  return t("正在准备蓝牙…");
 }
 
 function devicesTab(body, s, list) {
-  body.push({ type: "section", text: "配对过的设备" });
-  if (!list.length) body.push({ type: "text", text: "还没有。" });
+  body.push({ type: "section", text: t("配对过的设备") });
+  if (!list.length) body.push({ type: "text", text: t("还没有。") });
   for (const h of list) {
     body.push({
       type: "row",
       text: h.name || h.addr,
       sub: h.name ? h.addr : "",
-      value: h.connected ? "已连接" : "",
+      value: h.connected ? t("已连接") : "",
       onTap() { forgetting = h; draw(); },
     });
   }
-  body.push({ type: "text", text: "配对过设备以后，只有这些设备能连上来。要换一台：点“配对新设备”，会先断开现在连着的，接下来一分钟里新设备可以来配对。" });
+  body.push({ type: "text", text: t("配对过设备以后，只有这些设备能连上来。要换一台：点“配对新设备”，会先断开现在连着的，接下来一分钟里新设备可以来配对。") });
   body.push({
     type: "button",
-    text: s.pairLeft ? "正在等新设备…" : "配对新设备",
+    text: s.pairLeft ? t("正在等新设备…") : t("配对新设备"),
     primary: !s.pairLeft,
     onTap() {
       if (!s.pairLeft) os.bt.remote.pairNew();
@@ -222,15 +238,15 @@ function forgetDialog() {
   const h = forgetting;
   const label = h.name || h.addr;
   return {
-    title: "忘记“" + label + "”？",
-    text: "删掉它的配对；以后要遥控它得重新配对。",
+    title: t("忘记“{name}”？", { name: label }),
+    text: t("删掉它的配对；以后要遥控它得重新配对。"),
     buttons: [
-      { text: "取消", onTap() { forgetting = null; draw(); } },
+      { text: t("取消"), onTap() { forgetting = null; draw(); } },
       {
-        text: "忘记",
+        text: t("忘记"),
         primary: true,
         onTap() {
-          note = os.bt.remote.forget(h.addr) ? "" : "没删掉";
+          note = os.bt.remote.forget(h.addr) ? "" : t("没删掉");
           forgetting = null;
           draw();
         },
@@ -244,39 +260,39 @@ function draw() {
   sig = signature();
   const body = [];
   if (!s) {
-    body.push({ type: "text", text: "这台设备的固件还不能当蓝牙遥控器，请先更新固件。" });
-    return ui.render({ title: "电视遥控", body });
+    body.push({ type: "text", text: t("这台设备的固件还不能当蓝牙遥控器，请先更新固件。") });
+    return ui.render({ title: t("电视遥控"), body });
   }
   if (!s.supported) {
-    body.push({ type: "text", text: "这台设备没有蓝牙，当不了遥控器。" });
-    return ui.render({ title: "电视遥控", body });
+    body.push({ type: "text", text: t("这台设备没有蓝牙，当不了遥控器。") });
+    return ui.render({ title: t("电视遥控"), body });
   }
   if (!s.on) {
-    body.push({ type: "text", text: "蓝牙没开。到桌面的“设置 › 蓝牙”里打开“使用蓝牙”，再回来。" });
-    return ui.render({ title: "电视遥控", body });
+    body.push({ type: "text", text: t("蓝牙没开。到桌面的“设置 › 蓝牙”里打开“使用蓝牙”，再回来。") });
+    return ui.render({ title: t("电视遥控"), body });
   }
   const list = hosts();
   body.push({ type: "text", text: statusLine(s, list) });
   if (s.error) body.push({ type: "text", text: s.error });
   if (note) body.push({ type: "text", text: note });
-  const tabs = HOSTS ? ["方向键", "数字键", "设备"] : ["方向键", "数字键"];
+  const tabs = HOSTS ? [t("方向键"), t("数字键"), t("设备")] : [t("方向键"), t("数字键")];
   if (tab >= tabs.length) tab = 0;
   body.push({ type: "tabs", items: tabs, value: tab, onChange(i) { tab = i; draw(); } });
-  if (tab === 1) body.push(row(btn("电源", "power"), btn("静音", "mute")));
+  if (tab === 1) body.push(row(btn(t("电源"), "power"), btn(t("静音"), "mute")));
   if (tab === 0) {
     // 两排各四个，和圆盘一屏放得下。/ Two rows of four fit on one screen with the disc.
-    body.push(row(btn("电源", "power"), btn("静音", "mute"), btn("音量 −", "voldown"), btn("音量 +", "volup")));
+    body.push(row(btn(t("电源"), "power"), btn(t("静音"), "mute"), btn(t("音量 −"), "voldown"), btn(t("音量 +"), "volup")));
     body.push(dial());
-    body.push(row(btn("返回", "back"), btn("主页", "home"), btn("菜单", "menu"), btn("播放", "playpause")));
+    body.push(row(btn(t("返回"), "back"), btn(t("主页"), "home"), btn(t("菜单"), "menu"), btn(t("播放"), "playpause")));
   } else if (tab === 1) {
     body.push(row(btn("1", "1"), btn("2", "2"), btn("3", "3")));
     body.push(row(btn("4", "4"), btn("5", "5"), btn("6", "6")));
     body.push(row(btn("7", "7"), btn("8", "8"), btn("9", "9")));
-    body.push(row(btn("返回", "back"), btn("0", "0"), btn("确定", "ok", true)));
+    body.push(row(btn(t("返回"), "back"), btn("0", "0"), btn(t("确定"), "ok", true)));
   } else {
     devicesTab(body, s, list);
   }
-  ui.render({ title: "电视遥控", body, dialog: forgetDialog() });
+  ui.render({ title: t("电视遥控"), body, dialog: forgetDialog() });
 }
 
 // 返回键先关掉确认框。/ Back closes the confirmation first.

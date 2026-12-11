@@ -14,6 +14,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { t } from "./i18n.js";
 
 const QUICK_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
 // funnel：Tailscale Funnel，由 tos-funnel（host/tsfunnel，tsnet 写的小程序）在进程里加入 tailnet，公网 443 只转设备
@@ -96,13 +97,15 @@ export class Tunnel {
 
   // 改设置：token 为 undefined 时留着原来的，"" 清掉。/ Change settings: an undefined token keeps the old one, ""
   // clears it.
-  configure({ mode, token }) {
-    if (!MODES.includes(mode)) throw Object.assign(new Error("mode 只能是 off、quick、token 或 funnel"), { status: 400 });
+  // lang：报错用的语言（面板的）。/ lang: the language for errors (the panel's).
+  configure({ mode, token }, lang = "zh") {
+    if (!MODES.includes(mode)) throw Object.assign(new Error(t(lang, "mode 只能是 off、quick、token 或 funnel")), { status: 400 });
     const c = this.load();
     if (token !== undefined) c.token = String(token).trim();
     if (c.token && !/^[A-Za-z0-9_\-=.+/]{20,4096}$/.test(c.token))
-      throw Object.assign(new Error("隧道令牌看起来不对（Cloudflare 后台“安装连接器”里那一长串）"), { status: 400 });
-    if (mode === "token" && !c.token) throw Object.assign(new Error("先填隧道令牌"), { status: 400 });
+      throw Object.assign(new Error(t(lang, "隧道令牌看起来不对（Cloudflare 后台“安装连接器”里那一长串）")), { status: 400 });
+    if (mode === "token" && !c.token) throw Object.assign(new Error(t(lang, "先填隧道令牌")), { status: 400 });
+
     c.mode = mode;
     this.save(c);
     this.apply();

@@ -6,6 +6,12 @@
 // squares and stones come from a tile sheet in the package (app:assets/tiles.png, 32x32 tiles enlarged twice), and the
 // canvas refreshes only the square that changed. Needs firmware 0.0.12 (runtime 2).
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const N = 8;
 const CELL = 32;
 const SCALE = 2;
@@ -27,10 +33,10 @@ function draw() {
   // 最后一手画个框，好找。/ Box the last move so it is easy to spot.
   const last = stones[stones.length - 1];
   if (last) ops.push({ rect: [last.x * SIDE + 4, last.y * SIDE + 4, SIDE - 8, SIDE - 8], stroke: 0, width: 3 });
-  const next = stones.length % 2 ? "白方" : "黑方";
-  ops.push({ text: "第 " + (stones.length + 1) + " 手 · " + next + "走", px: 0, py: BOARD + 14, size: 28, gray: 0 });
+  const text = stones.length % 2 ? t("第 {n} 手 · 白方走", { n: stones.length + 1 }) : t("第 {n} 手 · 黑方走", { n: stones.length + 1 });
+  ops.push({ text, px: 0, py: BOARD + 14, size: 28, gray: 0 });
   ui.render({
-    title: "画布棋盘",
+    title: t("画布棋盘"),
     back: true,
     body: [{
       type: "canvas",
@@ -50,8 +56,8 @@ function draw() {
       },
     }],
     dock: [
-      { text: "撤销", icon: "refresh", onTap() { stones.pop(); storage.set("stones", stones); draw(); } },
-      { text: "清空", icon: "trash", onTap() { stones = []; storage.set("stones", stones); draw(); } },
+      { text: t("撤销"), icon: "refresh", onTap() { stones.pop(); storage.set("stones", stones); draw(); } },
+      { text: t("清空"), icon: "trash", onTap() { stones = []; storage.set("stones", stones); draw(); } },
     ],
   });
 }

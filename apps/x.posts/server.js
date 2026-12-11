@@ -16,6 +16,15 @@
 
 import { packImages } from "./pack.js";
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+// 暂停原因存进状态时保持中文（下面要按原文认“没登录”），用 N_ 标出来给提取工具，显示时再 tr。/ Pause reasons are
+// stored in Chinese (the "没登录" check below matches the original), marked with N_ for the extraction tool and run
+// through tr when shown.
+const N_ = (s) => s;
+
 const OPS = { foryou: "HomeTimeline", following: "HomeLatestTimeline" };
 const GAP = { foryou: 120, following: 60 };
 // 睡眠时段（HH:MM，可以跨午夜）和开关来自设置。/ The sleep window (HH:MM, may cross midnight) and its switch come from
@@ -171,10 +180,10 @@ function asleep() {
 
 async function check(page, ctx) {
   const path = new URL(page.url()).pathname;
-  if (path.startsWith("/account/access")) throw new Pause("X 账号被锁了，要在远程画面里处理");
+  if (path.startsWith("/account/access")) throw new Pause(N_("X 账号被锁了，要在远程画面里处理"));
   const out = /^\/(i\/flow\/login|login|logout)/.test(path) || path === "/";
   if (ctx) await ctx.kv.set("login", { ok: !out, t: Date.now() });
-  if (out) throw new Pause("X 没登录");
+  if (out) throw new Pause(N_("X 没登录"));
 }
 
 // 打开页面、收 GraphQL 回包、像人一样滚动。/ Open a page, collect GraphQL responses and scroll like a person.
@@ -207,22 +216,22 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
       }
     }
     await sleep(rand(1500, 4000));
-    if (limited && !bodies.length) throw new Pause("X 说请求太频繁（429）");
+    if (limited && !bodies.length) throw new Pause(N_("X 说请求太频繁（429）"));
     await page.goto("about:blank").catch(() => {});
     return bodies;
   }, { timeoutMs: budgetMs + 90000 });
 }
 
 async function guarded(ctx, st, fn) {
-  if (st.paused) throw fail("已暂停：" + st.paused + "。处理好后点“继续”", 503);
+  if (st.paused) throw fail(tr(ctx, "已暂停：{why}。处理好后点“继续”", { why: tr(ctx, st.paused) }), 503);
   try {
     return await fn();
   } catch (e) {
     if (!(e instanceof Pause)) throw e;
     st.paused = e.message;
     await save(ctx, st);
-    ctx.browser.needHuman(e.message + "。在远程画面里处理（登录用“去登录”），好了在设备上点“继续”。", { loginUrl: LOGIN });
-    throw fail("已暂停：" + e.message, 503);
+    ctx.browser.needHuman(tr(ctx, "{why}。在远程画面里处理（登录用“去登录”），好了在设备上点“继续”。", { why: tr(ctx, e.message) }), { loginUrl: LOGIN });
+    throw fail(tr(ctx, "已暂停：{why}", { why: tr(ctx, e.message) }), 503);
   }
 }
 
@@ -258,7 +267,7 @@ async function timelineRound(ctx, seg) {
 async function detailOf(ctx, id) {
   const st = await load(ctx);
   const p = st.posts[id];
-  if (!p) throw fail("没有这条帖子", 404);
+  if (!p) throw fail(tr(ctx, "没有这条帖子"), 404);
   const bodies = await guarded(ctx, st, () => capture(ctx, `https://x.com/i/status/${id}`, "TweetDetail", null, Math.floor(rand(3, 6)), 45000));
   const replies = [];
   for (const body of bodies) {
@@ -284,7 +293,7 @@ async function detailOf(ctx, id) {
 async function imagesOf(ctx, id) {
   const st = await load(ctx);
   const p = st.posts[id];
-  if (!p) throw fail("没有这条帖子", 404);
+  if (!p) throw fail(tr(ctx, "没有这条帖子"), 404);
   const imgs = [];
   imgs.push(...(await fetchAll(p.images, async (url) => {
     const r = await ctx.fetch(url, { headers: { "user-agent": "Mozilla/5.0" } });
@@ -349,7 +358,7 @@ const brief = (p) => ({
 export async function status(ctx) {
   useSettings(ctx);
   const st = await load(ctx);
-  return { paused: st.paused || "", last: st.last, running: ctx.isRunning("foryou") || ctx.isRunning("following"), asleep: asleep(), followingOn: followingOn(ctx) };
+  return { paused: st.paused ? tr(ctx, st.paused) : "", last: st.last, running: ctx.isRunning("foryou") || ctx.isRunning("following"), asleep: asleep(), followingOn: followingOn(ctx) };
 }
 
 
@@ -363,40 +372,42 @@ function page(ids, before, limit) {
 
 export async function feed(ctx, { seg = "foryou", limit = 50, before = "" } = {}) {
   useSettings(ctx);
-  if (!OPS[seg]) throw fail("分段不对", 400);
+  if (!OPS[seg]) throw fail(tr(ctx, "分段不对"), 400);
   const st = await load(ctx);
   const p = page(st[seg], before, Math.min(150, limit));
   return { seg, posts: p.slice.map((id) => st.posts[id]).filter(Boolean).map(brief), more: p.more, error: before ? "" : await takeError(ctx, seg) };
 }
 
 export async function refresh(ctx, { seg = "foryou" } = {}) {
-  if (!OPS[seg]) throw fail("分段不对", 400);
+  if (!OPS[seg]) throw fail(tr(ctx, "分段不对"), 400);
   useSettings(ctx);
   const st = await load(ctx);
-  if (st.paused) return { started: false, message: "已暂停：" + st.paused };
-  if (seg === "following" && !followingOn(ctx)) return { started: false, message: "“正在关注”在宿主的应用设置里关掉了" };
-  if (asleep()) return { started: false, message: `${SLEEP.start} 到 ${SLEEP.end} 不刷（防风控）` };
+  if (st.paused) return { started: false, message: tr(ctx, "已暂停：{why}", { why: tr(ctx, st.paused) }) };
+  if (seg === "following" && !followingOn(ctx)) return { started: false, message: tr(ctx, "“正在关注”在宿主的应用设置里关掉了") };
+  if (asleep()) return { started: false, message: tr(ctx, "{start} 到 {end} 不刷（防风控）", { start: SLEEP.start, end: SLEEP.end }) };
   const last = st.last[seg] || 0;
   if (last && Date.now() - last < GAP[seg] * 60000) {
-    return { started: false, message: "离上次太近，" + Math.ceil((last + GAP[seg] * 60000 - Date.now()) / 60000) + " 分钟后再刷（防风控）" };
+    return { started: false, message: tr(ctx, "离上次太近，{min} 分钟后再刷（防风控）", { min: Math.ceil((last + GAP[seg] * 60000 - Date.now()) / 60000) }) };
   }
   // 两个分段不同时刷。/ The two segments never run together.
-  if (ctx.isRunning("foryou") || ctx.isRunning("following")) return { started: false, message: "另一个分段正在刷，等它完" };
+  if (ctx.isRunning("foryou") || ctx.isRunning("following")) return { started: false, message: tr(ctx, "另一个分段正在刷，等它完") };
   job(ctx, seg, () => timelineRound(ctx, seg));
   return { started: true };
 }
 
 export async function note(ctx, { id } = {}) {
   useSettings(ctx);
-  if (!/^\d{1,25}$/.test(String(id))) throw fail("帖子编号不对", 400);
+  if (!/^\d{1,25}$/.test(String(id))) throw fail(tr(ctx, "帖子编号不对"), 400);
   const st = await load(ctx);
   const p = st.posts[id];
-  if (!p) throw fail("没有这条帖子", 404);
-  const text = p.text + (p.quote ? `\n\n// ${p.quote.user}：${p.quote.text}` : "") + (p.rtBy ? `\n\n🔁 ${p.rtBy} 转推` : "");
+  if (!p) throw fail(tr(ctx, "没有这条帖子"), 404);
+  const text = p.text + (p.quote ? `\n\n// ${p.quote.user}：${p.quote.text}` : "") + (p.rtBy ? "\n\n🔁 " + tr(ctx, "{user} 转推", { user: p.rtBy }) : "");
   if (p.detail) return { pending: false, post: { ...brief(p), text, comments: p.detail.replies, images: p.images.length } };
   const err = await takeError(ctx, "post:" + id);
-  // 回复取不到也先给正文。/ Without replies the text still comes.
-  if (err) return { pending: false, post: { ...brief(p), text: text + "\n\n（回复没取到：" + err + "）", comments: [], images: p.images.length } };
+  // 回复取不到也先给正文；noReplies 告诉设备别存（设备以前认文字里的“没取到”，翻译后认不出）。/ Without replies the
+  // text still comes; noReplies tells the device not to keep it (it used to look for "没取到" in the text, which
+  // translation hides).
+  if (err) return { pending: false, post: { ...brief(p), text: text + "\n\n" + tr(ctx, "（回复没取到：{err}）", { err }), comments: [], images: p.images.length, noReplies: true } };
   job(ctx, "post:" + id, () => detailOf(ctx, id));
   return { pending: true };
 }
@@ -451,14 +462,14 @@ export async function resume(ctx) {
 // Called by the host per manifest.schedule: one job each for For You and Following. The host keeps the interval and
 // sleep window; the two segments never run together, and a clash waits for the next time.
 export async function pull(ctx, { seg = "foryou" } = {}) {
-  if (!OPS[seg]) throw fail("分段不对", 400);
+  if (!OPS[seg]) throw fail(tr(ctx, "分段不对"), 400);
   useSettings(ctx);
   const st = await load(ctx);
-  if (st.paused) return { started: false, message: "已暂停：" + st.paused };
-  if (seg === "following" && !followingOn(ctx)) return { started: false, message: "“正在关注”关着" };
-  if (ctx.isRunning("foryou") || ctx.isRunning("following")) return { started: false, message: "另一个分段正在拉" };
+  if (st.paused) return { started: false, message: tr(ctx, "已暂停：{why}", { why: tr(ctx, st.paused) }) };
+  if (seg === "following" && !followingOn(ctx)) return { started: false, message: tr(ctx, "“正在关注”关着") };
+  if (ctx.isRunning("foryou") || ctx.isRunning("following")) return { started: false, message: tr(ctx, "另一个分段正在拉") };
   job(ctx, seg, () => timelineRound(ctx, seg));
-  return { started: true, message: "开始拉" + (seg === "following" ? "正在关注" : "为你推荐") };
+  return { started: true, message: seg === "following" ? tr(ctx, "开始拉正在关注") : tr(ctx, "开始拉为你推荐") };
 }
 
 /* ---- 登录和 Cookie / Sign-in and cookies ---- */
@@ -466,7 +477,7 @@ export async function pull(ctx, { seg = "foryou" } = {}) {
 // 把粘贴的 Cookie 变成浏览器能用的：Cookie-Editor 导出的 JSON、cookies.txt（Netscape 格式），或 "auth_token=…; ct0=…"。
 // Turn pasted cookies into browser cookies: Cookie-Editor JSON, cookies.txt (Netscape format) or "auth_token=...;
 // ct0=...".
-export function parseCookies(text) {
+export function parseCookies(text, ctx = {}) {
   const out = [];
   const add = (name, value, domain, path, expires, secure, httpOnly) => {
     name = String(name || "").trim();
@@ -483,7 +494,7 @@ export function parseCookies(text) {
     try {
       j = JSON.parse(t);
     } catch {
-      throw fail("JSON 看不懂", 400);
+      throw fail(tr(ctx, "JSON 看不懂"), 400);
     }
     for (const c of Array.isArray(j) ? j : j.cookies || []) add(c.name, c.value, c.domain, c.path, c.expirationDate || c.expires, c.secure, c.httpOnly);
   } else if (/\t/.test(t)) {
@@ -502,8 +513,8 @@ export function parseCookies(text) {
 }
 
 export async function importCookies(ctx, { values } = {}) {
-  const list = parseCookies(values && values.cookies);
-  if (!list.some((c) => c.name === "auth_token")) return { ok: false, message: "里面没有 auth_token，登录 Cookie 不全" };
+  const list = parseCookies(values && values.cookies, ctx);
+  if (!list.some((c) => c.name === "auth_token")) return { ok: false, message: tr(ctx, "里面没有 auth_token，登录 Cookie 不全") };
   await ctx.browser.use(async (page, context) => {
     await context.addCookies(list);
   });
@@ -514,7 +525,7 @@ export async function importCookies(ctx, { values } = {}) {
     await save(ctx, st);
     ctx.browser.done();
   }
-  return { message: "导入了 " + list.length + " 个 Cookie" };
+  return { message: tr(ctx, "导入了 {n} 个 Cookie", { n: list.length }) };
 }
 
 export async function signOut(ctx) {
@@ -522,11 +533,11 @@ export async function signOut(ctx) {
     for (const domain of [".x.com", "x.com", ".twitter.com", "twitter.com"]) await context.clearCookies({ domain }).catch(() => {});
   });
   await ctx.kv.set("login", { ok: false, t: Date.now() });
-  return { message: "已清掉宿主浏览器里的 X 登录" };
+  return { message: tr(ctx, "已清掉宿主浏览器里的 X 登录") };
 }
 
 export async function checkLogin(ctx) {
-  if (ctx.isRunning("login")) return { message: "正在检查" };
+  if (ctx.isRunning("login")) return { message: tr(ctx, "正在检查") };
   job(ctx, "login", () =>
     ctx.browser.use(async (page) => {
       await page.goto("https://x.com/home", { waitUntil: "domcontentloaded", timeout: 45000 });
@@ -535,39 +546,39 @@ export async function checkLogin(ctx) {
       await page.goto("about:blank").catch(() => {});
     }),
   );
-  return { message: "正在检查，过半分钟点“刷新”看结果" };
+  return { message: tr(ctx, "正在检查，过半分钟点“刷新”看结果") };
 }
 
 /* ---- 面板页 / Panel page ---- */
 
-const when = (t) => (t ? new Date(t).toLocaleString("zh-CN", { hour12: false }) : "从没有");
+const when = (ctx, t) => (t ? new Date(t).toLocaleString("zh-CN", { hour12: false }) : tr(ctx, "从没有"));
 
 export async function panel(ctx) {
   useSettings(ctx);
   const st = await load(ctx);
   const login = (await ctx.kv.get("login")) || null;
   const blocks = [];
-  blocks.push({ type: "section", text: "登录" });
+  blocks.push({ type: "section", text: tr(ctx, "登录") });
   if (st.paused) {
-    blocks.push({ type: "notice", text: "已暂停：" + st.paused + "。处理好后点“继续”。" });
-    blocks.push({ type: "button", text: "继续", primary: true, fn: "resume" });
+    blocks.push({ type: "notice", text: tr(ctx, "已暂停：{why}。处理好后点“继续”。", { why: tr(ctx, st.paused) }) });
+    blocks.push({ type: "button", text: tr(ctx, "继续"), primary: true, fn: "resume" });
   }
-  blocks.push({ type: "text", text: login ? (login.ok ? "已登录" : "没登录") + "（" + when(login.t) + " 看到的）" : "还没检查过。" });
+  blocks.push({ type: "text", text: login ? (login.ok ? tr(ctx, "已登录（{when} 看到的）", { when: when(ctx, login.t) }) : tr(ctx, "没登录（{when} 看到的）", { when: when(ctx, login.t) })) : tr(ctx, "还没检查过。") });
   blocks.push({
     type: "buttons",
     items: [
-      { text: "去登录", login: LOGIN, primary: !login || !login.ok },
-      { text: "检查登录", fn: "checkLogin" },
-      { text: "退出登录", danger: true, fn: "signOut", confirm: "清掉宿主浏览器里的 X 登录？以后要重新登录或导入 Cookie。" },
+      { text: tr(ctx, "去登录"), login: LOGIN, primary: !login || !login.ok },
+      { text: tr(ctx, "检查登录"), fn: "checkLogin" },
+      { text: tr(ctx, "退出登录"), danger: true, fn: "signOut", confirm: tr(ctx, "清掉宿主浏览器里的 X 登录？以后要重新登录或导入 Cookie。") },
     ],
   });
-  blocks.push({ type: "text", muted: true, text: "“去登录”在远程画面里打开 X 登录页，登录好点“登录好了”。登录不了（比如要手机验证）可以在电脑浏览器登录 X，用 Cookie-Editor 导出 Cookie 贴在下面。" });
-  blocks.push({ type: "input", key: "cookies", label: "导入 Cookie（Cookie-Editor 的 JSON、cookies.txt，或 auth_token=…; ct0=…）", multiline: true, secret: false });
-  blocks.push({ type: "button", text: "导入", fn: "importCookies" });
-  blocks.push({ type: "section", text: "状态" });
+  blocks.push({ type: "text", muted: true, text: tr(ctx, "“去登录”在远程画面里打开 X 登录页，登录好点“登录好了”。登录不了（比如要手机验证）可以在电脑浏览器登录 X，用 Cookie-Editor 导出 Cookie 贴在下面。") });
+  blocks.push({ type: "input", key: "cookies", label: tr(ctx, "导入 Cookie（Cookie-Editor 的 JSON、cookies.txt，或 auth_token=…; ct0=…）"), multiline: true, secret: false });
+  blocks.push({ type: "button", text: tr(ctx, "导入"), fn: "importCookies" });
+  blocks.push({ type: "section", text: tr(ctx, "状态") });
   blocks.push({
     type: "text",
-    text: `为你推荐上次：${when(st.last.foryou)}；正在关注上次：${when(st.last.following)}` + (followingOn(ctx) ? "" : "（正在关注已关）") + (asleep() ? `。现在是睡眠时段（${SLEEP.start}～${SLEEP.end}）。` : "。"),
+    text: tr(ctx, "为你推荐上次：{a}；正在关注上次：{b}", { a: when(ctx, st.last.foryou), b: when(ctx, st.last.following) }) + (followingOn(ctx) ? "" : tr(ctx, "（正在关注已关）")) + (asleep() ? tr(ctx, "。现在是睡眠时段（{start}～{end}）。", { start: SLEEP.start, end: SLEEP.end }) : tr(ctx, "。")),
   });
   return { blocks };
 }

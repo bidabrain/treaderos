@@ -98,7 +98,7 @@ typedef struct {
     int8_t learning;      ///< tos_bt_learn_t
     uint32_t passkey;     ///< 配对时要在对方核对的数（0 表示没有） / A number to check on the peer while pairing
                           ///< (0 for none)
-    char error[96];       ///< 最近一次失败的原因（空表示没有） / Why the last attempt failed (empty for none)
+    char error[160];      ///< 最近一次失败的原因（空表示没有） / Why the last attempt failed (empty for none)
 } tos_bt_state_t;
 
 /// 当遥控器时的状态。/ The state while acting as a remote.
@@ -109,7 +109,7 @@ typedef struct {
     bool ready;           ///< 对方已经订阅按键，可以发了 / The other device subscribed to keys; ready to send
     char peer[18];        ///< 对方地址 / The other device's address
     uint32_t passkey;     ///< 配对时要在对方核对的数（0 表示没有） / A number to check on the other device (0 for none)
-    char error[64];       ///< 最近一次失败的原因 / Why the last attempt failed
+    char error[128];      ///< 最近一次失败的原因 / Why the last attempt failed
     uint8_t pair_left;    ///< 配对新设备还开着几秒（0：只让配对过的设备连） / Seconds left for pairing a new device
                           ///< (0: only paired devices may connect)
 } tos_bt_remote_t;

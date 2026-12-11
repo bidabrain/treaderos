@@ -23,6 +23,15 @@
 // The API key is set on the host panel (Apps › Flights › Settings); keys from RapidAPI, API.Market or AeroDataBox itself
 // all work with the matching source chosen.
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+// 只做记号：状态和“实际 / 预计 / 预测”照旧给中文（缓存不分语言），设备上再按语言写。/ Marker only: the status and
+// "actual / expected / predicted" stay Chinese here (the cache is language-free) and the device writes them in its
+// language.
+const N_ = (s) => s;
+
 const TTL = 10 * 60e3;
 const MAX_CACHE = 60;
 
@@ -49,9 +58,9 @@ function fail(message, code = 502) {
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 
 const STATUS = {
-  Unknown: "状态未知", Expected: "计划", EnRoute: "飞行中", CheckIn: "值机中", Boarding: "登机中",
-  GateClosed: "停止登机", Departed: "已起飞", Delayed: "延误", Approaching: "即将到达", Arrived: "已到达",
-  Canceled: "已取消", Diverted: "备降", CanceledUncertain: "可能取消",
+  Unknown: N_("状态未知"), Expected: N_("计划"), EnRoute: N_("飞行中"), CheckIn: N_("值机中"), Boarding: N_("登机中"),
+  GateClosed: N_("停止登机"), Departed: N_("已起飞"), Delayed: N_("延误"), Approaching: N_("即将到达"), Arrived: N_("已到达"),
+  Canceled: N_("已取消"), Diverted: N_("备降"), CanceledUncertain: N_("可能取消"),
 };
 // 已经离开登机口的状态：起飞一侧的时间算“实际”。/ Statuses past the gate: departure times count as actual.
 const GONE = new Set(["Departed", "EnRoute", "Approaching", "Arrived", "Diverted"]);
@@ -82,9 +91,9 @@ function side(mv, gone, final) {
   const sched = when(mv?.scheduledTime);
   // 实际时间：已经发生的写“实际”，没发生的写“预计”；只有模型预测的写“预测”。/ The second time: "actual" once it
   // happened, "expected" before; a model prediction only says "predicted".
-  let second = when(mv?.revisedTime), kind = second ? (gone ? "实际" : "预计") : "";
-  if (!second && mv?.runwayTime && gone) { second = when(mv.runwayTime); kind = "实际"; }
-  if (!second && mv?.predictedTime && !final) { second = when(mv.predictedTime); kind = "预测"; }
+  let second = when(mv?.revisedTime), kind = second ? (gone ? N_("实际") : N_("预计")) : "";
+  if (!second && mv?.runwayTime && gone) { second = when(mv.runwayTime); kind = N_("实际"); }
+  if (!second && mv?.predictedTime && !final) { second = when(mv.predictedTime); kind = N_("预测"); }
   const late = sched && second && sched.utc && second.utc ? Math.round((second.utc - sched.utc) / 60e3) : null;
   return {
     code: str(a.iata) || str(a.icao) || "?",
@@ -126,10 +135,10 @@ export function shape(f) {
   };
 }
 
-async function call(ctx, path, bad = "航班号或日期不对") {
+async function call(ctx, path, bad) {
   const s = (ctx.settings && ctx.settings()) || {};
   const key = str(ctx.secret ? ctx.secret("apiKey") : s.apiKey);
-  if (!key) throw fail("还没填 AeroDataBox 的 API Key：在宿主面板“应用 › 航班 › 设置”里填", 400);
+  if (!key) throw fail(tr(ctx, "还没填 AeroDataBox 的 API Key：在宿主面板“应用 › 航班 › 设置”里填"), 400);
   const src = SOURCES[s.source] || SOURCES.rapidapi;
   let r;
   try {
@@ -138,12 +147,12 @@ async function call(ctx, path, bad = "航班号或日期不对") {
       signal: AbortSignal.timeout(25e3),
     });
   } catch (e) {
-    throw fail("连不上航班服务（" + String(e.message || e).slice(0, 60) + "）");
+    throw fail(tr(ctx, "连不上航班服务（{msg}）", { msg: String(e.message || e).slice(0, 60) }));
   }
   if (r.status === 204 || r.status === 404) return null;
   if (r.status === 401 || r.status === 403)
-    throw fail("航班服务不认这个 API Key：看看宿主面板里的 Key 和“来源”对不对、有没有订阅 AeroDataBox");
-  if (r.status === 429) throw fail("航班服务说请求太多：本月额度可能用完了，或者过一会儿再试");
+    throw fail(tr(ctx, "航班服务不认这个 API Key：看看宿主面板里的 Key 和“来源”对不对、有没有订阅 AeroDataBox"));
+  if (r.status === 429) throw fail(tr(ctx, "航班服务说请求太多：本月额度可能用完了，或者过一会儿再试"));
   if (r.status === 400) {
     // 带上 AeroDataBox 自己说的原因（{message}），方便看是哪里不对。/ Add AeroDataBox's own reason ({message}).
     let why = "";
@@ -151,14 +160,15 @@ async function call(ctx, path, bad = "航班号或日期不对") {
       const e = await r.json();
       why = str(e?.message || e?.title || e?.detail || (e?.errors && JSON.stringify(e.errors)));
     } catch {}
-    throw fail(bad + (why ? "（航班服务说：" + why.slice(0, 160) + "）" : ""), 400);
+    bad = bad || tr(ctx, "航班号或日期不对");
+    throw fail(why ? tr(ctx, "{msg}（航班服务说：{why}）", { msg: bad, why: why.slice(0, 160) }) : bad, 400);
   }
-  if (!r.ok) throw fail("航班服务出错（HTTP " + r.status + "）");
+  if (!r.ok) throw fail(tr(ctx, "航班服务出错（HTTP {status}）", { status: r.status }));
   let d;
   try {
     d = await r.json();
   } catch {
-    throw fail("航班服务的回复看不懂");
+    throw fail(tr(ctx, "航班服务的回复看不懂"));
   }
   return d;
 }
@@ -196,11 +206,11 @@ const offset = (day) => (Number.isInteger(day) && day >= -3 && day <= 14 ? day :
 
 export async function lookup(ctx, { number, date, day } = {}) {
   const no = flightNumber(number);
-  if (!no) throw fail("这不像航班号：写航空公司代码加数字，比如 MU5101、CA1501", 400);
+  if (!no) throw fail(tr(ctx, "这不像航班号：写航空公司代码加数字，比如 MU5101、CA1501"), 400);
   date = str(date);
   if (!date && offset(day) !== null) date = dayDate(day);
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw fail("日期不对", 400);
-  if (date && date < "2020") throw fail("日期不对：" + date + "（设备时钟可能还没对上）", 400);
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw fail(tr(ctx, "日期不对"), 400);
+  if (date && date < "2020") throw fail(tr(ctx, "日期不对：{date}（设备时钟可能还没对上）", { date }), 400);
   return cached(ctx, no + "_" + (date || "near"), async () => {
     const path = "/flights/Number/" + encodeURIComponent(no) + (date ? "/" + date + "?dateLocalRole=Departure" : "");
     const list = await call(ctx, path);
@@ -246,14 +256,14 @@ async function airportInfo(ctx, code) {
 
 export async function route(ctx, { from, to, date, day, part } = {}) {
   const a = airportCode(from), b = airportCode(to);
-  if (!a || !b) throw fail("机场写三字码，比如 SHA、PEK（也认四个字母的 ICAO 代码）", 400);
-  if (a === b) throw fail("出发和到达是同一个机场", 400);
+  if (!a || !b) throw fail(tr(ctx, "机场写三字码，比如 SHA、PEK（也认四个字母的 ICAO 代码）"), 400);
+  if (a === b) throw fail(tr(ctx, "出发和到达是同一个机场"), 400);
   date = str(date);
   // 相对的日子按出发机场当地算（时区随机场名一起记着）。/ A relative day counts in the departure airport's own time
   // zone (kept with its name).
   if (!date && offset(day) !== null) date = dayDate(day, (await airportInfo(ctx, a)).timeZone);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw fail("日期不对", 400);
-  if (date < "2020") throw fail("日期不对：" + date + "（设备时钟可能还没对上）", 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw fail(tr(ctx, "日期不对"), 400);
+  if (date < "2020") throw fail(tr(ctx, "日期不对：{date}（设备时钟可能还没对上）", { date }), 400);
   const spans = PARTS[part] || PARTS.day;
   return cached(ctx, "route_" + a + "_" + b + "_" + date + "_" + (PARTS[part] ? part : "day"), async () => {
     const seen = new Set(), flights = [];
@@ -261,7 +271,7 @@ export async function route(ctx, { from, to, date, day, part } = {}) {
     for (const [t0, t1] of spans) {
       const path = "/flights/airports/" + codeType(a) + "/" + a + "/" + date + "T" + t0 + "/" + date + "T" + t1 +
         "?direction=Departure&withLeg=true&withCodeshared=false&withCargo=false&withPrivate=false&withLocation=false";
-      const board = await call(ctx, path, "机场代码或日期不对");
+      const board = await call(ctx, path, tr(ctx, "机场代码或日期不对"));
       for (const f of board?.departures || []) {
         const to = f?.arrival?.airport;
         if (!to || (str(to.iata) !== b && str(to.icao) !== b)) continue;

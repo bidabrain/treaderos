@@ -1,8 +1,8 @@
 {
   "id": "demo.board",
-  "name": { "zh": "画布棋盘", "en": "Canvas Board" },
+  "name": { "zh": "画布棋盘", "en": "Canvas Board", "ja": "キャンバス盤", "ko": "캔버스 바둑판" },
   "description": { "zh": "画布积木的示例：8×8 棋盘，点格子轮流放黑白子，可以撤销和清空；需要固件 0.0.12", "en": "A canvas block example: an 8x8 board where taps place black and white stones in turn, with undo and clear; needs firmware 0.0.12" },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "grid",
   "runtime": 2,
   "permissions": ["storage"],

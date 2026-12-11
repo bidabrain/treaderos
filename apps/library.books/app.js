@@ -12,6 +12,12 @@
 // EPUB's own cover, made here in the background with fs.makeCover one by one); with neither the grid shows a text
 // cover. Reading positions are kept per file name in the app's data. Device only; no host.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 let pos = storage.get("pos", {});       // 文件名 → {chapter, offset, pct, px, t} / file name → position
 let sort = storage.get("sort", 0);      // 0 最近 1 书名 / 0 recent 1 title
 let grid = storage.get("grid", true);   // 封面网格 / Cover grid
@@ -31,7 +37,7 @@ let covers = new Set(storage.get("covers", []));   // books/.covers/ 里有的�
 const GROUP = 120;
 let group = 0;
 
-const SORTS = ["最近读的", "书名"];
+const SORTS = [N_("最近读的"), N_("书名")];
 
 function save() {
   storage.set("pos", pos);
@@ -145,14 +151,14 @@ function sortBy(arr, keyOf) {
 
 function progress(b) {
   const p = pos[b.file];
-  return p ? (p.pct >= 100 ? "读完" : p.pct + "%") : "未读";
+  return p ? (p.pct >= 100 ? t("读完") : p.pct + "%") : t("未读");
 }
 
 // 固件拒绝过长路径时抛 bad path：旧固件限 160 字节（约 50 个汉字），新固件放宽到一百多个汉字。/ The firmware throws
 // "bad path" for an over-long path: older firmware caps it at 160 bytes (about 50 Chinese characters), newer firmware
 // allows over a hundred.
 function why(e) {
-  return /bad path/.test(e && e.message) ? "文件名太长。把文件名改短一点再试，或者先升级固件" : (e && e.message) || "未知原因";
+  return /bad path/.test(e && e.message) ? t("文件名太长。把文件名改短一点再试，或者先升级固件") : (e && e.message) || t("未知原因");
 }
 
 async function open(b) {
@@ -169,7 +175,7 @@ async function open(b) {
       save();
     },
   }).catch((e) => ({ error: why(e) }));
-  if (r.error) note = "打不开《" + b.title + "》：" + r.error;
+  if (r.error) note = t("打不开《{title}》：{error}", { title: b.title, error: r.error });
   else {
     pos[b.file] = { ...r, t: Date.now() };
     storage.set("px", r.px);
@@ -180,7 +186,7 @@ async function open(b) {
 }
 
 async function search() {
-  const q = await ui.keyboard({ title: "搜书名", value: query, placeholder: "书名里的字" });
+  const q = await ui.keyboard({ title: t("搜书名"), value: query, placeholder: t("书名里的字") });
   if (q !== null) {
     query = q;
     group = 0;
@@ -191,8 +197,8 @@ async function search() {
 // Wi-Fi 传书：系统传文件页，手机把 TXT / EPUB 传进 books/。/ Wi-Fi transfer: the system page takes TXT / EPUB into
 // books/ from a phone.
 async function wifi() {
-  const r = await ui.transfer({ title: "Wi-Fi 传书", folders: [{ path: "books:", label: "书", exts: [".txt", ".epub"] }] });
-  note = r.count ? "收到 " + r.count + " 本书" : "";
+  const r = await ui.transfer({ title: t("Wi-Fi 传书"), folders: [{ path: "books:", label: t("书"), exts: [".txt", ".epub"] }] });
+  note = r.count ? t("收到 {n} 本书", { n: r.count }) : "";
   scan();
   draw();
   makeCovers();
@@ -212,25 +218,25 @@ function draw(nav) {
   if (group >= groups) group = groups - 1;
   const from = group * GROUP;
   const list = all.slice(from, from + GROUP);
-  const range = (g) => "第 " + (g * GROUP + 1) + "–" + Math.min(all.length, (g + 1) * GROUP) + " 本";
+  const range = (g) => t("第 {from}–{to} 本", { from: g * GROUP + 1, to: Math.min(all.length, (g + 1) * GROUP) });
   const body = [];
   if (note) body.push({ type: "text", text: note });
   // 继续阅读：最近读过的那本。/ Continue: the book read most recently.
   let last = null;
   for (const b of books) if (pos[b.file] && (!last || (pos[b.file].t || 0) > (pos[last.file].t || 0))) last = b;
   if (last && !query && !manage) {
-    body.push({ type: "section", text: "继续阅读" });
+    body.push({ type: "section", text: t("继续阅读") });
     body.push({ type: "row", text: last.title, value: pos[last.file].pct + "%", chevron: true, onTap() { open(last); } });
   }
-  body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; group = 0; save(); draw(true); } });
-  if (query) body.push({ type: "row", text: "搜索：" + query, value: "清除", onTap() { query = ""; group = 0; draw(true); } });
-  body.push({ type: "section", text: (manage ? "点一本删除 · " : "") + all.length + " 本" + (groups > 1 ? " · " + range(group) : "") });
-  if (group > 0) body.push({ type: "row", text: "上一组", value: range(group - 1), onTap() { group--; draw(true); } });
-  if (!books.length) body.push({ type: "text", text: "卡上的 books 文件夹里还没有书。点下面的“Wi-Fi 传书”用手机传，或者用番茄书库、微信读书下载，也可以用电脑拷进去。" });
+  body.push({ type: "tabs", items: SORTS.map((x) => t(x)), value: sort, onChange(i) { sort = i; group = 0; save(); draw(true); } });
+  if (query) body.push({ type: "row", text: t("搜索：{q}", { q: query }), value: t("清除"), onTap() { query = ""; group = 0; draw(true); } });
+  body.push({ type: "section", text: (manage ? t("点一本删除") + " · " : "") + t("{n} 本", { n: all.length }) + (groups > 1 ? " · " + range(group) : "") });
+  if (group > 0) body.push({ type: "row", text: t("上一组"), value: range(group - 1), onTap() { group--; draw(true); } });
+  if (!books.length) body.push({ type: "text", text: t("卡上的 books 文件夹里还没有书。点下面的“Wi-Fi 传书”用手机传，或者用番茄书库、微信读书下载，也可以用电脑拷进去。") });
   if (grid) {
     body.push({
       type: "grid",
-      cells: list.map((b) => ({ text: b.title, badge: manage ? "删除" : progress(b), image: coverOf(b), onTap() { tap(b); } })),
+      cells: list.map((b) => ({ text: b.title, badge: manage ? t("删除") : progress(b), image: coverOf(b), onTap() { tap(b); } })),
     });
   } else {
     for (const b of list)
@@ -238,18 +244,18 @@ function draw(nav) {
         type: "row",
         text: b.title,
         sub: (b.epub ? "EPUB" : "TXT") + " · " + size(b.size),
-        value: manage ? "删除" : progress(b),
+        value: manage ? t("删除") : progress(b),
         onTap() { tap(b); },
       });
   }
-  if (group < groups - 1) body.push({ type: "row", text: "下一组", value: range(group + 1), chevron: true, onTap() { group++; draw(true); } });
+  if (group < groups - 1) body.push({ type: "row", text: t("下一组"), value: range(group + 1), chevron: true, onTap() { group++; draw(true); } });
   const dialog = confirm && {
-    title: "删掉《" + confirm.title + "》？",
-    text: "从卡上的 books 文件夹删掉这个文件和它的封面，删了找不回来。番茄书库、微信读书里还能重新下载。",
+    title: t("删掉《{title}》？", { title: confirm.title }),
+    text: t("从卡上的 books 文件夹删掉这个文件和它的封面，删了找不回来。番茄书库、微信读书里还能重新下载。"),
     buttons: [
-      { text: "取消", onTap() { confirm = null; draw(); } },
+      { text: t("取消"), onTap() { confirm = null; draw(); } },
       {
-        text: "删除",
+        text: t("删除"),
         primary: true,
         onTap() {
           const b = confirm;
@@ -263,11 +269,11 @@ function draw(nav) {
             err = why(e);
           }
           if (!gone) {
-            note = "没删掉《" + b.title + "》" + (err ? "：" + err : "");
+            note = err ? t("没删掉《{title}》：{err}", { title: b.title, err }) : t("没删掉《{title}》", { title: b.title });
             draw();
             return;
           }
-          note = "已删除《" + b.title + "》";
+          note = t("已删除《{title}》", { title: b.title });
           removeCovers(b);
           books = books.filter((x) => x.file !== b.file);
           delete pos[b.file];
@@ -279,14 +285,14 @@ function draw(nav) {
     ],
   };
   ui.render({
-    title: "书架",
+    title: t("书架"),
     back: true,
     body,
     dock: [
-      { text: "搜索", icon: "search", onTap: search },
-      { text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; save(); draw(); } },
-      { text: "Wi-Fi 传书", icon: "wifi", onTap: wifi },
-      { text: manage ? "删完了" : "删书", icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
+      { text: t("搜索"), icon: "search", onTap: search },
+      { text: grid ? t("列表") : t("封面"), icon: grid ? "list" : "grid", onTap() { grid = !grid; save(); draw(); } },
+      { text: t("Wi-Fi 传书"), icon: "wifi", onTap: wifi },
+      { text: manage ? t("删完了") : t("删书"), icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
     ],
     dialog,
   }, nav ? { nav: true } : undefined);

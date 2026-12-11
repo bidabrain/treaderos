@@ -6,33 +6,41 @@
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HttpError, json, readJson, router, sendFile } from "./http.js";
+import { normLang, t } from "./i18n.js";
 
 const ID = "(?<id>[a-z0-9_.-]{3,64})";
 const SHORT = "(?<short>[0-9a-f]{16})";
 
+// 设备请求的语言（设备的系统语言）；手机上传页按手机浏览器的 Accept-Language。/ A device request's language (the
+// device's system language); the phone upload page follows the phone browser's Accept-Language.
+const devLang = (req) => normLang(req.headers["x-device-lang"]);
+const phoneLang = (req) => normLang(req.headers["accept-language"]);
+
 // 手机上传页：一个文件选择、一个进度条，传完说一句。/ The phone upload page: a file picker, a progress bar and a word
 // when done.
-function uploadPage(title, exts, maxMB) {
+function uploadPage(title, exts, maxMB, lang = "zh") {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title || "上传")}</title><style>
+  // 放进脚本里的字符串（带引号）。/ A string for the inline script (quotes included).
+  const js = (s) => JSON.stringify(s).replace(/</g, "\\u003c");
+  return `<!doctype html><html lang="${lang === "zh" ? "zh-CN" : lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title || t(lang, "上传"))}</title><style>
 body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;padding:24px 18px;background:#f4f4f0;color:#1b1c19}
 h1{font-size:22px;margin:0 0 8px}p{color:#5d6159;font-size:14px;line-height:1.7}
 label{display:block;border:2px dashed #9a9d94;border-radius:10px;padding:28px 12px;text-align:center;margin:18px 0;background:#fff}
 input{display:none}button{width:100%;padding:14px;border:0;border-radius:10px;background:#1b1c19;color:#fff;font-size:16px}
 button:disabled{opacity:.4}progress{width:100%;height:14px;margin-top:16px}#msg{margin-top:12px;font-size:15px}
-</style></head><body><h1>${esc(title || "上传文件")}</h1>
-<p>选一个 ${esc(exts.join(" / "))} 文件（最大 ${maxMB} MB）传给宿主。这个页面只能用一次，传完就关掉。</p>
-<label id="pick">点这里选文件<input id="f" type="file" accept="${esc(exts.join(","))}"></label>
-<button id="go" disabled>上传</button><progress id="bar" max="100" value="0" hidden></progress><div id="msg"></div>
+</style></head><body><h1>${esc(title || t(lang, "上传文件"))}</h1>
+<p>${esc(t(lang, "选一个 {exts} 文件（最大 {max} MB）传给宿主。这个页面只能用一次，传完就关掉。", { exts: exts.join(" / "), max: maxMB }))}</p>
+<label id="pick">${esc(t(lang, "点这里选文件"))}<input id="f" type="file" accept="${esc(exts.join(","))}"></label>
+<button id="go" disabled>${esc(t(lang, "上传"))}</button><progress id="bar" max="100" value="0" hidden></progress><div id="msg"></div>
 <script>
 const f=document.getElementById("f"),go=document.getElementById("go"),bar=document.getElementById("bar"),msg=document.getElementById("msg");
-f.onchange=()=>{const x=f.files[0];document.getElementById("pick").firstChild.textContent=x?x.name:"点这里选文件";go.disabled=!x;};
-go.onclick=()=>{const x=f.files[0];if(!x)return;go.disabled=true;bar.hidden=false;msg.textContent="正在上传…";
+f.onchange=()=>{const x=f.files[0];document.getElementById("pick").firstChild.textContent=x?x.name:${js(t(lang, "点这里选文件"))};go.disabled=!x;};
+go.onclick=()=>{const x=f.files[0];if(!x)return;go.disabled=true;bar.hidden=false;msg.textContent=${js(t(lang, "正在上传…"))};
 const r=new XMLHttpRequest();r.open("POST",location.pathname+"?name="+encodeURIComponent(x.name));
-r.upload.onprogress=(e)=>{if(e.lengthComputable){bar.value=e.loaded*100/e.total;msg.textContent="已上传 "+Math.round(e.loaded/1048576)+" / "+Math.round(e.total/1048576)+" MB";}};
-r.onload=()=>{let j={};try{j=JSON.parse(r.responseText)}catch(e){}msg.textContent=r.status===200?(j.message||"传好了，回到设备上看进度"):"没传成："+(j.error||(r.status===413?"文件太大。从外网（隧道）传一次最多 100 MB，连上和宿主同一个 Wi-Fi 再扫码传":r.status));};
-r.onerror=()=>{msg.textContent="网络断了，重新扫码再传";go.disabled=false;};r.send(x);};
+r.upload.onprogress=(e)=>{if(e.lengthComputable){bar.value=e.loaded*100/e.total;msg.textContent=${js(t(lang, "已上传 "))}+Math.round(e.loaded/1048576)+" / "+Math.round(e.total/1048576)+" MB";}};
+r.onload=()=>{let j={};try{j=JSON.parse(r.responseText)}catch(e){}msg.textContent=r.status===200?(j.message||${js(t(lang, "传好了，回到设备上看进度"))}):${js(t(lang, "没传成："))}+(j.error||(r.status===413?${js(t(lang, "文件太大。从外网（隧道）传一次最多 100 MB，连上和宿主同一个 Wi-Fi 再扫码传"))}:r.status));};
+r.onerror=()=>{msg.textContent=${js(t(lang, "网络断了，重新扫码再传"))};go.disabled=false;};r.send(x);};
 </script></body></html>`;
 }
 
@@ -43,8 +51,8 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
   function uploadToken(id, token) {
     try {
       const all = JSON.parse(readFileSync(join(uploadsDir(id), "tokens.json"), "utf8"));
-      const t = all[token];
-      return t && t.expires > Date.now() ? t : null;
+      const tok = all[token];
+      return tok && tok.expires > Date.now() ? tok : null;
     } catch {
       return null;
     }
@@ -61,13 +69,13 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
   function auth(req) {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization || "");
     const d = m && devices.auth(m[1]);
-    if (!d) throw new HttpError(401, "设备未配对或令牌无效 / not paired");
+    if (!d) throw new HttpError(401, t(devLang(req), "设备未配对或令牌无效 / not paired"));
     return d;
   }
 
-  function app(id) {
+  function app(id, lang) {
     const cur = store.current(id);
-    if (!cur || cur.disabled) throw new HttpError(404, "没有这个应用 / no such app");
+    if (!cur || cur.disabled) throw new HttpError(404, t(lang, "没有这个应用 / no such app"));
     return cur;
   }
 
@@ -86,7 +94,7 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
     ["POST", /^\/v1\/pair\/start$/, async (req, res) => {
       const body = await readJson(req);
       const r = devices.start(body.name, body.model);
-      if (!r) throw new HttpError(429, "等待批准的配对太多 / too many pending pairings");
+      if (!r) throw new HttpError(429, t(devLang(req), "等待批准的配对太多 / too many pending pairings"));
       logs.add("_host", "info", `pairing requested by ${body.name || "device"} (code ${r.code})`);
       json(res, 200, r);
     }],
@@ -117,7 +125,7 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
     // 一样新回 304，只传内容不传代码。/ 304 when up to date: content travels, code does not.
     ["GET", new RegExp(`^/v1/apps/${ID}/manifest$`), async (req, res, p) => {
       auth(req);
-      const cur = app(p.id);
+      const cur = app(p.id, devLang(req));
       const etag = `"${cur.short}"`;
       const headers = { ETag: etag, "X-Tos-Hash": cur.hash, "X-Tos-Signature": cur.signature };
       if ((req.headers["if-none-match"] || "").split(",").map((s) => s.trim()).includes(etag)) {
@@ -130,7 +138,7 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
     ["GET", new RegExp(`^/v1/apps/${ID}/pkg/${SHORT}\\.tpk$`), async (req, res, p) => {
       auth(req);
       const v = store.version(p.id, p.short);
-      if (!v) throw new HttpError(404, "没有这个版本 / no such version");
+      if (!v) throw new HttpError(404, t(devLang(req), "没有这个版本 / no such version"));
       sendFile(req, res, store.pkgPath(p.id, p.short), "application/zip", {
         "X-Tos-Hash": v.hash,
         "X-Tos-Signature": v.signature,
@@ -143,11 +151,11 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
     // the host no longer has that version.
     ["POST", new RegExp(`^/v1/apps/${ID}/call/(?<fn>[A-Za-z_$][\\w$]{0,63})$`), async (req, res, p) => {
       const dev = auth(req);
-      const cur = app(p.id);
+      const cur = app(p.id, devLang(req));
       const short = String(req.headers["x-app-hash"] || cur.short).slice(0, 16);
       const v = store.version(p.id, short);
       if (!v) return json(res, 409, { error: "update", current: cur.short });
-      if (!v.hasServer) throw new HttpError(404, "这个应用没有服务器部分 / app has no server.js");
+      if (!v.hasServer) throw new HttpError(404, t(devLang(req), "这个应用没有服务器部分 / app has no server.js"));
       const body = await readJson(req, 1024 * 1024);
       // 设备连宿主用的地址（局域网或外网隧道），给应用拼手机能打开的链接。/ The address the device reached the host
       // by (LAN or tunnel), for apps building links a phone can open.
@@ -172,23 +180,26 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
     // 手机上传：口令就是凭证（一次性、会过期），不要设备令牌。/ Phone uploads: the token is the credential (one-time,
     // expiring); no device token needed.
     ["GET", new RegExp(`^/v1/apps/${ID}/up/(?<token>[0-9a-f]{32})$`), async (req, res, p) => {
-      const t = uploadToken(p.id, p.token);
-      if (!t) {
+      const tok = uploadToken(p.id, p.token);
+      const lang = phoneLang(req);
+      if (!tok) {
         res.writeHead(410, { "Content-Type": "text/html; charset=utf-8" });
-        return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><p style="font:16px sans-serif;padding:24px">这个上传链接已经用过或过期了，在设备上重新打开上传页扫码。</p>');
+        return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><p style="font:16px sans-serif;padding:24px">' +
+          t(lang, "这个上传链接已经用过或过期了，在设备上重新打开上传页扫码。") + "</p>");
       }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-      res.end(uploadPage(t.title, t.exts, Math.round(t.maxBytes / 1048576)));
+      res.end(uploadPage(tok.title, tok.exts, Math.round(tok.maxBytes / 1048576), lang));
     }],
     ["POST", new RegExp(`^/v1/apps/${ID}/up/(?<token>[0-9a-f]{32})$`), async (req, res, p) => {
-      const cur = app(p.id);
-      const t = uploadToken(p.id, p.token);
-      if (!t) throw new HttpError(410, "上传链接已经用过或过期了");
+      const lang = phoneLang(req);
+      const cur = app(p.id, lang);
+      const tok = uploadToken(p.id, p.token);
+      if (!tok) throw new HttpError(410, t(lang, "上传链接已经用过或过期了"));
       const name = String(new URL(req.url, "http://x").searchParams.get("name") || "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").slice(0, 120);
       const ext = (name.match(/\.[A-Za-z0-9]{1,8}$/) || [""])[0].toLowerCase();
-      if (!name || !t.exts.includes(ext)) throw new HttpError(400, "只能传 " + t.exts.join(" / ") + " 文件");
+      if (!name || !tok.exts.includes(ext)) throw new HttpError(400, t(lang, "只能传 {exts} 文件", { exts: tok.exts.join(" / ") }));
       const declared = Number(req.headers["content-length"] || 0);
-      if (declared > t.maxBytes) throw new HttpError(413, "文件太大（最大 " + Math.round(t.maxBytes / 1048576) + " MB）");
+      if (declared > tok.maxBytes) throw new HttpError(413, t(lang, "文件太大（最大 {max} MB）", { max: Math.round(tok.maxBytes / 1048576) }));
       dropToken(p.id, p.token);   // 一次性：开始收就作废 / One-time: void once receiving starts
       mkdirSync(uploadsDir(p.id), { recursive: true });
       const part = join(uploadsDir(p.id), p.token + ".part");
@@ -199,10 +210,10 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
           const out = createWriteStream(part);
           req.on("data", (chunk) => {
             size += chunk.length;
-            if (size > t.maxBytes) {
+            if (size > tok.maxBytes) {
               req.destroy();
               out.destroy();
-              reject(new HttpError(413, "文件太大"));
+              reject(new HttpError(413, t(lang, "文件太大")));
               return;
             }
             if (!out.write(chunk)) {
@@ -212,7 +223,7 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
           });
           req.on("end", () => out.end(resolve));
           req.on("error", reject);
-          req.on("aborted", () => reject(new HttpError(400, "上传断了")));
+          req.on("aborted", () => reject(new HttpError(400, t(lang, "上传断了"))));
           out.on("error", reject);
         });
         renameSync(part, done);
@@ -222,8 +233,8 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
       }
       logs.add(p.id, "info", `upload received: ${name} (${Math.round(size / 1048576)} MB)`);
       try {
-        const result = await runner.call(p.id, cur.short, t.fn, { file: "uploads/" + p.token + ext, name, size }, { id: "upload", name: "手机" }, "upload");
-        json(res, 200, { ok: true, message: (result && result.message) || "传好了，回到设备上看进度" });
+        const result = await runner.call(p.id, cur.short, tok.fn, { file: "uploads/" + p.token + ext, name, size }, { id: "upload", name: "手机" }, "upload", lang);
+        json(res, 200, { ok: true, message: (result && result.message) || t(lang, "传好了，回到设备上看进度") });
       } catch (e) {
         json(res, e.status || 500, { error: e.message });
       }
@@ -231,8 +242,9 @@ export function deviceApi({ store, devices, runner, keys, logs, lan }) {
 
     ["GET", new RegExp(`^/v1/apps/${ID}/blob/(?<sha>[0-9a-f]{64})$`), async (req, res, p) => {
       auth(req);
-      app(p.id);
+      app(p.id, devLang(req));
       const file = join(store.dataDir(p.id), "blobs", p.sha);
+
       const typeFile = file + ".type";
       const type = existsSync(typeFile) ? readFileSync(typeFile, "utf8") : "application/octet-stream";
       sendFile(req, res, file, type, { "Cache-Control": "private, max-age=31536000, immutable" });

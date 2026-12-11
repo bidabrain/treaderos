@@ -4,6 +4,11 @@
 // Minimal HTTP helpers: routing, JSON, request bodies and file downloads with Range. Node built-ins only.
 
 import { createReadStream, statSync } from "node:fs";
+import { normLang, t } from "./i18n.js";
+
+// 请求的语言：面板的 x-panel-lang 或设备的 x-device-lang。/ A request's language: the panel's x-panel-lang or the
+// device's x-device-lang.
+const reqLang = (req) => normLang(req.headers?.["x-panel-lang"] || req.headers?.["x-device-lang"]);
 
 export class HttpError extends Error {
   constructor(status, message, extra) {
@@ -24,7 +29,7 @@ export async function readBody(req, limit) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw new HttpError(413, "请求太大 / request too large");
+    if (size > limit) throw new HttpError(413, t(reqLang(req), "请求太大 / request too large"));
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -36,7 +41,8 @@ export async function readJson(req, limit = 256 * 1024) {
   try {
     return JSON.parse(body.toString("utf8"));
   } catch {
-    throw new HttpError(400, "请求体不是 JSON / body is not JSON");
+    throw new HttpError(400, t(reqLang(req), "请求体不是 JSON / body is not JSON"));
+
   }
 }
 

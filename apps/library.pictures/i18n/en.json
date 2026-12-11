@@ -1,0 +1,10 @@
+{
+ "其它": "Other",
+ "打不开：{error}": "Can't open: {error}",
+ "Wi-Fi 传图": "Wi-Fi transfer",
+ "图片": "Pictures",
+ "收到 {n} 张图": "Received {n} pictures",
+ "点一张整屏看，左右翻页；按住一张可以删除或设成锁屏壁纸。": "Tap a picture to view it full screen and swipe to turn; hold one to delete it or set it as the lock-screen wallpaper.",
+ "卡上的 pictures 文件夹里还没有图。在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。": "No pictures in the pictures folder on the card yet. Tap \"Save image\" while viewing pictures in Xiaohongshu, Weibo or X, or copy JPEG and PNG files over from a computer.",
+ "图库": "Gallery"
+}

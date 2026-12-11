@@ -47,7 +47,7 @@ typedef struct {
     char host[160];
     bool paired;            ///< 有令牌 / Holds a token
     bool online;            ///< Wi-Fi 现在连着 / Wi-Fi is up right now
-    char last_error[96];    ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
+    char last_error[160];   ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
     int scale;              ///< config.json 里的显示大小，0 没设 / Display size in config.json, 0 when unset
     char wallpaper[200];    ///< 锁屏壁纸，pictures/ 下的相对路径，空是不用 / Lock wallpaper under pictures/, empty for none
     int lock_idle;          ///< 不碰几分钟自动锁屏，0 从不（没设是 2）/ Minutes idle before an automatic lock, 0 never (2 when unset)
@@ -157,7 +157,7 @@ typedef struct {
     char* body;             ///< 响应体（PSRAM，以 0 结尾，调用方 tos_net_free）/ Body (PSRAM, NUL-terminated; caller frees)
     size_t len;
     char hash[72];          ///< X-Tos-Hash
-    char error[96];         ///< 失败原因（给人看）/ Why it failed (for people)
+    char error[160];        ///< 失败原因（给人看）/ Why it failed (for people)
 } tos_net_result_t;
 
 /// 排一个请求，返回编号（失败返回 0）。字符串都会复制。/ Queue a request and return its id (0 on failure). Strings

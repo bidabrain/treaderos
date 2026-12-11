@@ -9,6 +9,12 @@
 // make it the lock wallpaper or delete it (the system reading page shows the menu and confirms a delete). Device only;
 // no host.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const PIC = /\.(jpe?g|png)$/i;
 let album = null; // 打开的相册 {name, dir, files} / The open album
 let albums = [];
@@ -56,7 +62,7 @@ function scan() {
   }
   albums = sortBy(albums, (a) => natKey(a.name));
   const loose = pics("");
-  if (loose.length) albums.push({ name: "其它", dir: "", files: loose });
+  if (loose.length) albums.push({ name: t("其它"), dir: "", files: loose });
   if (album) album = albums.find((a) => a.dir === album.dir) || null;
 }
 
@@ -66,7 +72,7 @@ function path(a, f) {
 
 async function view(a, i) {
   const r = await ui.read({ src: "pictures:" + a.dir, offset: i });
-  note = r.error ? "打不开：" + r.error : "";
+  note = r.error ? t("打不开：{error}", { error: r.error }) : "";
   // 看图时可能删了图，重新列一遍；相册删空了回到首页。/ Pictures may have been deleted while viewing: list again;
   // an emptied album goes back home.
   scan();
@@ -76,8 +82,8 @@ async function view(a, i) {
 // Wi-Fi 传图：系统传文件页，手机把 JPEG / PNG 传进 pictures/（算在“其它”相册）。/ Wi-Fi transfer: the system page
 // takes JPEG / PNG into pictures/ from a phone (the "其它" album).
 async function wifi() {
-  const r = await ui.transfer({ title: "Wi-Fi 传图", folders: [{ path: "pictures:", label: "图片", exts: [".jpg", ".jpeg", ".png"] }] });
-  note = r.count ? "收到 " + r.count + " 张图" : "";
+  const r = await ui.transfer({ title: t("Wi-Fi 传图"), folders: [{ path: "pictures:", label: t("图片"), exts: [".jpg", ".jpeg", ".png"] }] });
+  note = r.count ? t("收到 {n} 张图", { n: r.count }) : "";
   scan();
   draw();
 }
@@ -86,7 +92,7 @@ function draw() {
   const body = [];
   if (note) body.push({ type: "text", text: note });
   if (album) {
-    body.push({ type: "text", text: "点一张整屏看，左右翻页；按住一张可以删除或设成锁屏壁纸。" });
+    body.push({ type: "text", text: t("点一张整屏看，左右翻页；按住一张可以删除或设成锁屏壁纸。") });
     body.push({
       type: "grid",
       cells: album.files.map((f, i) => ({ text: f.replace(PIC, ""), image: path(album, f), onTap() { view(album, i); } })),
@@ -94,7 +100,7 @@ function draw() {
     return ui.render({ title: album.name, back: true, body });
   }
   if (!albums.length)
-    body.push({ type: "text", text: "卡上的 pictures 文件夹里还没有图。在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。" });
+    body.push({ type: "text", text: t("卡上的 pictures 文件夹里还没有图。在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。") });
   body.push({
     type: "grid",
     cells: albums.map((a) => ({
@@ -104,7 +110,7 @@ function draw() {
       onTap() { album = a; note = ""; draw(); },
     })),
   });
-  ui.render({ title: "图库", back: true, body, dock: [{ text: "Wi-Fi 传图", icon: "wifi", onTap: wifi }] });
+  ui.render({ title: t("图库"), back: true, body, dock: [{ text: t("Wi-Fi 传图"), icon: "wifi", onTap: wifi }] });
 }
 
 app.onBack(() => {

@@ -19,6 +19,11 @@
 // - Cleanup: the uploaded original goes as soon as it is processed; finished books not collected go after 24 hours;
 //   failed entries after 24 hours; when finished books exceed the cap (2 GB by default) the oldest go first.
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+
 const SCREEN_W = 684, SCREEN_H = 1216;
 const KEEP_MS = 24 * 3600e3;
 const IMG = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?)$/i;
@@ -78,7 +83,7 @@ async function prune(ctx, jobs) {
     await ctx.blob.remove(j.blob);
     total -= j.out || 0;
     j.state = "failed";
-    j.error = "宿主空间满了，先删掉了这本（重新传一次）";
+    j.error = tr(ctx, "宿主空间满了，先删掉了这本（重新传一次）");
     j.blob = null;
     j.t = now;
   }
@@ -99,7 +104,7 @@ async function convert(ctx, job, onStep) {
       .map((e, i) => natKey(e.name) + "\u0000" + i)
       .sort()
       .map((k) => imgs[Number(k.slice(k.indexOf("\u0000") + 1))]);
-    if (!list.length) throw fail("包里没有图片");
+    if (!list.length) throw fail(tr(ctx, "包里没有图片"));
     // 看前几张定是不是条漫。/ The first few images decide whether this is a strip comic.
     const ratios = [];
     for (const e of list.slice(0, 6)) {
@@ -127,7 +132,7 @@ async function convert(ctx, job, onStep) {
       await onStep(i + 1, list.length);
     }
     if (pager) pages.push(...(await pager.finish()));
-    if (!pages.length) throw fail("一页图也读不出来" + (bad ? "（" + bad + " 张坏图）" : ""));
+    if (!pages.length) throw fail(bad ? tr(ctx, "一页图也读不出来（{n} 张坏图）", { n: bad }) : tr(ctx, "一页图也读不出来"));
     const width = String(pages.length).length < 3 ? 3 : String(pages.length).length;
     const cbz = ctx.zip(pages.map((p, i) => [String(i + 1).padStart(width, "0") + ".jpg", p]));
     return { cbz, pages: pages.length, bad, strip };
@@ -161,7 +166,7 @@ function kick(ctx) {
           if (Date.now() - last < 1500 && i < n) return;
           last = Date.now();
           // 被设备删掉了就停。/ Stop if the device removed it meanwhile.
-          if (!(await patch({ pct: Math.floor((i * 100) / n) }))) throw fail("已删除");
+          if (!(await patch({ pct: Math.floor((i * 100) / n) }))) throw fail(tr(ctx, "已删除"));
         });
         const blob = await ctx.blob.put(r.cbz, "application/vnd.comicbook+zip");
         const kept = await patch({ state: "ready", pct: 100, pages: r.pages, bad: r.bad, out: r.cbz.length, blob, t: Date.now() });
@@ -183,9 +188,9 @@ function kick(ctx) {
 export async function uploadStart(ctx) {
   // 老宿主没有上传链接，也不给设备地址：说清楚要更新宿主。/ An older host has no upload links and no device address:
   // say the host needs updating.
-  if (!ctx.upload || !ctx.device?.base) throw fail("宿主版本太旧，不支持手机上传。更新宿主（docker compose pull 再 docker compose up -d）后再试", 501);
+  if (!ctx.upload || !ctx.device?.base) throw fail(tr(ctx, "宿主版本太旧，不支持手机上传。更新宿主（docker compose pull 再 docker compose up -d）后再试"), 501);
   const { maxMB } = cfg(ctx);
-  const u = await ctx.upload.create({ fn: "uploaded", minutes: 30, maxMB, exts: [".cbz", ".zip"], title: "传漫画给小纸 Pico" });
+  const u = await ctx.upload.create({ fn: "uploaded", minutes: 30, maxMB, exts: [".cbz", ".zip"], title: tr(ctx, "传漫画给小纸 Pico") });
   return { url: ctx.device.base + u.path, expires: u.expires, maxMB };
 }
 
@@ -196,7 +201,7 @@ export async function uploaded(ctx, { file, name, size }) {
   jobs.push(job);
   await store(ctx, jobs);
   kick(ctx);
-  return { message: "传好了，宿主正在优化《" + job.name + "》。回到设备上点“查看宿主上做好的漫画”下载" };
+  return { message: tr(ctx, "传好了，宿主正在优化《{name}》。回到设备上点“查看宿主上做好的漫画”下载", { name: job.name }) };
 }
 
 // 宿主上的漫画：排队、在做、做好、失败。/ Comics on the host: queued, working, ready, failed.

@@ -22,6 +22,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pick, t } from "./i18n.js";
 import { scheduleJobs } from "./runner.js";
 
 const MIN_EVERY = 5;
@@ -101,8 +102,9 @@ export class Scheduler {
     return cur ? scheduleJobs(cur.manifest) : [];
   }
 
-  // 面板用：每个任务的名字、开关、下次和上次。/ For the panel: each job's name, switch, next and last run.
-  status(id) {
+  // 面板用：每个任务的名字、开关、下次和上次；lang 是面板语言。/ For the panel: each job's name, switch, next and last
+  // run; lang is the panel's language.
+  status(id, lang = "zh") {
     const cur = this.store.current(id);
     if (!cur) return [];
     const values = this.settings.values(id, cur.manifest);
@@ -112,10 +114,10 @@ export class Scheduler {
       const s = st[i] || {};
       return {
         index: i,
-        label: j.label,
+        label: j.label && typeof j.label === "object" ? pick(j.label, lang) : j.label,
         on: r.on,
-        every: r.lo === r.hi ? `${Math.round(r.lo)} 分钟` : `${Math.round(r.lo)}～${Math.round(r.hi)} 分钟`,
-        sleep: r.sleep ? `${r.sleep.start}～${r.sleep.end} 不跑` : "",
+        every: r.lo === r.hi ? t(lang, "{n} 分钟", { n: Math.round(r.lo) }) : t(lang, "{lo}～{hi} 分钟", { lo: Math.round(r.lo), hi: Math.round(r.hi) }),
+        sleep: r.sleep ? t(lang, "{start}～{end} 不跑", { start: r.sleep.start, end: r.sleep.end }) : "",
         asleep: !!(r.sleep && inWindow(r.sleep.start, r.sleep.end, new Date(this.now()))),
         next: r.on ? s.next || 0 : 0,
         last: s.last || 0,
@@ -159,12 +161,15 @@ export class Scheduler {
   }
 
   // 跑一个任务（定时到了，或面板上点“立即运行”）。/ Run one job (when due, or "run now" on the panel).
-  async run(id, index, resolved) {
+  // lang：面板点“立即运行”时的面板语言（只用于马上回给面板的话）。/ lang: the panel's language for "run now" (only
+  // for the replies returned straight to the panel).
+  async run(id, index, resolved, lang = "zh") {
     const key = id + "#" + index;
-    if (this.running.has(key)) return { ok: false, result: "上一次还没跑完" };
+    if (this.running.has(key)) return { ok: false, result: t(lang, "上一次还没跑完") };
     const cur = this.store.current(id);
     const job = this.jobs(id)[index];
-    if (!cur || !job) return { ok: false, result: "没有这个任务" };
+    if (!cur || !job) return { ok: false, result: t(lang, "没有这个任务") };
+
     const r = resolved || this.resolve(job, this.settings.values(id, cur.manifest));
     this.running.add(key);
     let ok = true, result = "";

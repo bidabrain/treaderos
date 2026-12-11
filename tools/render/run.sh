@@ -48,6 +48,10 @@ fi
 gcc $CFLAGS $INC tools/render/txt_index_test.c components/tos_book/book_source.c components/tos_book/book_txt.c     components/tos_book/book_epub.c components/tos_book/book_cover_epub.c components/tos_book/book_image.c     tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c components/tos_book/html_text.c     components/tos_book/gbk.c components/tos_pkg/zip_reader.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c -lz -lm -o "$OBJ/txt_index"
 "$OBJ/txt_index"
 
+# 读书排版折行：英文按词、汉字逐字。/ Book layout wrapping: English by word, Chinese per character.
+gcc $CFLAGS $INC tools/render/layout_wrap_test.c components/tos_font/ttf_font.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c "$OBJ/builtin_ttf.o" -lm -o "$OBJ/layout_wrap"
+"$OBJ/layout_wrap"
+
 fi
 
 # 应用：设备同一份包管理、QuickJS 和 tos_js。/ Apps with the device's own package manager, QuickJS and tos_js.

@@ -53,7 +53,7 @@ typedef struct {
     char id[65];
     char version[24];
     bool ok;
-    char error[80];      ///< 失败原因（给人看）/ Why it failed (for people)
+    char error[160];     ///< 失败原因（给人看）/ Why it failed (for people)
 } tos_pkg_result_t;
 
 /// 安装和列应用前调用，确认 TF 卡可用（需要时重新挂载）；返回 false 表示没有卡。/ Called before installing or

@@ -4,6 +4,8 @@
  *
  * 中文：借鉴阅读演示的逐码点折行，建立 PSRAM 页表并绘制章节。
  * English: Adapt the reading demo's codepoint wrapping into PSRAM chapter pagination.
+ * 拼音文字按词折行（不从英文单词中间断开），汉字照旧逐字折行。/ Alphabetic text wraps by word (English words are
+ * never split); CJK text still wraps per character.
  *
  * 冻结：原文由调用方持有；字体测量和绘制必须由调用方串行化。
  * 为尽早进入阅读，支持分批分页；图片排到时经回调量原始大小（只看文件头），量好的按显示大小占位，像素由调用方在画页
@@ -24,6 +26,7 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "ttf_font.h"
+#include "tos_i18n.h"
 
 #define PAGE_MAX 4096u
 #define PSRAM_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -115,8 +118,8 @@ static void draw_frame(uint8_t* fb, EpdRect r) {
     for (int x = r.x; x < r.x + r.width; ++x) { epd_draw_pixel(x, r.y, 0xAA, fb); epd_draw_pixel(x, r.y + r.height - 1, 0xAA, fb); }
     for (int y = r.y; y < r.y + r.height; ++y) { epd_draw_pixel(r.x, y, 0xAA, fb); epd_draw_pixel(r.x + r.width - 1, y, 0xAA, fb); }
     const int px = 26;
-    if (r.height > px + 8 && ttf_text_width_px(px, "图片") < r.width - 8)
-        ttf_draw_text_px(fb, r.x + r.width / 2, r.y + (r.height - px) / 2 + ttf_ascender_px(px), px, "图片",
+    if (r.height > px + 8 && ttf_text_width_px(px, T("图片")) < r.width - 8)
+        ttf_draw_text_px(fb, r.x + r.width / 2, r.y + (r.height - px) / 2 + ttf_ascender_px(px), px, T("图片"),
                          EPD_DRAW_ALIGN_CENTER, 8, 15);
 }
 static void draw_placeholder(uint8_t* fb, const blk_t* block, EpdRect rect) {
@@ -128,14 +131,14 @@ static void draw_placeholder(uint8_t* fb, const blk_t* block, EpdRect rect) {
     }
     int px = s_px < 32 ? s_px : 32;
     bool repeat = block->image_repeated && !block->image_title;
-    const char* label = block->image_title ? "标题图 · 点击查看" : repeat ? "重复图片 · 点击查看" : "点击查看图片";
+    const char* label = block->image_title ? T("标题图 · 点击查看") : repeat ? T("重复图片 · 点击查看") : T("点击查看图片");
     if (ttf_text_width_px(px, label) > rect.width - 16) return;
     int lines = repeat ? 2 : 1;
     int top = rect.y + (rect.height - lines * (px + 4)) / 2;
     ttf_draw_text_px(fb, rect.x + rect.width / 2, top + ttf_ascender_px(px), px,
                      label, EPD_DRAW_ALIGN_CENTER, 0, 15);
     if (repeat) {
-        char origin[64]; snprintf(origin, sizeof(origin), "已读最早：第 %u 节", (unsigned)block->image_first_chapter + 1);
+        char origin[96]; snprintf(origin, sizeof(origin), T("已读最早：第 %u 节"), (unsigned)block->image_first_chapter + 1);
         int small = px < 24 ? px : 24;
         if (ttf_text_width_px(small, origin) <= rect.width - 16)
             ttf_draw_text_px(fb, rect.x + rect.width / 2, top + px + 4 + ttf_ascender_px(small), small,
@@ -155,6 +158,32 @@ static size_t codepoint_size(const char* text, size_t remaining) {
     if ((p[0] == 0xe0 && p[1] < 0xa0) || (p[0] == 0xed && p[1] >= 0xa0) ||
         (p[0] == 0xf0 && p[1] < 0x90) || (p[0] == 0xf4 && p[1] >= 0x90)) return 0;
     return n;
+}
+
+// 一个码点的值（调用方已用 codepoint_size 验过长度）。/ The value of one code point (length already checked by
+// codepoint_size).
+static uint32_t codepoint_at(const char* text, size_t n) {
+    const unsigned char* p = (const unsigned char*)text;
+    if (n == 1) return p[0];
+    if (n == 2) return ((uint32_t)(p[0] & 0x1f) << 6) | (p[1] & 0x3f);
+    if (n == 3) return ((uint32_t)(p[0] & 0x0f) << 12) | ((uint32_t)(p[1] & 0x3f) << 6) | (p[2] & 0x3f);
+    return ((uint32_t)(p[0] & 0x07) << 18) | ((uint32_t)(p[1] & 0x3f) << 12) | ((uint32_t)(p[2] & 0x3f) << 6) | (p[3] & 0x3f);
+}
+
+// 拼音文字（拉丁、希腊、西里尔字母和数字，连同贴在词上的半角标点、弯引号）：词中间不折行。/ Alphabetic text (Latin,
+// Greek and Cyrillic letters and digits, with the ASCII punctuation and curly quotes that cling to words): never
+// broken inside a word.
+static bool word_char(uint32_t cp) {
+    return (cp > 0x20 && cp < 0x7f) || (cp >= 0xa1 && cp <= 0x24f) || (cp >= 0x370 && cp <= 0x52f) ||
+           cp == 0x2018 || cp == 0x2019 || cp == 0x201c || cp == 0x201d || cp == 0x2026;
+}
+
+// 能不能在 cur 前面折行：空格和连字符、破折号后面能折；两个拼音文字字符之间不能；汉字、假名这类逐字都能（和原来
+// 一样）。/ Whether a line may break before cur: after a space, hyphen or dash it may; between two alphabetic characters
+// it may not; CJK text may break anywhere, as before.
+static bool break_before(uint32_t prev, uint32_t cur) {
+    if (prev == ' ' || prev == '-' || prev == 0x2013 || prev == 0x2014) return true;
+    return !(word_char(prev) && word_char(cur));
 }
 
 void book_layout_free(void) {
@@ -225,9 +254,18 @@ static bool take_line(size_t off, size_t* next, bool* paragraph_end, int* px, bo
             width = *indent;
         }
     }
+    // 英文这类按词折行：记下最近一个能折的位置，放不下时退回那里，整个词挪到下一行；一个词比整行还长才从中间断。
+    // 折行处的空格不带到下一行。/ Word wrapping for English and the like: remember the last place a line may break and,
+    // when the line overflows, go back there so the whole word moves down; only a word longer than the line is split.
+    // Spaces at the break are not carried to the next line.
+    size_t brk = 0;
+    uint32_t prev = 0;
+    bool wrapped = false;
     while (end < limit && s_text[end] != '\r' && s_text[end] != '\n') {
         size_t n = codepoint_size(s_text + end, s_len - end);
         if (!n) return false;
+        const uint32_t cp = codepoint_at(s_text + end, n);
+        if (end > text_from && break_before(prev, cp)) brk = end;
         // 字体逐字取整后累加 advance；单字测量避免反复扫描整行前缀。
         // Font advances are rounded per glyph and summed; measure each glyph once instead of every prefix.
         char glyph[5];
@@ -237,17 +275,27 @@ static bool take_line(size_t off, size_t* next, bool* paragraph_end, int* px, bo
         if (candidate < 0) return false;
         if (candidate > s_rect.width) {
             if (end == text_from) return false;
+            if (cp != ' ' && !break_before(prev, cp) && brk > text_from) {
+                end = brk;
+                s_line[end - text_from] = 0;
+            }
+            wrapped = true;
             break;
         }
         width = candidate;
         memcpy(s_line + end - text_from, glyph, n);
         s_line[end - text_from + n] = 0;
         end += n;
+        prev = cp;
     }
     *next = end;
-    if (end < s_len && (s_text[end] == '\r' || s_text[end] == '\n')) {
-        *next = end + 1;
-        if (s_text[end] == '\r' && *next < s_len && s_text[*next] == '\n') (*next)++;
+    if (wrapped) while (*next < limit && s_text[*next] == ' ') (*next)++;
+    // 行尾（或折行处的空格后面）是换行：吃掉它，这一段结束。/ A line break at the end (or after the spaces at a wrap):
+    // consume it; the paragraph ends.
+    const size_t at = *next;
+    if (at < s_len && (s_text[at] == '\r' || s_text[at] == '\n')) {
+        *next = at + 1;
+        if (s_text[at] == '\r' && *next < s_len && s_text[*next] == '\n') (*next)++;
         *paragraph_end = true;
     }
     return *next > off;

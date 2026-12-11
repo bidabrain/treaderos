@@ -44,16 +44,16 @@ let btLearning = 0;         // 正在设的翻页键方向 / The page key direct
 const IDLE_MIN = [1, 2, 5, 10, 0];
 // 锁屏三选一，照 Treader。/ The three lock choices, after Treader.
 const LOCK_MODES = ["sleep", "deep", "off"];
-const LOCK_NAMES = ["浅睡", "深睡", "关机"];
-const LOCK_NOTES = ["短按电源键，回到当前页。", "断电，再短按开机。", "断电，长按约 1 秒开机。"];
-const IDLE_NAMES = ["1 分钟", "2 分钟", "5 分钟", "10 分钟", "从不"];
+const LOCK_NAMES = [N_("浅睡"), N_("深睡"), N_("关机")];
+const LOCK_NOTES = [N_("短按电源键，回到当前页。"), N_("断电，再短按开机。"), N_("断电，长按约 1 秒开机。")];
+const IDLE_NAMES = [N_("1 分钟"), N_("2 分钟"), N_("5 分钟"), N_("10 分钟"), N_("从不")];
 const SCALES = [100, 115, 130];
-const SCALE_NAMES = ["正常", "大", "特大"];
+const SCALE_NAMES = [N_("正常"), N_("大"), N_("特大")];
 
 function badge(a) {
-  if (a.builtin) return "内置";
-  if (a.rolledBack) return "已退回上一版";
-  if (a.trial) return a.version + " 试用中";
+  if (a.builtin) return t("内置");
+  if (a.rolledBack) return t("已退回上一版");
+  if (a.trial) return t("{version} 试用中", { version: a.version });
   return a.version || "";
 }
 
@@ -71,9 +71,9 @@ function go(p) {
 // never set.
 function greeting() {
   const d = new Date();
-  if (d.getFullYear() < 2025) return "你好";
+  if (d.getFullYear() < 2025) return t("你好");
   const h = d.getHours();
-  return h >= 5 && h < 11 ? "早上好" : h >= 11 && h < 13 ? "中午好" : h >= 13 && h < 18 ? "下午好" : "晚上好";
+  return h >= 5 && h < 11 ? t("早上好") : h >= 11 && h < 13 ? t("中午好") : h >= 13 && h < 18 ? t("下午好") : t("晚上好");
 }
 
 function homePage() {
@@ -83,29 +83,29 @@ function homePage() {
   // Display); the system draws nothing when there is no card.
   if (storage.get("homeTarot", true)) body.push({ type: "tarot" });
   if (!apps.length) {
-    body.push({ type: "text", text: "还没有应用。在“设置”里配对宿主后从宿主同步，或者把 .tpk 包放进 TF 卡的 Apps/.inbox 文件夹，再回到桌面就会自动安装。" });
+    body.push({ type: "text", text: t("还没有应用。在“设置”里配对宿主后从宿主同步，或者把 .tpk 包放进 TF 卡的 Apps/.inbox 文件夹，再回到桌面就会自动安装。") });
   }
   body.push({
     type: "apps",
     items: apps.map((a) => ({
       text: a.name,
       icon: a.icon,
-      badge: a.rolledBack ? "旧版" : a.trial ? "新" : undefined,
+      badge: a.rolledBack ? t("旧版") : a.trial ? t("新") : undefined,
       onTap: () => os.open(a.id),
     })),
   });
   const dialog = results.length && {
-    title: "刚才安装",
-    text: results.map((r) => (r.ok ? r.id + " " + r.version + " 装好了" : r.file + " 没装上：" + r.error)).join("\n"),
-    buttons: [{ text: "知道了", primary: true, onTap() { results = []; draw(); } }],
+    title: t("刚才安装"),
+    text: results.map((r) => (r.ok ? t("{id} {version} 装好了", { id: r.id, version: r.version }) : t("{file} 没装上：{error}", { file: r.file, error: r.error }))).join("\n"),
+    buttons: [{ text: t("知道了"), primary: true, onTap() { results = []; draw(); } }],
   };
-  ui.render({ title: greeting(), body, dock: DOCK, dialog });
+  ui.render({ title: greeting(), body, dock: DOCK.map((d) => ({ ...d, text: t(d.text) })), dialog });
 }
 
 const DOCK = [
   { text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } },
-  { text: "应用", icon: "apps", onTap() { go("manage"); } },
-  { text: "设置", icon: "gear", onTap() { os.host.reload(); go("settings"); } },
+  { text: N_("应用"), icon: "apps", onTap() { go("manage"); } },
+  { text: N_("设置"), icon: "gear", onTap() { os.host.reload(); go("settings"); } },
 ];
 
 /* ---- 最近用过 / Recent apps ---- */
@@ -116,12 +116,12 @@ const DOCK = [
 function recentsPage() {
   const list = os.recent();
   const body = [];
-  if (!list.length) body.push({ type: "text", text: "还没有最近用过的应用。" });
+  if (!list.length) body.push({ type: "text", text: t("还没有最近用过的应用。") });
   else {
     body.push({ type: "apps", items: list.map((a) => ({ text: a.name, icon: a.icon, onTap: () => os.open(a.id) })) });
-    body.push({ type: "button", text: "清空最近", onTap() { os.clearRecent(); draw(); } });
+    body.push({ type: "button", text: t("清空最近"), onTap() { os.clearRecent(); draw(); } });
   }
-  ui.render({ title: "最近", back: true, body });
+  ui.render({ title: t("最近"), back: true, body });
 }
 
 /* ---- 桌面排列 / Launcher order ---- */
@@ -149,36 +149,36 @@ function moveApp(id, dir) {
 
 function orderPage() {
   const apps = orderedApps();
-  const body = [{ type: "text", text: "桌面上按这个顺序排，一页 20 个。点一个应用往前或往后挪。" }];
+  const body = [{ type: "text", text: t("桌面上按这个顺序排，一页 20 个。点一个应用往前或往后挪。") }];
   apps.forEach((a, i) => {
     body.push({
       type: "row",
       icon: a.icon || "app",
       text: a.name,
-      sub: "第 " + (i + 1) + " 个 · 桌面第 " + (Math.floor(i / 20) + 1) + " 页",
-      value: moving === a.id ? "移动中" : "",
+      sub: t("第 {n} 个 · 桌面第 {page} 页", { n: i + 1, page: Math.floor(i / 20) + 1 }),
+      value: moving === a.id ? t("移动中") : "",
       onTap() { moving = a.id; draw(); },
     });
   });
-  body.push({ type: "button", text: "恢复按名字排", onTap() { storage.set("order", []); note = ""; draw(); } });
+  body.push({ type: "button", text: t("恢复按名字排"), onTap() { storage.set("order", []); note = ""; draw(); } });
   const cur = moving && apps.find((a) => a.id === moving);
   const at = cur ? apps.indexOf(cur) : -1;
   const dialog = cur && {
-    title: "移动“" + cur.name + "”",
-    text: "现在是第 " + (at + 1) + " 个，共 " + apps.length + " 个。",
+    title: t("移动“{name}”", { name: cur.name }),
+    text: t("现在是第 {n} 个，共 {total} 个。", { n: at + 1, total: apps.length }),
     buttons: [
-      { text: "往前", onTap() { moveApp(cur.id, -1); draw(); } },
-      { text: "往后", onTap() { moveApp(cur.id, 1); draw(); } },
-      { text: "好了", primary: true, onTap() { moving = null; draw(); } },
+      { text: t("往前"), onTap() { moveApp(cur.id, -1); draw(); } },
+      { text: t("往后"), onTap() { moveApp(cur.id, 1); draw(); } },
+      { text: t("好了"), primary: true, onTap() { moving = null; draw(); } },
     ],
   };
-  ui.render({ title: "桌面排列", back: true, body, dialog });
+  ui.render({ title: t("桌面排列"), back: true, body, dialog });
 }
 
 // Wi-Fi 安装：系统传文件页，手机把 .tpk 传进 Apps/.inbox，停了以后马上装。/ Wi-Fi install: the system page takes .tpk
 // files into Apps/.inbox from a phone, installed as soon as it stops.
 async function wifiInstall() {
-  const r = await ui.transfer({ title: "Wi-Fi 安装应用", folders: [{ path: "inbox:", label: "应用包", exts: [".tpk"] }] });
+  const r = await ui.transfer({ title: t("Wi-Fi 安装应用"), folders: [{ path: "inbox:", label: t("应用包"), exts: [".tpk"] }] });
   if (r.count) {
     results = os.install();
     go("home");
@@ -193,15 +193,15 @@ function managePage() {
   // 从宿主同步的进度和结果显示在最上面。/ Sync progress and results show at the top.
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
-  body.push({ type: "section", text: apps.length ? "已装的应用 · " + apps.length + " 个" : "已装的应用" });
-  if (!apps.length) body.push({ type: "text", text: "TF 卡上还没有装应用。点下面的“Wi-Fi 安装”从手机传，或者把 .tpk 放进 TF 卡的 Apps/.inbox 再点“检查收件箱”。" });
+  body.push({ type: "section", text: apps.length ? t("已装的应用 · {n} 个", { n: apps.length }) : t("已装的应用") });
+  if (!apps.length) body.push({ type: "text", text: t("TF 卡上还没有装应用。点下面的“Wi-Fi 安装”从手机传，或者把 .tpk 放进 TF 卡的 Apps/.inbox 再点“检查收件箱”。") });
   for (const a of apps) {
     body.push({
       type: "row",
       icon: a.icon || "app",
       text: a.name,
-      sub: [a.version ? "版本 " + a.version : "", a.id].filter(Boolean).join(" · "),
-      pill: "卸载",
+      sub: [a.version ? t("版本 {version}", { version: a.version }) : "", a.id].filter(Boolean).join(" · "),
+      pill: t("卸载"),
       onTap() { confirming = a; draw(); },
     });
   }
@@ -220,32 +220,32 @@ function managePage() {
     confirming &&
     (wiping
       ? {
-          title: "连数据一起删掉" + confirming.name + "？",
-          text: "应用和它在 TF 卡上的全部数据（进度、记录、缓存）都会删掉，删了找不回来。",
+          title: t("连数据一起删掉{name}？", { name: confirming.name }),
+          text: t("应用和它在 TF 卡上的全部数据（进度、记录、缓存）都会删掉，删了找不回来。"),
           buttons: [
-            { text: "取消", onTap() { confirming = null; wiping = false; draw(); } },
-            { text: "删除", primary: true, onTap() { uninstall(false); } },
+            { text: t("取消"), onTap() { confirming = null; wiping = false; draw(); } },
+            { text: t("删除"), primary: true, onTap() { uninstall(false); } },
           ],
         }
       : {
-          title: "卸载" + confirming.name + "？",
-          text: "“卸载”只删应用本身，数据留着，以后装回来接着用；“删除数据”连它的进度、记录和缓存一起删掉。",
+          title: t("卸载{name}？", { name: confirming.name }),
+          text: t("“卸载”只删应用本身，数据留着，以后装回来接着用；“删除数据”连它的进度、记录和缓存一起删掉。"),
           buttons: [
-            { text: "取消", onTap() { confirming = null; draw(); } },
-            { text: "删除数据", onTap() { wiping = true; draw(); } },
-            { text: "卸载", primary: true, onTap() { uninstall(true); } },
+            { text: t("取消"), onTap() { confirming = null; draw(); } },
+            { text: t("删除数据"), onTap() { wiping = true; draw(); } },
+            { text: t("卸载"), primary: true, onTap() { uninstall(true); } },
           ],
         });
   ui.render({
-    title: "管理应用",
+    title: t("管理应用"),
     back: true,
     body,
     dialog,
     dock: [
-      { text: "Wi-Fi 安装", icon: "wifi", onTap: wifiInstall },
-      { text: "检查收件箱", icon: "download", onTap() { results = os.install(); go("home"); } },
+      { text: t("Wi-Fi 安装"), icon: "wifi", onTap: wifiInstall },
+      { text: t("检查收件箱"), icon: "download", onTap() { results = os.install(); go("home"); } },
       // 没配对宿主时变灰：在“设置 › 宿主”里填地址、配对。/ Grayed out until a host is paired in Settings › Host.
-      { text: "从宿主同步应用", icon: "refresh", disabled: !os.host.status().paired || !!busy, onTap: syncApps },
+      { text: t("从宿主同步应用"), icon: "refresh", disabled: !os.host.status().paired || !!busy, onTap: syncApps },
     ],
   });
 }
@@ -259,21 +259,21 @@ function stopPairing() {
 }
 
 async function startPairing() {
-  busy = "正在向宿主申请配对…";
+  busy = t("正在向宿主申请配对…");
   note = "";
   draw();
   try {
     const r = await os.host.request("/v1/pair/start", { name: "Read Pico", model: "TreaderOS" });
     busy = "";
     if (r.status !== 200) {
-      note = "宿主拒绝了配对请求（" + r.status + "）";
+      note = t("宿主拒绝了配对请求（{status}）", { status: r.status });
       return draw();
     }
     pairing = { code: r.body.code, pairId: r.body.pairId };
     pollTimer = setInterval(pollPairing, 3000);
   } catch (e) {
     busy = "";
-    note = "配对失败：" + e.message;
+    note = t("配对失败：{error}", { error: e.message });
   }
   draw();
 }
@@ -285,7 +285,7 @@ async function pollPairing() {
     const status = r.body && r.body.status;
     if (status === "pending") return;
     stopPairing();
-    note = status === "approved" ? "配对成功，可以从宿主同步应用了" : status === "rejected" ? "宿主拒绝了配对" : "配对码过期了，请重新配对";
+    note = status === "approved" ? t("配对成功，可以从宿主同步应用了") : status === "rejected" ? t("宿主拒绝了配对") : t("配对码过期了，请重新配对");
     draw();
   } catch (e) {
     // 一次没连上就等下一轮。/ A missed poll just waits for the next round.
@@ -295,13 +295,13 @@ async function pollPairing() {
 // 从宿主同步：宿主上有、本机没有或版本不同的，下载到收件箱再一起安装。/ Sync from the host: anything on the host
 // that is missing here or a different version is downloaded to the inbox and installed together.
 async function syncApps() {
-  busy = "正在连接宿主…";
+  busy = t("正在连接宿主…");
   note = "";
   draw();
   try {
     const cat = await os.host.request("/v1/catalog");
-    if (cat.status === 401) throw new Error("宿主不认这台设备，请重新配对");
-    if (cat.status !== 200) throw new Error("宿主出错（" + cat.status + "）");
+    if (cat.status === 401) throw new Error(t("宿主不认这台设备，请重新配对"));
+    if (cat.status !== 200) throw new Error(t("宿主出错（{status}）", { status: cat.status }));
     const local = os.apps();
     // 要更新固件才能装的（runtime 比本机高）先不下，免得每次同步都下了装不上。/ Apps needing newer firmware (a higher
     // runtime than this device) are not downloaded, so a sync does not fetch them only to fail every time.
@@ -315,25 +315,25 @@ async function syncApps() {
     let n = 0;
     for (const a of todo) {
       n++;
-      busy = "正在下载 " + a.name + "（" + n + "/" + todo.length + "）";
+      busy = t("正在下载 {name}（{n}/{total}）", { name: a.name, n, total: todo.length });
       draw();
       await os.host.download(a.id, a.short);
     }
     results = os.install();
     busy = "";
-    note = todo.length ? "装好了 " + results.filter((r) => r.ok).length + " 个应用" : "已经是最新的了";
-    if (later.length) note += "；" + later.map((a) => a.name).join("、") + " 要先更新固件才能装";
+    note = todo.length ? t("装好了 {n} 个应用", { n: results.filter((r) => r.ok).length }) : t("已经是最新的了");
+    if (later.length) note += t("；{names} 要先更新固件才能装", { names: later.map((a) => a.name).join("、") });
   } catch (e) {
     busy = "";
-    note = "同步失败：" + e.message;
+    note = t("同步失败：{error}", { error: e.message });
   }
   draw();
 }
 
 /* ---- 设置 / Settings ---- */
 
-const DEPTH_NAMES = ["标准", "深", "更深"];
-const VOLUME_NAMES = ["低", "中", "高"];
+const DEPTH_NAMES = [N_("标准"), N_("深"), N_("更深")];
+const VOLUME_NAMES = [N_("低"), N_("中"), N_("高")];
 
 // 设置首页：照 Treader 分成几大类，每类一行（左边图标，名字下面一行灰字是现在的状态），点进去才是具体设置。
 // Settings home: grouped into a few categories as in Treader, one row each (an icon on the left and the current state
@@ -344,38 +344,40 @@ function settingsPage() {
   const pw = os.power.get();
   const wp = os.wallpaper.get();
   const host = st.host.replace(/^https?:\/\//, "");
-  const idle = IDLE_NAMES[Math.max(0, IDLE_MIN.indexOf(pw.idle))];
+  const idle = t(IDLE_NAMES[Math.max(0, IDLE_MIN.indexOf(pw.idle))]);
   const body = [
     {
       type: "row",
       icon: "server",
-      text: "宿主",
-      sub: st.paired ? "已配对 · " + host : st.hasHost ? "未配对 · " + host : "还没填宿主地址",
+      text: t("宿主"),
+      sub: st.paired ? t("已配对 · {host}", { host }) : st.hasHost ? t("未配对 · {host}", { host }) : t("还没填宿主地址"),
       chevron: true,
       onTap() { go("set_host"); },
     },
     {
       type: "row",
       icon: "display",
-      text: "显示",
-      sub: "显示大小" + SCALE_NAMES[Math.max(0, SCALES.indexOf(os.display.scale()))] + " · 文字" +
-        DEPTH_NAMES[os.display.textDepth()] + " · 壁纸" + (wp ? wp.split("/").pop() : "不用"),
+      text: t("显示"),
+      sub: t("显示大小{size}", { size: t(SCALE_NAMES[Math.max(0, SCALES.indexOf(os.display.scale()))]) }) + " · " +
+        t("文字{depth}", { depth: t(DEPTH_NAMES[os.display.textDepth()]) }) + " · " +
+        t("壁纸{wallpaper}", { wallpaper: wp ? wp.split("/").pop() : t("不用") }),
       chevron: true,
       onTap() { go("set_display"); },
     },
     {
       type: "row",
       icon: "lock",
-      text: "睡眠与锁屏",
-      sub: (pw.idle ? idle + "后自动锁屏" : "不自动锁屏") + " · 锁屏时" + LOCK_NAMES[Math.max(0, LOCK_MODES.indexOf(pw.mode))] +
-        (pw.pickup ? " · 抬起唤醒" : ""),
+      text: t("睡眠与锁屏"),
+      sub: (pw.idle ? t("{idle}后自动锁屏", { idle }) : t("不自动锁屏")) + " · " +
+        t("锁屏时{mode}", { mode: t(LOCK_NAMES[Math.max(0, LOCK_MODES.indexOf(pw.mode))]) }) +
+        (pw.pickup ? " · " + t("抬起唤醒") : ""),
       chevron: true,
       onTap() { go("set_sleep"); },
     },
     {
       type: "row",
       icon: "clock",
-      text: "时间与时区",
+      text: t("时间与时区"),
       sub: timeSummary(),
       chevron: true,
       onTap() { go("set_time"); },
@@ -383,7 +385,7 @@ function settingsPage() {
     {
       type: "row",
       icon: "globe",
-      text: "语言",
+      text: t("语言"),
       sub: (LANGS.find((l) => l[0] === os.lang()) || LANGS[0])[1],
       chevron: true,
       onTap() { go("set_lang"); },
@@ -391,8 +393,8 @@ function settingsPage() {
     {
       type: "row",
       icon: "info",
-      text: "关于 TreaderOS",
-      sub: "版本 " + info.version + " · 字体" + (info.font || "内置"),
+      text: t("关于 TreaderOS"),
+      sub: t("版本 {version}", { version: info.version }) + " · " + t("字体{font}", { font: info.font || t("内置") }),
       chevron: true,
       onTap() { go("set_about"); },
     },
@@ -401,13 +403,13 @@ function settingsPage() {
   // inside are app sounds, the touch click and the volume.
   if (os.sound && os.sound.supported()) {
     const parts = [];
-    parts.push("应用提示音" + (os.sound.enabled() ? "开" : "关"));
-    parts.push("触摸音" + (os.sound.touch() ? "开" : "关"));
-    parts.push("音量" + VOLUME_NAMES[os.sound.volume() - 1]);
+    parts.push(t("应用提示音{state}", { state: os.sound.enabled() ? t("开") : t("关") }));
+    parts.push(t("触摸音{state}", { state: os.sound.touch() ? t("开") : t("关") }));
+    parts.push(t("音量{level}", { level: t(VOLUME_NAMES[os.sound.volume() - 1]) }));
     body.splice(body.length - 1, 0, {
       type: "row",
       icon: "sound",
-      text: "声音",
+      text: t("声音"),
       sub: parts.join(" · "),
       chevron: true,
       onTap() { go("set_sound"); },
@@ -419,13 +421,13 @@ function settingsPage() {
     body.splice(body.length - 1, 0, {
       type: "row",
       icon: "bluetooth",
-      text: "蓝牙",
-      sub: !bt.on ? "关闭" : bt.connected ? "已连接 · " + bt.name : bt.connecting ? "正在连接 " + bt.name : "已打开",
+      text: t("蓝牙"),
+      sub: !bt.on ? t("关闭") : bt.connected ? t("已连接 · {name}", { name: bt.name }) : bt.connecting ? t("正在连接 {name}", { name: bt.name }) : t("已打开"),
       chevron: true,
       onTap() { go("set_bt"); },
     });
   }
-  ui.render({ title: "设置", back: true, body });
+  ui.render({ title: t("设置"), back: true, body });
 }
 
 // 语言：四选一，选了马上生效（系统界面立刻换，打开的应用下次打开时换）。/ Language: one of four, effective at once
@@ -438,8 +440,8 @@ function langPage() {
     check: code === cur,
     onTap() { if (code !== cur) os.setLang(code); draw(); },
   }));
-  body.push({ type: "text", text: "应用跟着系统语言显示；还没翻译的应用照旧显示中文。" });
-  ui.render({ title: "语言", back: true, body });
+  body.push({ type: "text", text: t("应用跟着系统语言显示；还没翻译的应用照旧显示中文。") });
+  ui.render({ title: t("语言"), back: true, body });
 }
 
 /* ---- 蓝牙 / Bluetooth ---- */
@@ -472,10 +474,10 @@ function btWatch(on) {
 }
 
 function btStatusText(st) {
-  if (st.passkey) return "配对码 " + String(st.passkey).padStart(6, "0") + "：请在对方设备上核对";
-  if (st.learning) return "按一下遥控器上当作“" + (st.learning < 0 ? "上一页" : "下一页") + "”的键";
-  if (st.connected) return "已连接 " + st.name + "，翻页键可以翻页";
-  if (st.connecting) return "正在连接 " + st.name + "…";
+  if (st.passkey) return t("配对码 {code}：请在对方设备上核对", { code: String(st.passkey).padStart(6, "0") });
+  if (st.learning) return t("按一下遥控器上当作“{key}”的键", { key: st.learning < 0 ? t("上一页") : t("下一页") });
+  if (st.connected) return t("已连接 {name}，翻页键可以翻页", { name: st.name });
+  if (st.connecting) return t("正在连接 {name}…", { name: st.name });
   return "";
 }
 
@@ -487,11 +489,11 @@ function btPage() {
   const body = [];
   body.push({
     type: "row",
-    text: "使用蓝牙",
-    sub: "连蓝牙翻页器、遥控器、键盘或鼠标，用它翻页",
+    text: t("使用蓝牙"),
+    sub: t("连蓝牙翻页器、遥控器、键盘或鼠标，用它翻页"),
     check: st.on,
     onTap() {
-      busy = st.on ? "" : "正在打开蓝牙…";
+      busy = st.on ? "" : t("正在打开蓝牙…");
       draw();
       os.bt.setEnabled(!st.on);
       busy = "";
@@ -505,31 +507,31 @@ function btPage() {
     const line = btStatusText(st);
     if (line) body.push({ type: "text", text: line });
     const bonds = os.bt.bonds().slice().reverse();
-    body.push({ type: "section", text: "配对过的设备" });
-    if (!bonds.length) body.push({ type: "text", text: "还没有。点下面的“搜索设备”，把遥控器调到配对状态后选它。" });
+    body.push({ type: "section", text: t("配对过的设备") });
+    if (!bonds.length) body.push({ type: "text", text: t("还没有。点下面的“搜索设备”，把遥控器调到配对状态后选它。") });
     for (const b of bonds) {
       const here = st.addr === b.addr;
       body.push({
         type: "row",
         text: b.name,
-        value: here && st.connected ? "已连接" : here && st.connecting ? "连接中" : "",
+        value: here && st.connected ? t("已连接") : here && st.connecting ? t("连接中") : "",
         chevron: true,
         onTap() { btPick = b; go("bt_dev"); },
       });
     }
-    body.push({ type: "button", text: "搜索设备", primary: !bonds.length, onTap() { note = ""; os.bt.scan(true); go("bt_scan"); } });
+    body.push({ type: "button", text: t("搜索设备"), primary: !bonds.length, onTap() { note = ""; os.bt.scan(true); go("bt_scan"); } });
     // 把这台当遥控器配对过的设备：点一下可以忘记。/ Devices paired with this one as their remote: a tap offers to
     // forget.
     const hosts = btHosts();
     if (hosts.length) {
-      body.push({ type: "section", text: "被遥控的设备" });
-      body.push({ type: "text", text: "用遥控功能配对过的设备，只有它们能连上来。" });
+      body.push({ type: "section", text: t("被遥控的设备") });
+      body.push({ type: "text", text: t("用遥控功能配对过的设备，只有它们能连上来。") });
       for (const h of hosts) {
         body.push({
           type: "row",
           text: h.name || h.addr,
           sub: h.name ? h.addr : "",
-          value: h.connected ? "已连接" : "",
+          value: h.connected ? t("已连接") : "",
           onTap() { btHostForget = h; draw(); },
         });
       }
@@ -540,15 +542,15 @@ function btPage() {
     const h = btHostForget;
     const label = h.name || h.addr;
     dialog = {
-      title: "忘记“" + label + "”？",
-      text: "删掉它的配对；以后要遥控它得重新配对。",
+      title: t("忘记“{name}”？", { name: label }),
+      text: t("删掉它的配对；以后要遥控它得重新配对。"),
       buttons: [
-        { text: "取消", onTap() { btHostForget = null; draw(); } },
+        { text: t("取消"), onTap() { btHostForget = null; draw(); } },
         {
-          text: "忘记",
+          text: t("忘记"),
           primary: true,
           onTap() {
-            note = os.bt.remote.forget(h.addr) ? "已忘记“" + label + "”" : "没删掉";
+            note = os.bt.remote.forget(h.addr) ? t("已忘记“{name}”", { name: label }) : t("没删掉");
             btHostForget = null;
             draw();
           },
@@ -557,12 +559,12 @@ function btPage() {
     };
   } else if (st.learning) {
     dialog = {
-      title: st.learning < 0 ? "设上一页键" : "设下一页键",
-      text: "按一下遥控器上要用的那个键。",
-      buttons: [{ text: "取消", onTap() { os.bt.learn(0); draw(); } }],
+      title: st.learning < 0 ? t("设上一页键") : t("设下一页键"),
+      text: t("按一下遥控器上要用的那个键。"),
+      buttons: [{ text: t("取消"), onTap() { os.bt.learn(0); draw(); } }],
     };
   }
-  ui.render({ title: "蓝牙", back: true, body, dialog });
+  ui.render({ title: t("蓝牙"), back: true, body, dialog });
 }
 
 // 一台配对过的设备：连接或断开、设翻页键、忘记。/ One paired device: connect or disconnect, set page keys, forget.
@@ -574,38 +576,38 @@ function btDevPage() {
   const here = st.addr === pick.addr;
   // 学完了（不是取消的）：报一声。/ Learning finished (not cancelled): say so.
   if (btLearning && !st.learning) {
-    note = "“" + (btLearning < 0 ? "上一页" : "下一页") + "”键设好了";
+    note = t("“{key}”键设好了", { key: btLearning < 0 ? t("上一页") : t("下一页") });
     btLearning = 0;
   }
   const body = [];
-  body.push({ type: "row", text: "状态", value: here && st.connected ? "已连接" : here && st.connecting ? "连接中" : "没连着" });
+  body.push({ type: "row", text: t("状态"), value: here && st.connected ? t("已连接") : here && st.connecting ? t("连接中") : t("没连着") });
   const line = btStatusText(st);
   if (here && line && !st.learning) body.push({ type: "text", text: line });
   if (st.error) body.push({ type: "text", text: st.error });
   if (note) body.push({ type: "text", text: note });
   if (here && st.connected) {
-    body.push({ type: "section", text: "翻页键" });
-    body.push({ type: "text", text: "上下左右、PageUp/PageDown、空格、回车本来就能翻页，鼠标是左键下一页、右键上一页、滚轮上下翻；别的键可以在这里设。" });
-    body.push({ type: "row", text: "设上一页键", chevron: true, onTap() { btLearning = os.bt.learn(-1) ? -1 : 0; note = btLearning ? "" : "没连着，设不了"; draw(); } });
-    body.push({ type: "row", text: "设下一页键", chevron: true, onTap() { btLearning = os.bt.learn(1) ? 1 : 0; note = btLearning ? "" : "没连着，设不了"; draw(); } });
-    body.push({ type: "button", text: "断开", onTap() { os.bt.disconnect(); note = "已断开，不会再自动连它"; draw(); } });
+    body.push({ type: "section", text: t("翻页键") });
+    body.push({ type: "text", text: t("上下左右、PageUp/PageDown、空格、回车本来就能翻页，鼠标是左键下一页、右键上一页、滚轮上下翻；别的键可以在这里设。") });
+    body.push({ type: "row", text: t("设上一页键"), chevron: true, onTap() { btLearning = os.bt.learn(-1) ? -1 : 0; note = btLearning ? "" : t("没连着，设不了"); draw(); } });
+    body.push({ type: "row", text: t("设下一页键"), chevron: true, onTap() { btLearning = os.bt.learn(1) ? 1 : 0; note = btLearning ? "" : t("没连着，设不了"); draw(); } });
+    body.push({ type: "button", text: t("断开"), onTap() { os.bt.disconnect(); note = t("已断开，不会再自动连它"); draw(); } });
   } else if (!(here && st.connecting)) {
-    body.push({ type: "button", text: "连接", primary: true, onTap() { note = os.bt.connect(pick.addr) ? "" : "连不上，再试一次"; draw(); } });
+    body.push({ type: "button", text: t("连接"), primary: true, onTap() { note = os.bt.connect(pick.addr) ? "" : t("连不上，再试一次"); draw(); } });
   }
-  body.push({ type: "button", text: "忘记这台设备", onTap() { btForget = pick; draw(); } });
+  body.push({ type: "button", text: t("忘记这台设备"), onTap() { btForget = pick; draw(); } });
   let dialog = null;
   if (btForget) {
     const f = btForget;
     dialog = {
-      title: "忘记“" + f.name + "”？",
-      text: "删掉它的配对和设过的翻页键；以后要用得重新配对。",
+      title: t("忘记“{name}”？", { name: f.name }),
+      text: t("删掉它的配对和设过的翻页键；以后要用得重新配对。"),
       buttons: [
-        { text: "取消", onTap() { btForget = null; draw(); } },
+        { text: t("取消"), onTap() { btForget = null; draw(); } },
         {
-          text: "忘记",
+          text: t("忘记"),
           primary: true,
           onTap() {
-            note = os.bt.forget(f.addr) ? "已忘记“" + f.name + "”" : "没删掉";
+            note = os.bt.forget(f.addr) ? t("已忘记“{name}”", { name: f.name }) : t("没删掉");
             btForget = null;
             btPick = null;
             page = "set_bt";
@@ -616,9 +618,9 @@ function btDevPage() {
     };
   } else if (st.learning) {
     dialog = {
-      title: st.learning < 0 ? "设上一页键" : "设下一页键",
-      text: "按一下遥控器上要用的那个键。",
-      buttons: [{ text: "取消", onTap() { btLearning = 0; os.bt.learn(0); draw(); } }],
+      title: st.learning < 0 ? t("设上一页键") : t("设下一页键"),
+      text: t("按一下遥控器上要用的那个键。"),
+      buttons: [{ text: t("取消"), onTap() { btLearning = 0; os.bt.learn(0); draw(); } }],
     };
   }
   ui.render({ title: pick.name, back: true, body, dialog });
@@ -630,22 +632,22 @@ function btScanPage() {
   const st = os.bt.state();
   btSig = btSignature();
   const devs = os.bt.devices().slice().sort((a, b) => (b.hid - a.hid) || (b.named - a.named) || (b.rssi - a.rssi));
-  const body = [{ type: "text", text: st.scanning ? "正在搜索。把遥控器调到配对状态（多半是长按某个键几秒）。" : "没在搜索。" }];
+  const body = [{ type: "text", text: st.scanning ? t("正在搜索。把遥控器调到配对状态（多半是长按某个键几秒）。") : t("没在搜索。") }];
   for (const d of devs) {
     if (!d.named && !d.hid) continue;
     body.push({
       type: "row",
       text: d.name,
-      sub: (d.hid ? "遥控器 / 键盘 / 鼠标" : "其他设备") + (d.bonded ? " · 配对过" : ""),
+      sub: (d.hid ? t("遥控器 / 键盘 / 鼠标") : t("其他设备")) + (d.bonded ? " · " + t("配对过") : ""),
       onTap() {
         os.bt.scan(false);
-        note = os.bt.connect(d.addr) ? "" : "连不上，再试一次";
+        note = os.bt.connect(d.addr) ? "" : t("连不上，再试一次");
         go("set_bt");
       },
     });
   }
-  const actions = st.scanning ? [] : [{ text: "搜索", icon: "refresh", onTap() { os.bt.scan(true); draw(); } }];
-  ui.render({ title: "搜索蓝牙设备", back: true, body, actions });
+  const actions = st.scanning ? [] : [{ text: t("搜索"), icon: "refresh", onTap() { os.bt.scan(true); draw(); } }];
+  ui.render({ title: t("搜索蓝牙设备"), back: true, body, actions });
 }
 
 // 宿主：地址、配对、同步。/ Host: the address, pairing and sync.
@@ -654,29 +656,29 @@ function hostPage() {
   const body = [];
   body.push({
     type: "input",
-    text: "宿主地址",
+    text: t("宿主地址"),
     value: st.host,
-    placeholder: "例如 http://NAS 地址:8090",
+    placeholder: t("例如 http://NAS 地址:8090"),
     chinese: false,
     onSubmit(v) {
       v = v.trim();
       if (v && !/^https?:\/\//.test(v)) v = "http://" + v;
       const changed = v !== st.host;
-      note = os.host.configure({ host: v }) ? (changed && st.paired ? "地址已保存，换了宿主要重新配对" : "地址已保存") : "写不进 TF 卡";
+      note = os.host.configure({ host: v }) ? (changed && st.paired ? t("地址已保存，换了宿主要重新配对") : t("地址已保存")) : t("写不进 TF 卡");
       draw();
     },
   });
-  body.push({ type: "row", text: "配对", value: st.paired ? "已配对" : st.hasHost ? "未配对" : "先填地址" });
+  body.push({ type: "row", text: t("配对"), value: st.paired ? t("已配对") : st.hasHost ? t("未配对") : t("先填地址") });
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
-  if (st.hasHost && !st.paired) body.push({ type: "button", text: "配对", primary: true, onTap: startPairing });
-  if (st.paired) body.push({ type: "button", text: "解除配对", onTap() { os.host.unpair(); note = "已解除配对"; draw(); } });
+  if (st.hasHost && !st.paired) body.push({ type: "button", text: t("配对"), primary: true, onTap: startPairing });
+  if (st.paired) body.push({ type: "button", text: t("解除配对"), onTap() { os.host.unpair(); note = t("已解除配对"); draw(); } });
   const dialog = pairing && {
-    title: "配对码 " + pairing.code,
-    text: "打开宿主面板的“设备”页，核对配对码一致后点“批准”。批准后这里会自动完成。",
-    buttons: [{ text: "取消", onTap() { stopPairing(); draw(); } }],
+    title: t("配对码 {code}", { code: pairing.code }),
+    text: t("打开宿主面板的“设备”页，核对配对码一致后点“批准”。批准后这里会自动完成。"),
+    buttons: [{ text: t("取消"), onTap() { stopPairing(); draw(); } }],
   };
-  ui.render({ title: "宿主", back: true, body, dialog });
+  ui.render({ title: t("宿主"), back: true, body, dialog });
 }
 
 // 显示：显示大小、文字深浅、锁屏壁纸、桌面排列。/ Display: size, text darkness, lock wallpaper and launcher order.
@@ -685,32 +687,32 @@ function displayPage() {
   const body = [];
   if (os.frontlight && os.frontlight.get().available) {
     const fl = os.frontlight.get();
-    body.push({ type: "row", text: "前光", value: fl.enabled ? fl.brightness + "%" : "关闭", chevron: true, onTap() { go("frontlight"); } });
+    body.push({ type: "row", text: t("前光"), value: fl.enabled ? fl.brightness + "%" : t("关闭"), chevron: true, onTap() { go("frontlight"); } });
   }
-  body.push({ type: "row", text: "显示大小" });
+  body.push({ type: "row", text: t("显示大小") });
   body.push({
     type: "tabs",
-    items: SCALE_NAMES,
+    items: SCALE_NAMES.map((s) => t(s)),
     value: Math.max(0, SCALES.indexOf(os.display.scale())),
     onChange(i) { os.display.setScale(SCALES[i]); draw(); },
   });
   // 文字深浅（照 Treader）：越深次要文字越黑、正文越粗。/ Text darkness (as Treader): darker makes secondary text
   // blacker and the body bolder.
-  body.push({ type: "row", text: "文字深浅" });
+  body.push({ type: "row", text: t("文字深浅") });
   body.push({
     type: "tabs",
-    items: DEPTH_NAMES,
+    items: DEPTH_NAMES.map((s) => t(s)),
     value: os.display.textDepth(),
     onChange(i) { os.display.setTextDepth(i); draw(); },
   });
-  body.push({ type: "row", text: "锁屏壁纸", value: wp ? wp.split("/").pop() : "不用", chevron: true, onTap() { go("wallpaper"); } });
+  body.push({ type: "row", text: t("锁屏壁纸"), value: wp ? wp.split("/").pop() : t("不用"), chevron: true, onTap() { go("wallpaper"); } });
   // 今日塔罗（照 Treader）：锁屏上显示今天的牌，按日期每天一张。/ Daily tarot (after Treader): the lock screen shows
   // today's card, one a day by date.
   const tarot = os.display.tarot();
   body.push({
     type: "row",
-    text: "今日塔罗",
-    sub: "锁屏上显示今天的塔罗牌，每天一张",
+    text: t("今日塔罗"),
+    sub: t("锁屏上显示今天的塔罗牌，每天一张"),
     check: tarot,
     onTap() { os.display.setTarot(!tarot); draw(); },
   });
@@ -719,13 +721,13 @@ function displayPage() {
   const homeTarot = storage.get("homeTarot", true);
   body.push({
     type: "row",
-    text: "桌面今日塔罗",
-    sub: "桌面顶上显示今天的牌，和锁屏同一张",
+    text: t("桌面今日塔罗"),
+    sub: t("桌面顶上显示今天的牌，和锁屏同一张"),
     check: homeTarot,
     onTap() { storage.set("homeTarot", !homeTarot); draw(); },
   });
-  body.push({ type: "row", text: "桌面排列", value: orderedApps().length + " 个应用", chevron: true, onTap() { go("order"); } });
-  ui.render({ title: "显示", back: true, body });
+  body.push({ type: "row", text: t("桌面排列"), value: t("{n} 个应用", { n: orderedApps().length }), chevron: true, onTap() { go("order"); } });
+  ui.render({ title: t("显示"), back: true, body });
 }
 
 // 声音：应用提示音（os.sound 的总开关）、触摸音（全局，系统放）、音量三档。打开开关或换音量时响一声试听。
@@ -737,8 +739,8 @@ function soundPage() {
   const body = [];
   body.push({
     type: "row",
-    text: "应用提示音",
-    sub: "闹钟、计时、游戏等应用发出的声音",
+    text: t("应用提示音"),
+    sub: t("闹钟、计时、游戏等应用发出的声音"),
     check: apps,
     onTap() {
       os.sound.setEnabled(!apps);
@@ -748,22 +750,22 @@ function soundPage() {
   });
   body.push({
     type: "row",
-    text: "触摸音",
-    sub: "每次点屏幕或屏下按键都轻响一声，在应用里也响",
+    text: t("触摸音"),
+    sub: t("每次点屏幕或屏下按键都轻响一声，在应用里也响"),
     check: touch,
     onTap() { os.sound.setTouch(!touch); draw(); },
   });
-  body.push({ type: "row", text: "音量" });
+  body.push({ type: "row", text: t("音量") });
   body.push({
     type: "tabs",
-    items: VOLUME_NAMES,
+    items: VOLUME_NAMES.map((s) => t(s)),
     value: os.sound.volume() - 1,
     onChange(i) {
       os.sound.setVolume(i + 1);   // 系统按新音量响一声试听 / The system previews the new volume
       draw();
     },
   });
-  ui.render({ title: "声音", back: true, body });
+  ui.render({ title: t("声音"), back: true, body });
 }
 
 // 睡眠与锁屏（照 Treader）：多久不碰自动锁屏；按电源键（和自动锁屏）是浅睡、深睡还是关机；抬起唤醒。/ Sleep and
@@ -781,47 +783,47 @@ function frontlightPage() {
     return best;
   }
   function change(value) {
-    note = os.frontlight.set(value) ? "" : "前光未能保存，请检查 TF 卡";
+    note = os.frontlight.set(value) ? "" : t("前光未能保存，请检查 TF 卡");
     draw();
   }
-  ui.render({ title: "前光", back: true, body: [
-    { type: "row", text: "开启前光", check: fl.enabled, onTap() { change({ enabled: !fl.enabled }); } },
-    { type: "row", text: "亮度", value: fl.brightness + "%" },
+  ui.render({ title: t("前光"), back: true, body: [
+    { type: "row", text: t("开启前光"), check: fl.enabled, onTap() { change({ enabled: !fl.enabled }); } },
+    { type: "row", text: t("亮度"), value: fl.brightness + "%" },
     { type: "tabs", items: levels.map(v => v + "%"), value: nearest(levels, fl.brightness), onChange(i) { change({ brightness: levels[i] }); } },
-    { type: "row", text: "冷暖", value: fl.warmth === 0 ? "冷光" : fl.warmth === 100 ? "暖光" : fl.warmth + "% 暖光" },
-    { type: "tabs", items: ["冷", "偏冷", "均衡", "偏暖", "暖"], value: nearest(warmth, fl.warmth), onChange(i) { change({ warmth: warmth[i] }); } },
-    { type: "text", text: note || "锁屏时自动熄灭，唤醒后恢复。" },
+    { type: "row", text: t("冷暖"), value: fl.warmth === 0 ? t("冷光") : fl.warmth === 100 ? t("暖光") : t("{n}% 暖光", { n: fl.warmth }) },
+    { type: "tabs", items: [t("冷"), t("偏冷"), t("均衡"), t("偏暖"), t("暖")], value: nearest(warmth, fl.warmth), onChange(i) { change({ warmth: warmth[i] }); } },
+    { type: "text", text: note || t("锁屏时自动熄灭，唤醒后恢复。") },
   ] });
 }
 
 function sleepPage() {
   const pw = os.power.get();
   const body = [];
-  body.push({ type: "row", text: "多久不碰自动锁屏" });
+  body.push({ type: "row", text: t("多久不碰自动锁屏") });
   body.push({
     type: "tabs",
-    items: IDLE_NAMES,
+    items: IDLE_NAMES.map((s) => t(s)),
     value: Math.max(0, IDLE_MIN.indexOf(pw.idle)),
     onChange(i) { os.power.set({ idle: IDLE_MIN[i] }); draw(); },
   });
-  body.push({ type: "row", text: "锁屏时" });
+  body.push({ type: "row", text: t("锁屏时") });
   body.push({
     type: "tabs",
-    items: LOCK_NAMES,
+    items: LOCK_NAMES.map((s) => t(s)),
     value: Math.max(0, LOCK_MODES.indexOf(pw.mode)),
     onChange(i) { os.power.set({ mode: LOCK_MODES[i] }); draw(); },
   });
-  body.push({ type: "text", text: LOCK_NOTES[Math.max(0, LOCK_MODES.indexOf(pw.mode))] + "传文件、下载的时候不会自动锁屏。" });
+  body.push({ type: "text", text: t(LOCK_NOTES[Math.max(0, LOCK_MODES.indexOf(pw.mode))]) + t("传文件、下载的时候不会自动锁屏。") });
   // 抬起唤醒（照 Treader，默认关）：只在浅睡锁屏时有效，深睡和关机时设备断电，拿起没反应。/ Lift to wake (after
   // Treader, off by default): only for the light-sleep lock; in deep sleep and power-off the device has no power.
   body.push({
     type: "row",
-    text: "抬起唤醒",
-    sub: pw.mode === "sleep" ? "锁屏后拿起设备就亮屏，放着不动不会醒" : "只在“锁屏时”选浅睡时有效",
+    text: t("抬起唤醒"),
+    sub: pw.mode === "sleep" ? t("锁屏后拿起设备就亮屏，放着不动不会醒") : t("只在“锁屏时”选浅睡时有效"),
     check: !!pw.pickup,
     onTap() { os.power.set({ pickup: !pw.pickup }); draw(); },
   });
-  ui.render({ title: "睡眠与锁屏", back: true, body });
+  ui.render({ title: t("睡眠与锁屏"), back: true, body });
 }
 
 /* ---- 时间与时区（照 Treader）/ Time and zone (after Treader) ---- */
@@ -829,58 +831,58 @@ function sleepPage() {
 function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
 function timeSummary() {
-  const t = os.time.get();
-  const z = t.zones[t.zone] || { name: "", offset: "" };
-  const d = new Date(t.now);
-  return (t.valid ? pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : "时间没设置") + " · " + z.name + " " + z.offset +
-    (t.auto ? " · 自动校时" : "");
+  const tm = os.time.get();
+  const z = tm.zones[tm.zone] || { name: "", offset: "" };
+  const d = new Date(tm.now);
+  return (tm.valid ? pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : t("时间没设置")) + " · " + z.name + " " + z.offset +
+    (tm.auto ? " · " + t("自动校时") : "");
 }
 
 function timePage() {
-  const t = os.time.get();
-  const z = t.zones[t.zone] || { name: "", offset: "" };
-  const d = new Date(t.now);
+  const tm = os.time.get();
+  const z = tm.zones[tm.zone] || { name: "", offset: "" };
+  const d = new Date(tm.now);
   const body = [];
   body.push({
     type: "row",
-    text: "自动校时",
-    sub: "联网时顺便对时",
-    check: t.auto,
-    onTap() { os.time.set({ auto: !t.auto }); draw(); },
+    text: t("自动校时"),
+    sub: t("联网时顺便对时"),
+    check: tm.auto,
+    onTap() { os.time.set({ auto: !tm.auto }); draw(); },
   });
-  body.push({ type: "row", text: "时区", value: z.name + " " + z.offset, chevron: true, onTap() { go("set_tz"); } });
+  body.push({ type: "row", text: t("时区"), value: z.name + " " + z.offset, chevron: true, onTap() { go("set_tz"); } });
   body.push({
     type: "row",
-    text: "手动设置时间",
-    value: t.auto ? "关掉自动校时后可调" : t.valid ?
-      d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : "没设置",
-    chevron: !t.auto,
-    onTap: t.auto ? undefined : () => { tset = null; go("set_tset"); },
+    text: t("手动设置时间"),
+    value: tm.auto ? t("关掉自动校时后可调") : tm.valid ?
+      d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : t("没设置"),
+    chevron: !tm.auto,
+    onTap: tm.auto ? undefined : () => { tset = null; go("set_tset"); },
   });
-  body.push({ type: "text", text: "自动校时开着时，设备每次联网都会顺便对一次时，按上面的时区显示。关掉后只用手动设置的时间。时间存在板上的时钟里，断电也继续走。" });
-  ui.render({ title: "时间与时区", back: true, body });
+  body.push({ type: "text", text: t("自动校时开着时，设备每次联网都会顺便对一次时，按上面的时区显示。关掉后只用手动设置的时间。时间存在板上的时钟里，断电也继续走。") });
+  ui.render({ title: t("时间与时区"), back: true, body });
 }
 
 function zonePage() {
-  const t = os.time.get();
-  const body = t.zones.map((z, i) => ({
+  const tm = os.time.get();
+  const body = tm.zones.map((z, i) => ({
     type: "row",
     text: z.name,
-    value: z.offset + (i === t.zone ? " · 当前" : ""),
+    value: z.offset + (i === tm.zone ? " · " + t("当前") : ""),
     onTap() { os.time.set({ zone: i }); go("set_time"); },
   }));
-  ui.render({ title: "时区", back: true, body });
+  ui.render({ title: t("时区"), back: true, body });
 }
 
 // 手动设置时间：年月日时分五栏，每栏上下各一个加减（照 Treader）。/ Setting the time by hand: five columns for year,
 // month, day, hour and minute, each with plus and minus (after Treader).
 let tset = null;
-const TSET_UNITS = ["年", "月", "日", "时", "分"];
+const TSET_UNITS = [N_("年"), N_("月"), N_("日"), N_("时"), N_("分")];
 
 function tsetPage() {
   if (!tset) {
-    const t = os.time.get();
-    const d = t.valid ? new Date(t.now) : new Date(2026, 0, 1, 8, 0);
+    const tm = os.time.get();
+    const d = tm.valid ? new Date(tm.now) : new Date(2026, 0, 1, 8, 0);
     tset = [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()];
   }
   const days = new Date(tset[0], tset[1], 0).getDate();
@@ -894,28 +896,28 @@ function tsetPage() {
     tset[k] = v;
     draw();
   };
-  const t = os.time.get();
-  const z = t.zones[t.zone] || { name: "", offset: "" };
+  const tm = os.time.get();
+  const z = tm.zones[tm.zone] || { name: "", offset: "" };
   const body = [];
   body.push({ type: "stack", items: TSET_UNITS.map((u, k) => ({ type: "button", text: "+", onTap() { step(k, 1); } })) });
   body.push({
     type: "stack",
-    items: TSET_UNITS.map((u, k) => ({ type: "button", text: (k === 0 ? tset[k] : pad2(tset[k])) + " " + u })),
+    items: TSET_UNITS.map((u, k) => ({ type: "button", text: (k === 0 ? tset[k] : pad2(tset[k])) + " " + t(u) })),
   });
   body.push({ type: "stack", items: TSET_UNITS.map((u, k) => ({ type: "button", text: "−", onTap() { step(k, -1); } })) });
   body.push({
     type: "button",
-    text: "保存",
+    text: t("保存"),
     primary: true,
     onTap() {
-      note = os.time.setLocal(tset[0], tset[1], tset[2], tset[3], tset[4]) ? "" : "没设上，换个时间再试";
+      note = os.time.setLocal(tset[0], tset[1], tset[2], tset[3], tset[4]) ? "" : t("没设上，换个时间再试");
       if (!note) go("set_time");
       else draw();
     },
   });
   if (note) body.push({ type: "text", text: note });
-  body.push({ type: "text", text: "按" + z.name + " " + z.offset + "的本地时间填写，保存后立刻生效。" });
-  ui.render({ title: "手动设置时间", back: true, body });
+  body.push({ type: "text", text: t("按{zone}的本地时间填写，保存后立刻生效。", { zone: z.name + " " + z.offset }) });
+  ui.render({ title: t("手动设置时间"), back: true, body });
 }
 
 // 关于：版本（检查更新）、字体、拼音词库，重启和关机。/ About: version (update check), font, pinyin lexicon, restart
@@ -923,19 +925,19 @@ function tsetPage() {
 function aboutPage() {
   const info = os.info();
   const body = [];
-  if (info.device) body.push({ type: "row", text: "设备", value: info.device });
-  body.push({ type: "row", text: "版本", value: info.version, chevron: true, onTap() { go("update"); } });
-  body.push({ type: "row", text: "字体", value: info.font || "内置" });
-  body.push({ type: "row", text: "拼音词库", value: "内置" });
-  body.push({ type: "text", text: "换 TF 卡或拷完应用后，关机或重启再开。" });
+  if (info.device) body.push({ type: "row", text: t("设备"), value: info.device });
+  body.push({ type: "row", text: t("版本"), value: info.version, chevron: true, onTap() { go("update"); } });
+  body.push({ type: "row", text: t("字体"), value: info.font || t("内置") });
+  body.push({ type: "row", text: t("拼音词库"), value: t("内置") });
+  body.push({ type: "text", text: t("换 TF 卡或拷完应用后，关机或重启再开。") });
   body.push({
     type: "stack",
     items: [
-      { type: "button", text: "重启", onTap() { os.restart(); } },
-      { type: "button", text: "关机", onTap() { os.powerOff(); } },
+      { type: "button", text: t("重启"), onTap() { os.restart(); } },
+      { type: "button", text: t("关机"), onTap() { os.powerOff(); } },
     ],
   });
-  ui.render({ title: "关于 TreaderOS", back: true, body });
+  ui.render({ title: t("关于 TreaderOS"), back: true, body });
 }
 
 /* ---- 固件更新 / Firmware updates ---- */
@@ -979,7 +981,7 @@ async function checkUpdate() {
   try {
     const rel = await os.firmware.latest();
     const m = /TreaderOS\s+(\d+(?:\.\d+)+)/.exec(String(rel.name || ""));
-    if (!m) throw new Error("没认出最新版本号");
+    if (!m) throw new Error(t("没认出最新版本号"));
     const version = m[1];
     update = versionCmp(version, current) > 0 ? { state: "newer", version, notes: newerNotes(rel.body, current) } : { state: "latest", version };
   } catch (e) {
@@ -990,45 +992,50 @@ async function checkUpdate() {
 
 function updatePage() {
   const info = os.info();
-  const body = [{ type: "row", text: "当前版本", value: info.version }];
+  const body = [{ type: "row", text: t("当前版本"), value: info.version }];
   if (info.firmwareUpdates === false) {
-    body.push({ type: "text", text: "此设备目前使用测试固件，尚未提供正式更新。请使用对应板型的测试安装包。" });
-    ui.render({ title: "固件更新", back: true, body });
+    body.push({ type: "text", text: t("此设备目前使用测试固件，尚未提供正式更新。请使用对应板型的测试安装包。") });
+    ui.render({ title: t("固件更新"), back: true, body });
     return;
   }
   if (!update || update.state === "error") {
-    if (update) body.push({ type: "text", text: "没查成：" + update.error });
-    body.push({ type: "button", text: "检查更新", primary: true, onTap: checkUpdate });
-    body.push({ type: "text", text: "连 GitHub 查最新固件，要先连上 Wi-Fi。只查不装，固件请到网页上刷。" });
+    if (update) body.push({ type: "text", text: t("没查成：{error}", { error: update.error }) });
+    body.push({ type: "button", text: t("检查更新"), primary: true, onTap: checkUpdate });
+    body.push({ type: "text", text: t("连 GitHub 查最新固件，要先连上 Wi-Fi。只查不装，固件请到网页上刷。") });
   } else if (update.state === "checking") {
-    body.push({ type: "text", text: "正在连 GitHub 查最新固件…" });
+    body.push({ type: "text", text: t("正在连 GitHub 查最新固件…") });
   } else if (update.state === "latest") {
-    body.push({ type: "row", text: "最新版本", value: update.version });
-    body.push({ type: "text", text: "没有更新，当前已是最新。" });
-    body.push({ type: "button", text: "再查一次", onTap: checkUpdate });
+    body.push({ type: "row", text: t("最新版本"), value: update.version });
+    body.push({ type: "text", text: t("没有更新，当前已是最新。") });
+    body.push({ type: "button", text: t("再查一次"), onTap: checkUpdate });
   } else {
-    body.push({ type: "row", text: "最新版本", value: update.version });
-    body.push({ type: "text", text: "有新版本。请在电脑上打开下面的网页，" + (info.device ? "设备选“" + info.device + "”，" : "") + "用“升级”刷机（设置、Wi-Fi 和卡上数据都保留）；也可以用手机扫码打开。" });
+    body.push({ type: "row", text: t("最新版本"), value: update.version });
+    body.push({
+      type: "text",
+      text: info.device
+        ? t("有新版本。请在电脑上打开下面的网页，设备选“{device}”，用“升级”刷机（设置、Wi-Fi 和卡上数据都保留）；也可以用手机扫码打开。", { device: info.device })
+        : t("有新版本。请在电脑上打开下面的网页，用“升级”刷机（设置、Wi-Fi 和卡上数据都保留）；也可以用手机扫码打开。"),
+    });
     body.push({ type: "qr", value: FLASH_URL, size: 300 });
     body.push({ type: "text", text: "bidabrain.github.io/treaderos" });
     if (update.notes.length) {
-      body.push({ type: "section", text: "更新内容" });
+      body.push({ type: "section", text: t("更新内容") });
       for (const n of update.notes.slice(0, 8)) {
         body.push({ type: "section", text: n.version });
-        body.push({ type: "text", text: n.lines.length ? n.lines.map((l) => "· " + l).join("\n") : "（没有写更新内容）" });
+        body.push({ type: "text", text: n.lines.length ? n.lines.map((l) => "· " + l).join("\n") : t("（没有写更新内容）") });
       }
-      if (update.notes.length > 8) body.push({ type: "text", text: "更早的还有 " + (update.notes.length - 8) + " 个版本，见网页上的更新记录。" });
+      if (update.notes.length > 8) body.push({ type: "text", text: t("更早的还有 {n} 个版本，见网页上的更新记录。", { n: update.notes.length - 8 }) });
     }
   }
-  ui.render({ title: "固件更新", back: true, body });
+  ui.render({ title: t("固件更新"), back: true, body });
 }
 
 /* ---- Wi-Fi ---- */
 
-const SOURCE_NAMES = { own: "TreaderOS 保存", config: "config.json 里写的", treader: "Treader 的（只读）" };
+const SOURCE_NAMES = { own: N_("TreaderOS 保存"), config: N_("config.json 里写的"), treader: N_("Treader 的（只读）") };
 
 function signal(rssi) {
-  return rssi > -60 ? "信号强" : rssi > -75 ? "信号中" : "信号弱";
+  return rssi > -60 ? t("信号强") : rssi > -75 ? t("信号中") : t("信号弱");
 }
 
 async function scanNearby() {
@@ -1038,7 +1045,7 @@ async function scanNearby() {
   try {
     nearby = await os.wifi.scan();
   } catch (e) {
-    note = "搜索失败：" + e.message;
+    note = t("搜索失败：{error}", { error: e.message });
   }
   scanning = false;
   draw();
@@ -1047,10 +1054,10 @@ async function scanNearby() {
 async function addNetwork(n) {
   let password = "";
   if (n.secure) {
-    password = await ui.keyboard({ title: "“" + n.ssid + "”的密码", placeholder: "Wi-Fi 密码", chinese: false });
+    password = await ui.keyboard({ title: t("“{ssid}”的密码", { ssid: n.ssid }), placeholder: t("Wi-Fi 密码"), chinese: false });
     if (password === null) return draw();
   }
-  note = os.wifi.save(n.ssid, password) ? "已保存“" + n.ssid + "”，下次联网先试它" : "没存上（卡写不进，或者密码太长）";
+  note = os.wifi.save(n.ssid, password) ? t("已保存“{ssid}”，下次联网先试它", { ssid: n.ssid }) : t("没存上（卡写不进，或者密码太长）");
   draw();
 }
 
@@ -1065,49 +1072,49 @@ function wifiPage() {
   const on = st.online ? known.findIndex((k) => k.ssid === st.ssid) : -1;
   if (on >= 0) {
     const k = known[on];
-    body.push({ type: "section", text: "已连接" });
+    body.push({ type: "section", text: t("已连接") });
     body.push({
-      type: "row", icon: "wifi", text: k.ssid, sub: SOURCE_NAMES[k.source] + (on === 0 ? " · 最先试" : ""),
+      type: "row", icon: "wifi", text: k.ssid, sub: t(SOURCE_NAMES[k.source]) + (on === 0 ? " · " + t("最先试") : ""),
       chevron: true, onTap: pick(k, on),
     });
   }
-  body.push({ type: "section", text: "保存的网络（联网时按这个顺序试）" });
-  if (!known.length) body.push({ type: "text", text: "还没有保存的 Wi-Fi。点右上角的刷新图标搜索附近的网络，点一下输入密码。" });
+  body.push({ type: "section", text: t("保存的网络（联网时按这个顺序试）") });
+  if (!known.length) body.push({ type: "text", text: t("还没有保存的 Wi-Fi。点右上角的刷新图标搜索附近的网络，点一下输入密码。") });
   known.forEach((k, i) => {
     if (i === on) return;
     body.push({
-      type: "row", icon: "wifi", text: k.ssid, sub: SOURCE_NAMES[k.source], value: i === 0 ? "最先试" : "",
+      type: "row", icon: "wifi", text: k.ssid, sub: t(SOURCE_NAMES[k.source]), value: i === 0 ? t("最先试") : "",
       chevron: true, onTap: pick(k, i),
     });
   });
   if (note) body.push({ type: "text", text: note });
-  body.push({ type: "section", text: scanning ? "附近的网络 · 正在搜索…" : "附近的网络" });
-  if (!nearby && !scanning) body.push({ type: "text", text: "点右上角的刷新图标搜索附近的网络。" });
+  body.push({ type: "section", text: scanning ? t("附近的网络 · 正在搜索…") : t("附近的网络") });
+  if (!nearby && !scanning) body.push({ type: "text", text: t("点右上角的刷新图标搜索附近的网络。") });
   if (nearby) {
-    if (!nearby.length) body.push({ type: "text", text: "附近没有找到 Wi-Fi。" });
+    if (!nearby.length) body.push({ type: "text", text: t("附近没有找到 Wi-Fi。") });
     for (const n of nearby) {
       const saved = known.some((k) => k.ssid === n.ssid);
       body.push({
         type: "row",
         icon: n.secure ? "lock" : "wifi",
         text: n.ssid,
-        sub: signal(n.rssi) + " · " + (n.secure ? "有密码" : "开放"),
-        value: saved ? "已保存" : "添加",
+        sub: signal(n.rssi) + " · " + (n.secure ? t("有密码") : t("开放")),
+        value: saved ? t("已保存") : t("添加"),
         onTap() { addNetwork(n); },
       });
     }
   }
   const choose = netPick && {
-    title: "“" + netPick.ssid + "”",
-    text: netPick.first ? "已经排在最前，联网时先试它。" : "优先使用：排到最前，下次联网先用它；正连着别的网络时会换过来。",
+    title: t("“{ssid}”", { ssid: netPick.ssid }),
+    text: netPick.first ? t("已经排在最前，联网时先试它。") : t("优先使用：排到最前，下次联网先用它；正连着别的网络时会换过来。"),
     buttons: [
-      { text: "取消", onTap() { netPick = null; draw(); } },
-      ...(netPick.own ? [{ text: "忘记", onTap() { forgetting = netPick.ssid; netPick = null; draw(); } }] : []),
+      { text: t("取消"), onTap() { netPick = null; draw(); } },
+      ...(netPick.own ? [{ text: t("忘记"), onTap() { forgetting = netPick.ssid; netPick = null; draw(); } }] : []),
       ...(netPick.first ? [] : [{
-        text: "优先使用",
+        text: t("优先使用"),
         primary: true,
         onTap() {
-          note = os.wifi.prefer(netPick.ssid) ? "“" + netPick.ssid + "”排到最前了，下次联网先用它" : "没改成（卡写不进）";
+          note = os.wifi.prefer(netPick.ssid) ? t("“{ssid}”排到最前了，下次联网先用它", { ssid: netPick.ssid }) : t("没改成（卡写不进）");
           netPick = null;
           draw();
         },
@@ -1115,20 +1122,20 @@ function wifiPage() {
     ],
   };
   const dialog = choose || forgetting && {
-    title: "忘记“" + forgetting + "”？",
-    text: "从卡上的列表里删掉这个网络和它的密码。",
+    title: t("忘记“{name}”？", { name: forgetting }),
+    text: t("从卡上的列表里删掉这个网络和它的密码。"),
     buttons: [
-      { text: "取消", onTap() { forgetting = null; draw(); } },
+      { text: t("取消"), onTap() { forgetting = null; draw(); } },
       {
-        text: "忘记",
+        text: t("忘记"),
         primary: true,
-        onTap() { note = os.wifi.forget(forgetting) ? "已忘记“" + forgetting + "”" : "没删掉"; forgetting = null; draw(); },
+        onTap() { note = os.wifi.forget(forgetting) ? t("已忘记“{name}”", { name: forgetting }) : t("没删掉"); forgetting = null; draw(); },
       },
     ],
   };
   // 搜索在标题栏右边的刷新图标；正在搜时不放，避免连点。/ Scanning is the refresh icon at the right of the title
   // bar, left out while a scan runs so it cannot be tapped twice.
-  const actions = scanning ? [] : [{ text: "搜索", icon: "refresh", onTap: scanNearby }];
+  const actions = scanning ? [] : [{ text: t("搜索"), icon: "refresh", onTap: scanNearby }];
   ui.render({ title: "Wi-Fi", back: true, body, dialog, actions });
 }
 
@@ -1156,16 +1163,16 @@ function pictures() {
 let delArm = false;   // 删除点过一次，等确认 / Delete tapped once, waiting for the confirm
 
 async function uploadPictures() {
-  const r = await ui.transfer({ title: "手机上传壁纸", folders: [{ path: "pictures:", label: "图片", exts: [".jpg", ".jpeg", ".png"] }] });
-  note = r.count ? "收到 " + r.count + " 张图，点一张设为壁纸" : "";
+  const r = await ui.transfer({ title: t("手机上传壁纸"), folders: [{ path: "pictures:", label: t("图片"), exts: [".jpg", ".jpeg", ".png"] }] });
+  note = r.count ? t("收到 {n} 张图，点一张设为壁纸", { n: r.count }) : "";
   draw();
 }
 
 function deletePicture(name) {
   const wasCurrent = name === os.wallpaper.get();
-  if (!fs.remove("pictures:" + name)) note = "删不掉（图不在了，或者卡写不进）";
-  else if (wasCurrent) note = os.wallpaper.set("") ? "已删除，锁屏改回 TreaderOS" : "已删除";
-  else note = "已删除";
+  if (!fs.remove("pictures:" + name)) note = t("删不掉（图不在了，或者卡写不进）");
+  else if (wasCurrent) note = os.wallpaper.set("") ? t("已删除，锁屏改回 TreaderOS") : t("已删除");
+  else note = t("已删除");
 }
 
 function wallpaperPage() {
@@ -1174,35 +1181,36 @@ function wallpaperPage() {
   const body = [];
   body.push({
     type: "row",
-    text: "当前壁纸",
-    sub: cur ? cur.split("/").pop() : "不用壁纸（锁屏显示 TreaderOS）",
-    pill: cur ? "不用壁纸" : undefined,
+    text: t("当前壁纸"),
+    sub: cur ? cur.split("/").pop() : t("不用壁纸（锁屏显示 TreaderOS）"),
+    pill: cur ? t("不用壁纸") : undefined,
     onTap() {
       if (!cur) return;
-      note = os.wallpaper.set("") ? "锁屏不用壁纸了" : "写不进 TF 卡";
+      note = os.wallpaper.set("") ? t("锁屏不用壁纸了") : t("写不进 TF 卡");
       draw();
     },
   });
   if (note) body.push({ type: "text", text: note });
   if (!list.length)
-    body.push({ type: "text", text: "卡上的 pictures 文件夹里还没有图。点下面“手机上传”用手机浏览器传上来；也可以在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。竖的、和屏幕一样大（684×1216）的图最合适。" });
+    body.push({ type: "text", text: t("卡上的 pictures 文件夹里还没有图。点下面“手机上传”用手机浏览器传上来；也可以在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。竖的、和屏幕一样大（684×1216）的图最合适。") });
   else
     body.push({
       type: "grid",
       cells: list.map((name) => ({
         text: name.split("/").pop().replace(PIC, ""),
-        badge: name === cur ? "当前" : undefined,
+        badge: name === cur ? t("当前") : undefined,
         image: "pictures:" + name,
         onTap() { picking = name; delArm = false; draw(); },
       })),
     });
   const dialog = picking && {
     title: picking.split("/").pop(),
-    text: (picking === cur ? "这是现在的锁屏壁纸。" : "") + (picking.includes("/") ? "在 pictures/" + picking.slice(0, picking.lastIndexOf("/")) + " 里。" : "在 pictures 里。"),
+    text: (picking === cur ? t("这是现在的锁屏壁纸。") : "") +
+      (picking.includes("/") ? t("在 pictures/{folder} 里。", { folder: picking.slice(0, picking.lastIndexOf("/")) }) : t("在 pictures 里。")),
     buttons: [
-      { text: "取消", onTap() { picking = null; delArm = false; draw(); } },
+      { text: t("取消"), onTap() { picking = null; delArm = false; draw(); } },
       {
-        text: delArm ? "确认删除" : "删除",
+        text: delArm ? t("确认删除") : t("删除"),
         primary: delArm,
         onTap() {
           if (!delArm) { delArm = true; draw(); return; }
@@ -1213,13 +1221,13 @@ function wallpaperPage() {
         },
       },
       {
-        text: "设为壁纸",
+        text: t("设为壁纸"),
         primary: !delArm,
-        onTap() { note = os.wallpaper.set(picking) ? "锁屏壁纸已换好" : "没设上（图不在了，或者卡写不进）"; picking = null; delArm = false; draw(); },
+        onTap() { note = os.wallpaper.set(picking) ? t("锁屏壁纸已换好") : t("没设上（图不在了，或者卡写不进）"); picking = null; delArm = false; draw(); },
       },
     ],
   };
-  ui.render({ title: "锁屏壁纸", back: true, body, dialog, dock: [{ text: "手机上传", icon: "wifi", onTap: uploadPictures }] });
+  ui.render({ title: t("锁屏壁纸"), back: true, body, dialog, dock: [{ text: t("手机上传"), icon: "wifi", onTap: uploadPictures }] });
 }
 
 function draw() {

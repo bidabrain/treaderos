@@ -9,6 +9,12 @@
 // the card and read in the system reading page, with the page reached kept in the app's data. Subscriptions live in
 // the app's data too.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 let subs = storage.get("subs", []);          // [{id, title, last, fresh}]
 let read = storage.get("read", {});          // 文件路径 → 看到的页 / file path → page reached
 let page = "mine";                           // mine | store | title | series
@@ -25,7 +31,7 @@ let confirm = null;
 let grid = storage.get("grid", true);        // 封面网格还是列表 / Cover grid or list
 let covers = storage.get("covers", []);      // 封面缓存的作品号（新的在前）/ Cached cover ids, newest first
 
-const SEGS = [["rank", "排行"], ["day", "星期"], ["done", "完结"], ["genre", "类型"]];
+const SEGS = [["rank", N_("排行")], ["day", N_("星期")], ["done", N_("完结")], ["genre", N_("类型")]];
 const MAX_PER_CHECK = 10;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -88,7 +94,7 @@ async function fetchCovers(items, here) {
 }
 
 // 底栏里的封面 / 列表切换，我的漫画和发现共用。/ The dock's cover / list switch, shared by my comics and the store.
-const viewButton = () => ({ text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; storage.set("grid", grid); draw(); } });
+const viewButton = () => ({ text: grid ? t("列表") : t("封面"), icon: grid ? "list" : "grid", onTap() { grid = !grid; storage.set("grid", grid); draw(); } });
 
 /* ---- 下载 / Downloading ---- */
 
@@ -111,24 +117,26 @@ async function giveCover(job) {
 }
 
 async function downloadOne(job) {
-  busy = "《" + job.title + "》第 " + job.no + " 话：等宿主转换…";
+  busy = t("《{title}》第 {no} 话：等宿主转换…", { title: job.title, no: job.no });
   draw();
   for (let i = 0; i < 300; i++) {
     const r = await remote.call("episode", { id: job.id, no: job.no });
     if (r.state === "failed") throw new Error(r.error);
     if (r.state === "done") {
-      busy = "《" + job.title + "》第 " + job.no + " 话：存到卡上…";
+      busy = t("《{title}》第 {no} 话：存到卡上…", { title: job.title, no: job.no });
       draw();
       await remote.save(r.blob, "comics:" + safe(job.title) + "/" + epFile(job.no, job.epTitle));
       await remote.call("release", { id: job.id, no: job.no });
       await giveCover(job);
       return;
     }
-    busy = "《" + job.title + "》第 " + job.no + " 话：转换中" + (r.total ? " " + r.done + "/" + r.total : "") + "…";
+    busy = r.total
+      ? t("《{title}》第 {no} 话：转换中 {done}/{total}…", { title: job.title, no: job.no, done: r.done, total: r.total })
+      : t("《{title}》第 {no} 话：转换中…", { title: job.title, no: job.no });
     draw();
     await sleep(3000);
   }
-  throw new Error("等太久了");
+  throw new Error(t("等太久了"));
 }
 
 async function work() {
@@ -155,7 +163,7 @@ async function work() {
   }
   working = false;
   busy = "";
-  note = failed ? "下载了 " + done + " 话，" + failed + " 话失败：" + lastError : "下载了 " + done + " 话";
+  note = failed ? t("下载了 {done} 话，{failed} 话失败：{error}", { done, failed, error: lastError }) : t("下载了 {done} 话", { done });
   draw();
 }
 
@@ -167,10 +175,10 @@ function enqueue(jobs) {
 
 async function checkUpdates() {
   if (!subs.length) {
-    note = "还没有订阅。在“发现”里找作品订阅。";
+    note = t("还没有订阅。在“发现”里找作品订阅。");
     return draw();
   }
-  busy = "正在检查更新…";
+  busy = t("正在检查更新…");
   note = "";
   draw();
   try {
@@ -182,11 +190,11 @@ async function checkUpdates() {
       for (const e of eps) if (jobs.length < MAX_PER_CHECK) jobs.push({ id: s.id, title: s.title, no: e.no, epTitle: e.title });
     }
     busy = "";
-    if (!jobs.length) note = "都是最新的";
+    if (!jobs.length) note = t("都是最新的");
     else enqueue(jobs);
   } catch (e) {
     busy = "";
-    note = "检查更新失败：" + e.message;
+    note = t("检查更新失败：{error}", { error: e.message });
   }
   draw();
 }
@@ -196,7 +204,7 @@ async function checkUpdates() {
 async function loadStore(seg, key) {
   storeSeg = seg;
   storeQuery = "";
-  busy = "正在读 WEBTOON…";
+  busy = t("正在读 WEBTOON…");
   note = "";
   draw();
   try {
@@ -204,17 +212,17 @@ async function loadStore(seg, key) {
     const d = storeData;
     fetchCovers(d.items || [], () => page === "store" && storeData === d);
   } catch (e) {
-    note = "读不到：" + e.message;
+    note = t("读不到：{error}", { error: e.message });
   }
   busy = "";
   draw();
 }
 
 async function doSearch() {
-  const q = await ui.keyboard({ title: "搜索 WEBTOON", value: storeQuery, placeholder: "作品名" });
+  const q = await ui.keyboard({ title: t("搜索 WEBTOON"), value: storeQuery, placeholder: t("作品名") });
   if (q === null || !q.trim()) return draw();
   storeQuery = q.trim();
-  busy = "正在搜索“" + storeQuery + "”…";
+  busy = t("正在搜索“{q}”…", { q: storeQuery });
   note = "";
   page = "store";
   draw();
@@ -223,9 +231,9 @@ async function doSearch() {
     storeData = { seg: "search", keys: [], items: r.items };
     const d = storeData;
     fetchCovers(d.items, () => page === "store" && storeData === d);
-    if (!r.items.length) note = "没有找到（繁中版可以试试繁体字或英文名）";
+    if (!r.items.length) note = t("没有找到（繁中版可以试试繁体字或英文名）");
   } catch (e) {
-    note = "搜索失败：" + e.message;
+    note = t("搜索失败：{error}", { error: e.message });
   }
   busy = "";
   draw();
@@ -234,7 +242,7 @@ async function doSearch() {
 async function openTitle(id) {
   page = "title";
   detail = null;
-  busy = "正在读作品信息…";
+  busy = t("正在读作品信息…");
   note = "";
   draw();
   try {
@@ -242,7 +250,7 @@ async function openTitle(id) {
     const d = detail;
     fetchCovers([d], () => page === "title" && detail === d);
   } catch (e) {
-    note = "读不到：" + e.message;
+    note = t("读不到：{error}", { error: e.message });
   }
   busy = "";
   draw();
@@ -255,7 +263,7 @@ function subscribe(from) {
   if (s) s.last = last;
   else subs.unshift({ id: d.id, title: d.title, last, fresh: 0 });
   save();
-  note = from === "next" ? "已订阅，以后更新的话会自动下载" : "已订阅";
+  note = from === "next" ? t("已订阅，以后更新的话会自动下载") : t("已订阅");
   if (from !== "next") {
     const eps = d.episodes.filter((e) => e.no > last).slice(0, MAX_PER_CHECK);
     enqueue(eps.map((e) => ({ id: d.id, title: d.title, no: e.no, epTitle: e.title })));
@@ -283,7 +291,7 @@ async function readFile(title, name) {
       save();
     },
   });
-  if (r.error) note = "打不开：" + r.error;
+  if (r.error) note = t("打不开：{error}", { error: r.error });
   else {
     read[key] = r.offset;
     if (r.pct >= 100) read[key + "#done"] = true;
@@ -294,10 +302,10 @@ async function readFile(title, name) {
 
 /* ---- 页面 / Pages ---- */
 
-function openSeries(t, s) {
+function openSeries(name, s) {
   if (s) s.fresh = 0;
   save();
-  series = { title: t, id: s?.id };
+  series = { title: name, id: s?.id };
   page = "series";
   note = "";
   draw();
@@ -316,32 +324,32 @@ function minePage() {
   if (note) body.push({ type: "text", text: note });
   const local = localSeries();
   const titles = [...new Set([...subs.map((s) => safe(s.title)), ...local])];
-  if (!titles.length) body.push({ type: "text", text: "还没有漫画。点下面的“发现”找作品订阅，新话会下载到卡上的 comics 文件夹。" });
-  else body.push({ type: "section", text: "我的漫画 · " + titles.length + " 部" });
-  const rows = titles.map((t) => {
-    const s = subs.find((x) => safe(x.title) === t);
-    const n = local.includes(t) ? seriesFiles(t).length : 0;
-    return { t, s, n };
+  if (!titles.length) body.push({ type: "text", text: t("还没有漫画。点下面的“发现”找作品订阅，新话会下载到卡上的 comics 文件夹。") });
+  else body.push({ type: "section", text: t("我的漫画 · {n} 部", { n: titles.length }) });
+  const rows = titles.map((name) => {
+    const s = subs.find((x) => safe(x.title) === name);
+    const n = local.includes(name) ? seriesFiles(name).length : 0;
+    return { name, s, n };
   });
   if (grid) {
     body.push({
       type: "grid",
-      cells: rows.map(({ t, s, n }) => ({
-        text: t,
-        badge: s && s.fresh ? s.fresh + " 话新" : n + " 话",
-        image: titleCover(s?.id, t),
-        onTap() { openSeries(t, s); },
+      cells: rows.map(({ name, s, n }) => ({
+        text: name,
+        badge: s && s.fresh ? t("{n} 话新", { n: s.fresh }) : t("{n} 话", { n }),
+        image: titleCover(s?.id, name),
+        onTap() { openSeries(name, s); },
       })),
     });
   } else {
-    for (const { t, s, n } of rows)
+    for (const { name, s, n } of rows)
       body.push({
         type: "row",
-        text: t,
-        sub: (s ? "订阅 · " : "") + n + " 话在卡上",
-        value: s && s.fresh ? s.fresh + " 话新" : "",
+        text: name,
+        sub: s ? t("订阅 · {n} 话在卡上", { n }) : t("{n} 话在卡上", { n }),
+        value: s && s.fresh ? t("{n} 话新", { n: s.fresh }) : "",
         chevron: true,
-        onTap() { openSeries(t, s); },
+        onTap() { openSeries(name, s); },
       });
   }
   ui.render({
@@ -349,9 +357,9 @@ function minePage() {
     back: true,
     body,
     dock: [
-      { text: "发现", icon: "store", onTap: openStorePage },
-      { text: "搜索", icon: "search", onTap: doSearch },
-      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
+      { text: t("发现"), icon: "store", onTap: openStorePage },
+      { text: t("搜索"), icon: "search", onTap: doSearch },
+      { text: working ? t("下载中") : t("检查更新"), icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       viewButton(),
     ],
   });
@@ -378,7 +386,7 @@ function storePage() {
   const body = [];
   body.push({
     type: "tabs",
-    items: SEGS.map(([, n]) => n),
+    items: SEGS.map(([, n]) => t(n)),
     value: Math.max(0, SEGS.findIndex(([k]) => k === storeSeg)),
     onChange(i) { loadStore(SEGS[i][0]); },
   });
@@ -396,12 +404,12 @@ function storePage() {
   }
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
-  if (d && d.seg === "search") body.push({ type: "section", text: "搜索：" + storeQuery });
+  if (d && d.seg === "search") body.push({ type: "section", text: t("搜索：{q}", { q: storeQuery }) });
   const items = (d && d.items) || [];
   if (grid) {
     body.push({
       type: "grid",
-      cells: items.map((it) => ({ text: it.title, badge: subOf(it.id) ? "已订阅" : it.genre || "", image: titleCover(it.id), onTap() { openTitle(it.id); } })),
+      cells: items.map((it) => ({ text: it.title, badge: subOf(it.id) ? t("已订阅") : it.genre || "", image: titleCover(it.id), onTap() { openTitle(it.id); } })),
     });
   } else {
     for (const it of items) {
@@ -409,20 +417,20 @@ function storePage() {
         type: "row",
         text: it.title,
         sub: [it.author, it.genre, it.canvas ? "Canvas" : ""].filter(Boolean).join(" · "),
-        value: subOf(it.id) ? "已订阅" : "",
+        value: subOf(it.id) ? t("已订阅") : "",
         chevron: true,
         onTap() { openTitle(it.id); },
       });
     }
   }
   ui.render({
-    title: "发现",
+    title: t("发现"),
     back: true,
     body,
     dock: [
-      { text: "搜索", icon: "search", onTap: doSearch },
+      { text: t("搜索"), icon: "search", onTap: doSearch },
       viewButton(),
-      { text: "我的漫画", icon: "comic", onTap() { page = "mine"; note = ""; draw(); } },
+      { text: t("我的漫画"), icon: "comic", onTap() { page = "mine"; note = ""; draw(); } },
     ],
   });
 }
@@ -434,50 +442,50 @@ function titlePage() {
   if (note) body.push({ type: "text", text: note });
   if (d) {
     body.push({ type: "grid", cells: [{ text: d.title, image: titleCover(d.id, safe(d.title)) }] });
-    body.push({ type: "row", text: "作者", value: d.author || "—" });
-    if (d.genre) body.push({ type: "row", text: "类型", value: d.genre });
-    body.push({ type: "row", text: "免费话数", value: d.count + " 话" + (d.done ? "（完结）" : "") });
+    body.push({ type: "row", text: t("作者"), value: d.author || "—" });
+    if (d.genre) body.push({ type: "row", text: t("类型"), value: d.genre });
+    body.push({ type: "row", text: t("免费话数"), value: d.done ? t("{n} 话（完结）", { n: d.count }) : t("{n} 话", { n: d.count }) });
     if (d.summary) body.push({ type: "text", text: d.summary });
     const s = subOf(d.id);
     if (s) {
-      body.push({ type: "row", text: "订阅", value: "已订阅，下载到第 " + (s.last || 0) + " 话" });
-      body.push({ type: "button", text: "取消订阅", onTap() { confirm = "unsub"; draw(); } });
+      body.push({ type: "row", text: t("订阅"), value: t("已订阅，下载到第 {n} 话", { n: s.last || 0 }) });
+      body.push({ type: "button", text: t("取消订阅"), onTap() { confirm = "unsub"; draw(); } });
     } else {
-      body.push({ type: "section", text: "订阅" });
-      body.push({ type: "button", text: "从最新一话开始", primary: true, onTap() { subscribe("latest"); } });
-      body.push({ type: "button", text: "从第一话开始（一次最多下 " + MAX_PER_CHECK + " 话）", onTap() { subscribe("first"); } });
-      body.push({ type: "button", text: "只等以后的更新", onTap() { subscribe("next"); } });
+      body.push({ type: "section", text: t("订阅") });
+      body.push({ type: "button", text: t("从最新一话开始"), primary: true, onTap() { subscribe("latest"); } });
+      body.push({ type: "button", text: t("从第一话开始（一次最多下 {n} 话）", { n: MAX_PER_CHECK }), onTap() { subscribe("first"); } });
+      body.push({ type: "button", text: t("只等以后的更新"), onTap() { subscribe("next"); } });
     }
   }
   const dialog = confirm === "unsub" && d && {
-    title: "取消订阅《" + d.title + "》？",
-    text: "以后不再自动下载新话。卡上已经下载的话留着。",
+    title: t("取消订阅《{title}》？", { title: d.title }),
+    text: t("以后不再自动下载新话。卡上已经下载的话留着。"),
     buttons: [
-      { text: "取消", onTap() { confirm = null; draw(); } },
-      { text: "取消订阅", primary: true, onTap() { subs = subs.filter((x) => x.id !== d.id); save(); confirm = null; note = "已取消订阅"; draw(); } },
+      { text: t("取消"), onTap() { confirm = null; draw(); } },
+      { text: t("取消订阅"), primary: true, onTap() { subs = subs.filter((x) => x.id !== d.id); save(); confirm = null; note = t("已取消订阅"); draw(); } },
     ],
   };
-  ui.render({ title: d ? d.title : "作品", back: true, body, dialog });
+  ui.render({ title: d ? d.title : t("作品"), back: true, body, dialog });
 }
 
 function seriesPage() {
-  const t = series.title;
-  const files = seriesFiles(t);
+  const name = series.title;
+  const files = seriesFiles(name);
   const body = [];
   if (note) body.push({ type: "text", text: note });
-  if (!files.length) body.push({ type: "text", text: "卡上还没有这部的话。订阅后点“检查更新”下载。" });
+  if (!files.length) body.push({ type: "text", text: t("卡上还没有这部的话。订阅后点“检查更新”下载。") });
   for (const f of files) {
-    const key = t + "/" + f;
+    const key = name + "/" + f;
     const p = read[key];
     body.push({
       type: "row",
       text: f.replace(/\.cbz$/i, ""),
-      value: read[key + "#done"] ? "看完" : p ? "看到第 " + (p + 1) + " 页" : "",
-      onTap() { readFile(t, f); },
+      value: read[key + "#done"] ? t("看完") : p ? t("看到第 {n} 页", { n: p + 1 }) : "",
+      onTap() { readFile(name, f); },
     });
   }
-  const dock = series.id ? [{ text: "作品页", icon: "scroll", onTap() { openTitle(series.id); } }] : undefined;
-  ui.render({ title: t, back: true, body, dock });
+  const dock = series.id ? [{ text: t("作品页"), icon: "scroll", onTap() { openTitle(series.id); } }] : undefined;
+  ui.render({ title: name, back: true, body, dock });
 }
 
 function draw() {

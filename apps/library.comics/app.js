@@ -16,6 +16,12 @@
 // server.js), or straight into comics/ over Wi-Fi. Progress is kept per path in the app's data. Reading needs no
 // host.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 let prog = storage.get("prog", {}); // 路径 → {page, done, t} / path → progress
 let rtl = storage.get("rtl", {}); // 系列名 → 从右往左 / series name → right to left
 let sort = storage.get("sort", 0); // 0 最近 1 名字 / 0 recent 1 name
@@ -41,7 +47,7 @@ let dlProg = null; // {done, total}；老固件没有 / None on older firmware
 let got = storage.get("got", {});
 
 const CBZ = /\.(cbz|zip)$/i;
-const SORTS = ["最近看的", "名字"];
+const SORTS = [N_("最近看的"), N_("名字")];
 
 function save() {
   storage.set("prog", prog);
@@ -53,11 +59,11 @@ function save() {
 // by value, the rest by character. Each name is split once (sorting hundreds of episodes used to split two per
 // comparison).
 const parts = new Map();
-const split = (t) => {
-  let p = parts.get(t);
+const split = (str) => {
+  let p = parts.get(str);
   if (!p) {
-    p = t.match(/\d+|\D+/g) || [];
-    parts.set(t, p);
+    p = str.match(/\d+|\D+/g) || [];
+    parts.set(str, p);
   }
   return p;
 };
@@ -174,9 +180,9 @@ async function makeCovers() {
 
 // 这一个（系列或单本）最近什么时候看的。/ When this item (series or single) was last read.
 function lastTime(it) {
-  let t = 0;
-  for (const ep of it.eps || [it]) if (prog[ep.path] && prog[ep.path].t > t) t = prog[ep.path].t;
-  return t;
+  let last = 0;
+  for (const ep of it.eps || [it]) if (prog[ep.path] && prog[ep.path].t > last) last = prog[ep.path].t;
+  return last;
 }
 
 // 系列里最近看的那一话。/ The episode of a series read most recently.
@@ -188,12 +194,15 @@ function lastOf(eps) {
 
 function status(path) {
   const p = prog[path];
-  return !p ? "未看" : p.done ? "看完" : "看到第 " + (p.page + 1) + " 页";
+  return !p ? t("未看") : p.done ? t("看完") : t("看到第 {n} 页", { n: p.page + 1 });
 }
 
 function badge(it) {
-  if (it.tooLong) return "名字太长";
-  if (!it.eps) return status(it.path) === "未看" ? undefined : status(it.path).replace("看到第 ", "").replace(" 页", "页");
+  if (it.tooLong) return t("名字太长");
+  if (!it.eps) {
+    const p = prog[it.path];
+    return !p ? undefined : p.done ? t("看完") : t("{n}页", { n: p.page + 1 });
+  }
   const done = it.eps.filter((ep) => prog[ep.path] && prog[ep.path].done).length;
   return done + "/" + it.eps.length;
 }
@@ -220,10 +229,10 @@ async function open(it, i) {
         onProgress: keep,
       });
     } catch (e) {
-      r = { error: /bad path/.test(e.message) ? "文件名太长，打不开（固件限制路径 160 字节，约 50 个汉字）。把文件夹或文件名改短一点再试" : e.message };
+      r = { error: /bad path/.test(e.message) ? t("文件名太长，打不开（固件限制路径 160 字节，约 50 个汉字）。把文件夹或文件名改短一点再试") : e.message };
     }
     if (r.error) {
-      note = "打不开《" + ep.name + "》：" + r.error;
+      note = t("打不开《{name}》：{error}", { name: ep.name, error: r.error });
       break;
     }
     keep(r);
@@ -238,8 +247,8 @@ async function open(it, i) {
 // Wi-Fi 传漫画：系统传文件页，手机把 CBZ 传进 comics/（单本；系列文件夹在电脑上建）。/ Wi-Fi transfer: the system
 // page takes CBZ files into comics/ from a phone (single books; series folders are made on a computer).
 async function wifi() {
-  const r = await ui.transfer({ title: "Wi-Fi 传漫画", folders: [{ path: "comics:", label: "漫画", exts: [".cbz"] }] });
-  note = r.count ? "收到 " + r.count + " 本漫画" : "";
+  const r = await ui.transfer({ title: t("Wi-Fi 传漫画"), folders: [{ path: "comics:", label: t("漫画"), exts: [".cbz"] }] });
+  note = r.count ? t("收到 {n} 本漫画", { n: r.count }) : "";
   draw();
   await scan();
 }
@@ -249,13 +258,13 @@ async function wifi() {
 const MB = (n) => Math.max(1, Math.round((n || 0) / 1048576)) + " MB";
 
 async function showQr() {
-  note = "正在向宿主要上传链接…";
+  note = t("正在向宿主要上传链接…");
   draw();
   try {
     upUrl = await remote.call("uploadStart", {});
     note = "";
   } catch (e) {
-    note = "要不到上传链接：" + e.message;
+    note = t("要不到上传链接：{error}", { error: e.message });
   }
   draw();
 }
@@ -267,7 +276,7 @@ async function refreshJobs(quiet) {
   if (hostBusy) return;
   hostBusy = true;
   if (!quiet) {
-    note = "正在问宿主…";
+    note = t("正在问宿主…");
     draw();
   }
   try {
@@ -284,9 +293,9 @@ async function refreshJobs(quiet) {
     }
     got = keep;
     storage.set("got", got);
-    if (!quiet) note = hostJobs.length ? "" : "宿主上没有等着取的漫画";
+    if (!quiet) note = hostJobs.length ? "" : t("宿主上没有等着取的漫画");
   } catch (e) {
-    note = "问不到宿主：" + e.message;
+    note = t("问不到宿主：{error}", { error: e.message });
   }
   hostBusy = false;
   draw();
@@ -319,9 +328,9 @@ async function fetchBook(j) {
     delete got[j.id];
     storage.set("got", got);
     hostJobs = (hostJobs || []).filter((x) => x.id !== j.id);
-    note = "《" + j.name + "》下载好了，在漫画首页";
+    note = t("《{name}》下载好了，在漫画首页", { name: j.name });
   } catch (e) {
-    note = "《" + j.name + "》没下完：" + e.message;
+    note = t("《{name}》没下完：{error}", { name: j.name, error: e.message });
   }
   dl = null;
   dlProg = null;
@@ -331,43 +340,43 @@ async function fetchBook(j) {
 
 function jobRow(j) {
   if (j.state === "ready")
-    return { type: "row", text: j.name, sub: j.pages + " 页 · " + MB(j.size), chevron: true, onTap() { fetchBook(j); } };
+    return { type: "row", text: j.name, sub: t("{n} 页", { n: j.pages }) + " · " + MB(j.size), chevron: true, onTap() { fetchBook(j); } };
   if (j.state === "failed")
-    return { type: "row", text: j.name, sub: "没做成：" + j.error, value: "删除", onTap() { remote.call("done", { id: j.id }).catch(() => {}); hostJobs = hostJobs.filter((x) => x !== j); draw(); } };
-  return { type: "row", text: j.name, value: j.state === "queued" ? "排队中" : "优化中 " + j.pct + "%" };
+    return { type: "row", text: j.name, sub: t("没做成：{error}", { error: j.error }), value: t("删除"), onTap() { remote.call("done", { id: j.id }).catch(() => {}); hostJobs = hostJobs.filter((x) => x !== j); draw(); } };
+  return { type: "row", text: j.name, value: j.state === "queued" ? t("排队中") : t("优化中 {pct}%", { pct: j.pct }) };
 }
 
 function drawUpload() {
   const body = [];
   if (note) body.push({ type: "text", text: note });
   if (dl) {
-    const t = dlProg && dlProg.total ? dlProg.total : dl.size;
-    if (dlProg) body.push({ type: "progress", text: "正在下载《" + dl.name + "》 " + MB(dlProg.done) + " / " + MB(t), value: t ? Math.floor((dlProg.done * 100) / t) : 0 });
-    else body.push({ type: "text", text: "正在下载《" + dl.name + "》（约 " + MB(dl.size) + "）…" });
-    body.push({ type: "text", text: "下载时留在这一页，切到别的应用就会停下。" });
+    const total = dlProg && dlProg.total ? dlProg.total : dl.size;
+    if (dlProg) body.push({ type: "progress", text: t("正在下载《{name}》 {done} / {total}", { name: dl.name, done: MB(dlProg.done), total: MB(total) }), value: total ? Math.floor((dlProg.done * 100) / total) : 0 });
+    else body.push({ type: "text", text: t("正在下载《{name}》（约 {size}）…", { name: dl.name, size: MB(dl.size) }) });
+    body.push({ type: "text", text: t("下载时留在这一页，切到别的应用就会停下。") });
   }
-  body.push({ type: "section", text: "经宿主优化（推荐）" });
-  body.push({ type: "text", text: "手机扫码把 CBZ 传给宿主，宿主转灰度、切白边、把双页图拆成两页，做好了在这里下载。要先配对宿主。" });
+  body.push({ type: "section", text: t("经宿主优化（推荐）") });
+  body.push({ type: "text", text: t("手机扫码把 CBZ 传给宿主，宿主转灰度、切白边、把双页图拆成两页，做好了在这里下载。要先配对宿主。") });
   if (upUrl) {
     body.push({ type: "qr", value: upUrl.url, size: 220 });
-    body.push({ type: "text", text: "30 分钟内有效，只能传一本。" });
-    body.push({ type: "button", text: "换一个二维码", onTap: showQr });
-  } else body.push({ type: "button", text: "显示上传二维码", primary: true, onTap: showQr });
-  body.push({ type: "button", text: "查看宿主上做好的漫画", onTap() { refreshJobs(false); } });
+    body.push({ type: "text", text: t("30 分钟内有效，只能传一本。") });
+    body.push({ type: "button", text: t("换一个二维码"), onTap: showQr });
+  } else body.push({ type: "button", text: t("显示上传二维码"), primary: true, onTap: showQr });
+  body.push({ type: "button", text: t("查看宿主上做好的漫画"), onTap() { refreshJobs(false); } });
   if (hostJobs && hostJobs.length) {
-    body.push({ type: "section", text: "宿主上 " + hostJobs.length + " 本" });
+    body.push({ type: "section", text: t("宿主上 {n} 本", { n: hostJobs.length }) });
     for (const j of hostJobs) body.push(jobRow(j));
   }
-  body.push({ type: "section", text: "直接传到设备" });
-  body.push({ type: "text", text: "不经宿主，手机连设备把 CBZ 原样传进卡上 comics 文件夹。" });
-  body.push({ type: "button", text: "Wi-Fi 直接传", onTap: wifi });
-  ui.render({ title: "传漫画", back: true, body });
+  body.push({ type: "section", text: t("直接传到设备") });
+  body.push({ type: "text", text: t("不经宿主，手机连设备把 CBZ 原样传进卡上 comics 文件夹。") });
+  body.push({ type: "button", text: t("Wi-Fi 直接传"), onTap: wifi });
+  ui.render({ title: t("传漫画"), back: true, body });
 }
 
 /* ---- 删除和清进度 / Deleting and clearing ---- */
 
 async function remove(it) {
-  note = "正在删除…";
+  note = t("正在删除…");
   draw();
   try {
     await fs.removeTree("comics:" + (it.eps ? it.name : it.path));
@@ -376,10 +385,10 @@ async function remove(it) {
     tryCard(() => fs.remove("comics:.covers/" + it.name + ".jpg"));
     delete noCover[it.name];
     delete rtl[it.name];
-    note = "已删除《" + it.name + "》";
+    note = t("已删除《{name}》", { name: it.name });
     if (series === it) series = null;
   } catch (e) {
-    note = "删除失败：" + e.message;
+    note = t("删除失败：{error}", { error: e.message });
   }
   save();
   draw();
@@ -389,7 +398,7 @@ async function remove(it) {
 function clear(it) {
   for (const ep of it.eps || [it]) delete prog[ep.path];
   save();
-  note = "已清除《" + it.name + "》的进度";
+  note = t("已清除《{name}》的进度", { name: it.name });
   draw();
 }
 
@@ -398,13 +407,15 @@ function confirmDialog() {
   const it = confirm.item;
   const del = confirm.kind === "delete";
   return {
-    title: (del ? "删掉" : "清除进度：") + "《" + it.name + "》？",
+    title: del ? t("删掉《{name}》？", { name: it.name }) : t("清除进度：《{name}》？", { name: it.name }),
     text: del
-      ? (it.eps ? "整个系列（" + it.eps.length + " 话）" : "这本漫画") + "会从 TF 卡上删掉，删了找不回来。"
-      : "看到哪一页、哪些看完了都会清掉，漫画文件不动。",
+      ? it.eps
+        ? t("整个系列（{n} 话）会从 TF 卡上删掉，删了找不回来。", { n: it.eps.length })
+        : t("这本漫画会从 TF 卡上删掉，删了找不回来。")
+      : t("看到哪一页、哪些看完了都会清掉，漫画文件不动。"),
     buttons: [
-      { text: "取消", onTap() { confirm = null; draw(); } },
-      { text: del ? "删除" : "清除", primary: true, onTap() { confirm = null; del ? remove(it) : clear(it); } },
+      { text: t("取消"), onTap() { confirm = null; draw(); } },
+      { text: del ? t("删除") : t("清除"), primary: true, onTap() { confirm = null; del ? remove(it) : clear(it); } },
     ],
   };
 }
@@ -421,21 +432,21 @@ function drawSeries() {
     let i = s.eps.indexOf(last);
     if (prog[last.path].done && i + 1 < s.eps.length) i++;
     const ep = s.eps[i];
-    body.push({ type: "row", text: "接着看：" + ep.name, value: status(ep.path), chevron: true, onTap() { open(s, i); } });
+    body.push({ type: "row", text: t("接着看：{name}", { name: ep.name }), value: status(ep.path), chevron: true, onTap() { open(s, i); } });
   }
   body.push({
     type: "tabs",
-    items: ["从左往右翻", "从右往左翻"],
+    items: [t("从左往右翻"), t("从右往左翻")],
     value: rtl[s.name] ? 1 : 0,
     onChange(v) { rtl[s.name] = v === 1; save(); draw(); },
   });
-  body.push({ type: "section", text: s.eps.length + " 话" });
+  body.push({ type: "section", text: t("{n} 话", { n: s.eps.length }) });
   s.eps.forEach((ep, i) => body.push({ type: "row", text: ep.name, value: status(ep.path), onTap() { open(s, i); } }));
   body.push({
     type: "stack",
     items: [
-      { type: "button", text: "清除进度", onTap() { confirm = { kind: "clear", item: s }; draw(); } },
-      { type: "button", text: "删除系列", onTap() { confirm = { kind: "delete", item: s }; draw(); } },
+      { type: "button", text: t("清除进度"), onTap() { confirm = { kind: "clear", item: s }; draw(); } },
+      { type: "button", text: t("删除系列"), onTap() { confirm = { kind: "delete", item: s }; draw(); } },
     ],
   });
   ui.render({ title: s.name, back: true, body, dialog: confirmDialog() });
@@ -446,21 +457,21 @@ function draw() {
   if (series) return drawSeries();
   const body = [];
   if (note) body.push({ type: "text", text: note });
-  body.push({ type: "tabs", items: SORTS, value: sort, onChange(i) { sort = i; save(); draw(); } });
-  if (!items.length && scanning) body.push({ type: "text", text: "正在看卡上有哪些漫画…" });
+  body.push({ type: "tabs", items: SORTS.map((x) => t(x)), value: sort, onChange(i) { sort = i; save(); draw(); } });
+  if (!items.length && scanning) body.push({ type: "text", text: t("正在看卡上有哪些漫画…") });
   else if (!items.length)
-    body.push({ type: "text", text: "卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点下面的“传漫画”用手机传。" });
+    body.push({ type: "text", text: t("卡上的 comics 文件夹里还没有漫画。一个文件夹是一个系列，里面每话一个 CBZ；也可以直接放单本 CBZ，或者点下面的“传漫画”用手机传。") });
   const list = items.slice().sort((a, b) => (sort === 0 ? lastTime(b) - lastTime(a) || natural(a.name, b.name) : natural(a.name, b.name)));
-  body.push({ type: "section", text: (manage ? "点一个删除 · " : "") + list.length + " 部" });
+  body.push({ type: "section", text: (manage ? t("点一个删除") + " · " : "") + t("{n} 部", { n: list.length }) });
   body.push({
     type: "grid",
     cells: list.map((it) => ({
       text: it.name,
-      badge: manage ? "删除" : badge(it),
+      badge: manage ? t("删除") : badge(it),
       image: coverOf(it),
       onTap() {
         note = "";
-        if (it.tooLong) note = "《" + it.name + "》" + "这个文件夹的名字太长（固件限制路径 160 字节，约 50 个汉字），打不开。在电脑上把文件夹名改短一点再放回来。";
+        if (it.tooLong) note = t("《{name}》这个文件夹的名字太长（固件限制路径 160 字节，约 50 个汉字），打不开。在电脑上把文件夹名改短一点再放回来。", { name: it.name });
         else if (manage) confirm = { kind: "delete", item: it };
         else if (it.eps) series = it;
         else return open(it, 0);
@@ -469,13 +480,13 @@ function draw() {
     })),
   });
   ui.render({
-    title: "漫画",
+    title: t("漫画"),
     back: true,
     body,
     dialog: confirmDialog(),
     dock: [
-      { text: "传漫画", icon: "download", onTap() { upView = true; note = ""; draw(); } },
-      { text: manage ? "删完了" : "删除漫画", icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
+      { text: t("传漫画"), icon: "download", onTap() { upView = true; note = ""; draw(); } },
+      { text: manage ? t("删完了") : t("删除漫画"), icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
     ],
   });
 }

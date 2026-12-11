@@ -15,6 +15,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BrowserService } from "./browser.js";
+import { t } from "./i18n.js";
 
 const PORT = 9223;
 // 登录时拿锁用的名字（不是应用 id）。/ The lock name used while signing in (not an app id).
@@ -94,11 +95,12 @@ export class WebViewBrowser extends BrowserService {
     });
   }
 
-  async startLogin(app, url) {
-    if (!app || !/^[a-z0-9_.-]{3,64}$/.test(app)) throw Object.assign(new Error("要说明是哪个应用登录"), { code: 400 });
+  async startLogin(app, url, lang = "zh") {
+    if (!app || !/^[a-z0-9_.-]{3,64}$/.test(app)) throw Object.assign(new Error(t(lang, "要说明是哪个应用登录")), { code: 400 });
     const u = new URL(String(url || "about:blank"), "https://x.invalid");
-    if (!["https:", "http:", "about:"].includes(u.protocol)) throw Object.assign(new Error("地址不对"), { code: 400 });
-    if (this.login) throw Object.assign(new Error("已经在登录 " + this.login.app + "，先点“登录好了”"), { code: 409 });
+    if (!["https:", "http:", "about:"].includes(u.protocol)) throw Object.assign(new Error(t(lang, "地址不对")), { code: 400 });
+    if (this.login) throw Object.assign(new Error(t(lang, "已经在登录 {app}，先点“登录好了”", { app: this.login.app })), { code: 409 });
+
     await this.takeLock();
     this.login = { app, url: u.href, proc: null, t: Date.now() };
     writeFileSync(this.loginFile, JSON.stringify({ app, name: this.nameOf(app), url: u.href, t: this.login.t }));

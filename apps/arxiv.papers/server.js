@@ -32,6 +32,14 @@
 
 import { capture, download, encodeScreens, RENDER_VERSION, SIZES } from "./render.js";
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+// 排版进度（job.step）存成中文，用 N_ 标出来给提取工具，给设备时再 tr。/ Layout progress (job.step) is kept in
+// Chinese, marked with N_ for the extraction tool and run through tr when given to the device.
+const N_ = (s) => s;
+
 const RSS = "https://rss.arxiv.org/rss/";
 const API = "https://export.arxiv.org/api/query";
 const TAXONOMY = "https://arxiv.org/category_taxonomy";
@@ -67,9 +75,9 @@ function get(ctx, url) {
     try {
       r = await ctx.fetch(url, { headers: { "user-agent": UA } });
     } catch (e) {
-      throw fail("连不上 arXiv（" + String(e.message || e).slice(0, 60) + "）");
+      throw fail(tr(ctx, "连不上 arXiv（{err}）", { err: String(e.message || e).slice(0, 60) }));
     }
-    if (!r.ok) throw fail("arXiv 返回 " + r.status, r.status === 404 ? 404 : 502);
+    if (!r.ok) throw fail(tr(ctx, "arXiv 返回 {status}", { status: r.status }), r.status === 404 ? 404 : 502);
     return r.text();
   });
   queue = run.catch(() => {});
@@ -95,10 +103,11 @@ const tag = (xml, name) => {
 };
 const tags = (xml, name) => [...xml.matchAll(new RegExp("<" + name + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + name + ">", "g"))].map((m) => m[1]);
 
-// 作者短写：前三个加“等 N 人”。/ Short authors: the first three plus "等 N 人".
-export function shortAuthors(list) {
+// 作者短写：前三个加“等 N 人”；没给 ctx 时是中文。/ Short authors: the first three plus "等 N 人"; Chinese without a
+// ctx.
+export function shortAuthors(list, ctx = {}) {
   if (list.length <= 3) return list.join(", ");
-  return list.slice(0, 3).join(", ") + " 等 " + list.length + " 人";
+  return tr(ctx, "{names} 等 {n} 人", { names: list.slice(0, 3).join(", "), n: list.length });
 }
 
 // “12月3日”，不是今年的带上年份（按 UTC 日期，arXiv 按美东每天公布，差不了一天以上）。/ "12月3日", with the year
@@ -108,6 +117,14 @@ export function day(t, now = Date.now()) {
   if (!Number.isFinite(d.getTime())) return "";
   const y = d.getUTCFullYear() !== new Date(now).getUTCFullYear() ? d.getUTCFullYear() + "年" : "";
   return y + (d.getUTCMonth() + 1) + "月" + d.getUTCDate() + "日";
+}
+
+// 日期存的是中文“12月3日”（缓存里也是），给设备时按语言换写法。/ Dates are stored in Chinese ("12月3日", in the
+// caches too) and rewritten for the device language when served.
+function dayText(ctx, d) {
+  const m = /^(?:(\d+)年)?(\d+)月(\d+)日$/.exec(str(d));
+  if (!m) return d;
+  return m[1] ? tr(ctx, "{y}年{m}月{d}日", { y: m[1], m: m[2], d: m[3] }) : tr(ctx, "{m}月{d}日", { m: m[2], d: m[3] });
 }
 
 /* ---- RSS 列表 / RSS list ---- */
@@ -140,7 +157,7 @@ export function parseRss(xml) {
 
 // 设备上列表里的一条：不带摘要，作者短写，最多 300 字的标题。/ A device list entry: no abstract, short authors, a
 // title of at most 300 characters.
-const row = (p) => ({ id: p.id, t: p.t.slice(0, 300), a: shortAuthors(p.au || []), c: (p.c || [])[0] || "", d: p.d, x: p.x || undefined });
+const row = (ctx, p) => ({ id: p.id, t: p.t.slice(0, 300), a: shortAuthors(p.au || [], ctx), c: (p.c || [])[0] || "", d: dayText(ctx, p.d), x: p.x || undefined });
 
 async function subs(ctx) {
   return (await ctx.kv.get("subs")) || [];
@@ -148,7 +165,7 @@ async function subs(ctx) {
 
 export async function list(ctx, { fresh } = {}) {
   const want = await subs(ctx);
-  if (!want.length) return { items: [], subs: [], note: "还没有订阅分类：在宿主面板“应用 › arXiv › 面板”里选" };
+  if (!want.length) return { items: [], subs: [], note: tr(ctx, "还没有订阅分类：在宿主面板“应用 › arXiv › 面板”里选") };
   const key = want.join("+");
   let cache = await ctx.kv.get("list");
   const age = cache && cache.key === key ? Date.now() - cache.at : Infinity;
@@ -162,10 +179,10 @@ export async function list(ctx, { fresh } = {}) {
       await ctx.kv.set("list", cache);
     } catch (e) {
       if (!cache || cache.key !== key) throw e;
-      return { items: cache.items.map(row), subs: want, note: "没取到最新的（" + e.message + "），显示的是上次的" };
+      return { items: cache.items.map((p) => row(ctx, p)), subs: want, note: tr(ctx, "没取到最新的（{msg}），显示的是上次的", { msg: e.message }) };
     }
   }
-  return { items: cache.items.map(row), subs: want, at: cache.at };
+  return { items: cache.items.map((p) => row(ctx, p)), subs: want, at: cache.at };
 }
 
 /* ---- 搜索 / Search ---- */
@@ -209,13 +226,13 @@ async function keepExtra(ctx, items) {
 }
 
 export async function search(ctx, { q, field = "all", sort = "rel", start = 0 } = {}) {
-  if (!str(q).trim()) throw fail("没有搜索词", 400);
+  if (!str(q).trim()) throw fail(tr(ctx, "没有搜索词"), 400);
   const sq = query(q, field);
   const url = API + "?search_query=" + encodeURIComponent(sq) + "&start=" + (Number(start) || 0) + "&max_results=30&sortBy=" +
     (SORTS[sort] || "relevance") + "&sortOrder=descending";
   const r = parseAtom(await get(ctx, url));
   await keepExtra(ctx, r.items);
-  return { total: r.total, start: Number(start) || 0, items: r.items.map(row) };
+  return { total: r.total, start: Number(start) || 0, items: r.items.map((p) => row(ctx, p)) };
 }
 
 /* ---- 摘要 / Abstracts ---- */
@@ -234,22 +251,22 @@ async function find(ctx, id) {
 export async function abstract(ctx, { id } = {}) {
   // 新编号 2612.00001，老编号 hep-th/9901001，可以带版本 v2。/ New ids 2612.00001, old ones hep-th/9901001, optionally
   // with a version v2.
-  if (!/^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})(v\d+)?$/.test(str(id))) throw fail("编号不对", 400);
+  if (!/^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})(v\d+)?$/.test(str(id))) throw fail(tr(ctx, "编号不对"), 400);
   let p = await find(ctx, id);
   if (!p) {
     const r = parseAtom(await get(ctx, API + "?id_list=" + encodeURIComponent(id)));
     p = r.items[0];
-    if (!p) throw fail("arXiv 上没有这篇", 404);
+    if (!p) throw fail(tr(ctx, "arXiv 上没有这篇"), 404);
     await keepExtra(ctx, [p]);
   }
-  return { id: p.id, t: p.t, au: p.au, c: p.c, d: p.d, abs: p.abs };
+  return { id: p.id, t: p.t, au: p.au, c: p.c, d: dayText(ctx, p.d), abs: p.abs };
 }
 
 /* ---- 收藏 / Favourites ---- */
 
 export async function favs(ctx) {
   const list = (await ctx.kv.get("favs")) || [];
-  return { items: list.map(row) };
+  return { items: list.map((p) => row(ctx, p)) };
 }
 
 export async function fav(ctx, { id, on } = {}) {
@@ -261,7 +278,7 @@ export async function fav(ctx, { id, on } = {}) {
     list.unshift({ ...p, at: Date.now() });
   }
   await ctx.kv.set("favs", list);
-  return { items: list.map(row) };
+  return { items: list.map((p) => row(ctx, p)) };
 }
 
 /* ---- 分类表 / Taxonomy ---- */
@@ -318,10 +335,10 @@ async function taxonomy(ctx, force) {
   return t.groups;
 }
 
-function catName(groups, code) {
+function catName(ctx, groups, code) {
   for (const g of groups)
     for (const a of g.archives) {
-      if (a.id === code) return a.name + "（全部）";
+      if (a.id === code) return tr(ctx, "{name}（全部）", { name: a.name });
       const c = a.cats.find((x) => x.code === code);
       if (c) return c.name;
     }
@@ -336,65 +353,65 @@ export async function panel(ctx) {
   try {
     groups = await taxonomy(ctx, false);
   } catch (e) {
-    blocks.push({ type: "notice", text: "arXiv 分类表没取到：" + e.message });
+    blocks.push({ type: "notice", text: tr(ctx, "arXiv 分类表没取到：{msg}", { msg: e.message }) });
   }
   const list = await subs(ctx);
   const pick = (await ctx.kv.get("pick")) || {};
-  blocks.push({ type: "section", text: "订阅的分类（" + list.length + "）" });
-  if (!list.length) blocks.push({ type: "text", muted: true, text: "还没有。在下面一步步选，设备上的“今日新论文”就是这些分类每天的新论文。" });
+  blocks.push({ type: "section", text: tr(ctx, "订阅的分类（{n}）", { n: list.length }) });
+  if (!list.length) blocks.push({ type: "text", muted: true, text: tr(ctx, "还没有。在下面一步步选，设备上的“今日新论文”就是这些分类每天的新论文。") });
   for (const code of list) {
-    blocks.push({ type: "row", text: code, sub: catName(groups, code), buttons: [{ text: "删除", danger: true, fn: "removeSub", args: { code } }] });
+    blocks.push({ type: "row", text: code, sub: catName(ctx, groups, code), buttons: [{ text: tr(ctx, "删除"), danger: true, fn: "removeSub", args: { code } }] });
   }
   if (!groups.length) return { blocks };
   blocks.push({ type: "divider" });
-  blocks.push({ type: "section", text: "添加分类" });
+  blocks.push({ type: "section", text: tr(ctx, "添加分类") });
   const g = groups.find((x) => x.name === pick.group) || groups[0];
-  blocks.push({ type: "select", key: "group", label: "大类", value: g.name, options: groups.map((x) => ({ value: x.name, label: x.name })) });
-  blocks.push({ type: "button", text: "下一步", fn: "pickGroup" });
+  blocks.push({ type: "select", key: "group", label: tr(ctx, "大类"), value: g.name, options: groups.map((x) => ({ value: x.name, label: x.name })) });
+  blocks.push({ type: "button", text: tr(ctx, "下一步"), fn: "pickGroup" });
   // 只有一个子类的大类跳过这一级。/ A group with a single archive skips this step.
   const a = g.archives.find((x) => x.id === pick.archive) || g.archives[0];
   if (g.archives.length > 1) {
-    blocks.push({ type: "select", key: "archive", label: "子类", value: a.id, options: g.archives.map((x) => ({ value: x.id, label: x.name + " (" + x.id + ")" })) });
-    blocks.push({ type: "button", text: "下一步", fn: "pickArchive" });
+    blocks.push({ type: "select", key: "archive", label: tr(ctx, "子类"), value: a.id, options: g.archives.map((x) => ({ value: x.id, label: x.name + " (" + x.id + ")" })) });
+    blocks.push({ type: "button", text: tr(ctx, "下一步"), fn: "pickArchive" });
   }
-  const opts = [{ value: a.id, label: "全部（" + a.id + "，量很大）" }, ...a.cats.map((c) => ({ value: c.code, label: c.code + "  " + c.name }))];
-  blocks.push({ type: "select", key: "code", label: "分类", value: opts[a.cats.length ? 1 : 0].value, options: opts });
-  blocks.push({ type: "button", text: "添加订阅", primary: true, fn: "addSub" });
+  const opts = [{ value: a.id, label: tr(ctx, "全部（{id}，量很大）", { id: a.id }) }, ...a.cats.map((c) => ({ value: c.code, label: c.code + "  " + c.name }))];
+  blocks.push({ type: "select", key: "code", label: tr(ctx, "分类"), value: opts[a.cats.length ? 1 : 0].value, options: opts });
+  blocks.push({ type: "button", text: tr(ctx, "添加订阅"), primary: true, fn: "addSub" });
   for (const c of a.cats.slice(0, 40)) blocks.push({ type: "text", muted: true, text: c.code + "：" + c.desc });
   blocks.push({ type: "divider" });
-  blocks.push({ type: "button", text: "重新读取 arXiv 分类表", fn: "reloadTaxonomy" });
+  blocks.push({ type: "button", text: tr(ctx, "重新读取 arXiv 分类表"), fn: "reloadTaxonomy" });
   return { blocks };
 }
 
 export async function pickGroup(ctx, { values = {} } = {}) {
   await ctx.kv.set("pick", { group: str(values.group) });
-  return { message: "选好了大类：" + str(values.group) };
+  return { message: tr(ctx, "选好了大类：{name}", { name: str(values.group) }) };
 }
 
 export async function pickArchive(ctx, { values = {} } = {}) {
   const pick = (await ctx.kv.get("pick")) || {};
   await ctx.kv.set("pick", { group: pick.group || str(values.group), archive: str(values.archive) });
-  return { message: "选好了子类：" + str(values.archive) };
+  return { message: tr(ctx, "选好了子类：{name}", { name: str(values.archive) }) };
 }
 
 export async function addSub(ctx, { values = {} } = {}) {
   const code = str(values.code).trim();
-  if (!/^[a-z-]+(\.[A-Za-z-]+)?$/.test(code)) return { message: "分类代码不对：" + code };
+  if (!/^[a-z-]+(\.[A-Za-z-]+)?$/.test(code)) return { message: tr(ctx, "分类代码不对：{code}", { code }) };
   const list = await subs(ctx);
-  if (list.includes(code)) return { message: code + " 已经订阅了" };
+  if (list.includes(code)) return { message: tr(ctx, "{code} 已经订阅了", { code }) };
   list.push(code);
   await ctx.kv.set("subs", list);
-  return { message: "已订阅 " + code + "，设备上点刷新就能看到" };
+  return { message: tr(ctx, "已订阅 {code}，设备上点刷新就能看到", { code }) };
 }
 
 export async function removeSub(ctx, { args = {} } = {}) {
   await ctx.kv.set("subs", (await subs(ctx)).filter((c) => c !== args.code));
-  return { message: "已删除 " + str(args.code) };
+  return { message: tr(ctx, "已删除 {code}", { code: str(args.code) }) };
 }
 
 export async function reloadTaxonomy(ctx) {
   await taxonomy(ctx, true);
-  return { message: "分类表已更新" };
+  return { message: tr(ctx, "分类表已更新") };
 }
 
 /* ---- 全文 / Full text ---- */
@@ -428,10 +445,10 @@ async function fetchRaw(ctx, url) {
   try {
     r = await ctx.fetch(url, { headers: { "user-agent": UA } });
   } catch (e) {
-    throw fail("连不上 arXiv（" + String(e.message || e).slice(0, 60) + "）");
+    throw fail(tr(ctx, "连不上 arXiv（{err}）", { err: String(e.message || e).slice(0, 60) }));
   }
-  if (r.status === 404) throw fail("这篇没有 HTML 版", 404);
-  if (!r.ok) throw fail("arXiv 返回 " + r.status);
+  if (r.status === 404) throw fail(tr(ctx, "这篇没有 HTML 版"), 404);
+  if (!r.ok) throw fail(tr(ctx, "arXiv 返回 {status}", { status: r.status }));
   return r;
 }
 
@@ -448,7 +465,7 @@ async function source(ctx, id, job) {
       z.close();
     }
   }
-  job.step = "下载论文";
+  job.step = N_("下载论文");
   const src = await download(
     ctx,
     id,
@@ -500,11 +517,11 @@ async function trimCache(ctx) {
 
 async function renderJob(ctx, id, size, sd, job) {
   const src = await source(ctx, id, job);
-  job.step = "等浏览器、排版截图";
+  job.step = N_("等浏览器、排版截图");
   const t0 = Date.now();
   const shot = await capture(ctx, src, SIZES[size], sd.w, sd.h);
   const t1 = Date.now();
-  job.step = "编码";
+  job.step = N_("编码");
   const enc = encodeScreens(ctx, shot, sd.w, sd.h);
   const meta = { n: enc.screens.length, toc: enc.toc, size };
   const zip = ctx.zip([["meta.json", JSON.stringify(meta)], ...enc.screens.map((b, i) => [String(i).padStart(3, "0") + ".tfrm", b])]);
@@ -546,7 +563,7 @@ export async function fulltext(ctx, { id, size = 1, w, h } = {}) {
   const job = jobs.get(key);
   if (job && job.error && Date.now() - job.at < 60e3) return { state: "failed", error: job.error };
   if (!ctx.isRunning("ft:" + key)) {
-    const j = { step: "开始", at: Date.now() };
+    const j = { step: N_("开始"), at: Date.now() };
     jobs.set(key, j);
     ctx.background("ft:" + key, () =>
       renderJob(ctx, id, size, sd, j).then(
@@ -559,7 +576,7 @@ export async function fulltext(ctx, { id, size = 1, w, h } = {}) {
       ),
     );
   }
-  return { state: "working", step: (jobs.get(key) || {}).step || "开始" };
+  return { state: "working", step: tr(ctx, (jobs.get(key) || {}).step || N_("开始")) };
 }
 
 // 取第 i 屏：存成 10 分钟的短期 blob 给设备下。/ Screen i, as a ten-minute blob for the device to download.

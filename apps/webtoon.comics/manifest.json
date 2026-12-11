@@ -2,10 +2,12 @@
   "id": "webtoon.comics",
   "name": {
     "zh": "WEBTOON",
-    "en": "WEBTOON"
+    "en": "WEBTOON",
+    "ja": "WEBTOON",
+    "ko": "WEBTOON"
   },
   "description": { "zh": "WEBTOON 发现、订阅和追更，长条漫画按屏切页存成 CBZ", "en": "Discover, subscribe to and follow WEBTOON comics, with strips cut per screen into CBZ" },
-  "version": "0.2.5",
+  "version": "0.2.6",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [
@@ -36,7 +38,12 @@
     {
       "key": "lang",
       "type": "string",
-      "label": "WEBTOON 语言版本（zh-hant 繁中、en 英文、es、fr、de、th、id）",
+      "label": {
+        "zh": "WEBTOON 语言版本（zh-hant 繁中、en 英文、es、fr、de、th、id）",
+        "en": "WEBTOON language edition (zh-hant Traditional Chinese, en English, es, fr, de, th, id)",
+        "ja": "WEBTOON の言語版（zh-hant 繁体字中国語、en 英語、es、fr、de、th、id）",
+        "ko": "WEBTOON 언어판 (zh-hant 중국어 번체, en 영어, es, fr, de, th, id)"
+      },
       "default": "zh-hant"
     }
   ]

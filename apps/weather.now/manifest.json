@@ -1,8 +1,8 @@
 {
   "id": "weather.now",
-  "name": { "zh": "天气", "en": "Weather" },
+  "name": { "zh": "天气", "en": "Weather", "ja": "天気", "ko": "날씨" },
   "description": { "zh": "保存几个地点，查当前天气、12 小时和 7 天预报；天气存在设备上，没联网也能看；天气图随应用自带（固件 0.0.11 起显示）", "en": "Save a few places for current weather, 12-hour and 7-day forecasts; kept on the device for offline viewing; weather pictures ship with the app (shown from firmware 0.0.11)" },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],

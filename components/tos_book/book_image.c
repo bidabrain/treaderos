@@ -8,6 +8,7 @@
  * bound total decoder allocation and never decode inside render.
  */
 #include "book_image.h"
+#include "tos_i18n.h"
 #include "book_jpegdec.h"
 #include "esp_heap_caps.h"
 #include <stdio.h>
@@ -119,7 +120,7 @@ static void* image_realloc(void* ptr, size_t n) {
 }
 
 // 最近一次解不开的原因（给人看）。/ Why the last decode failed (for people).
-static char s_why[120];
+static char s_why[192];
 const char* book_image_last_error(void) { return s_why; }
 
 bool book_image_probe(const uint8_t* data, size_t len, uint16_t* width, uint16_t* height) {
@@ -576,7 +577,7 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     *pixels = NULL; *width = *height = 0;
     s_why[0] = 0;
     if (!data || !len || len > IMAGE_INPUT_MAX || allocated) {
-        snprintf(s_why, sizeof(s_why), len > IMAGE_INPUT_MAX ? "文件太大（超过 8 MB）" : "没有图片数据");
+        snprintf(s_why, sizeof(s_why), "%s", len > IMAGE_INPUT_MAX ? T("文件太大（超过 8 MB）") : T("没有图片数据"));
         return false;
     }
     // 交给 sink 时只走基线 JPEG 的两条路（别的要整张缓冲区）。/ With a sink only the two baseline-JPEG paths run
@@ -615,13 +616,13 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     // pixel at 4:2:0) plus one output byte, about 5.5; PNG keeps alpha, about 5.
     const bool jpeg = len >= 2 && data[0] == 0xff && data[1] == 0xd8;
     if (!stbi_info_from_memory(data, (int)len, &w, &h, &channels) || w <= 0 || h <= 0) {
-        snprintf(s_why, sizeof(s_why), "认不出的图片格式");
+        snprintf(s_why, sizeof(s_why), "%s", T("认不出的图片格式"));
         return false;
     }
     const uint64_t need = (uint64_t)w * h * (jpeg ? 11u : 10u) / 2u;
     if (need > IMAGE_HEAP_MAX) {
-        snprintf(s_why, sizeof(s_why), "图太大（%d×%d%s），要 %u KB，现在能用 %u KB", w, h,
-                 jpeg && jpeg_progressive(data, len) ? "，渐进式 JPEG" : jpeg ? "，JPEG" : "",
+        snprintf(s_why, sizeof(s_why), T("图太大（%d×%d%s），要 %u KB，现在能用 %u KB"), w, h,
+                 jpeg && jpeg_progressive(data, len) ? T("，渐进式 JPEG") : jpeg ? T("，JPEG") : "",
                  (unsigned)(need / 1024), (unsigned)(IMAGE_HEAP_MAX / 1024));
         BOOK_IMAGE_WARN("%s", s_why);
         return false;
@@ -631,13 +632,13 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     const int dw = (int)uw, dh = (int)uh;
     size_t size = (size_t)dw * dh;
     if (size > budget) {
-        snprintf(s_why, sizeof(s_why), "输出太大（%d×%d）", dw, dh);
+        snprintf(s_why, sizeof(s_why), T("输出太大（%d×%d）"), dw, dh);
         return false;
     }
     const int comps = jpeg ? 1 : 2;
     uint8_t* gray = stbi_load_from_memory(data, (int)len, &w, &h, &channels, comps);
     if (!gray) {
-        snprintf(s_why, sizeof(s_why), "解不开（%d×%d）：%s", w, h, stbi_failure_reason() ? stbi_failure_reason() : "内存不够");
+        snprintf(s_why, sizeof(s_why), T("解不开（%d×%d）：%s"), w, h, stbi_failure_reason() ? stbi_failure_reason() : T("内存不够"));
         BOOK_IMAGE_WARN("%s", s_why);
         return false;
     }
@@ -652,11 +653,11 @@ static bool decode_locked(const uint8_t* data, size_t len, size_t budget,
     stbi_image_free(gray);
     if (!out) {
 #ifdef ESP_PLATFORM
-        snprintf(s_why, sizeof(s_why), "内存不够：要 %u KB 连续，PSRAM 空闲 %u KB、最大一块 %u KB", (unsigned)(size / 1024),
+        snprintf(s_why, sizeof(s_why), T("内存不够：要 %u KB 连续，PSRAM 空闲 %u KB、最大一块 %u KB"), (unsigned)(size / 1024),
                  (unsigned)(heap_caps_get_free_size(PSRAM_CAPS) / 1024),
                  (unsigned)(heap_caps_get_largest_free_block(PSRAM_CAPS) / 1024));
 #else
-        snprintf(s_why, sizeof(s_why), "内存不够");
+        snprintf(s_why, sizeof(s_why), "%s", T("内存不够"));
 #endif
         BOOK_IMAGE_WARN("%s", s_why);
         return false;
@@ -674,13 +675,13 @@ bool book_image_decode_alpha(const uint8_t* data, size_t len, size_t max_pixels,
     s_why[0] = 0;
     uint16_t pw = 0, ph = 0;
     if (!data || !len || !book_image_probe(data, len, &pw, &ph) || !pw || !ph || (size_t)pw * ph > max_pixels) {
-        snprintf(s_why, sizeof(s_why), "图集认不出或太大（%u×%u）", (unsigned)pw, (unsigned)ph);
+        snprintf(s_why, sizeof(s_why), T("图集认不出或太大（%u×%u）"), (unsigned)pw, (unsigned)ph);
         return false;
     }
     int w = 0, h = 0, channels = 0;
     uint8_t* ga = stbi_load_from_memory(data, (int)len, &w, &h, &channels, 2);
     if (!ga) {
-        snprintf(s_why, sizeof(s_why), "图集解不开：%s", stbi_failure_reason() ? stbi_failure_reason() : "内存不够");
+        snprintf(s_why, sizeof(s_why), T("图集解不开：%s"), stbi_failure_reason() ? stbi_failure_reason() : T("内存不够"));
         return false;
     }
     const size_t n = (size_t)w * h * 2;
@@ -688,7 +689,7 @@ bool book_image_decode_alpha(const uint8_t* data, size_t len, size_t max_pixels,
     if (out) memcpy(out, ga, n);
     stbi_image_free(ga);
     if (!out) {
-        snprintf(s_why, sizeof(s_why), "图集内存不够");
+        snprintf(s_why, sizeof(s_why), "%s", T("图集内存不够"));
         return false;
     }
     *pixels = out;

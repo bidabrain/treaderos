@@ -60,6 +60,7 @@ Every block and API an app can use, in one table; details follow in the sections
 | 设备文件 | `fs.list / stat / remove / copy / removeTree / makeCover` | 卡上文件 | 3.5 |
 | 设备联网 | `remote.call / save` | 调自己的 `server.js`、下载它给的文件 | 3.7 |
 | 设备其它 | `app.onBack / onKey / exit / id`、`ui.frameCaps`、定时器、`os.now / info / open` | `onKey` 接屏下左右键（固件 0.0.16 起） | 3.8 |
+| 多语言 | `os.t / lang`（设备）、`ctx.t / lang`（宿主）、`i18n/<语言>.json` | 界面文字跟系统语言换（固件 0.0.28、宿主 0.4.13 起） | 3.9 |
 | 宿主 `ctx` | `fetch`、`settings / secret`、`kv`、`files`、`blob` | 联网、设置、存储 | 5 |
 | 宿主 `ctx` | `image.gray / size / stripPager`、`zip` | 转灰度图、切长图、打包 CBZ | 5 |
 | 宿主 `ctx` | `frame.session / commit / mapInput / reset`、`blob.put(…, {ttl})` | 给 `frame` 做画面：转灰度、和上一帧比、编码 TFRM；短期 blob 到期自动删 | 5.4 |
@@ -107,7 +108,7 @@ apps/my.hello/
 | 字段 | 说明 |
 | --- | --- |
 | `id` | 3～64 个字符，小写字母、数字和 `. _ -`；设备和宿主上唯一，**发布后不要改**（改了就是另一个应用，数据不会跟过去） |
-| `name` | 字符串或 `{"zh", "en"}`，桌面上显示的名字 |
+| `name` | 字符串或 `{"zh", "en", "ja", "ko"}`，桌面上显示的名字；按系统语言取，没有就用英文，再没有用中文（固件 0.0.28 起；老固件只认 zh、en） |
 | `description` | **必填**。字符串或 `{"zh", "en"}`，一两句话说清应用做什么（每种语言 200 字以内）；[应用商店](https://bidabrain.github.io/treaderos/store.html)用它当简介，自动检查没写就不通过。设备和宿主不读它，旧固件也不受影响 |
 | `author` | 可选。作者名（40 字以内），应用商店里显示；社区应用建议写上 |
 | `version` | 版本号。同一个 id 内容变了就要升版本（宿主和设备按内容哈希识别，但人看版本号） |
@@ -585,6 +586,54 @@ pages like a swipe, with no app code. Apps can only read the state through `os.b
 没有前光的板型返回 `available:false`。偏好存于 TF 卡 `TreaderOS/config.json`，睡眠临时关灯不改偏好。
 
 ---
+
+### 3.9 多语言 / Languages
+
+固件 0.0.28 起系统语言可以在“设置 › 语言”里换：中文、English、日本語、한국어。系统界面马上换；应用跟着系统语言显示自己的文字，下次打开时生效。没做翻译的应用照旧显示中文。
+
+From firmware 0.0.28 the system language is chosen in Settings › Language (Chinese, English, Japanese, Korean). The system UI switches at once; apps show their own text in the system language from their next opening. Apps without translations keep showing Chinese.
+
+**做法**：界面文字照旧写中文，用 `t()` 包起来；翻译放在包里的 `i18n/en.json`、`i18n/ja.json`、`i18n/ko.json`，内容是 `{"中文原文": "译文"}`。查不到时依次退回：这个语言 → 系统表 → 英文 → 中文原文。
+
+```js
+// 老固件没有 os.t：原样显示中文（不用提高 runtime，老设备照样能装）。
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;   // 只做记号：常量数组里的文字，用的时候再 t()
+
+const SORTS = [N_("最新"), N_("最热")];
+ui.render({
+  title: t("我的书架"),
+  body: [
+    { type: "row", text: t("共 {n} 本", { n: books.length }) },
+    { type: "tabs", items: SORTS.map((s) => t(s)), value: 0 },
+  ],
+});
+```
+
+| 接口 | 说明 |
+| --- | --- |
+| `os.t(中文, {占位})` | 当前语言的文字；`{名字}` 换成第二个参数里的值。中文系统原样返回 |
+| `os.lang()` | `"zh"`、`"en"`、`"ja"`、`"ko"` |
+| `ctx.t(中文, {占位})`、`ctx.lang` | 宿主上（宿主 0.4.13 起）：按调用方的语言查同一份 `i18n/`。设备调用用设备的系统语言，面板页和面板按钮用面板的语言 |
+
+`server.js` 给设备看的文字（报错、提示）也要翻译时，照样写个兼容老宿主的小函数：
+
+```js
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+throw Object.assign(new Error(tr(ctx, "先在宿主面板里填地址")), { code: 400 });
+```
+
+要点：
+
+- **只翻自己写的字**：标题、按钮、提示、报错、空页面说明。从网上或文件里拿来的内容（帖子、书名、作者、新闻）原样显示。
+- **一句话一个键**：文字里夹着变量时用 `{占位}` 写成整句（`t("共 {n} 章", { n })`），别拼成 `"共 " + n + " 章"`，不然别的语言没法调语序。
+- **工具只认字面量**：`t("…")`、`N_("…")`、`tr(ctx, "…")`、`ctx.t("…")` 的第一个文字参数必须是一个普通字符串，不能是模板字符串或拼接。
+- **生成和检查**：`python tools/i18n.py app apps/<id>` 把新出现的文字加进 `i18n/*.json`（没翻的值是空串）并报告漏译；`python tools/i18n.py app-check` 检查所有应用的占位是否一致、设备字体有没有这些字（日文用 JIS X 0208、韩文用 KS X 1001 里的常用字）。
+- **名字和设置**：`manifest.name` 写成 `{"zh", "en", "ja", "ko"}`；`settings` 里的 `label`、`help` 和选项的 `label` 也可以写成这样的对象，宿主面板按面板语言显示。
+- 设备字体小、屏幕窄，译文尽量短；英文一般比中文长一半到一倍，长句子留好折行。
+- 完整写法见 `apps/library.todo`、`apps/weather.now`。
+
+Key points: wrap your own UI text in `t()` (Chinese stays the key) and ship `i18n/{en,ja,ko}.json`; use `{placeholders}` for whole sentences; content from the network is never translated; the extraction tool only sees plain string literals; `tools/i18n.py app` and `app-check` generate and check the dictionaries; `manifest.name` and settings labels may be `{zh, en, ja, ko}` objects. On firmware or hosts without `os.t` / `ctx.t` the small fallback helpers above keep showing Chinese, so no `runtime` bump is needed.
 
 ## 4. 权限 / Permissions
 

@@ -1,8 +1,8 @@
 {
   "id": "flight.status",
-  "name": { "zh": "航班", "en": "Flights" },
+  "name": { "zh": "航班", "en": "Flights", "ja": "フライト", "ko": "항공편" },
   "description": { "zh": "按航班号或航线查航班状态，画成登机牌：起降时间、延误、航站楼、登机口、行李转盘；记下的航班存在设备上，没联网也能看。数据来自 AeroDataBox，要在宿主面板填自己的 API Key（有免费档）", "en": "Flight status by number or route, drawn as a boarding pass; saved flights stay on the device for offline viewing. Data from AeroDataBox with your own API key (free plan available)" },
-  "version": "0.1.4",
+  "version": "0.1.5",
   "icon": "assets/icon.png",
   "runtime": 2,
   "permissions": ["storage", "remote"],
@@ -14,12 +14,17 @@
     "hosts": ["rapidapi.com", "api.market", "aerodatabox.com"]
   },
   "settings": [
-    { "key": "s1", "type": "section", "label": "AeroDataBox" },
-    { "key": "source", "type": "select", "label": "Key 从哪里来", "default": "rapidapi", "options": [
-      { "value": "rapidapi", "label": "RapidAPI（rapid.aerodatabox.com）" },
-      { "value": "apimarket", "label": "API.Market（apimarket.aerodatabox.com）" },
-      { "value": "direct", "label": "AeroDataBox 官网（aerodatabox.com）" }
+    { "key": "s1", "type": "section", "label": { "zh": "AeroDataBox", "en": "AeroDataBox", "ja": "AeroDataBox", "ko": "AeroDataBox" } },
+    { "key": "source", "type": "select", "label": { "zh": "Key 从哪里来", "en": "Key source", "ja": "キーの取得元", "ko": "키 발급처" }, "default": "rapidapi", "options": [
+      { "value": "rapidapi", "label": { "zh": "RapidAPI（rapid.aerodatabox.com）", "en": "RapidAPI (rapid.aerodatabox.com)", "ja": "RapidAPI（rapid.aerodatabox.com）", "ko": "RapidAPI(rapid.aerodatabox.com)" } },
+      { "value": "apimarket", "label": { "zh": "API.Market（apimarket.aerodatabox.com）", "en": "API.Market (apimarket.aerodatabox.com)", "ja": "API.Market（apimarket.aerodatabox.com）", "ko": "API.Market(apimarket.aerodatabox.com)" } },
+      { "value": "direct", "label": { "zh": "AeroDataBox 官网（aerodatabox.com）", "en": "AeroDataBox website (aerodatabox.com)", "ja": "AeroDataBox 公式サイト（aerodatabox.com）", "ko": "AeroDataBox 공식 사이트(aerodatabox.com)" } }
     ] },
-    { "key": "apiKey", "type": "secret", "label": "API Key", "help": "在上面选的网站订阅 AeroDataBox（Basic 免费档每月 400 个单位，查一次航班算 2 个，约 200 次），把 Key 粘到这里" }
+    { "key": "apiKey", "type": "secret", "label": { "zh": "API Key", "en": "API key", "ja": "API キー", "ko": "API 키" }, "help": {
+      "zh": "在上面选的网站订阅 AeroDataBox（Basic 免费档每月 400 个单位，查一次航班算 2 个，约 200 次），把 Key 粘到这里",
+      "en": "Subscribe to AeroDataBox on the site chosen above (the free Basic plan has 400 units a month; a flight lookup costs 2, about 200 lookups) and paste the key here",
+      "ja": "上で選んだサイトで AeroDataBox を購読し（無料の Basic プランは月 400 ユニット、1 回の検索で 2 ユニット、約 200 回）、キーをここに貼り付けてください",
+      "ko": "위에서 고른 사이트에서 AeroDataBox를 구독하고(무료 Basic 요금제는 월 400단위, 한 번 조회에 2단위로 약 200회) 키를 여기에 붙여 넣으세요"
+    } }
   ]
 }

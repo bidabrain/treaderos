@@ -18,11 +18,29 @@ import {
 } from "./store.js";
 import { backup, davConfigured, restore } from "./dav.js";
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+
 const PAGE_W = 684, PAGE_H = 1216;
 const LIST_MAX = 300;
 const BLOB_TTL = 600;
 const EXPORT_MAX = 200 * 1048576;
 const err = (msg, code = 400) => Object.assign(new Error(msg), { code });
+
+// store.js 的 cleanMeta 没有 ctx，它的两句报错在这里翻。CSV 表头、导出的文件名和 dav.js 的进度不翻（文件内容，或者
+// 在后台跑）。/ store.js's cleanMeta has no ctx, so its two errors are translated here. The CSV header, exported file
+// names and dav.js progress stay Chinese (file content, or running in the background).
+function checkMeta(ctx, m) {
+  try {
+    return cleanMeta(m);
+  } catch (e) {
+    if (e.message === "金额不对") e.message = tr(ctx, "金额不对");
+    else if (/^日期要写成/.test(e.message)) e.message = tr(ctx, "日期要写成 2026-12-02 或 2026-12-02 18:03");
+    throw e;
+  }
+}
 
 // ---- 图片 / Pictures ----
 
@@ -139,7 +157,7 @@ export async function thumbs(ctx, { ids = [] } = {}) {
 
 async function find(ctx, id) {
   const r = (await loadIndex(ctx)).find((x) => x.id === id);
-  if (!r) throw err("这张收据已经删掉了", 404);
+  if (!r) throw err(tr(ctx, "这张收据已经删掉了"), 404);
   return r;
 }
 
@@ -150,7 +168,7 @@ export async function pages(ctx, { id } = {}) {
   let cbz = await readFile(ctx, "dev/" + r.id + ".cbz");
   if (!cbz) {
     const clean = await readFile(ctx, "clean/" + r.id + ".jpg");
-    if (!clean) throw err("宿主上找不到这张的图", 404);
+    if (!clean) throw err(tr(ctx, "宿主上找不到这张的图"), 404);
     await derive(ctx, r.id, clean);
     cbz = await readFile(ctx, "dev/" + r.id + ".cbz");
   }
@@ -163,7 +181,7 @@ export async function pages(ctx, { id } = {}) {
 export async function image(ctx, { id, orig = false } = {}) {
   const r = await find(ctx, String(id));
   const b = (orig && (await readFile(ctx, "orig/" + r.id + ".jpg"))) || (await readFile(ctx, "clean/" + r.id + ".jpg"));
-  if (!b) throw err("宿主上找不到这张的图", 404);
+  if (!b) throw err(tr(ctx, "宿主上找不到这张的图"), 404);
   return { blob: await ctx.blob.put(b, "image/jpeg", { ttl: BLOB_TTL }), name: niceName(r) + ".jpg", size: b.length };
 }
 
@@ -175,17 +193,17 @@ export async function image(ctx, { id, orig = false } = {}) {
 export async function newUpload(ctx, { cid, kind = "clean", meta = {}, id } = {}) {
   await noteBase(ctx);
   cid = String(cid || "").slice(0, 64);
-  if (!/^[\w-]{8,64}$/.test(cid)) throw err("缺少 cid");
+  if (!/^[\w-]{8,64}$/.test(cid)) throw err(tr(ctx, "缺少 cid"));
   const s = ctx.settings() || {};
   const index = await loadIndex(ctx);
   const have = index.find((r) => r.cid === cid);
   if (kind === "orig") {
-    if (!have) throw err("先传处理后的图", 409);
-    if (s.keepOriginal === false) return { skip: true, id: have.id, why: "宿主设置了不留原图" };
+    if (!have) throw err(tr(ctx, "先传处理后的图"), 409);
+    if (s.keepOriginal === false) return { skip: true, id: have.id, why: tr(ctx, "宿主设置了不留原图") };
     if (have.bytes && have.bytes.orig) return { skip: true, id: have.id };
   } else {
     if (have) return { exists: true, id: have.id, wantOrig: s.keepOriginal !== false && !(have.bytes && have.bytes.orig) };
-    cleanMeta(meta);   // 先检查一遍，错了马上告诉手机 / Check now so the phone hears of bad fields at once
+    checkMeta(ctx, meta);   // 先检查一遍，错了马上告诉手机 / Check now so the phone hears of bad fields at once
   }
   const up = await ctx.upload.create({ fn: "ingest", minutes: 30, maxMB: 20, exts: [".jpg", ".jpeg"], title: "收据" });
   const pending = (await ctx.kv.get("pending")) || {};
@@ -209,29 +227,29 @@ export async function ingest(ctx, { file, name }) {
     const p = pending[token];
     const data = await readFile(ctx, file);
     await ctx.files.remove(file);
-    if (!p) throw err("这次上传对不上（口令过期了？），手机会重新传", 410);
+    if (!p) throw err(tr(ctx, "这次上传对不上（口令过期了？），手机会重新传"), 410);
     delete pending[token];
     await ctx.kv.set("pending", pending);
-    if (!data || data.length < 100) throw err("收到的文件是空的");
+    if (!data || data.length < 100) throw err(tr(ctx, "收到的文件是空的"));
     let size;
     try {
       size = await ctx.image.size(data);
     } catch {
-      throw err("收到的不是图片：" + String(name || ""));
+      throw err(tr(ctx, "收到的不是图片：{name}", { name: String(name || "") }));
     }
-    if (!size.width || !size.height) throw err("收到的不是图片");
+    if (!size.width || !size.height) throw err(tr(ctx, "收到的不是图片"));
     const index = await loadIndex(ctx);
     if (p.kind === "orig") {
       const r = index.find((x) => x.cid === p.cid);
-      if (!r) throw err("这张收据已经删掉了", 404);
+      if (!r) throw err(tr(ctx, "这张收据已经删掉了"), 404);
       await ctx.files.write("orig/" + r.id + ".jpg", data);
       r.bytes = { ...(r.bytes || {}), orig: data.length };
       await saveIndex(ctx, index);   // 原图不算改动，不升 seq / The original is no visible change; seq stays
-      return { id: r.id, message: "原图传好了" };
+      return { id: r.id, message: tr(ctx, "原图传好了") };
     }
     const dup = index.find((x) => x.cid === p.cid);
-    if (dup) return { id: dup.id, message: "已经收过这张了" };
-    const meta = cleanMeta(p.meta);
+    if (dup) return { id: dup.id, message: tr(ctx, "已经收过这张了") };
+    const meta = checkMeta(ctx, p.meta);
     const at = meta.at || localStamp();
     const id = newId(at);
     await ctx.files.write("clean/" + id + ".jpg", data);
@@ -251,7 +269,7 @@ export async function ingest(ctx, { file, name }) {
       await ctx.kv.set("phones", phones);
     }
     ctx.log("收到 " + id + " " + (r.shop || "") + " " + (r.amount ?? ""));
-    return { id, seq: r.seq, message: "传好了" };
+    return { id, seq: r.seq, message: tr(ctx, "传好了") };
   });
 }
 
@@ -259,12 +277,12 @@ export async function ingest(ctx, { file, name }) {
 // Edit fields (shop, amount, date, tag, note, payment, favorite). A date moved to another month leaves a removal record
 // for the old month so every end moves it.
 export async function update(ctx, { id, ...fields } = {}) {
-  const meta = cleanMeta(fields);
-  if (!Object.keys(meta).length) throw err("没有要改的");
+  const meta = checkMeta(ctx, fields);
+  if (!Object.keys(meta).length) throw err(tr(ctx, "没有要改的"));
   return serial(async () => {
     const index = await loadIndex(ctx);
     const r = index.find((x) => x.id === String(id));
-    if (!r) throw err("这张收据已经删掉了", 404);
+    if (!r) throw err(tr(ctx, "这张收据已经删掉了"), 404);
     const oldYm = ym(r.at);
     Object.assign(r, meta);
     r.seq = await nextSeq(ctx);
@@ -274,7 +292,7 @@ export async function update(ctx, { id, ...fields } = {}) {
       index.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
     }
     await saveIndex(ctx, index);
-    return { item: r, message: "改好了" };
+    return { item: r, message: tr(ctx, "改好了") };
   });
 }
 
@@ -284,13 +302,13 @@ export async function remove(ctx, { id } = {}) {
   return serial(async () => {
     const index = await loadIndex(ctx);
     const i = index.findIndex((x) => x.id === String(id));
-    if (i < 0) return { message: "已经删掉了" };
+    if (i < 0) return { message: tr(ctx, "已经删掉了") };
     const [r] = index.splice(i, 1);
     for (const f of ["clean/" + r.id + ".jpg", "orig/" + r.id + ".jpg", "dev/" + r.id + ".cbz", "thumb/" + r.id + ".jpg"]) await ctx.files.remove(f);
     await addTomb(ctx, r.id, ym(r.at), await nextSeq(ctx));
     await saveIndex(ctx, index);
     if ((await ctx.kv.get("panelOpen")) === r.id) await ctx.kv.delete("panelOpen");
-    return { message: "删掉了：" + (r.shop || r.id) };
+    return { message: tr(ctx, "删掉了：{name}", { name: r.shop || r.id }) };
   });
 }
 
@@ -324,7 +342,7 @@ export function csv(list) {
 // favorites only, orig adds originals.
 export async function exportZip(ctx, { from, to, fav = false, orig = false, ids } = {}) {
   const list = pick(await loadIndex(ctx), { from, to, fav, ids }).slice().reverse();
-  if (!list.length) throw err("这个范围里没有收据");
+  if (!list.length) throw err(tr(ctx, "这个范围里没有收据"));
   const files = [["receipts.csv", Buffer.from(csv(list), "utf8")]];
   const used = new Set();
   let total = 0;
@@ -338,7 +356,7 @@ export async function exportZip(ctx, { from, to, fav = false, orig = false, ids 
       const o = await readFile(ctx, "orig/" + r.id + ".jpg");
       if (o) files.push([base + " 原图.jpg", o]), (total += o.length);
     }
-    if (total > EXPORT_MAX) throw err("一次导出太多了（超过 200 MB），缩小范围分几次导");
+    if (total > EXPORT_MAX) throw err(tr(ctx, "一次导出太多了（超过 200 MB），缩小范围分几次导"));
   }
   const name = "收据" + (from || to ? " " + (from || "") + (to && to !== from ? "～" + to : "") : "") + (fav ? " 收藏" : "") + ".zip";
   return { blob: await ctx.blob.put(ctx.zip(files), "application/zip", { ttl: BLOB_TTL }), name, count: list.length, size: total };
@@ -368,17 +386,17 @@ export async function stats(ctx, { year } = {}) {
 // ---- WebDAV ----
 
 export async function backupDav(ctx) {
-  if (!davConfigured(ctx)) return { message: "还没填 WebDAV 地址（在“设置”里填），没有备份" };
-  if (ctx.isRunning("dav")) return { message: "正在备份或恢复，等一会儿" };
+  if (!davConfigured(ctx)) return { message: tr(ctx, "还没填 WebDAV 地址（在“设置”里填），没有备份") };
+  if (ctx.isRunning("dav")) return { message: tr(ctx, "正在备份或恢复，等一会儿") };
   ctx.background("dav", () => backup(ctx));
-  return { started: true, message: "开始备份，进度看上面" };
+  return { started: true, message: tr(ctx, "开始备份，进度看上面") };
 }
 
 export async function restoreDav(ctx) {
-  if (!davConfigured(ctx)) throw err("还没填 WebDAV 地址（在“设置”里填）");
-  if (ctx.isRunning("dav")) return { message: "正在备份或恢复，等一会儿" };
+  if (!davConfigured(ctx)) throw err(tr(ctx, "还没填 WebDAV 地址（在“设置”里填）"));
+  if (ctx.isRunning("dav")) return { message: tr(ctx, "正在备份或恢复，等一会儿") };
   ctx.background("dav", () => restore(ctx, { derive, nextSeq, loadIndex, saveIndex, serial }));
-  return { started: true, message: "开始从 WebDAV 恢复，进度看上面" };
+  return { started: true, message: tr(ctx, "开始从 WebDAV 恢复，进度看上面") };
 }
 
 // ---- 面板 / Panel ----
@@ -386,6 +404,9 @@ export async function restoreDav(ctx) {
 const money = (n) => (n == null ? "—" : "¥" + Number(n).toFixed(2));
 const kb = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
 const day = (at) => String(at).slice(0, 16).replace("T", " ");
+// 统计里没标签的那一组叫“未分类”（statsOf 的键），显示时翻。/ The untagged group in stats is keyed 未分类 by statsOf;
+// translated for display.
+const tagName = (ctx, tag) => (tag === "未分类" ? tr(ctx, "未分类") : tag);
 
 export async function panel(ctx) {
   const index = await loadIndex(ctx);
@@ -397,62 +418,63 @@ export async function panel(ctx) {
 
   const bytes = index.reduce((a, r) => a + ((r.bytes && r.bytes.clean) || 0) + ((r.bytes && r.bytes.orig) || 0), 0);
   const st = statsOf(index, String(new Date().getFullYear()));
-  blocks.push({ type: "section", text: "概况" });
-  blocks.push({ type: "row", text: "收据 " + index.length + " 张", sub: "图片占 " + kb(bytes) + " · 收藏 " + index.filter((r) => r.fav).length + " 张", value: "" });
-  blocks.push({ type: "row", text: "今年 " + st.n + " 张", sub: Object.entries(st.tags).sort((a, b) => b[1].sum - a[1].sum).map(([t, v]) => t + " " + money(v.sum)).join(" · ") || "还没有", value: money(st.sum) });
-  if (phones.length) for (const p of phones.slice(0, 3)) blocks.push({ type: "row", text: "手机：" + p.name, sub: "上次上传 " + day(localStampOf(p.last)) + " · 共 " + p.count + " 张" });
-  else blocks.push({ type: "text", muted: true, text: "还没有手机传过收据。手机装好“收据夹”客户端，在设备上打开“收据夹 › 连接手机”扫码，再到“设备”页批准配对。" });
+  blocks.push({ type: "section", text: tr(ctx, "概况") });
+  blocks.push({ type: "row", text: tr(ctx, "收据 {n} 张", { n: index.length }), sub: tr(ctx, "图片占 {size} · 收藏 {n} 张", { size: kb(bytes), n: index.filter((r) => r.fav).length }), value: "" });
+  blocks.push({ type: "row", text: tr(ctx, "今年 {n} 张", { n: st.n }), sub: Object.entries(st.tags).sort((a, b) => b[1].sum - a[1].sum).map(([t, v]) => tagName(ctx, t) + " " + money(v.sum)).join(" · ") || tr(ctx, "还没有"), value: money(st.sum) });
+  if (phones.length) for (const p of phones.slice(0, 3)) blocks.push({ type: "row", text: tr(ctx, "手机：{name}", { name: p.name }), sub: tr(ctx, "上次上传 {time} · 共 {n} 张", { time: day(localStampOf(p.last)), n: p.count }) });
+  else blocks.push({ type: "text", muted: true, text: tr(ctx, "还没有手机传过收据。手机装好“收据夹”客户端，在设备上打开“收据夹 › 连接手机”扫码，再到“设备”页批准配对。") });
 
   if (open) {
     const r = index.find((x) => x.id === open);
     if (r) {
-      blocks.push({ type: "section", text: (r.fav ? "★ " : "") + (r.shop || "收据") + " · " + day(r.at) });
+      blocks.push({ type: "section", text: (r.fav ? "★ " : "") + (r.shop || tr(ctx, "收据")) + " · " + day(r.at) });
       const clean = await readFile(ctx, "clean/" + r.id + ".jpg");
       if (clean) {
         const small = await ctx.image.gray(clean, { width: 560, quality: 70 });
         blocks.push({ type: "image", src: "data:image/jpeg;base64," + small.toString("base64"), alt: r.shop, width: 420 });
       }
-      blocks.push({ type: "input", key: "shop", label: "商家", value: r.shop });
-      blocks.push({ type: "input", key: "amount", label: "金额", value: r.amount == null ? "" : String(r.amount) });
-      blocks.push({ type: "input", key: "at", label: "日期", value: day(r.at) });
-      blocks.push({ type: "select", key: "tag", label: "标签", value: r.tag, options: [...new Set([...tagList(ctx), r.tag].filter(Boolean))] });
-      blocks.push({ type: "input", key: "pay", label: "付款方式", value: r.pay });
-      blocks.push({ type: "input", key: "note", label: "备注", value: r.note });
-      blocks.push({ type: "text", muted: true, text: "来自 " + (r.from || "手机") + " · 收到 " + day(r.added) + " · " + r.pages + " 屏 · " + kb((r.bytes && r.bytes.clean) || 0) + (r.bytes && r.bytes.orig ? " · 有原图 " + kb(r.bytes.orig) : " · 没有原图") });
+      blocks.push({ type: "input", key: "shop", label: tr(ctx, "商家"), value: r.shop });
+      blocks.push({ type: "input", key: "amount", label: tr(ctx, "金额"), value: r.amount == null ? "" : String(r.amount) });
+      blocks.push({ type: "input", key: "at", label: tr(ctx, "日期"), value: day(r.at) });
+      blocks.push({ type: "select", key: "tag", label: tr(ctx, "标签"), value: r.tag, options: [...new Set([...tagList(ctx), r.tag].filter(Boolean))] });
+      blocks.push({ type: "input", key: "pay", label: tr(ctx, "付款方式"), value: r.pay });
+      blocks.push({ type: "input", key: "note", label: tr(ctx, "备注"), value: r.note });
+      blocks.push({ type: "text", muted: true, text: tr(ctx, "来自 {from} · 收到 {time} · {n} 屏 · {size}", { from: r.from || tr(ctx, "手机"), time: day(r.added), n: r.pages, size: kb((r.bytes && r.bytes.clean) || 0) }) +
+        (r.bytes && r.bytes.orig ? tr(ctx, " · 有原图 {size}", { size: kb(r.bytes.orig) }) : tr(ctx, " · 没有原图")) });
       blocks.push({ type: "buttons", items: [
-        { text: "保存", primary: true, fn: "panelSave", args: { id: r.id } },
-        { text: r.fav ? "取消收藏" : "收藏", fn: "panelFav", args: { id: r.id, fav: !r.fav } },
-        { text: "删除", danger: true, fn: "remove", args: { id: r.id }, confirm: "删掉这张收据？宿主上的图和原图都删，设备和手机同步时也删，找不回来。" },
-        { text: "收起", fn: "panelClose" },
+        { text: tr(ctx, "保存"), primary: true, fn: "panelSave", args: { id: r.id } },
+        { text: r.fav ? tr(ctx, "取消收藏") : tr(ctx, "收藏"), fn: "panelFav", args: { id: r.id, fav: !r.fav } },
+        { text: tr(ctx, "删除"), danger: true, fn: "remove", args: { id: r.id }, confirm: tr(ctx, "删掉这张收据？宿主上的图和原图都删，设备和手机同步时也删，找不回来。") },
+        { text: tr(ctx, "收起"), fn: "panelClose" },
       ] });
       blocks.push({ type: "divider" });
     }
   }
 
-  blocks.push({ type: "section", text: "查找" });
+  blocks.push({ type: "section", text: tr(ctx, "查找") });
   const months = [...new Set(index.map((r) => ym(r.at)))];
-  blocks.push({ type: "select", key: "month", label: "月份", value: q.month, options: [{ value: "", label: "全部" }, { value: "fav", label: "只看收藏" }, ...months] });
-  blocks.push({ type: "input", key: "text", label: "关键字（商家、标签、备注）", value: q.text });
-  blocks.push({ type: "button", text: "查找", primary: true, fn: "panelFind" });
+  blocks.push({ type: "select", key: "month", label: tr(ctx, "月份"), value: q.month, options: [{ value: "", label: tr(ctx, "全部") }, { value: "fav", label: tr(ctx, "只看收藏") }, ...months] });
+  blocks.push({ type: "input", key: "text", label: tr(ctx, "关键字（商家、标签、备注）"), value: q.text });
+  blocks.push({ type: "button", text: tr(ctx, "查找"), primary: true, fn: "panelFind" });
   let hits = index;
   if (q.month === "fav") hits = hits.filter((r) => r.fav);
   else if (q.month) hits = hits.filter((r) => ym(r.at) === q.month);
   if (q.text) hits = hits.filter((r) => (r.shop + " " + r.tag + " " + r.note + " " + r.pay).includes(q.text));
   const sum = hits.reduce((a, r) => a + (r.amount || 0), 0);
-  blocks.push({ type: "text", muted: true, text: hits.length + " 张 · 合计 " + money(sum) + (hits.length > 100 ? " · 只列最新的 100 张，缩小范围看更多" : "") });
+  blocks.push({ type: "text", muted: true, text: tr(ctx, "{n} 张 · 合计 {sum}", { n: hits.length, sum: money(sum) }) + (hits.length > 100 ? tr(ctx, " · 只列最新的 100 张，缩小范围看更多") : "") });
   for (const r of hits.slice(0, 100))
-    blocks.push({ type: "row", text: (r.fav ? "★ " : "") + (r.shop || "（没写商家）"), sub: day(r.at) + " · " + (r.tag || "未分类") + (r.note ? " · " + r.note : ""), value: money(r.amount),
-      buttons: [{ text: "打开", fn: "panelOpen", args: { id: r.id } }] });
+    blocks.push({ type: "row", text: (r.fav ? "★ " : "") + (r.shop || tr(ctx, "（没写商家）")), sub: day(r.at) + " · " + (r.tag || tr(ctx, "未分类")) + (r.note ? " · " + r.note : ""), value: money(r.amount),
+      buttons: [{ text: tr(ctx, "打开"), fn: "panelOpen", args: { id: r.id } }] });
 
-  blocks.push({ type: "section", text: "WebDAV 备份" });
-  if (!davConfigured(ctx)) blocks.push({ type: "text", muted: true, text: "在“设置”里填 WebDAV 地址、用户名和密码后，这里能备份，也能每天自动备份。电脑上要文件，就到 WebDAV 那边（网盘、NAS 的网页）下载。" });
+  blocks.push({ type: "section", text: tr(ctx, "WebDAV 备份") });
+  if (!davConfigured(ctx)) blocks.push({ type: "text", muted: true, text: tr(ctx, "在“设置”里填 WebDAV 地址、用户名和密码后，这里能备份，也能每天自动备份。电脑上要文件，就到 WebDAV 那边（网盘、NAS 的网页）下载。") });
   else {
     if (dav.running) blocks.push({ type: "notice", text: dav.running });
-    if (dav.error) blocks.push({ type: "notice", text: "上次出错：" + dav.error });
-    blocks.push({ type: "text", muted: true, text: dav.last ? "上次备份 " + day(localStampOf(dav.last)) + " · 备份里 " + (dav.count || 0) + " 张" : "还没备份过" });
+    if (dav.error) blocks.push({ type: "notice", text: tr(ctx, "上次出错：{error}", { error: dav.error }) });
+    blocks.push({ type: "text", muted: true, text: dav.last ? tr(ctx, "上次备份 {time} · 备份里 {n} 张", { time: day(localStampOf(dav.last)), n: dav.count || 0 }) : tr(ctx, "还没备份过") });
     blocks.push({ type: "buttons", items: [
-      { text: "立即备份", primary: true, fn: "backupDav" },
-      { text: "从 WebDAV 恢复", fn: "restoreDav", confirm: "把 WebDAV 备份里宿主上没有的收据补回来（已有的不动）。要继续吗？" },
+      { text: tr(ctx, "立即备份"), primary: true, fn: "backupDav" },
+      { text: tr(ctx, "从 WebDAV 恢复"), fn: "restoreDav", confirm: tr(ctx, "把 WebDAV 备份里宿主上没有的收据补回来（已有的不动）。要继续吗？") },
     ] });
   }
   return { blocks };
@@ -479,10 +501,10 @@ export async function panelClose(ctx) {
 
 export async function panelSave(ctx, { id, values = {} } = {}) {
   const r = await update(ctx, { id, shop: values.shop, amount: values.amount, at: values.at, tag: values.tag, pay: values.pay, note: values.note });
-  return { message: "保存好了：" + (r.item.shop || r.item.id) };
+  return { message: tr(ctx, "保存好了：{name}", { name: r.item.shop || r.item.id }) };
 }
 
 export async function panelFav(ctx, { id, fav } = {}) {
   await update(ctx, { id, fav: !!fav });
-  return { message: fav ? "收藏了，设备和手机同步后会缓存下来" : "取消收藏了" };
+  return { message: fav ? tr(ctx, "收藏了，设备和手机同步后会缓存下来") : tr(ctx, "取消收藏了") };
 }

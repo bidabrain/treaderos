@@ -15,6 +15,7 @@
  * memory (kept across a crash restart, cleared by power loss), never in flash.
  */
 #include "tos_bt.h"
+#include "tos_i18n.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -70,7 +71,7 @@ static int s_nprov;
 static bool s_enabled;   // 设置里开着 / On in Settings
 static bool s_running;   // 提供者正在跑 / Providers are running
 static int64_t s_started_ms;
-static char s_error[96];
+static char s_error[160];
 static bool s_failed;    // 上次启动失败了（这时显示提供者说的原因） / The last start failed (show the provider's reason)
 static const tos_bt_storage_t* s_storage;
 static void (*s_internal)(void (*fn)(void*), void* arg);
@@ -164,7 +165,7 @@ static esp_err_t start_all(void) {
             ESP_LOGW(TAG, "%s failed to start: %d", s_prov[i]->name ? s_prov[i]->name : "?", (int)err);
             stop_first(i);
             s_failed = true;
-            if (!s_error[0]) snprintf(s_error, sizeof(s_error), "蓝牙没能启动（%d）", (int)err);
+            if (!s_error[0]) snprintf(s_error, sizeof(s_error), T("蓝牙没能启动（%d）"), (int)err);
             return err;
         }
     }
@@ -205,7 +206,7 @@ esp_err_t tos_bt_boot(bool on) {
     if (!on) return tos_bt_set_enabled(false);
     if (!s_nprov) return ESP_ERR_NOT_SUPPORTED;
     if (guard_tries() >= GUARD_MAX) {
-        snprintf(s_error, sizeof(s_error), "蓝牙连续 %u 次没能正常运行，已暂停；关掉再打开可以重试",
+        snprintf(s_error, sizeof(s_error), T("蓝牙连续 %u 次没能正常运行，已暂停；关掉再打开可以重试"),
                  (unsigned)guard_tries());
         ESP_LOGW(TAG, "boot start skipped after %u tries", (unsigned)guard_tries());
         return ESP_ERR_INVALID_STATE;

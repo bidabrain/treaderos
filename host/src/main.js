@@ -16,6 +16,7 @@ import { bridge } from "./vnc-proxy.js";
 import { panelApi } from "./api-panel.js";
 import { Devices } from "./devices.js";
 import { HttpError, json } from "./http.js";
+import { panelLang, t } from "./i18n.js";
 import { loadKeys } from "./keys.js";
 import { migrate } from "./layout.js";
 import { Lan } from "./lan.js";
@@ -26,10 +27,10 @@ import { Settings } from "./settings.js";
 import { Store } from "./store.js";
 import { Tunnel, viaTunnel } from "./tunnel.js";
 
-export const VERSION = "0.4.12";
+export const VERSION = "0.4.13";
 const PANEL_DIR = fileURLToPath(new URL("../panel/", import.meta.url));
 const NOVNC_DIR = fileURLToPath(new URL("../node_modules/@novnc/novnc/", import.meta.url));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8" };
 
 // 应用的中文名（manifest.name 可以是字符串或 {zh, en}），没有就用 id。/ An app's Chinese name (manifest.name is a
 // string or {zh, en}), else its id.
@@ -66,7 +67,8 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
       if (path === "/healthz") return json(res, 200, { ok: true, version: VERSION });
       // 面板只在局域网用：从隧道进来的只能用设备接口。/ The panel is LAN only: tunnel requests reach the device API
       // alone.
-      if (viaTunnel(req) && !path.startsWith("/v1/")) throw new HttpError(403, "面板只能在局域网打开 / the panel is LAN only");
+      if (viaTunnel(req) && !path.startsWith("/v1/")) throw new HttpError(403, t(panelLang(req), "面板只能在局域网打开 / the panel is LAN only"));
+
       if (path === "/" || path === "/panel") {
         res.writeHead(302, { Location: "/panel/" });
         return res.end();

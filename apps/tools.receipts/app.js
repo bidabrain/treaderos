@@ -12,12 +12,18 @@
 // unfavorited. Export writes to pictures:收据夹/. Edits and removal need the host; favoriting works offline and is
 // handed over once online.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const CACHE_MAX = 200 * 1048576;
 const FAV_WARN = 500 * 1048576;
 const PREFETCH = 20;
 const OUT_DIR = "pictures:收据夹";
 const APK = "https://github.com/bidabrain/treaderos/releases/download/receipts-android-latest/treaderos-receipts.apk";
-const WEEK = "日一二三四五六";
+const WEEK = [N_("周日"), N_("周一"), N_("周二"), N_("周三"), N_("周四"), N_("周五"), N_("周六")];
 
 let seq = storage.get("seq", 0);
 let months = storage.get("months", {});     // {ym: {n, sum}}
@@ -39,12 +45,12 @@ const stack = [];       // 返回时回到的页面 / Pages to go back to
 const money = (n) => (n === null || n === undefined || n === "" ? "—" : "¥" + Number(n).toFixed(2));
 const ymOf = (at) => String(at || "").slice(0, 7);
 const md = (at) => String(at).slice(5, 10);
-const wd = (at) => "周" + WEEK[new Date(String(at).slice(0, 10) + "T00:00:00").getDay()];
+const wd = (at) => t(WEEK[new Date(String(at).slice(0, 10) + "T00:00:00").getDay()]);
 const hm = (at) => String(at).slice(11, 16);
-const monthName = (ym) => ym.slice(0, 4) + " 年 " + Number(ym.slice(5, 7)) + " 月";
+const monthName = (ym) => t("{y} 年 {m} 月", { y: ym.slice(0, 4), m: Number(ym.slice(5, 7)) });
 const nowS = () => Math.floor(Date.now() / 1000);
 const mb = (n) => (n / 1048576).toFixed(n >= 10 * 1048576 ? 0 : 1) + " MB";
-const note = (t) => ui.note && ui.note(t);
+const note = (msg) => ui.note && ui.note(msg);
 const sortedMonths = () => Object.keys(months).sort().reverse();
 const pad = (n) => String(n).padStart(2, "0");
 function stamp(ms) {
@@ -53,10 +59,10 @@ function stamp(ms) {
 }
 
 function readMonth(ym) {
-  const t = fs.readText("data:m" + ym + ".json");
-  if (!t) return [];
+  const text = fs.readText("data:m" + ym + ".json");
+  if (!text) return [];
   try {
-    return JSON.parse(t);
+    return JSON.parse(text);
   } catch (e) {
     return [];
   }
@@ -76,6 +82,10 @@ function writeMonth(ym, list) {
 
 // 只存设备要用的字段。/ Keep only the fields the device uses.
 const slim = (r) => ({ id: r.id, at: r.at, shop: r.shop, amount: r.amount, tag: r.tag, note: r.note, pay: r.pay, fav: !!r.fav, pages: r.pages, from: r.from, added: r.added });
+
+// 宿主说这张已经删掉了（宿主按设备语言翻，和这里的 t 查同一份 i18n/）。/ The host says the receipt is gone (it
+// translates by the device language, from the same i18n/ as t here).
+const gone = (e) => /删掉/.test(e.message) || e.message === t("这张收据已经删掉了");
 
 function findItem(id) {
   const ym = favs[id];
@@ -169,7 +179,7 @@ async function prefetch() {
       try {
         await fetchImg(id);
       } catch (e) {
-        if (/删掉/.test(e.message)) continue;
+        if (gone(e)) continue;
         break;
       }
     }
@@ -251,7 +261,7 @@ async function flushPending() {
     try {
       await remote.call("update", { id: op.id, fav: op.fav });
     } catch (e) {
-      if (!/删掉/.test(e.message)) throw e;
+      if (!gone(e)) throw e;
     }
     pend.shift();
     storage.set("pend", pend);
@@ -261,7 +271,7 @@ async function flushPending() {
 async function sync(manual) {
   if (syncing) return;
   syncing = true;
-  status = "正在同步…";
+  status = t("正在同步…");
   redraw();
   try {
     await flushPending();
@@ -292,10 +302,10 @@ async function sync(manual) {
     online = true;
     lastSync = Date.now();
     storage.set("lastSync", lastSync);
-    status = manual ? "同步好了" : "";
+    status = manual ? t("同步好了") : "";
   } catch (e) {
     online = false;
-    status = "离线：" + e.message;
+    status = t("离线：{error}", { error: e.message });
   }
   syncing = false;
   redraw();
@@ -321,7 +331,7 @@ app.onBack(back);
 function rowOf(r) {
   return {
     type: "row",
-    text: (favs[r.id] ? "★ " : "") + (r.shop || r.tag || "收据"),
+    text: (favs[r.id] ? "★ " : "") + (r.shop || r.tag || t("收据")),
     sub: md(r.at) + " " + wd(r.at) + (r.tag ? " · " + r.tag : "") + (r.note ? " · " + r.note : ""),
     value: money(r.amount),
     chevron: true,
@@ -335,7 +345,7 @@ function gridOf(list) {
 
 function monthBlocks(ym, list, body, asGrid) {
   const m = months[ym] || { n: list.length, sum: 0 };
-  body.push({ type: "section", text: monthName(ym) + " · " + m.n + " 张 · " + money(m.sum) });
+  body.push({ type: "section", text: monthName(ym) + " · " + t("{n} 张", { n: m.n }) + " · " + money(m.sum) });
   if (asGrid) body.push(gridOf(list));
   else for (const r of list) body.push(rowOf(r));
 }
@@ -344,30 +354,30 @@ function footer(body) {
   const c = cacheBytes();
   const bits = [];
   if (status) bits.push(status);
-  else if (online === false) bits.push("离线，显示的是上次同步的");
-  bits.push("已缓存 " + c.n + " 张");
-  if (lastSync) bits.push("上次同步 " + stamp(lastSync));
+  else if (online === false) bits.push(t("离线，显示的是上次同步的"));
+  bits.push(t("已缓存 {n} 张", { n: c.n }));
+  if (lastSync) bits.push(t("上次同步 {time}", { time: stamp(lastSync) }));
   body.push({ type: "text", text: bits.join(" · ") });
 }
 
 function home() {
-  const body = [{ type: "tabs", items: ["列表", "缩略图", "收藏"], value: view, onChange(i) { view = i; storage.set("view", i); home(); } }];
+  const body = [{ type: "tabs", items: [t("列表"), t("缩略图"), t("收藏")], value: view, onChange(i) { view = i; storage.set("view", i); home(); } }];
   const ms = sortedMonths();
   const shown = [];
   if (!ms.length) {
-    body.push({ type: "text", text: syncing ? "正在从宿主取收据…" : "还没有收据。用手机客户端拍收据传到宿主，这里同步后就能看。点底栏的“连接手机”看怎么连。" });
+    body.push({ type: "text", text: syncing ? t("正在从宿主取收据…") : t("还没有收据。用手机客户端拍收据传到宿主，这里同步后就能看。点底栏的“连接手机”看怎么连。") });
   } else if (view === 2) {
     const ids = Object.keys(favs);
-    if (!ids.length) body.push({ type: "text", text: "还没有收藏。收据详情里点底栏的“收藏”：收藏的会下载到设备上，离线也能看，不会被自动清掉。" });
+    if (!ids.length) body.push({ type: "text", text: t("还没有收藏。收据详情里点底栏的“收藏”：收藏的会下载到设备上，离线也能看，不会被自动清掉。") });
     const c = cacheBytes();
-    if (c.fav > FAV_WARN) body.push({ type: "text", text: "收藏的图已经占 " + mb(c.fav) + "。不会自动清，不需要随身带的可以取消收藏。" });
+    if (c.fav > FAV_WARN) body.push({ type: "text", text: t("收藏的图已经占 {size}。不会自动清，不需要随身带的可以取消收藏。", { size: mb(c.fav) }) });
     const fm = {};
     for (const id of ids) fm[favs[id]] = 1;
     for (const ym of Object.keys(fm).sort().reverse()) {
       const list = readMonth(ym).filter((r) => favs[r.id]);
       if (!list.length) continue;
-      body.push({ type: "section", text: monthName(ym) + " · 收藏 " + list.length + " 张" });
-      for (const r of list) body.push({ ...rowOf(r), value: money(r.amount) + (cached(r.id) ? "" : " · 未下载") });
+      body.push({ type: "section", text: monthName(ym) + " · " + t("收藏 {n} 张", { n: list.length }) });
+      for (const r of list) body.push({ ...rowOf(r), value: money(r.amount) + (cached(r.id) ? "" : " · " + t("未下载")) });
     }
   } else {
     for (const ym of ms.slice(0, 2)) {
@@ -376,20 +386,20 @@ function home() {
       monthBlocks(ym, list, body, view === 1);
     }
     if (ms.length > 2) {
-      body.push({ type: "section", text: "更早" });
-      for (const ym of ms.slice(2)) body.push({ type: "row", text: monthName(ym), value: months[ym].n + " 张 · " + money(months[ym].sum), chevron: true, onTap() { go(() => month(ym)); } });
+      body.push({ type: "section", text: t("更早") });
+      for (const ym of ms.slice(2)) body.push({ type: "row", text: monthName(ym), value: t("{n} 张", { n: months[ym].n }) + " · " + money(months[ym].sum), chevron: true, onTap() { go(() => month(ym)); } });
     }
   }
   footer(body);
   ui.render({
-    title: "收据夹",
+    title: t("收据夹"),
     back: true,
     body,
     dock: [
-      { text: "搜索", icon: "search", onTap() { go(search); } },
-      { text: "连接手机", icon: "plus", onTap() { go(pair); } },
-      { text: "同步", icon: "refresh", disabled: syncing, onTap() { sync(true); } },
-      { text: "更多", icon: "apps", onTap() { go(more); } },
+      { text: t("搜索"), icon: "search", onTap() { go(search); } },
+      { text: t("连接手机"), icon: "plus", onTap() { go(pair); } },
+      { text: t("同步"), icon: "refresh", disabled: syncing, onTap() { sync(true); } },
+      { text: t("更多"), icon: "apps", onTap() { go(more); } },
     ],
   }, { keepPage: "home-" + view });
   if (view === 1) thumbs(shown);
@@ -397,14 +407,14 @@ function home() {
 
 function month(ym) {
   const list = readMonth(ym);
-  const body = [{ type: "tabs", items: ["列表", "缩略图"], value: view === 1 ? 1 : 0, onChange(i) { view = i; storage.set("view", i); month(ym); } }];
+  const body = [{ type: "tabs", items: [t("列表"), t("缩略图")], value: view === 1 ? 1 : 0, onChange(i) { view = i; storage.set("view", i); month(ym); } }];
   monthBlocks(ym, list, body, view === 1);
   ui.render({
     title: monthName(ym),
     back: true,
     body,
     dock: [
-      { text: "导出这个月", icon: "download", onTap() { exportMany(list, monthName(ym)); } },
+      { text: t("导出这个月"), icon: "download", onTap() { exportMany(list, monthName(ym)); } },
     ],
   }, { keepPage: "month-" + ym });
   if (view === 1) thumbs(list);
@@ -417,30 +427,30 @@ function detail(id) {
   const have = cached(id);
   const body = [
     {
-      type: "post", author: r.shop || r.tag || "收据", avatar: false, lines: 0, imageLeft: true, image: thumbOf(r),
+      type: "post", author: r.shop || r.tag || t("收据"), avatar: false, lines: 0, imageLeft: true, image: thumbOf(r),
       meta: r.at.slice(0, 10) + " " + wd(r.at) + " " + hm(r.at),
-      text: money(r.amount) + (r.pay ? "\n" + r.pay : "") + (r.tag ? "\n" + r.tag : "") + (fav ? "\n★ 已收藏" : ""),
+      text: money(r.amount) + (r.pay ? "\n" + r.pay : "") + (r.tag ? "\n" + r.tag : "") + (fav ? "\n" + t("★ 已收藏") : ""),
       onTap() { view1(r); },
     },
-    { type: "row", text: "商家", value: r.shop || "（没写）", chevron: true, onTap() { edit(r, "shop", "商家", r.shop); } },
-    { type: "row", text: "金额", value: money(r.amount), chevron: true, onTap() { edit(r, "amount", "金额", r.amount === null ? "" : String(r.amount), false); } },
-    { type: "row", text: "日期", value: r.at.slice(0, 16).replace("T", " "), chevron: true, onTap() { edit(r, "at", "日期（2026-12-02 18:03）", r.at.slice(0, 16).replace("T", " "), false); } },
-    { type: "row", text: "标签", value: r.tag || "（无）", chevron: true, onTap() { go(() => tagPick(r)); } },
-    { type: "row", text: "付款方式", value: r.pay || "（没写）", chevron: true, onTap() { edit(r, "pay", "付款方式", r.pay); } },
-    { type: "row", text: "备注", value: r.note || "（无）", chevron: true, onTap() { edit(r, "note", "备注", r.note); } },
-    { type: "row", text: "来源", value: (r.from || "手机") + " · " + (r.pages || 1) + " 屏" },
-    { type: "row", text: "缓存", value: fav ? (have ? "收藏，已下载，不会被清" : "收藏，联网后下载") : have ? "已缓存" : "没缓存，看的时候下载" },
-    { type: "button", text: "看收据（整屏）", primary: true, onTap() { view1(r); } },
+    { type: "row", text: t("商家"), value: r.shop || t("（没写）"), chevron: true, onTap() { edit(r, "shop", t("商家"), r.shop); } },
+    { type: "row", text: t("金额"), value: money(r.amount), chevron: true, onTap() { edit(r, "amount", t("金额"), r.amount === null ? "" : String(r.amount), false); } },
+    { type: "row", text: t("日期"), value: r.at.slice(0, 16).replace("T", " "), chevron: true, onTap() { edit(r, "at", t("日期（2026-12-02 18:03）"), r.at.slice(0, 16).replace("T", " "), false); } },
+    { type: "row", text: t("标签"), value: r.tag || t("（无）"), chevron: true, onTap() { go(() => tagPick(r)); } },
+    { type: "row", text: t("付款方式"), value: r.pay || t("（没写）"), chevron: true, onTap() { edit(r, "pay", t("付款方式"), r.pay); } },
+    { type: "row", text: t("备注"), value: r.note || t("（无）"), chevron: true, onTap() { edit(r, "note", t("备注"), r.note); } },
+    { type: "row", text: t("来源"), value: t("{from} · {n} 屏", { from: r.from || t("手机"), n: r.pages || 1 }) },
+    { type: "row", text: t("缓存"), value: fav ? (have ? t("收藏，已下载，不会被清") : t("收藏，联网后下载")) : have ? t("已缓存") : t("没缓存，看的时候下载") },
+    { type: "button", text: t("看收据（整屏）"), primary: true, onTap() { view1(r); } },
   ];
   ui.render({
-    title: r.shop || "收据",
+    title: r.shop || t("收据"),
     back: true,
     body,
     dock: [
-      { text: "看图", icon: "picture", onTap() { view1(r); } },
-      { text: fav ? "取消收藏" : "收藏", icon: "heart", onTap() { toggleFav(r); } },
-      { text: "导出", icon: "download", onTap() { exportMany([r], ""); } },
-      { text: "删除", icon: "trash", onTap() { askRemove(r); } },
+      { text: t("看图"), icon: "picture", onTap() { view1(r); } },
+      { text: fav ? t("取消收藏") : t("收藏"), icon: "heart", onTap() { toggleFav(r); } },
+      { text: t("导出"), icon: "download", onTap() { exportMany([r], ""); } },
+      { text: t("删除"), icon: "trash", onTap() { askRemove(r); } },
     ],
   });
   if (!fs.stat(thumbOf(r))) thumbs([r]);
@@ -448,13 +458,13 @@ function detail(id) {
 
 async function view1(r) {
   if (!cached(r.id)) {
-    if (online === false) return note("离线，这张还没缓存，联网后可看");
-    note("正在取图…");
+    if (online === false) return note(t("离线，这张还没缓存，联网后可看"));
+    note(t("正在取图…"));
     try {
       await fetchImg(r.id);
     } catch (e) {
-      online = /删掉/.test(e.message) ? online : false;
-      return note("取不到：" + e.message);
+      online = gone(e) ? online : false;
+      return note(t("取不到：{error}", { error: e.message }));
     }
   }
   imgs[r.id][0] = nowS();
@@ -471,17 +481,17 @@ async function toggleFav(r) {
   try {
     await remote.call("update", { id: r.id, fav });
     online = true;
-    note(fav ? "收藏了，图会留在设备上" : "取消收藏了");
+    note(fav ? t("收藏了，图会留在设备上") : t("取消收藏了"));
     if (fav && !cached(r.id)) {
       await fetchImg(r.id);
       redraw();
     } else if (fav) fs.makeCover(imgPath(r.id), covPath(r.id));
   } catch (e) {
-    if (/删掉/.test(e.message)) return note(e.message);
+    if (gone(e)) return note(e.message);
     online = false;
     pend = pend.filter((x) => x.id !== r.id).concat([{ id: r.id, fav }]);
     storage.set("pend", pend);
-    note("离线，联网后再告诉宿主");
+    note(t("离线，联网后再告诉宿主"));
   }
 }
 
@@ -493,9 +503,9 @@ async function edit(r, key, label, value, chinese) {
     const res = await remote.call("update", { id: r.id, [key]: v.trim() });
     online = true;
     upsertLocal(res.item, old);
-    note("改好了");
+    note(t("改好了"));
   } catch (e) {
-    note(online === false || /连|网|宿主/.test(e.message) ? "要联网才能改：" + e.message : e.message);
+    note(online === false || /连|网|宿主/.test(e.message) ? t("要联网才能改：{error}", { error: e.message }) : e.message);
   }
   redraw();
 }
@@ -503,10 +513,10 @@ async function edit(r, key, label, value, chinese) {
 function tagPick(r) {
   const items = tags.indexOf(r.tag) < 0 && r.tag ? tags.concat([r.tag]) : tags;
   ui.render({
-    title: "标签",
+    title: t("标签"),
     back: true,
     body: [
-      { type: "section", text: "点一个换成它" },
+      { type: "section", text: t("点一个换成它") },
       { type: "tabs", items, value: items.indexOf(r.tag), async onChange(i) {
         const old = ymOf(r.at);
         try {
@@ -514,32 +524,32 @@ function tagPick(r) {
           upsertLocal(res.item, old);
           back();
         } catch (e) {
-          note("要联网才能改：" + e.message);
+          note(t("要联网才能改：{error}", { error: e.message }));
         }
       } },
-      { type: "text", text: "标签在宿主面板“应用 › 收据夹 › 设置”里改。" },
+      { type: "text", text: t("标签在宿主面板“应用 › 收据夹 › 设置”里改。") },
     ],
   });
 }
 
 function askRemove(r) {
   ui.render({
-    title: r.shop || "收据",
+    title: r.shop || t("收据"),
     back: true,
     body: [{ type: "text", text: "" }],
     dialog: {
-      title: "删掉这张收据？",
-      text: "宿主上的图和原图都删，手机同步时也删，找不回来。导出到图片文件夹的不动。",
+      title: t("删掉这张收据？"),
+      text: t("宿主上的图和原图都删，手机同步时也删，找不回来。导出到图片文件夹的不动。"),
       buttons: [
-        { text: "取消", onTap() { redraw(); } },
-        { text: "删除", primary: true, async onTap() {
+        { text: t("取消"), onTap() { redraw(); } },
+        { text: t("删除"), primary: true, async onTap() {
           try {
             await remote.call("remove", { id: r.id });
             applyRemoved([{ id: r.id, ym: ymOf(r.at) }]);
-            note("删掉了");
+            note(t("删掉了"));
             back();
           } catch (e) {
-            note("要联网才能删：" + e.message);
+            note(t("要联网才能删：{error}", { error: e.message }));
             redraw();
           }
         } },
@@ -552,7 +562,7 @@ function askRemove(r) {
 // processed picture into pictures:收据夹/, adding (2) on a name clash; one at a time, can be stopped.
 let exporting = null;
 async function exportMany(list, label) {
-  if (!list.length) return note("没有要导出的");
+  if (!list.length) return note(t("没有要导出的"));
   if (exporting) return;
   const job = { done: 0, fail: 0, stop: false, total: list.length, label, err: "" };
   exporting = job;
@@ -569,7 +579,7 @@ async function exportMany(list, label) {
     } catch (e) {
       job.fail++;
       job.err = e.message;
-      if (!/删掉/.test(e.message)) break;
+      if (!gone(e)) break;
     }
     if (redraw === exportPage) exportPage();
   }
@@ -581,19 +591,23 @@ async function exportMany(list, label) {
 function exportPage() {
   const j = exporting || { done: 0, total: 0, finished: true };
   const body = [
-    { type: "section", text: (j.label ? j.label + " · " : "") + "导出到图片文件夹" },
+    { type: "section", text: (j.label ? j.label + " · " : "") + t("导出到图片文件夹") },
     { type: "progress", text: j.done + " / " + j.total, value: j.total ? Math.round((j.done * 100) / j.total) : 100 },
   ];
   if (j.finished) {
-    body.push({ type: "text", text: (j.stop ? "停下了。" : "") + "存好了 " + j.done + " 张，在卡上的 pictures/收据夹/，系统的“图库”里就能看。" + (j.fail ? "\n有 " + j.fail + " 张没存成：" + j.err : "") });
-    body.push({ type: "button", text: "好", primary: true, onTap: back });
-  } else body.push({ type: "button", text: "停止", onTap() { j.stop = true; } });
-  ui.render({ title: "导出", back: true, body });
+    body.push({
+      type: "text",
+      text: (j.stop ? t("停下了。") : "") + t("存好了 {n} 张，在卡上的 pictures/收据夹/，系统的“图库”里就能看。", { n: j.done }) +
+        (j.fail ? "\n" + t("有 {n} 张没存成：{error}", { n: j.fail, error: j.err }) : ""),
+    });
+    body.push({ type: "button", text: t("好"), primary: true, onTap: back });
+  } else body.push({ type: "button", text: t("停止"), onTap() { j.stop = true; } });
+  ui.render({ title: t("导出"), back: true, body });
 }
 
 function search(q) {
   q = q || "";
-  const body = [{ type: "input", text: "搜索", value: q, placeholder: "商家、标签、备注或金额", onSubmit(v) { redraw = () => search(v.trim()); redraw(); } }];
+  const body = [{ type: "input", text: t("搜索"), value: q, placeholder: t("商家、标签、备注或金额"), onSubmit(v) { redraw = () => search(v.trim()); redraw(); } }];
   if (q) {
     const hits = [];
     for (const m of sortedMonths()) {
@@ -604,36 +618,36 @@ function search(q) {
       if (hits.length >= 200) break;
     }
     const sum = hits.reduce((s, r) => s + (r.amount || 0), 0);
-    body.push({ type: "section", text: "“" + q + "” · " + hits.length + (hits.length >= 200 ? "+" : "") + " 张 · " + money(sum) });
+    body.push({ type: "section", text: t("“{q}” · {n} 张", { q, n: hits.length + (hits.length >= 200 ? "+" : "") }) + " · " + money(sum) });
     for (const r of hits) body.push({ ...rowOf(r), sub: r.at.slice(0, 10) + (r.tag ? " · " + r.tag : "") + (r.note ? " · " + r.note : "") });
   }
-  body.push({ type: "section", text: "按标签" });
+  body.push({ type: "section", text: t("按标签") });
   body.push({ type: "tabs", items: tags, value: tags.indexOf(q), onChange(i) { redraw = () => search(tags[i]); redraw(); } });
-  ui.render({ title: "搜索", back: true, body }, { keepPage: "search" });
+  ui.render({ title: t("搜索"), back: true, body }, { keepPage: "search" });
 }
 
 let pairInfo = storage.get("pairInfo", null);
 
 function pair() {
   const p = pairInfo;
-  const body = [{ type: "text", text: "手机装“收据夹”客户端，拍收据传到宿主；在外面也能传。客户端只访问收据夹，不碰别的应用。" }];
-  if (!p) body.push({ type: "text", text: online === false ? "离线，连上宿主才能显示地址。" : "正在问宿主地址…" });
+  const body = [{ type: "text", text: t("手机装“收据夹”客户端，拍收据传到宿主；在外面也能传。客户端只访问收据夹，不碰别的应用。") }];
+  if (!p) body.push({ type: "text", text: online === false ? t("离线，连上宿主才能显示地址。") : t("正在问宿主地址…") });
   else {
     const host = p.public || p.lan;
-    body.push({ type: "section", text: "第一步：手机客户端扫这个码，填好宿主地址" });
+    body.push({ type: "section", text: t("第一步：手机客户端扫这个码，填好宿主地址") });
     if (host) {
       body.push({ type: "qr", value: "treaderos-receipts://pair?host=" + encodeURIComponent(host) + (p.lan && p.lan !== host ? "&lan=" + encodeURIComponent(p.lan) : ""), size: 300 });
-      body.push({ type: "text", text: "宿主地址：" + host + (p.public ? "" : "\n这是家里局域网的地址。设备经外网连过宿主以后，这里会换成外网地址（也可以在宿主面板的收据夹设置里填）。") });
-    } else body.push({ type: "text", text: "宿主还没见过可以给手机用的地址。" });
-    body.push({ type: "section", text: "第二步：在宿主面板“设备”页批准" });
-    body.push({ type: "text", text: "手机上会显示配对码，在面板上对一下再点“批准”，和配对这台设备一样。第一次要在家里的局域网做（面板只在局域网打开），以后在外面也能传。" });
-    body.push({ type: "section", text: "已连接的手机" });
-    if (!p.phones || !p.phones.length) body.push({ type: "text", text: "还没有手机传过收据。" });
-    else for (const ph of p.phones) body.push({ type: "row", text: ph.name, sub: "上次上传 " + stamp(ph.last) + " · 共 " + ph.count + " 张", value: "在面板解除" });
+      body.push({ type: "text", text: t("宿主地址：{host}", { host }) + (p.public ? "" : "\n" + t("这是家里局域网的地址。设备经外网连过宿主以后，这里会换成外网地址（也可以在宿主面板的收据夹设置里填）。")) });
+    } else body.push({ type: "text", text: t("宿主还没见过可以给手机用的地址。") });
+    body.push({ type: "section", text: t("第二步：在宿主面板“设备”页批准") });
+    body.push({ type: "text", text: t("手机上会显示配对码，在面板上对一下再点“批准”，和配对这台设备一样。第一次要在家里的局域网做（面板只在局域网打开），以后在外面也能传。") });
+    body.push({ type: "section", text: t("已连接的手机") });
+    if (!p.phones || !p.phones.length) body.push({ type: "text", text: t("还没有手机传过收据。") });
+    else for (const ph of p.phones) body.push({ type: "row", text: ph.name, sub: t("上次上传 {time} · 共 {n} 张", { time: stamp(ph.last), n: ph.count }), value: t("在面板解除") });
   }
-  body.push({ type: "section", text: "还没装客户端：扫码下载（安卓）" });
+  body.push({ type: "section", text: t("还没装客户端：扫码下载（安卓）") });
   body.push({ type: "qr", value: APK, size: 260 });
-  ui.render({ title: "连接手机", back: true, body });
+  ui.render({ title: t("连接手机"), back: true, body });
   if (!pair.asked) {
     pair.asked = true;
     remote.call("info", {}).then((r) => {
@@ -655,44 +669,44 @@ function more() {
   const ms = sortedMonths();
   const body = [];
   const year = String(new Date().getFullYear());
-  body.push({ type: "section", text: year + " 年" });
+  body.push({ type: "section", text: t("{y} 年", { y: year }) });
   const s = statsData;
   if (s && s.year === year) {
-    body.push({ type: "row", text: "共 " + s.n + " 张", value: money(s.sum) });
+    body.push({ type: "row", text: t("共 {n} 张", { n: s.n }), value: money(s.sum) });
     const ts = Object.keys(s.tags).sort((a, b) => s.tags[b].sum - s.tags[a].sum);
-    for (const t of ts) body.push({ type: "row", text: t, sub: s.tags[t].n + " 张", value: money(s.tags[t].sum) });
+    for (const tag of ts) body.push({ type: "row", text: tag === "未分类" ? t("未分类") : tag, sub: t("{n} 张", { n: s.tags[tag].n }), value: money(s.tags[tag].sum) });
   } else {
     let n = 0, sum = 0;
     for (const m of ms) if (m.slice(0, 4) === year) (n += months[m].n), (sum += months[m].sum);
-    body.push({ type: "row", text: "共 " + n + " 张", value: money(sum) });
-    if (online !== false) body.push({ type: "text", text: "正在问宿主按标签的合计…" });
+    body.push({ type: "row", text: t("共 {n} 张", { n }), value: money(sum) });
+    if (online !== false) body.push({ type: "text", text: t("正在问宿主按标签的合计…") });
   }
-  for (const m of ms) if (m.slice(0, 4) === year) body.push({ type: "row", text: Number(m.slice(5)) + " 月", sub: months[m].n + " 张", value: money(months[m].sum), chevron: true, onTap() { go(() => month(m)); } });
+  for (const m of ms) if (m.slice(0, 4) === year) body.push({ type: "row", text: t("{m} 月", { m: Number(m.slice(5)) }), sub: t("{n} 张", { n: months[m].n }), value: money(months[m].sum), chevron: true, onTap() { go(() => month(m)); } });
 
-  body.push({ type: "section", text: "导出到图片文件夹" });
-  if (ms.length) body.push({ type: "row", text: "导出这个月（" + monthName(ms[0]) + "）", chevron: true, onTap() { exportMany(readMonth(ms[0]), monthName(ms[0])); } });
-  body.push({ type: "row", text: "导出收藏（" + Object.keys(favs).length + " 张）", chevron: true, onTap() {
+  body.push({ type: "section", text: t("导出到图片文件夹") });
+  if (ms.length) body.push({ type: "row", text: t("导出这个月（{month}）", { month: monthName(ms[0]) }), chevron: true, onTap() { exportMany(readMonth(ms[0]), monthName(ms[0])); } });
+  body.push({ type: "row", text: t("导出收藏（{n} 张）", { n: Object.keys(favs).length }), chevron: true, onTap() {
     const list = [];
     for (const id in favs) {
       const r = readMonth(favs[id]).find((x) => x.id === id);
       if (r) list.push(r);
     }
-    exportMany(list, "收藏");
+    exportMany(list, t("收藏"));
   } });
-  body.push({ type: "text", text: "存到卡上 pictures/收据夹/，是宿主上处理好的全尺寸图，要联网。看图时工具条上的“存图”离线也能存当前这页。别的月份在月份页的底栏导出。" });
+  body.push({ type: "text", text: t("存到卡上 pictures/收据夹/，是宿主上处理好的全尺寸图，要联网。看图时工具条上的“存图”离线也能存当前这页。别的月份在月份页的底栏导出。") });
 
-  body.push({ type: "section", text: "缓存" });
-  body.push({ type: "row", text: "普通缓存", sub: "最多 200 MB，满了先删最久没看的", value: mb(c.normal) });
-  body.push({ type: "row", text: "收藏", sub: Object.keys(favs).length + " 张，不会被清", value: mb(c.fav) });
-  body.push({ type: "button", text: "清空普通缓存", onTap() {
+  body.push({ type: "section", text: t("缓存") });
+  body.push({ type: "row", text: t("普通缓存"), sub: t("最多 200 MB，满了先删最久没看的"), value: mb(c.normal) });
+  body.push({ type: "row", text: t("收藏"), sub: t("{n} 张，不会被清", { n: Object.keys(favs).length }), value: mb(c.fav) });
+  body.push({ type: "button", text: t("清空普通缓存"), onTap() {
     for (const id of Object.keys(imgs)) if (!favs[id]) dropCache(id);
-    note("清好了，收藏的没动");
+    note(t("清好了，收藏的没动"));
     more();
   } });
-  body.push({ type: "section", text: "同步" });
-  body.push({ type: "row", text: "上次同步", value: lastSync ? stamp(lastSync) : "还没有" });
-  if (pend.length) body.push({ type: "row", text: "等着交给宿主的收藏", value: pend.length + " 条" });
-  body.push({ type: "button", text: "全部重新同步", onTap() {
+  body.push({ type: "section", text: t("同步") });
+  body.push({ type: "row", text: t("上次同步"), value: lastSync ? stamp(lastSync) : t("还没有") });
+  if (pend.length) body.push({ type: "row", text: t("等着交给宿主的收藏"), value: t("{n} 条", { n: pend.length }) });
+  body.push({ type: "button", text: t("全部重新同步"), onTap() {
     for (const m of sortedMonths()) fs.remove("data:m" + m + ".json");
     months = {};
     favs = {};
@@ -702,7 +716,7 @@ function more() {
     back();
     sync(true);
   } });
-  ui.render({ title: "更多", back: true, body }, { keepPage: "more" });
+  ui.render({ title: t("更多"), back: true, body }, { keepPage: "more" });
   if (!more.asked && online !== false) {
     more.asked = true;
     remote.call("stats", { year }).then((r) => {

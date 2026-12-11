@@ -104,11 +104,11 @@ static bool read_line(const char* path, char* out, size_t cap) {
 // 写卡失败的原因说成人话（卡满、只读、文件开太多），别的给 errno。/ Why a card write failed, in plain words (full,
 // read-only, too many open files), else the errno.
 static const char* card_why(int e, char* buf, size_t cap) {
-    if (e == ENOSPC) return "TF 卡空间不够";
-    if (e == EROFS || e == EACCES || e == EPERM) return "TF 卡只读或没挂好";
-    if (e == EMFILE || e == ENFILE) return "同时打开的文件太多";
-    if (e == ENOENT || e == ENOTDIR) return "TF 卡上的文件夹建不起来";
-    if (e == EIO) return "TF 卡读写出错";
+    if (e == ENOSPC) return T("TF 卡空间不够");
+    if (e == EROFS || e == EACCES || e == EPERM) return T("TF 卡只读或没挂好");
+    if (e == EMFILE || e == ENFILE) return T("同时打开的文件太多");
+    if (e == ENOENT || e == ENOTDIR) return T("TF 卡上的文件夹建不起来");
+    if (e == EIO) return T("TF 卡读写出错");
     snprintf(buf, cap, "errno %d", e);
     return buf;
 }
@@ -257,7 +257,7 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
     memset(r, 0, sizeof(*r));
     snprintf(r->file, sizeof(r->file), "%s", base ? base + 1 : path);
     zip_reader_t* z = NULL;
-    if (zip_open(path, &z) != ESP_OK) return fail(r, "不是有效的应用包（zip 打不开）");
+    if (zip_open(path, &z) != ESP_OK) return fail(r, T("不是有效的应用包（zip 打不开）"));
 
     bool ok = false;
     char* manifest = NULL;
@@ -265,39 +265,39 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
     uint8_t* buf = NULL;
     const int count = (int)zip_entry_count(z);
     if (count <= 0 || count > PKG_FILES_MAX) {
-        fail(r, "包里的文件数不对");
+        fail(r, T("包里的文件数不对"));
         goto done;
     }
 
     // manifest.json 和 app.js 必须有。/ manifest.json and app.js are required.
     const int mi = zip_find(z, "manifest.json");
     if (mi < 0 || zip_find(z, "app.js") < 0) {
-        fail(r, "缺少 manifest.json 或 app.js");
+        fail(r, T("缺少 manifest.json 或 app.js"));
         goto done;
     }
     const size_t msize = zip_entry_size(z, mi);
     manifest = msize < MANIFEST_MAX ? heap_caps_calloc(1, msize + 1, PSRAM) : NULL;
     if (!manifest || zip_extract(z, mi, manifest, msize) != ESP_OK) {
-        fail(r, "manifest.json 读不出来");
+        fail(r, T("manifest.json 读不出来"));
         goto done;
     }
     char runtime[16] = "";
     if (!tos_json_get_str(manifest, "id", r->id, sizeof(r->id)) || !valid_id(r->id)) {
-        fail(r, "manifest 里的 id 不对（只能用小写字母、数字和 . _ -，3 到 64 个字符）");
+        fail(r, T("manifest 里的 id 不对（只能用小写字母、数字和 . _ -，3 到 64 个字符）"));
         goto done;
     }
     tos_json_get_str(manifest, "version", r->version, sizeof(r->version));
     const char* rv = tos_json_find(manifest, "runtime");
     if (rv) snprintf(runtime, sizeof(runtime), "%.15s", rv);
     if (atoi(runtime) > TOS_RUNTIME_VERSION) {
-        fail(r, "需要更新的系统才能运行");
+        fail(r, T("需要更新的系统才能运行"));
         goto done;
     }
 
     // 校验路径、总大小，按路径排序后算哈希。/ Check paths and total size, then hash in path order.
     names = heap_caps_calloc(count, sizeof(char*), PSRAM);
     if (!names) {
-        fail(r, "内存不足");
+        fail(r, T("内存不足"));
         goto done;
     }
     size_t total = 0, biggest = 0;
@@ -306,7 +306,7 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         const char* name = zip_entry_name(z, i);
         if (!name || name[strlen(name) - 1] == '/') continue;   // 目录项 / Directory entries
         if (!safe_path(name)) {
-            fail(r, "包里有不安全的路径");
+            fail(r, T("包里有不安全的路径"));
             goto done;
         }
         const size_t sz = zip_entry_size(z, i);
@@ -315,13 +315,13 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         if (strcmp(name, "signature")) names[n++] = name;
     }
     if (total > PKG_BYTES_MAX) {
-        fail(r, "包太大（解开后超过 8 MB）");
+        fail(r, T("包太大（解开后超过 8 MB）"));
         goto done;
     }
     qsort(names, n, sizeof(char*), cmp_names);
     buf = heap_caps_malloc(biggest ? biggest : 1, PSRAM);
     if (!buf) {
-        fail(r, "内存不足");
+        fail(r, T("内存不足"));
         goto done;
     }
     sha256_t h;
@@ -330,7 +330,7 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         const int idx = zip_find(z, names[i]);
         const size_t sz = zip_entry_size(z, idx);
         if (zip_extract(z, idx, buf, sz) != ESP_OK) {
-            fail(r, "包里的文件解不开（可能损坏）");
+            fail(r, T("包里的文件解不开（可能损坏）"));
             goto done;
         }
         uint8_t len8[8];
@@ -374,13 +374,13 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         *slash = '/';
         if (zip_extract(z, i, buf, sz) != ESP_OK) {
             rm_rf(part);
-            fail(r, "包里的文件解不开（可能损坏）");
+            fail(r, T("包里的文件解不开（可能损坏）"));
             goto done;
         }
         if (!write_file(out, buf, sz)) {
             rm_rf(part);
-            char eb[16], msg[80];
-            snprintf(msg, sizeof(msg), "写不进 TF 卡（%s）", card_why(s_write_errno, eb, sizeof(eb)));
+            char eb[16], msg[160];
+            snprintf(msg, sizeof(msg), T("写不进 TF 卡（%s）"), card_why(s_write_errno, eb, sizeof(eb)));
             fail(r, msg);
             goto done;
         }
@@ -390,8 +390,8 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         const int e = errno;
         ESP_LOGW(TAG, "rename %s: errno %d", part, e);
         rm_rf(part);
-        char eb[16], msg[80];
-        snprintf(msg, sizeof(msg), "写不进 TF 卡（%s）", card_why(e, eb, sizeof(eb)));
+        char eb[16], msg[160];
+        snprintf(msg, sizeof(msg), T("写不进 TF 卡（%s）"), card_why(e, eb, sizeof(eb)));
         fail(r, msg);
         goto done;
     }
@@ -407,7 +407,7 @@ bool tos_pkg_install_file(const char* path, tos_pkg_result_t* r) {
         remove(trial_path);
     }
     if (!write_line(cur_path, hash)) {
-        fail(r, "写不进 TF 卡");
+        fail(r, T("写不进 TF 卡"));
         goto done;
     }
     prune_versions(code_dir, hash, cur[0] ? cur : NULL);
@@ -428,8 +428,8 @@ int tos_pkg_install_inbox(tos_pkg_result_t* out, int max) {
     if (!card_ok()) {
         if (max <= 0) return 0;
         memset(out, 0, sizeof(*out));
-        snprintf(out->file, sizeof(out->file), "TF 卡");
-        snprintf(out->error, sizeof(out->error), "没有找到 TF 卡，插好后回到桌面再试");
+        snprintf(out->file, sizeof(out->file), "%s", T("TF 卡"));
+        snprintf(out->error, sizeof(out->error), "%s", T("没有找到 TF 卡，插好后回到桌面再试"));
         return 1;
     }
     char inbox[160];

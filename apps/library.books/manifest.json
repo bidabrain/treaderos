@@ -1,8 +1,8 @@
 {
   "id": "library.books",
-  "name": { "zh": "书架", "en": "Books" },
+  "name": { "zh": "书架", "en": "Books", "ja": "本棚", "ko": "서재" },
   "description": { "zh": "卡上 books/ 里的 TXT 和 EPUB：封面书架、阅读进度、Wi-Fi 传书", "en": "TXT and EPUB in books/ on the card: a cover shelf, reading progress, Wi-Fi transfer" },
-  "version": "1.0.10",
+  "version": "1.0.11",
   "icon": "book",
   "runtime": 1,
   "permissions": ["storage", "library"],

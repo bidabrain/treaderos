@@ -1,8 +1,8 @@
 {
   "id": "library.files",
-  "name": { "zh": "文件管理", "en": "Files" },
+  "name": { "zh": "文件管理", "en": "Files", "ja": "ファイル", "ko": "파일" },
   "description": { "zh": "浏览整张 TF 卡，复制、粘贴、删除文件和文件夹", "en": "Browse the whole TF card; copy, paste and delete files and folders" },
-  "version": "1.0.3",
+  "version": "1.0.4",
   "icon": "folder",
   "runtime": 1,
   "permissions": ["storage", "files"],

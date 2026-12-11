@@ -20,11 +20,17 @@
 // - Refreshes are fetched by the host in the background with the shared browser (at its anti-risk pace); a pause shows
 //   its reason and "continue". Lists are kept in the app's data for offline reading.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const APP = {
   title: "X",
-  segs: [["foryou", "为你推荐"], ["following", "正在关注"]],
-  item: "帖子",
-  empty: { foryou: "点“刷新”。第一次要先在宿主面板 › 应用 › X › 面板里登录。", following: "点“刷新”。第一次要先在宿主面板 › 应用 › X › 面板里登录。" },
+  segs: [["foryou", N_("为你推荐")], ["following", N_("正在关注")]],
+  item: N_("帖子"),
+  empty: { foryou: N_("点“刷新”。第一次要先在宿主面板 › 应用 › X › 面板里登录。"), following: N_("点“刷新”。第一次要先在宿主面板 › 应用 › X › 面板里登录。") },
   // 第一张图在正文下面（照 Treader 的 X 卡片）。/ The first picture below the text (as Treader's X cards).
   // 设备刷新时让宿主现读网站的分段（照 Treader，只有小红书推荐）。/ Segments whose device refresh makes the host read the
   // site now (as Treader: Xiaohongshu recommendations only).
@@ -35,7 +41,7 @@ const APP = {
   lines: 4,
   titled: false,
   hasThumb: (b) => b.images > 0,
-  foot: (b) => [b.comments ? "回复 " + b.comments : "", b.reposts ? "转帖 " + b.reposts : "", b.likes ? "赞 " + b.likes : ""].filter(Boolean).join(" · ") || undefined,
+  foot: (b) => [b.comments ? t("回复 {n}", { n: b.comments }) : "", b.reposts ? t("转帖 {n}", { n: b.reposts }) : "", b.likes ? t("赞 {n}", { n: b.likes }) : ""].filter(Boolean).join(" · ") || undefined,
 };
 
 let seg = storage.get("seg", APP.segs[0][0]);
@@ -96,9 +102,9 @@ function when(ms) {
   if (!ms || ms < 1e9) return "";
   let w = whenMemo.get(ms);
   if (!w) {
-    const t = new Date(ms > 1e11 ? ms : ms * 1000);
+    const d = new Date(ms > 1e11 ? ms : ms * 1000);
     const p = (n) => String(n).padStart(2, "0");
-    w = [t.toDateString(), p(t.getHours()) + ":" + p(t.getMinutes()), p(t.getMonth() + 1) + "-" + p(t.getDate())];
+    w = [d.toDateString(), p(d.getHours()) + ":" + p(d.getMinutes()), p(d.getMonth() + 1) + "-" + p(d.getDate())];
     if (whenMemo.size > 2000) whenMemo.clear();
     whenMemo.set(ms, w);
   }
@@ -137,12 +143,12 @@ async function loadFeed() {
     const had = new Set(old.map((b) => b.id));
     const added = old.length ? fresh.filter((b) => !had.has(b.id)).length : fresh.length;
     lists[seg] = [...fresh, ...old.filter((b) => !ids.has(b.id))].slice(0, KEEP);
-    if (r.error) note = "上次刷新失败：" + r.error;
+    if (r.error) note = t("上次刷新失败：{msg}", { msg: r.error });
     save();
     fetchThumbs();
     return added;
   } catch (e) {
-    note = "连不上宿主，显示的是上次的列表（" + e.message + "）";
+    note = t("连不上宿主，显示的是上次的列表（{msg}）", { msg: e.message });
     fetchThumbs();
     return -1;
   }
@@ -155,7 +161,7 @@ async function loadOlder() {
   const list = lists[seg] || [];
   const last = list[list.length - 1];
   if (!last) return;
-  busy = "正在向宿主要更早的…";
+  busy = t("正在向宿主要更早的…");
   note = "";
   draw();
   try {
@@ -165,10 +171,10 @@ async function loadOlder() {
     lists[seg] = [...list, ...got].slice(0, KEEP);
     const end = lists[seg][lists[seg].length - 1];
     if (!r.more || !got.length || lists[seg].length >= KEEP) ended[seg] = end ? end.id : "";
-    note = got.length ? "又拉到 " + got.length + " 条" : "没有更早的了";
+    note = got.length ? t("又拉到 {n} 条", { n: got.length }) : t("没有更早的了");
     save();
   } catch (e) {
-    note = "没取到更早的：" + e.message;
+    note = t("没取到更早的：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -277,7 +283,7 @@ async function refresh() {
   // 刷新时把这次打开没取到的缩略图再试一遍。/ A refresh retries the thumbnails that failed during this run.
   thumbTried.clear();
   if (!APP.live.includes(seg)) {
-    busy = "正在取宿主上的最新列表…";
+    busy = t("正在取宿主上的最新列表…");
     note = "";
     draw();
     await loadStatus();
@@ -285,23 +291,23 @@ async function refresh() {
     busy = "";
     // 刷新完说一句结果（照 Treader），不然列表没变看着像没反应。/ Say how the refresh went (as Treader); an unchanged
     // list otherwise looks like nothing happened.
-    if (added > 0) note = "新到 " + added + " 条";
-    else if (added === 0 && !note) note = "已是宿主上最新的（宿主按设好的间隔自动拉）";
+    if (added > 0) note = t("新到 {n} 条", { n: added });
+    else if (added === 0 && !note) note = t("已是宿主上最新的（宿主按设好的间隔自动拉）");
     draw();
     return;
   }
-  busy = "正在请宿主刷新…";
+  busy = t("正在请宿主刷新…");
   note = "";
   draw();
   try {
     const r = await remote.call("refresh", { seg });
     if (!r.started) {
       busy = "";
-      note = r.message || "现在不能刷新";
+      note = r.message || t("现在不能刷新");
       await loadFeed();
       return draw();
     }
-    busy = "宿主正在用浏览器慢慢取（防风控，会花几分钟）…";
+    busy = t("宿主正在用浏览器慢慢取（防风控，会花几分钟）…");
     draw();
     if (polling) return;
     polling = true;
@@ -313,10 +319,10 @@ async function refresh() {
     polling = false;
     await loadFeed();
     busy = "";
-    if (status && status.paused) note = "已暂停：" + status.paused;
+    if (status && status.paused) note = t("已暂停：{why}", { why: status.paused });
   } catch (e) {
     busy = "";
-    note = "刷新失败：" + e.message;
+    note = t("刷新失败：{msg}", { msg: e.message });
   }
   draw();
 }
@@ -324,9 +330,9 @@ async function refresh() {
 async function resume() {
   try {
     await remote.call("resume", {});
-    note = "已继续";
+    note = t("已继续");
   } catch (e) {
-    note = "没继续成：" + e.message;
+    note = t("没继续成：{msg}", { msg: e.message });
   }
   await loadStatus();
   draw();
@@ -378,16 +384,18 @@ async function loadText(b) {
       post.detail = null;
     }
   }
-  busy = tab === 2 ? "正在取评论…" : "正在取完整正文…";
+  busy = tab === 2 ? t("正在取评论…") : t("正在取完整正文…");
   draw();
   try {
     for (let i = 0; i < 40; i++) {
       const r = await remote.call("note", { id: b.id });
       if (!r.pending) {
         post.detail = r.note || r.post;
-        // 回复没取到的那次不存，下次再向宿主要。/ A result whose replies failed is not kept; next time asks the host again.
+        // 回复没取到的那次不存，下次再向宿主要（新宿主带 noReplies，老宿主的文字里有“没取到”）。/ A result whose
+        // replies failed is not kept; next time asks the host again (newer hosts set noReplies, older ones put "没取到"
+        // in the text).
         const json = post.detail ? JSON.stringify(post.detail) : "";
-        if (json && !json.includes("没取到")) fs.writeText(postPath(b.id), json);
+        if (json && !post.detail.noReplies && !json.includes("没取到")) fs.writeText(postPath(b.id), json);
         break;
       }
       // 前几次每秒问一次，宿主取好了马上拿到；再往后放慢。/ Ask every second at first so a finished result arrives
@@ -395,9 +403,9 @@ async function loadText(b) {
       await sleep(i < 4 ? 1000 : 3000);
       if (page !== "post" || !post || post.brief.id !== b.id) return;
     }
-    if (!post.detail) note = "等太久了，过一会儿再点开";
+    if (!post.detail) note = t("等太久了，过一会儿再点开");
   } catch (e) {
-    note = "取不到：" + e.message;
+    note = t("取不到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -406,7 +414,7 @@ async function loadText(b) {
 async function showImages(b) {
   const file = "data:cache/" + b.id + ".cbz";
   if (!fs.stat(file)) {
-    busy = "宿主正在准备图片…";
+    busy = t("宿主正在准备图片…");
     draw();
     try {
       let r;
@@ -418,8 +426,8 @@ async function showImages(b) {
       await sleep(i < 4 ? 1000 : 3000);
       }
       if (r.state === "failed") throw new Error(r.error);
-      if (r.state !== "done") throw new Error("等太久了");
-      busy = "存到卡上…";
+      if (r.state !== "done") throw new Error(t("等太久了"));
+      busy = t("存到卡上…");
       draw();
       await remote.save(r.blob, file);
       await remote.call("release", { id: b.id });
@@ -438,7 +446,7 @@ async function showImages(b) {
       save();
     } catch (e) {
       busy = "";
-      note = "图片没取到：" + e.message;
+      note = t("图片没取到：{msg}", { msg: e.message });
       return draw();
     }
     busy = "";
@@ -451,7 +459,7 @@ async function showImages(b) {
     fs.remove(file);
     cached = cached.filter((x) => x !== b.id);
     save();
-    note = "打不开：" + r.error + "（再点一次会重新取）";
+    note = t("打不开：{msg}（再点一次会重新取）", { msg: r.error });
   }
   draw();
 }
@@ -459,13 +467,13 @@ async function showImages(b) {
 /* ---- 页面 / Pages ---- */
 
 function card(b) {
-  const pics = b.images ? b.images + " 张图" : "";
+  const pics = b.images ? t("{n} 张图", { n: b.images }) : "";
   const img = APP.hasThumb(b) ? thumbPath(b.id) : undefined;
   return {
     type: "post",
-    author: b.author || b.user || APP.title + "用户",
+    author: b.author || b.user || t("{app}用户", { app: APP.title }),
     meta: join([when(b.at || b.fetched), pics]),
-    text: b.title || b.text || "（没有文字）",
+    text: b.title || b.text || t("（没有文字）"),
     lines: APP.lines,
     image: img,
     imageLeft: APP.imageLeft,
@@ -479,7 +487,7 @@ function listPage() {
   const body = [];
   body.push({
     type: "tabs",
-    items: APP.segs.map(([, n]) => n),
+    items: APP.segs.map(([, n]) => t(n)),
     value: Math.max(0, APP.segs.findIndex(([k]) => k === seg)),
     async onChange(i) {
       seg = APP.segs[i][0];
@@ -493,33 +501,33 @@ function listPage() {
     },
   });
   if (status && status.paused) {
-    body.push({ type: "text", text: "已暂停：" + status.paused + "。在宿主面板“远程画面”里处理好，再点继续。" });
-    body.push({ type: "button", text: "继续", primary: true, onTap: resume });
+    body.push({ type: "text", text: t("已暂停：{why}。在宿主面板“远程画面”里处理好，再点继续。", { why: status.paused }) });
+    body.push({ type: "button", text: t("继续"), primary: true, onTap: resume });
   }
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   // 宿主上次拉这个分段的时间（照 Treader 列表上方那行）。/ When the host last pulled this segment (as the line above
   // Treader's lists).
   const at = status && status.last ? status.last[seg] : 0;
-  const info = [at ? "宿主 " + when(at) + " 拉过" : "", seg === "rec" && status && status.recLeft != null ? "今天还能拉 " + status.recLeft + " 次" : ""];
+  const info = [at ? t("宿主 {when} 拉过", { when: when(at) }) : "", seg === "rec" && status && status.recLeft != null ? t("今天还能拉 {n} 次", { n: status.recLeft }) : ""];
   if (!busy && info.some(Boolean)) body.push({ type: "section", text: join(info) });
   const items = lists[seg] || [];
-  if (!items.length && !busy) body.push({ type: "text", text: APP.empty[seg] || "还没有内容，点“刷新”。" });
+  if (!items.length && !busy) body.push({ type: "text", text: APP.empty[seg] ? t(APP.empty[seg]) : t("还没有内容，点“刷新”。") });
   const n = Math.min(items.length, shown[seg] || SHOW);
   for (let i = 0; i < n; i++) body.push(card(items[i]));
   if (n < items.length) {
-    body.push({ type: "button", text: "显示更多（还有 " + (items.length - n) + " 条）", onTap() { shown[seg] = n + SHOW; draw(); } });
+    body.push({ type: "button", text: t("显示更多（还有 {n} 条）", { n: items.length - n }), onTap() { shown[seg] = n + SHOW; draw(); } });
   }
   // 列表最后：向宿主要更早的（照 Treader）。/ At the end of the list: ask the host for older entries (as Treader).
   const tail = items[items.length - 1];
   if (tail && !busy && n === items.length) {
-    if (ended[seg] === tail.id) body.push({ type: "section", text: "没有更早的了" });
-    else body.push({ type: "button", text: "加载更早的", onTap: loadOlder });
+    if (ended[seg] === tail.id) body.push({ type: "section", text: t("没有更早的了") });
+    else body.push({ type: "button", text: t("加载更早的"), onTap: loadOlder });
   }
   // 点进帖子再返回停在刚才那页。/ Back from a post lands on the same page.
   // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
   // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: refresh }];
+  const actions = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: refresh }];
   ui.render({ title: APP.title, back: true, body, actions }, { keepPage: "list-" + seg });
 }
 
@@ -533,13 +541,13 @@ function postPage() {
   // "Pictures" opens the pictures.
   body.push({
     type: "tabs",
-    items: [nImg ? "图片 " + nImg : "图片", "正文", "评论 " + (d ? comments.length : (b.comments || 0))],
+    items: [nImg ? t("图片 {n}", { n: nImg }) : t("图片"), t("正文"), t("评论 {n}", { n: d ? comments.length : (b.comments || 0) })],
     value: tab,
     onChange(i) {
       if (i === 0) {
         if (nImg || APP.hasPictures(b)) showImages(b);
         else {
-          note = "这条没有图片";
+          note = t("这条没有图片");
           draw();
         }
         return;
@@ -562,14 +570,14 @@ function postPage() {
     const pics = nImg > 0 || APP.hasPictures(b);
     body.push({
       type: "post",
-      author: b.author || b.user || APP.title + "用户",
-      meta: join([when(b.at || b.fetched), b.likes ? "赞 " + b.likes : "", d && d.commentCount ? "评论 " + d.commentCount : ""]),
+      author: b.author || b.user || t("{app}用户", { app: APP.title }),
+      meta: join([when(b.at || b.fetched), b.likes ? t("赞 {n}", { n: b.likes }) : "", d && d.commentCount ? t("评论 {n}", { n: d.commentCount }) : ""]),
       text: APP.titled && b.title ? b.title : "",
       lines: 3,
     });
     if (d) {
       const text = d.body || d.text || "";
-      body.push({ type: "text", text: text || "这条没有文字。" });
+      body.push({ type: "text", text: text || t("这条没有文字。") });
     } else {
       // 还没取完整内容：先显示列表里的文字（很多时候就是正文的短版），下面“获取更多”。/ No full content yet: the
       // list's text first (often a short version of the body), with "获取更多" below.
@@ -578,31 +586,31 @@ function postPage() {
       // the list cards do.
       const short = APP.titled ? (b.text && b.text !== b.title ? b.text : "") : b.text || b.title || "";
       if (short) body.push({ type: "text", text: short });
-      body.push({ type: "button", text: "获取更多", disabled: !!busy, onTap() { loadText(b); } });
+      body.push({ type: "button", text: t("获取更多"), disabled: !!busy, onTap() { loadText(b); } });
     }
     if (pics && APP.hasThumb(b)) {
       body.push({
         type: "post",
         avatar: false,
-        author: nImg ? "点图看 " + nImg + " 张大图" : "点图看大图",
+        author: nImg ? t("点图看 {n} 张大图", { n: nImg }) : t("点图看大图"),
         image: thumbPath(b.id),
         onTap: () => showImages(b),
       });
     }
   } else if (d) {
-    if (!comments.length) body.push({ type: "text", text: "宿主没有存这条的评论。" });
+    if (!comments.length) body.push({ type: "text", text: t("宿主没有存这条的评论。") });
     for (const c of comments) {
       body.push({
         type: "post",
         avatar: false,
-        author: c.user || APP.title + "用户",
-        text: c.text || "（空）",
+        author: c.user || t("{app}用户", { app: APP.title }),
+        text: c.text || t("（空）"),
         lines: 8,
-        foot: c.likes && c.likes !== "0" ? "赞 " + c.likes : undefined,
+        foot: c.likes && c.likes !== "0" ? t("赞 {n}", { n: c.likes }) : undefined,
       });
     }
   }
-  ui.render({ title: APP.item, back: true, body });
+  ui.render({ title: t(APP.item), back: true, body });
 }
 
 function draw() {

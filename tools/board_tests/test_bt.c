@@ -5,6 +5,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include "../../components/tos_i18n/tos_i18n.c"
+#include "../../components/tos_i18n/tos_i18n_table.c"
 #include "../../components/tos_bt/tos_bt.c"
 
 static int a_up, b_up, a_starts, b_starts, a_ticks;

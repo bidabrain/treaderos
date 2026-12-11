@@ -20,7 +20,13 @@
 //   data in the host panel. It is asked when the app opens and after the device has slept; with it on, a pictured
 //   note's EPUB leaves the card once read.
 
-const SEGS = [["folders", "笔记本"], ["recent", "最近"], ["search", "搜索"]];
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
+const SEGS = [["folders", N_("笔记本")], ["recent", N_("最近")], ["search", N_("搜索")]];
 
 let seg = storage.get("seg", "folders");
 let cached = storage.get("cached", []);      // 卡上的 EPUB 笔记 / EPUB notes on the card
@@ -54,7 +60,7 @@ let lastTick = os.now();
 // steps go through old (current PIN), new (new PIN) and again (once more).
 let flow = null;           // {steps, at, old, pin}
 
-const STEP_TITLE = { old: "输入当前的打开密码", new: "输入新的 4 位打开密码", again: "再输一次确认" };
+const STEP_TITLE = { old: N_("输入当前的打开密码"), new: N_("输入新的 4 位打开密码"), again: N_("再输一次确认") };
 
 // 锁上：通知宿主收回放行，卡上缓存的笔记删掉。/ Lock: tell the host to withdraw access and drop notes cached on the card.
 function lockNow() {
@@ -79,7 +85,9 @@ async function call(fn, args) {
   try {
     return await remote.call(fn, args);
   } catch (e) {
-    if (/已锁定/.test(e.message)) {
+    // 宿主的“已锁定”按设备语言翻过，原文和译文都认。/ The host's "locked" text comes translated to the device
+    // language; match the original or the translation.
+    if (/已锁定/.test(e.message) || e.message.includes(t("已锁定，请输入打开密码"))) {
       locked = true;
       stack = [];
       draw();
@@ -102,7 +110,7 @@ setInterval(() => {
 async function finishUnlock(pin) {
   const r = await remote.call("unlock", { pin });
   if (!r.ok) {
-    pinMsg = r.message || "密码不对";
+    pinMsg = r.message || t("密码不对");
     return;
   }
   locked = false;
@@ -118,7 +126,7 @@ async function finishFlow(pin) {
   else if (step === "new") flow.pin = pin;
   else if (step === "again" && pin !== flow.pin) {
     flow.at = flow.steps.indexOf("new");
-    pinMsg = "两次不一样，重新输";
+    pinMsg = t("两次不一样，重新输");
     return;
   }
   if (flow.at + 1 < flow.steps.length) {
@@ -127,7 +135,7 @@ async function finishFlow(pin) {
   }
   const r = await remote.call("setPin", { old: flow.old || "", pin: flow.pin || "" });
   if (!r.ok) {
-    pinMsg = r.message || "没改成";
+    pinMsg = r.message || t("没改成");
     flow.at = 0;
     return;
   }
@@ -146,16 +154,16 @@ async function pressDigit(d) {
   const pin = entry;
   entry = "";
   checking = true;
-  pinMsg = "正在核对…";
+  pinMsg = t("正在核对…");
   draw();
   try {
     if (locked) await finishUnlock(pin);
     else if (flow) await finishFlow(pin);
   } catch (e) {
-    pinMsg = "连不上宿主：" + e.message;
+    pinMsg = t("连不上宿主：{msg}", { msg: e.message });
   }
   checking = false;
-  if (pinMsg === "正在核对…") pinMsg = "";
+  if (pinMsg === t("正在核对…")) pinMsg = "";
   draw();
 }
 
@@ -165,12 +173,12 @@ function keypad(body, title) {
   if (pinMsg) body.push({ type: "text", text: pinMsg });
   for (const row of [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]])
     body.push({ type: "stack", items: row.map((d) => ({ type: "button", text: d, onTap: () => pressDigit(d) })) });
-  body.push({ type: "stack", items: [{ type: "button", text: "0", onTap: () => pressDigit("0") }, { type: "button", text: "删除", onTap: () => pressDigit("del") }] });
+  body.push({ type: "stack", items: [{ type: "button", text: "0", onTap: () => pressDigit("0") }, { type: "button", text: t("删除"), onTap: () => pressDigit("del") }] });
 }
 
 function lockPage() {
   const body = [];
-  keypad(body, "输入打开密码");
+  keypad(body, t("输入打开密码"));
   ui.render({ title: "Joplin", back: true, body });
 }
 
@@ -184,19 +192,19 @@ function startFlow(steps) {
 function pinPage() {
   const body = [];
   if (flow) {
-    keypad(body, STEP_TITLE[flow.steps[flow.at]]);
-    body.push({ type: "button", text: "取消", onTap() { flow = null; entry = ""; pinMsg = ""; draw(); } });
-    return ui.render({ title: "打开密码", back: true, body });
+    keypad(body, t(STEP_TITLE[flow.steps[flow.at]]));
+    body.push({ type: "button", text: t("取消"), onTap() { flow = null; entry = ""; pinMsg = ""; draw(); } });
+    return ui.render({ title: t("打开密码"), back: true, body });
   }
   head(body);
-  body.push({ type: "text", text: "开了以后，打开 Joplin、设备睡过一觉回来，都要先输 4 位数字，由宿主核对；没解锁宿主不给笔记，带图笔记看完也不留在卡上。" });
-  body.push({ type: "text", text: "没有找回：忘了密码，只能在宿主面板把 Joplin 卸载并删除数据，再重新安装、重填设置。只删设备上的应用没用。" });
-  if (!pinOn) body.push({ type: "button", text: "设置打开密码", primary: true, onTap: () => startFlow(["new", "again"]) });
+  body.push({ type: "text", text: t("开了以后，打开 Joplin、设备睡过一觉回来，都要先输 4 位数字，由宿主核对；没解锁宿主不给笔记，带图笔记看完也不留在卡上。") });
+  body.push({ type: "text", text: t("没有找回：忘了密码，只能在宿主面板把 Joplin 卸载并删除数据，再重新安装、重填设置。只删设备上的应用没用。") });
+  if (!pinOn) body.push({ type: "button", text: t("设置打开密码"), primary: true, onTap: () => startFlow(["new", "again"]) });
   else {
-    body.push({ type: "button", text: "改密码", primary: true, onTap: () => startFlow(["old", "new", "again"]) });
-    body.push({ type: "button", text: "关闭打开密码", onTap: () => startFlow(["old"]) });
+    body.push({ type: "button", text: t("改密码"), primary: true, onTap: () => startFlow(["old", "new", "again"]) });
+    body.push({ type: "button", text: t("关闭打开密码"), onTap: () => startFlow(["old"]) });
   }
-  ui.render({ title: "打开密码", back: true, body });
+  ui.render({ title: t("打开密码"), back: true, body });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -212,11 +220,11 @@ function save() {
 
 function when(ms) {
   if (!ms) return "";
-  const t = new Date(ms), now = new Date(Date.now());
+  const d = new Date(ms), now = new Date(Date.now());
   const p = (n) => String(n).padStart(2, "0");
-  if (t.toDateString() === now.toDateString()) return p(t.getHours()) + ":" + p(t.getMinutes());
-  if (t.getFullYear() === now.getFullYear()) return p(t.getMonth() + 1) + "-" + p(t.getDate());
-  return t.getFullYear() + "-" + p(t.getMonth() + 1) + "-" + p(t.getDate());
+  if (d.toDateString() === now.toDateString()) return p(d.getHours()) + ":" + p(d.getMinutes());
+  if (d.getFullYear() === now.getFullYear()) return p(d.getMonth() + 1) + "-" + p(d.getDate());
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
 }
 
 /* ---- 同步和数据 / Sync and data ---- */
@@ -227,7 +235,7 @@ async function loadStatus(force) {
     pinOn = !!status.pin;
     if (status.locked) locked = true;
   } catch (e) {
-    note = "连不上宿主：" + e.message;
+    note = t("连不上宿主：{msg}", { msg: e.message });
   }
 }
 
@@ -237,7 +245,7 @@ async function loadLists() {
     folders = (await call("folders", {})).folders || [];
     recent = await call("notes", { page: 1 });
   } catch (e) {
-    note = "没取到：" + e.message;
+    note = t("没取到：{msg}", { msg: e.message });
   }
 }
 
@@ -269,8 +277,8 @@ async function syncNow() {
 
 function statusLine() {
   if (!status) return "";
-  if (status.syncing) return status.total ? "正在同步 " + status.done + " / " + status.total : status.phase || "正在同步…";
-  return join([status.notes + " 条笔记", status.synced ? "上次同步 " + when(status.synced) : "还没同步过", status.e2ee ? "已解密" : ""]);
+  if (status.syncing) return status.total ? t("正在同步 {done} / {total}", { done: status.done, total: status.total }) : status.phase || t("正在同步…");
+  return join([t("{n} 条笔记", { n: status.notes }), status.synced ? t("上次同步 {when}", { when: when(status.synced) }) : t("还没同步过"), status.e2ee ? t("已解密") : ""]);
 }
 
 /* ---- 笔记本和列表 / Notebooks and lists ---- */
@@ -282,7 +290,7 @@ async function openFolder(f) {
 }
 
 async function moreNotes(me) {
-  busy = "正在取笔记…";
+  busy = t("正在取笔记…");
   draw();
   try {
     const r = await call("notes", { folder: me.folder.id, page: me.page + 1 });
@@ -291,20 +299,20 @@ async function moreNotes(me) {
     me.page = r.page;
     me.more = !!r.more;
   } catch (e) {
-    note = "没取到：" + e.message;
+    note = t("没取到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
 }
 
 async function moreRecent() {
-  busy = "正在取笔记…";
+  busy = t("正在取笔记…");
   draw();
   try {
     const r = await call("notes", { page: (recent ? recent.page : 0) + 1 });
     recent = { notes: [...((recent && recent.notes) || []), ...(r.notes || [])], more: !!r.more, page: r.page };
   } catch (e) {
-    note = "没取到：" + e.message;
+    note = t("没取到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -314,13 +322,13 @@ async function doSearch(q) {
   query = q.trim();
   results = null;
   if (!query) return draw();
-  busy = "正在搜…";
+  busy = t("正在搜…");
   draw();
   try {
     results = await call("notes", { q: query, page: 1 });
-    if (!results.notes.length) note = "没搜到";
+    if (!results.notes.length) note = t("没搜到");
   } catch (e) {
-    note = "没搜到：" + e.message;
+    note = t("没搜到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -347,7 +355,7 @@ async function openNote(n) {
   if (cachedAt[n.id] === n.updated && fs.stat(postPath(n.id))) return readNote(n);
   const me = { kind: "loading", n };
   stack.push(me);
-  busy = "宿主正在准备这条笔记…";
+  busy = t("宿主正在准备这条笔记…");
   note = "";
   draw();
   let err = "";
@@ -360,15 +368,15 @@ async function openNote(n) {
       await sleep(2000);
       if (top() !== me) return;
     }
-    if (r.state === "failed") throw new Error(r.error || "宿主没说原因");
+    if (r.state === "failed") throw new Error(r.error || t("宿主没说原因"));
     if (r.state === "done" && r.text) {
       stack.pop();
       busy = "";
       stack.push({ kind: "note", n, body: r.body || [] });
       return draw();
     }
-    if (r.state !== "done" || !r.blob) throw new Error(r.state === "done" ? "宿主没给文件" : "等太久了");
-    busy = "存到卡上…";
+    if (r.state !== "done" || !r.blob) throw new Error(r.state === "done" ? t("宿主没给文件") : t("等太久了"));
+    busy = t("存到卡上…");
     draw();
     await remote.save(r.blob, postPath(n.id));
     await remote.call("release", { id: n.id }).catch(() => {});
@@ -383,7 +391,7 @@ async function openNote(n) {
   stack.pop();
   busy = "";
   if (err) {
-    note = "笔记没打开：" + err;
+    note = t("笔记没打开：{msg}", { msg: err });
     return draw();
   }
   return readNote(n);
@@ -396,7 +404,7 @@ async function readNote(n) {
     fs.remove(postPath(n.id));
     cached = cached.filter((x) => x !== n.id);
     delete cachedAt[n.id];
-    note = "打不开：" + r.error + "（再点一次会重新取）";
+    note = t("打不开：{msg}（再点一次会重新取）", { msg: r.error });
     save();
   } else if (r.px) storage.set("px", r.px);
   if (pinOn) {
@@ -419,7 +427,7 @@ function noteRow(n) {
   return {
     type: "row",
     text: (n.todo ? (n.done ? "[x] " : "[ ] ") : "") + n.title,
-    sub: join([when(n.updated), n.pics ? n.pics + " 张图" : "", n.snippet]).slice(0, 80),
+    sub: join([when(n.updated), n.pics ? t("{n} 张图", { n: n.pics }) : "", n.snippet]).slice(0, 80),
     chevron: true,
     onTap: () => openNote(n),
   };
@@ -428,14 +436,14 @@ function noteRow(n) {
 function mainPage() {
   const body = [];
   if (status && !status.configured) {
-    body.push({ type: "text", text: "还没设置同步目标。在宿主面板“应用 › Joplin › 设置”里选同步方式（WebDAV 或 Joplin Server），填地址、账号和密码；开了端到端加密的再填主密码。填好回来点“同步”。" });
-    body.push({ type: "button", text: "同步", primary: true, onTap: syncNow });
+    body.push({ type: "text", text: t("还没设置同步目标。在宿主面板“应用 › Joplin › 设置”里选同步方式（WebDAV 或 Joplin Server），填地址、账号和密码；开了端到端加密的再填主密码。填好回来点“同步”。") });
+    body.push({ type: "button", text: t("同步"), primary: true, onTap: syncNow });
     head(body);
     return ui.render({ title: "Joplin", back: true, body });
   }
   body.push({
     type: "tabs",
-    items: SEGS.map(([, t]) => t),
+    items: SEGS.map(([, s]) => t(s)),
     value: Math.max(0, SEGS.findIndex(([k]) => k === seg)),
     onChange(i) {
       seg = SEGS[i][0];
@@ -447,8 +455,8 @@ function mainPage() {
   body.push({
     type: "stack",
     items: [
-      { type: "button", text: status && status.syncing ? "同步中…" : "同步", disabled: !!(status && status.syncing), onTap: syncNow },
-      { type: "button", text: pinOn ? "打开密码：开" : "打开密码：关", onTap() { stack.push({ kind: "pin" }); note = ""; draw(); } },
+      { type: "button", text: status && status.syncing ? t("同步中…") : t("同步"), disabled: !!(status && status.syncing), onTap: syncNow },
+      { type: "button", text: pinOn ? t("打开密码：开") : t("打开密码：关"), onTap() { stack.push({ kind: "pin" }); note = ""; draw(); } },
     ],
   });
   const line = statusLine();
@@ -456,17 +464,17 @@ function mainPage() {
   if (status && status.error) body.push({ type: "text", text: status.error });
   head(body);
   if (seg === "folders") {
-    if (folders && !folders.length) body.push({ type: "text", text: "还没有笔记本。" });
+    if (folders && !folders.length) body.push({ type: "text", text: t("还没有笔记本。") });
     for (const f of folders || []) {
       body.push({ type: "row", text: "　".repeat(f.depth) + f.title, value: String(f.count), chevron: true, onTap: () => openFolder(f) });
     }
   } else if (seg === "recent") {
     for (const n of (recent && recent.notes) || []) body.push(noteRow(n));
-    if (recent && recent.more && !busy) body.push({ type: "button", text: "加载更多", onTap: moreRecent });
+    if (recent && recent.more && !busy) body.push({ type: "button", text: t("加载更多"), onTap: moreRecent });
   } else {
-    body.push({ type: "input", text: "搜索笔记", value: query, placeholder: "标题或正文里的字", onSubmit: doSearch });
+    body.push({ type: "input", text: t("搜索笔记"), value: query, placeholder: t("标题或正文里的字"), onSubmit: doSearch });
     if (results) {
-      body.push({ type: "section", text: "找到 " + results.total + " 条" });
+      body.push({ type: "section", text: t("找到 {n} 条", { n: results.total }) });
       for (const n of results.notes) body.push(noteRow(n));
     }
   }
@@ -476,9 +484,9 @@ function mainPage() {
 function folderPage(me) {
   const body = [];
   head(body);
-  if (!me.notes.length && !busy) body.push({ type: "text", text: "这个笔记本里没有笔记。" });
+  if (!me.notes.length && !busy) body.push({ type: "text", text: t("这个笔记本里没有笔记。") });
   for (const n of me.notes) body.push(noteRow(n));
-  if (me.more && me.notes.length && !busy) body.push({ type: "button", text: "加载更多", onTap: () => moreNotes(me) });
+  if (me.more && me.notes.length && !busy) body.push({ type: "button", text: t("加载更多"), onTap: () => moreNotes(me) });
   ui.render({ title: me.folder.title, back: true, body }, { keepPage: "folder-" + me.folder.id });
 }
 
@@ -486,26 +494,26 @@ function notePage(me) {
   const n = me.n;
   const body = [{ type: "post", avatar: false, author: (n.todo ? (n.done ? "[x] " : "[ ] ") : "") + n.title, meta: when(n.updated), text: "", lines: 0 }];
   head(body);
-  for (const t of me.body) body.push({ type: "text", text: t });
-  if (!me.body.length) body.push({ type: "text", text: "（这条笔记是空的）" });
-  ui.render({ title: "笔记", back: true, body }, { keepPage: "note-" + n.id });
+  for (const para of me.body) body.push({ type: "text", text: para });
+  if (!me.body.length) body.push({ type: "text", text: t("（这条笔记是空的）") });
+  ui.render({ title: t("笔记"), back: true, body }, { keepPage: "note-" + n.id });
 }
 
 function loadingPage(me) {
   const body = [{ type: "post", avatar: false, author: me.n.title, text: me.n.snippet || "", lines: 3 }];
   head(body);
-  body.push({ type: "text", text: "带图的笔记要等一会儿。按返回可以不等。" });
-  ui.render({ title: "笔记", back: true, body });
+  body.push({ type: "text", text: t("带图的笔记要等一会儿。按返回可以不等。") });
+  ui.render({ title: t("笔记"), back: true, body });
 }
 
 function draw() {
   if (locked) return lockPage();
-  const t = top();
-  if (!t) return mainPage();
-  if (t.kind === "pin") return pinPage();
-  if (t.kind === "folder") return folderPage(t);
-  if (t.kind === "note") return notePage(t);
-  return loadingPage(t);
+  const tp = top();
+  if (!tp) return mainPage();
+  if (tp.kind === "pin") return pinPage();
+  if (tp.kind === "folder") return folderPage(tp);
+  if (tp.kind === "note") return notePage(tp);
+  return loadingPage(tp);
 }
 
 app.onBack(() => {

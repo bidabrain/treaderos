@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "tos_i18n.h"
 #include "tos_ui_priv.h"
 #include "ttf_font.h"
 #include "vendor/qrcodegen.h"
@@ -95,25 +96,25 @@ static void draw_all(void) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
     tui_draw_status();
     tui_bold(true);
-    tui_text(32, S(56), S(44), v->title[0] ? v->title : "Wi-Fi 传文件", EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_text(32, S(56), S(44), v->title[0] ? v->title : T("Wi-Fi 传文件"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
     int y = S(130);
     if (v->state == 1) {
-        char hint[300], join[160];
+        char hint[512], join[160];
         if (v->hotspot) {
-            snprintf(hint, sizeof(hint), "1. 手机连设备热点“%s”，密码 %s（扫左边的码）。\n2. 用浏览器打开下面的地址（或扫右边的码）。",
+            snprintf(hint, sizeof(hint), T("1. 手机连设备热点“%s”，密码 %s（扫左边的码）。\n2. 用浏览器打开下面的地址（或扫右边的码）。"),
                      v->ssid, v->password);
             y = para(32, y, W - 64, S(26), hint, TUI_BLACK) + S(12);
             const int side = (W - 64 - S(24)) / 2;
             snprintf(join, sizeof(join), "WIFI:S:%s;T:WPA;P:%s;;", v->ssid, v->password);
             draw_qr(join, 32, y, side);
             draw_qr(v->url, 32 + side + S(24), y, side);
-            tui_text(32 + side / 2, y + side + S(4), S(22), "连热点", EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
-            tui_text(32 + side + S(24) + side / 2, y + side + S(4), S(22), "打开网页", EPD_DRAW_ALIGN_CENTER, TUI_GRAY,
+            tui_text(32 + side / 2, y + side + S(4), S(22), T("连热点"), EPD_DRAW_ALIGN_CENTER, TUI_GRAY, TUI_WHITE, false);
+            tui_text(32 + side + S(24) + side / 2, y + side + S(4), S(22), T("打开网页"), EPD_DRAW_ALIGN_CENTER, TUI_GRAY,
                      TUI_WHITE, false);
             y += side + S(44);
         } else {
-            snprintf(hint, sizeof(hint), "手机连上和设备同一个 Wi-Fi“%s”，用浏览器打开下面的地址，或者扫码。", v->ssid);
+            snprintf(hint, sizeof(hint), T("手机连上和设备同一个 Wi-Fi“%s”，用浏览器打开下面的地址，或者扫码。"), v->ssid);
             y = para(32, y, W - 64, S(26), hint, TUI_BLACK) + S(12);
             const int side = S(380);
             draw_qr(v->url, (W - side) / 2, y, side);
@@ -128,7 +129,7 @@ static void draw_all(void) {
     draw_status();
     const EpdRect b = stop_rect();
     tui_fill_round(b, b.height / 2, TUI_BLACK);
-    tui_text(W / 2, b.y + (b.height - S(34)) / 2, S(32), v->state == 2 ? "关闭" : "停止", EPD_DRAW_ALIGN_CENTER, TUI_WHITE,
+    tui_text(W / 2, b.y + (b.height - S(34)) / 2, S(32), v->state == 2 ? T("关闭") : T("停止"), EPD_DRAW_ALIGN_CENTER, TUI_WHITE,
              TUI_BLACK, true);
 }
 

@@ -1,8 +1,8 @@
 {
   "id": "joplin.notes",
-  "name": { "zh": "Joplin", "en": "Joplin" },
+  "name": { "zh": "Joplin", "en": "Joplin", "ja": "Joplin", "ko": "Joplin" },
   "description": { "zh": "只读看自己的 Joplin 笔记：笔记本、最近、搜索，支持端到端加密", "en": "Read your own Joplin notes: notebooks, recent, search, end-to-end encryption supported" },
-  "version": "0.1.4",
+  "version": "0.1.5",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],
@@ -15,15 +15,15 @@
     "settingHosts": ["url"]
   },
   "settings": [
-    { "key": "s1", "type": "section", "label": "同步目标" },
-    { "key": "target", "type": "select", "label": "同步方式", "default": "webdav", "options": [{ "value": "webdav", "label": "WebDAV（坚果云、Nextcloud 等）" }, { "value": "joplinServer", "label": "Joplin Server / Joplin Cloud" }] },
-    { "key": "url", "type": "string", "label": "地址", "help": "WebDAV 写到 Joplin 的同步文件夹，和 Joplin 里填的一样；Joplin Server 写服务器地址，比如 https://joplin.example.com" },
-    { "key": "username", "type": "string", "label": "用户名 / 邮箱" },
-    { "key": "password", "type": "secret", "label": "密码" },
-    { "key": "s2", "type": "section", "label": "端到端加密" },
-    { "key": "masterPassword", "type": "secret", "label": "主密码", "help": "Joplin 里开了端到端加密才要填。只用来在宿主上解开笔记，不发给设备" },
-    { "key": "s3", "type": "section", "label": "同步" },
-    { "key": "syncMinutes", "type": "number", "label": "打开应用时，离上次同步超过多少分钟就再同步", "default": 10, "min": 1, "max": 1440 }
+    { "key": "s1", "type": "section", "label": { "zh": "同步目标", "en": "Sync target", "ja": "同期先", "ko": "동기화 대상" } },
+    { "key": "target", "type": "select", "label": { "zh": "同步方式", "en": "Sync method", "ja": "同期方法", "ko": "동기화 방식" }, "default": "webdav", "options": [{ "value": "webdav", "label": { "zh": "WebDAV（坚果云、Nextcloud 等）", "en": "WebDAV (Jianguoyun, Nextcloud, etc.)", "ja": "WebDAV（Jianguoyun、Nextcloud など）", "ko": "WebDAV(Jianguoyun, Nextcloud 등)" } }, { "value": "joplinServer", "label": { "zh": "Joplin Server / Joplin Cloud", "en": "Joplin Server / Joplin Cloud", "ja": "Joplin Server / Joplin Cloud", "ko": "Joplin Server / Joplin Cloud" } }] },
+    { "key": "url", "type": "string", "label": { "zh": "地址", "en": "Address", "ja": "アドレス", "ko": "주소" }, "help": { "zh": "WebDAV 写到 Joplin 的同步文件夹，和 Joplin 里填的一样；Joplin Server 写服务器地址，比如 https://joplin.example.com", "en": "For WebDAV, the Joplin sync folder, the same as entered in Joplin; for Joplin Server, the server address, e.g. https://joplin.example.com", "ja": "WebDAV は Joplin の同期フォルダまで（Joplin に入力したものと同じ）、Joplin Server はサーバーのアドレス（例：https://joplin.example.com）", "ko": "WebDAV는 Joplin 동기화 폴더까지(Joplin에 입력한 것과 같아요), Joplin Server는 서버 주소(예: https://joplin.example.com)" } },
+    { "key": "username", "type": "string", "label": { "zh": "用户名 / 邮箱", "en": "Username / email", "ja": "ユーザー名 / メール", "ko": "사용자 이름 / 이메일" } },
+    { "key": "password", "type": "secret", "label": { "zh": "密码", "en": "Password", "ja": "パスワード", "ko": "비밀번호" } },
+    { "key": "s2", "type": "section", "label": { "zh": "端到端加密", "en": "End-to-end encryption", "ja": "エンドツーエンド暗号化", "ko": "종단간 암호화" } },
+    { "key": "masterPassword", "type": "secret", "label": { "zh": "主密码", "en": "Master password", "ja": "マスターパスワード", "ko": "마스터 비밀번호" }, "help": { "zh": "Joplin 里开了端到端加密才要填。只用来在宿主上解开笔记，不发给设备", "en": "Only needed if end-to-end encryption is on in Joplin. Used only to decrypt notes on the host, never sent to the device", "ja": "Joplin でエンドツーエンド暗号化を有効にしている場合のみ入力します。ホストでノートを復号するためだけに使い、端末には送りません", "ko": "Joplin에서 종단간 암호화를 켠 경우에만 입력하세요. 호스트에서 노트를 복호화하는 데만 쓰고 기기로 보내지 않아요" } },
+    { "key": "s3", "type": "section", "label": { "zh": "同步", "en": "Sync", "ja": "同期", "ko": "동기화" } },
+    { "key": "syncMinutes", "type": "number", "label": { "zh": "打开应用时，离上次同步超过多少分钟就再同步", "en": "On opening the app, sync again if the last sync is older than (minutes)", "ja": "アプリを開いたとき、前回の同期から何分以上経っていれば再同期するか", "ko": "앱을 열 때 마지막 동기화 후 몇 분이 지나면 다시 동기화할지" }, "default": 10, "min": 1, "max": 1440 }
   ],
   "panel": { "functions": ["syncNow", "resync"] }
 }

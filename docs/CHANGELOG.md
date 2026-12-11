@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.28
+
+- 新增语言设置：“设置 › 语言”里可以换成 English、日本語、한국어，系统界面、阅读页、键盘、传文件页面和今日塔罗马上换；应用跟着系统语言显示（做了翻译的官方应用有英文、日文、韩文），没翻译的应用照旧显示中文。
+- 英文书按单词折行，不再把单词从中间断开；中文书排版不变，中文里夹的英文单词也不再断开。
+- 非中文系统下键盘只有英文（没有拼音和切换键）。
+
 ## 0.0.27
 
 - 新增蓝牙：“设置 › 蓝牙”里打开后，能连蓝牙翻页器、遥控器、键盘和鼠标来翻页（鼠标左键下一页、右键上一页、滚轮上下翻），别的键可以自己设成翻页键；配对过的设备重启、睡醒后自动连回。

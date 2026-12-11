@@ -5,6 +5,7 @@
 // (components/tos_pkg) and the packer (tools/tpk.py).
 
 import { createHash } from "node:crypto";
+import { t } from "./i18n.js";
 import { unzip } from "./zip.js";
 
 export const RUNTIME_VERSION = 3;
@@ -41,30 +42,32 @@ function displayName(m) {
 
 // 读包：返回 {manifest, files, hash, short, name}；有问题抛 PackageError（消息给人看）。
 // Read a package: returns {manifest, files, hash, short, name}; problems throw PackageError (human-readable).
-export function readPackage(buf) {
+// lang：报错用的语言（面板上传时是面板语言）。/ lang: the language for errors (the panel's when uploaded there).
+export function readPackage(buf, lang = "zh") {
   let files;
   try {
     files = unzip(buf);
   } catch (e) {
-    throw new PackageError("不是有效的应用包：" + e.message);
+    throw new PackageError(t(lang, "不是有效的应用包：") + e.message);
   }
-  if (!files.has("manifest.json") || !files.has("app.js")) throw new PackageError("缺少 manifest.json 或 app.js");
-  for (const name of files.keys()) if (!safePath(name)) throw new PackageError("包里有不安全的路径：" + name);
+  if (!files.has("manifest.json") || !files.has("app.js")) throw new PackageError(t(lang, "缺少 manifest.json 或 app.js"));
+  for (const name of files.keys()) if (!safePath(name)) throw new PackageError(t(lang, "包里有不安全的路径：") + name);
   let manifest;
   try {
     manifest = JSON.parse(files.get("manifest.json").toString("utf8"));
   } catch {
-    throw new PackageError("manifest.json 不是合法的 JSON");
+    throw new PackageError(t(lang, "manifest.json 不是合法的 JSON"));
   }
   if (typeof manifest.id !== "string" || !ID_RE.test(manifest.id) || manifest.id.startsWith(".")) {
-    throw new PackageError("manifest 里的 id 不对（只能用小写字母、数字和 . _ -，3 到 64 个字符）");
+    throw new PackageError(t(lang, "manifest 里的 id 不对（只能用小写字母、数字和 . _ -，3 到 64 个字符）"));
   }
-  if (Number(manifest.runtime || 1) > RUNTIME_VERSION) throw new PackageError("需要更新的系统才能运行");
+  if (Number(manifest.runtime || 1) > RUNTIME_VERSION) throw new PackageError(t(lang, "需要更新的系统才能运行"));
   const fns = manifest.remote?.functions;
   if (fns !== undefined && (!Array.isArray(fns) || fns.some((f) => typeof f !== "string"))) {
-    throw new PackageError("manifest.remote.functions 应该是字符串数组");
+    throw new PackageError(t(lang, "manifest.remote.functions 应该是字符串数组"));
   }
-  if (fns?.length && !files.has("server.js")) throw new PackageError("声明了 remote.functions 却没有 server.js");
+  if (fns?.length && !files.has("server.js")) throw new PackageError(t(lang, "声明了 remote.functions 却没有 server.js"));
+
   const hash = contentHash(files);
   return { manifest, files, hash, short: hash.slice(0, 16), name: displayName(manifest) };
 }

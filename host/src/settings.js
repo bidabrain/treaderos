@@ -17,7 +17,9 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 // select 的选项：字符串或 {value, label}。/ Select options: strings or {value, label}.
 function optionsOf(f) {
   return (Array.isArray(f.options) ? f.options : [])
-    .map((o) => (o && typeof o === "object" ? { value: String(o.value), label: String(o.label ?? o.value) } : { value: String(o), label: String(o) }))
+    .map((o) => (o && typeof o === "object"
+      ? { value: String(o.value), label: o.label && typeof o.label === "object" ? o.label : String(o.label ?? o.value) }
+      : { value: String(o), label: String(o) }))
     .slice(0, 100);
 }
 
@@ -32,8 +34,10 @@ export class Settings {
       .filter((f) => f && typeof f.key === "string" && /^[A-Za-z0-9_]{1,40}$/.test(f.key))
       .map((f) => {
         const type = TYPES.has(f.type) ? f.type : "string";
-        const out = { key: f.key, type, label: String(f.label || f.key), default: f.default };
-        if (f.help) out.help = String(f.help);
+        // label、help 可以是 {zh, en, ja, ko}，面板按语言取。/ label and help may be {zh, en, ja, ko}; the panel picks.
+        const text = (v) => (v && typeof v === "object" ? v : String(v));
+        const out = { key: f.key, type, label: text(f.label || f.key), default: f.default };
+        if (f.help) out.help = text(f.help);
         if (type === "select") out.options = optionsOf(f);
         if (type === "number") {
           if (Number.isFinite(f.min)) out.min = f.min;

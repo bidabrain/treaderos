@@ -13,6 +13,10 @@
                                     （没翻的值是空串，运行时会退回英文或中文），并报告漏译和占位不一致
   python tools/i18n.py app-check    查所有带 i18n/ 的应用（只报告，漏译不算错；占位不一致算错）
 
+宿主（host/src 的 t(lang, "…")、面板 panel.js 的 t("…")、index.html 写死的文字）：
+  python tools/i18n.py host         更新 host/panel/i18n-{en,ja,ko}.json（宿主和面板共用）
+  python tools/i18n.py host-check   只检查
+
 i18n/system.tsv：第一行是表头，之后每条一行“中文<TAB>英文<TAB>日文<TAB>韩文”，文字里的反斜杠、制表符、换行写成
 \\\\、\\t、\\n。空着是还没翻，运行时退回英文，再退回中文。以 # 开头的行是注释。
 
@@ -152,6 +156,13 @@ def strip_c_comments(src: str) -> str:
     return "".join(out)
 
 
+def regex_may_start(out: list[str]) -> bool:
+    """前面是运算符、括号或 return 这类关键字时，/ 开始的是正则而不是除号。/ After an operator, a bracket or a
+    keyword such as return, a / starts a regex rather than a division."""
+    tail = "".join(out[-12:]).rstrip()
+    return not tail or tail[-1] in "(,=:[!&|?{};+-*%<>~^" or re.search(r"\b(?:return|typeof|case|in|of)$", tail) is not None
+
+
 def strip_js_comments(src: str) -> str:
     out = []
     i, n = 0, len(src)
@@ -161,6 +172,20 @@ def strip_js_comments(src: str) -> str:
             j = i + 1
             while j < n and src[j] != c:
                 j += 2 if src[j] == "\\" else 1
+            out.append(src[i:j + 1])
+            i = j + 1
+        elif c == "/" and not src.startswith(("//", "/*"), i) and regex_may_start(out):
+            # 正则字面量：跳到没转义、不在 [...] 里的 /，里面的 // 不是注释。/ A regex literal: skip to the
+            # unescaped / outside [...]; a // inside it is not a comment.
+            j, cls = i + 1, False
+            while j < n and src[j] != "\n" and (cls or src[j] != "/"):
+                if src[j] == "\\":
+                    j += 1
+                elif src[j] == "[":
+                    cls = True
+                elif src[j] == "]":
+                    cls = False
+                j += 1
             out.append(src[i:j + 1])
             i = j + 1
         elif src.startswith("//", i):
@@ -286,7 +311,12 @@ def placeholder_problem(src: str, dst: str, c_style: bool) -> str | None:
         a, b = PRINTF.findall(src), PRINTF.findall(dst)
         if a != b:
             return f"格式符不一致 / printf formats differ: {a} vs {b}"
-    a, b = sorted(PLACE.findall(src)), sorted(PLACE.findall(dst))
+        # 有的固件文字原样拼进 JSON（传文件的报错），译文里不能多出 " 和 \。/ Some firmware text goes into JSON
+        # unescaped (transfer errors), so a translation must not add " or \.
+        for ch in '"\\':
+            if dst.count(ch) > src.count(ch):
+                return f"译文里不要用 {ch}，换成 “ ” 或「」 / do not use {ch} in translations"
+    a, b = sorted(set(PLACE.findall(src))), sorted(set(PLACE.findall(dst)))
     if a != b:
         return f"占位不一致 / placeholders differ: {a} vs {b}"
     return None
@@ -367,13 +397,21 @@ def cmd_check(verbose: bool) -> int:
     return 1 if errors else 0
 
 
+# 应用的 server.js 写 tr(ctx, "…") 或 ctx.t("…")。/ An app's server.js writes tr(ctx, "…") or ctx.t("…").
+SERVER_CALL = re.compile(r'(?:(?<![\w.$])tr\(\s*\w+\s*,|(?<![\w$])ctx\.t\()\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\')\s*[,)]')
+
+
 def app_keys(d: Path) -> dict[str, list[str]]:
     keys: dict[str, list[str]] = {}
     for name in ("app.js", "server.js"):
         p = d / name
         if p.exists():
-            for s, line in js_keys(p.read_text(encoding="utf-8")):
+            src = p.read_text(encoding="utf-8")
+            for s, line in js_keys(src):
                 keys.setdefault(s, []).append(f"{name}:{line}")
+            text = strip_js_comments(src)
+            for m in SERVER_CALL.finditer(text):
+                keys.setdefault(js_unescape(m.group(1)[1:-1]), []).append(f"{name}:{text.count(chr(10), 0, m.start()) + 1}")
     lib = d / "lib"
     if lib.is_dir():
         for p in sorted(lib.rglob("*.js")):
@@ -430,6 +468,64 @@ def cmd_app(path: str, verbose: bool) -> int:
     return 1 if errors else 0
 
 
+HOST = ROOT / "host"
+HOST_CALL = re.compile(r'(?<![\w.$])t\(\s*[^,"\'()]+(?:\([^()]*\))?\s*,\s*("(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\')\s*[,)]')
+HTML_TEXT = re.compile(r">([^<>]*[\u3400-\u9fff][^<>]*)<")
+HTML_ATTR = re.compile(r'(?:placeholder|title)="([^"]*[\u3400-\u9fff][^"]*)"')
+
+
+def host_keys() -> dict[str, list[str]]:
+    """宿主：src/*.js 里的 t(lang, "…")、panel.js 里的 t("…") / N_("…")、index.html 里写死的文字。/ The host:
+    t(lang, "…") in src/*.js, t("…") / N_("…") in panel.js and the fixed text in index.html."""
+    keys: dict[str, list[str]] = {}
+    for p in sorted((HOST / "src").glob("*.js")):
+        text = strip_js_comments(p.read_text(encoding="utf-8"))
+        for m in HOST_CALL.finditer(text):
+            keys.setdefault(js_unescape(m.group(1)[1:-1]), []).append(f"src/{p.name}:{text.count(chr(10), 0, m.start()) + 1}")
+    panel = HOST / "panel" / "panel.js"
+    for k, line in js_keys(panel.read_text(encoding="utf-8")):
+        keys.setdefault(k, []).append(f"panel/panel.js:{line}")
+    html = (HOST / "panel" / "index.html").read_text(encoding="utf-8")
+    html = re.sub(r"<!--.*?-->", "", html, flags=re.S)
+    for rx in (HTML_TEXT, HTML_ATTR):
+        for m in rx.finditer(html):
+            k = m.group(1).strip()
+            if k:
+                keys.setdefault(k, []).append("panel/index.html")
+    keys.setdefault("TreaderOS 宿主", ["panel/panel.js"])
+    return keys
+
+
+def cmd_host(write: bool, verbose: bool) -> int:
+    keys = host_keys()
+    errors = 0
+    for lang in LANGS:
+        p = HOST / "panel" / f"i18n-{lang}.json"
+        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        if write:
+            for k in keys:
+                data.setdefault(k, "")
+            data = {k: data[k] for k in keys}
+            p.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+        gaps = [k for k in keys if not data.get(k)]
+        stale = [k for k in data if k not in keys]
+        if gaps:
+            print(f"host {lang}：{len(gaps)} 条没翻 / untranslated")
+            if verbose:
+                for k in gaps:
+                    print("   ", repr(k), keys[k][0])
+        if stale and not write:
+            print(f"host {lang}：{len(stale)} 条没人用，跑 host 清掉 / unused, run host to drop")
+        for k, v in data.items():
+            if v and k in keys:
+                prob = placeholder_problem(k, v, False)
+                if prob:
+                    errors += 1
+                    print(f"错误 / error host [{lang}] {k!r} → {v!r}: {prob}")
+    print(f"宿主：{len(keys)} 条 / host: {len(keys)} entries" + (f"，{errors} 个错误 / errors" if errors else ""))
+    return 1 if errors else 0
+
+
 def cmd_app_check(verbose: bool) -> int:
     errors = 0
     for top in ("apps", "community"):
@@ -462,6 +558,10 @@ def main(argv: list[str]) -> int:
         return cmd_app(args[1], verbose)
     if cmd == "app-check":
         return cmd_app_check(verbose)
+    if cmd == "host":
+        return cmd_host(True, verbose)
+    if cmd == "host-check":
+        return cmd_host(False, verbose)
     print(__doc__)
     return 2
 

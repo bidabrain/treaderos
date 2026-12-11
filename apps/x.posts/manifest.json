@@ -1,11 +1,8 @@
 {
   "id": "x.posts",
-  "name": {
-    "zh": "X",
-    "en": "X"
-  },
+  "name": { "zh": "X", "en": "X", "ja": "X", "ko": "X" },
   "description": { "zh": "X 的为你推荐和正在关注，全文、看图和回复", "en": "X For You and Following, full text, pictures and replies" },
-  "version": "0.3.19",
+  "version": "0.3.20",
   "icon": "x",
   "runtime": 1,
   "permissions": [
@@ -81,86 +78,86 @@
     {
       "key": "s1",
       "type": "section",
-      "label": "分段"
+      "label": { "zh": "分段", "en": "Feeds", "ja": "フィード", "ko": "피드" }
     },
     {
       "key": "followingOn",
       "type": "bool",
-      "label": "要“正在关注”（关掉后设备上这一段不刷，也不自动拉）",
+      "label": { "zh": "要“正在关注”（关掉后设备上这一段不刷，也不自动拉）", "en": "Show Following (when off, it isn't refreshed on the device or pulled automatically)", "ja": "「フォロー中」を使う（オフにすると端末で更新されず、自動取得もしません）", "ko": "'팔로잉' 사용(끄면 기기에서 새로고침하지 않고 자동으로 가져오지도 않아요)" },
       "default": true
     },
     {
       "key": "s2",
       "type": "section",
-      "label": "自动拉取"
+      "label": { "zh": "自动拉取", "en": "Automatic pulls", "ja": "自動取得", "ko": "자동 가져오기" }
     },
     {
       "key": "autoForyou",
       "type": "bool",
-      "label": "自动拉为你推荐",
+      "label": { "zh": "自动拉为你推荐", "en": "Pull For You automatically", "ja": "「おすすめ」を自動取得", "ko": "'추천'을 자동으로 가져오기" },
       "default": true
     },
     {
       "key": "foryouMin",
       "type": "number",
-      "label": "为你推荐间隔下限（分钟）",
+      "label": { "zh": "为你推荐间隔下限（分钟）", "en": "For You: shortest interval (minutes)", "ja": "おすすめ：最短間隔（分）", "ko": "추천: 최소 간격(분)" },
       "default": 120,
       "min": 30
     },
     {
       "key": "foryouMax",
       "type": "number",
-      "label": "为你推荐间隔上限（分钟）",
+      "label": { "zh": "为你推荐间隔上限（分钟）", "en": "For You: longest interval (minutes)", "ja": "おすすめ：最長間隔（分）", "ko": "추천: 최대 간격(분)" },
       "default": 180,
       "min": 30
     },
     {
       "key": "autoFollowing",
       "type": "bool",
-      "label": "自动拉正在关注",
+      "label": { "zh": "自动拉正在关注", "en": "Pull Following automatically", "ja": "「フォロー中」を自動取得", "ko": "'팔로잉'을 자동으로 가져오기" },
       "default": true
     },
     {
       "key": "followingMin",
       "type": "number",
-      "label": "正在关注间隔下限（分钟）",
+      "label": { "zh": "正在关注间隔下限（分钟）", "en": "Following: shortest interval (minutes)", "ja": "フォロー中：最短間隔（分）", "ko": "팔로잉: 최소 간격(분)" },
       "default": 60,
       "min": 20
     },
     {
       "key": "followingMax",
       "type": "number",
-      "label": "正在关注间隔上限（分钟）",
+      "label": { "zh": "正在关注间隔上限（分钟）", "en": "Following: longest interval (minutes)", "ja": "フォロー中：最長間隔（分）", "ko": "팔로잉: 최대 간격(분)" },
       "default": 120,
       "min": 20
     },
     {
       "key": "sleepOn",
       "type": "bool",
-      "label": "夜里不拉（设备上手动刷也不刷）",
+      "label": { "zh": "夜里不拉（设备上手动刷也不刷）", "en": "No pulls at night (manual refresh on the device too)", "ja": "夜間は取得しない（端末での手動更新も）", "ko": "밤에는 가져오지 않기(기기에서 직접 새로고침해도)" },
       "default": true
     },
     {
       "key": "sleepStart",
       "type": "time",
-      "label": "从",
+      "label": { "zh": "从", "en": "From", "ja": "開始", "ko": "시작" },
       "default": "01:00"
     },
     {
       "key": "sleepEnd",
       "type": "time",
-      "label": "到",
+      "label": { "zh": "到", "en": "To", "ja": "終了", "ko": "종료" },
       "default": "08:00"
     },
     {
       "key": "s3",
       "type": "section",
-      "label": "像人一样看"
+      "label": { "zh": "像人一样看", "en": "Browse like a person", "ja": "人のように閲覧", "ko": "사람처럼 보기" }
     },
     {
       "key": "scrollMin",
       "type": "number",
-      "label": "每次至少滚几屏",
+      "label": { "zh": "每次至少滚几屏", "en": "Min screens to scroll each time", "ja": "毎回スクロールする最小画面数", "ko": "매번 최소 스크롤 화면 수" },
       "default": 2,
       "min": 1,
       "max": 10
@@ -168,7 +165,7 @@
     {
       "key": "scrollMax",
       "type": "number",
-      "label": "每次最多滚几屏",
+      "label": { "zh": "每次最多滚几屏", "en": "Max screens to scroll each time", "ja": "毎回スクロールする最大画面数", "ko": "매번 최대 스크롤 화면 수" },
       "default": 4,
       "min": 1,
       "max": 15
@@ -176,12 +173,12 @@
     {
       "key": "s4",
       "type": "section",
-      "label": "内容和存储"
+      "label": { "zh": "内容和存储", "en": "Content and storage", "ja": "コンテンツと保存", "ko": "콘텐츠와 저장" }
     },
     {
       "key": "replies",
       "type": "number",
-      "label": "每条帖子带几条回复",
+      "label": { "zh": "每条帖子带几条回复", "en": "Replies per post", "ja": "投稿ごとの返信数", "ko": "게시물당 답글 수" },
       "default": 30,
       "min": 0,
       "max": 60
@@ -189,7 +186,7 @@
     {
       "key": "maxImages",
       "type": "number",
-      "label": "每条最多几张图",
+      "label": { "zh": "每条最多几张图", "en": "Max pictures per post", "ja": "投稿ごとの最大画像数", "ko": "게시물당 최대 그림 수" },
       "default": 8,
       "min": 1,
       "max": 20
@@ -197,7 +194,7 @@
     {
       "key": "keep",
       "type": "number",
-      "label": "宿主上最多留几条",
+      "label": { "zh": "宿主上最多留几条", "en": "Max posts kept on the host", "ja": "ホストに残す最大投稿数", "ko": "호스트에 보관할 최대 게시물 수" },
       "default": 600,
       "min": 100
     }

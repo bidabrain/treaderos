@@ -86,7 +86,7 @@ static int s_tz;
 static volatile bool s_hold;      // 传文件时一直开着，不按空闲关 / Kept on for a transfer, no idle shutdown
 static volatile bool s_ap;        // 开着设备热点 / The device hotspot is on
 static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
-static char s_error[96];
+static char s_error[160];
 static void (*s_activity)(bool);
 
 static void set_error(const char* e) {
@@ -575,7 +575,7 @@ static bool try_join(const char* ssid) {
     const EventBits_t bits =
         xEventGroupWaitBits(s_bits, BIT_IP | BIT_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(CONNECT_MS));
     if (bits & BIT_IP) return true;
-    set_error(bits & BIT_FAIL ? "连不上 Wi-Fi（密码不对或信号太弱）" : "连上了 Wi-Fi 但没拿到地址");
+    set_error(bits & BIT_FAIL ? T("连不上 Wi-Fi（密码不对或信号太弱）") : T("连上了 Wi-Fi 但没拿到地址"));
     ESP_LOGW(TAG, "wifi %s failed (%s)", ssid, bits & BIT_FAIL ? "rejected" : "timeout");
     esp_wifi_disconnect();
     return false;
@@ -590,7 +590,7 @@ static esp_err_t wifi_up(void) {
     const int n = k ? tos_net_wifi_known(k, 24) : 0;
     if (!n) {
         heap_caps_free(k);
-        set_error("没有保存的 Wi-Fi");
+        set_error(T("没有保存的 Wi-Fi"));
         return ESP_ERR_INVALID_STATE;
     }
     esp_err_t err = radio_on();
@@ -630,7 +630,7 @@ static esp_err_t wifi_up(void) {
     }
     heap_caps_free(k);
     if (!ok) {
-        if (!tries) set_error("附近没有保存过的 Wi-Fi");
+        if (!tries) set_error(T("附近没有保存过的 Wi-Fi"));
         radio_off_unless_online();
         return ESP_FAIL;
     }
@@ -716,7 +716,7 @@ static void run_link(int mode, tos_net_result_t* r) {
         char ssid[33];
         r->err = ap_up(ssid, sizeof(ssid));
         if (r->err != ESP_OK) {
-            snprintf(r->error, sizeof(r->error), "开不了热点（%s）", esp_err_to_name(r->err));
+            snprintf(r->error, sizeof(r->error), T("开不了热点（%s）"), esp_err_to_name(r->err));
             return;
         }
         s_hold = true;
@@ -753,7 +753,7 @@ static void run_scan(tos_net_result_t* r) {
     radio_off_unless_online();
     if (!recs) {
         r->err = ESP_FAIL;
-        snprintf(r->error, sizeof(r->error), "扫描失败");
+        snprintf(r->error, sizeof(r->error), "%s", T("扫描失败"));
         return;
     }
     char* out = heap_caps_malloc((size_t)cnt * 120 + 4, PSRAM);
@@ -808,7 +808,7 @@ static bool cancelled_cb(const void* j) { return cancelled(j); }
 static bool cancelled_result(const job_t* j, tos_net_result_t* r) {
     if (!cancelled(j)) return false;
     r->err = ESP_ERR_INVALID_STATE;
-    snprintf(r->error, sizeof(r->error), "已取消");
+    snprintf(r->error, sizeof(r->error), "%s", T("已取消"));
     return true;
 }
 
@@ -873,12 +873,12 @@ static void set_header(esp_http_client_handle_t c, const char* name, const char*
 // 写卡失败的原因说成人话（卡满、只读、文件开太多），别的给 errno。/ Why a card write failed, in plain words (full,
 // read-only, too many open files), else the errno.
 static const char* card_why(int e, char* buf, size_t cap) {
-    if (e == ENOSPC) return "TF 卡空间不够";
-    if (e == EROFS || e == EACCES || e == EPERM) return "TF 卡只读或没挂好";
-    if (e == EMFILE || e == ENFILE) return "同时打开的文件太多";
-    if (e == ENOENT || e == ENOTDIR) return "TF 卡上的文件夹建不起来";
-    if (e == EIO) return "TF 卡读写出错";
-    if (e == ENAMETOOLONG) return "文件名太长";
+    if (e == ENOSPC) return T("TF 卡空间不够");
+    if (e == EROFS || e == EACCES || e == EPERM) return T("TF 卡只读或没挂好");
+    if (e == EMFILE || e == ENFILE) return T("同时打开的文件太多");
+    if (e == ENOENT || e == ENOTDIR) return T("TF 卡上的文件夹建不起来");
+    if (e == EIO) return T("TF 卡读写出错");
+    if (e == ENAMETOOLONG) return T("文件名太长");
     snprintf(buf, cap, "errno %d", e);
     return buf;
 }
@@ -894,7 +894,7 @@ static void run_release(const job_t* j, tos_net_result_t* r) {
     if (cancelled_result(j, r)) return;
     if (s_ap) {
         r->err = ESP_ERR_INVALID_STATE;
-        snprintf(r->error, sizeof(r->error), "设备热点开着，先停掉传文件");
+        snprintf(r->error, sizeof(r->error), "%s", T("设备热点开着，先停掉传文件"));
         return;
     }
     r->err = wifi_up();
@@ -921,7 +921,7 @@ static void run_release(const job_t* j, tos_net_result_t* r) {
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) {
         r->err = ESP_ERR_NO_MEM;
-        snprintf(r->error, sizeof(r->error), "内存不足");
+        snprintf(r->error, sizeof(r->error), "%s", T("内存不足"));
         return;
     }
     esp_http_client_set_header(c, "Accept", "application/vnd.github+json");
@@ -951,7 +951,7 @@ static void run_release(const job_t* j, tos_net_result_t* r) {
         r->err = err;
         r->status = 0;
         if (cancelled_result(j, r)) return;
-        snprintf(r->error, sizeof(r->error), "连不上 GitHub，稍后再试");
+        snprintf(r->error, sizeof(r->error), "%s", T("连不上 GitHub，稍后再试"));
         return;
     }
     buf[len] = 0;
@@ -1083,7 +1083,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     // 开着热点时连不了外网。/ No internet while the hotspot is on.
     if (s_ap) {
         r->err = ESP_ERR_INVALID_STATE;
-        snprintf(r->error, sizeof(r->error), "设备热点开着，先停掉传文件");
+        snprintf(r->error, sizeof(r->error), "%s", T("设备热点开着，先停掉传文件"));
         return;
     }
     char url[400], auth[112];
@@ -1096,7 +1096,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     xSemaphoreGive(s_lock);
     if (!has_host) {
         r->err = ESP_ERR_INVALID_STATE;
-        snprintf(r->error, sizeof(r->error), "没有填宿主地址");
+        snprintf(r->error, sizeof(r->error), "%s", T("没有填宿主地址"));
         return;
     }
     r->err = wifi_up();
@@ -1143,7 +1143,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     memset(url, 0, sizeof(url));
     if (!c) {
         r->err = ESP_ERR_NO_MEM;
-        snprintf(r->error, sizeof(r->error), "内存不足");
+        snprintf(r->error, sizeof(r->error), "%s", T("内存不足"));
         return;
     }
     // 复用的句柄还带着上一个请求的头，这里每个都重新设或删掉。/ A reused handle still carries the last request's
@@ -1185,11 +1185,11 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
         const bool stopped = cancelled_result(j, r);
         s_conn_failed = !stopped;
         if (stopped) esp_http_client_close(c);
-        else if (tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) snprintf(r->error, sizeof(r->error), "域名解析失败");
+        else if (tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME) snprintf(r->error, sizeof(r->error), "%s", T("域名解析失败"));
         else if (tls_err == ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED || tls_err == ESP_ERR_MBEDTLS_X509_CRT_PARSE_FAILED)
-            snprintf(r->error, sizeof(r->error), "HTTPS 握手失败");
-        else if (tls_err == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) snprintf(r->error, sizeof(r->error), "连接宿主超时");
-        else snprintf(r->error, sizeof(r->error), "连不上宿主");
+            snprintf(r->error, sizeof(r->error), "%s", T("HTTPS 握手失败"));
+        else if (tls_err == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) snprintf(r->error, sizeof(r->error), "%s", T("连接宿主超时"));
+        else snprintf(r->error, sizeof(r->error), "%s", T("连不上宿主"));
         ESP_LOGW(TAG, "%s %s: %s (tls %s)", j->method, j->path, esp_err_to_name(err), esp_err_to_name(tls_err));
         // 连接坏了句柄也留着：TLS 会话还在。/ Keep the handle even though the connection broke: its TLS session lives.
         s_keep = c;
@@ -1223,7 +1223,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
             char eb[16];
             ESP_LOGW(TAG, "open %s: errno %d", tmp, e);
             r->err = ESP_FAIL;
-            snprintf(r->error, sizeof(r->error), "写不进 TF 卡（%s）", card_why(e, eb, sizeof(eb)));
+            snprintf(r->error, sizeof(r->error), T("写不进 TF 卡（%s）"), card_why(e, eb, sizeof(eb)));
             esp_http_client_close(c);
             s_keep = c;
             s_keep_live = false;
@@ -1323,16 +1323,16 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     }
     r->len = len;
     if (stopped) {
-        snprintf(r->error, sizeof(r->error), "已取消");
+        snprintf(r->error, sizeof(r->error), "%s", T("已取消"));
     } else if (too_big) {
         r->err = ESP_ERR_INVALID_SIZE;
-        snprintf(r->error, sizeof(r->error), "回复太大");
+        snprintf(r->error, sizeof(r->error), "%s", T("回复太大"));
     } else if (r->err == ESP_ERR_NO_MEM) {
-        snprintf(r->error, sizeof(r->error), "内存不足");
+        snprintf(r->error, sizeof(r->error), "%s", T("内存不足"));
     } else if (unsaved) {
-        snprintf(r->error, sizeof(r->error), "存不进卡");
+        snprintf(r->error, sizeof(r->error), "%s", T("存不进卡"));
     } else if (r->err != ESP_OK) {
-        snprintf(r->error, sizeof(r->error), "传到一半断了");
+        snprintf(r->error, sizeof(r->error), "%s", T("传到一半断了"));
     }
     ESP_LOGI(TAG, "%s %s -> %d, %u bytes", j->method, j->path, r->status, (unsigned)len);
     {
@@ -1363,7 +1363,7 @@ static void task(void* arg) {
             memset(&r, 0, sizeof(r));
             r.job = j.job;
             r.err = ESP_ERR_INVALID_STATE;
-            snprintf(r.error, sizeof(r.error), "已取消");
+            snprintf(r.error, sizeof(r.error), "%s", T("已取消"));
         } else {
             run(&j, &r);
         }

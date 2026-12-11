@@ -30,6 +30,11 @@ const PAGE = 40;             // 一页笔记条数 / Notes per page
 const WORKERS = 4;           // 同时下载几条 / Downloads at once
 const READY_TTL = 3600e3;
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+
 const str = (v) => (v === undefined || v === null ? "" : String(v));
 
 function fail(message, code = 502) {
@@ -57,15 +62,15 @@ function webdav(ctx, c) {
   const base = c.url + "/";
   const req = async (method, path, headers = {}, body) => {
     const r = await ctx.fetch(base + path, { method, headers: { authorization: auth, ...headers }, body, signal: AbortSignal.timeout(60e3) });
-    if (r.status === 401) throw fail("WebDAV 账号或密码不对", 401);
+    if (r.status === 401) throw fail(tr(ctx, "WebDAV 账号或密码不对"), 401);
     return r;
   };
   return {
     async list() {
       const body = '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getlastmodified/><d:resourcetype/></d:prop></d:propfind>';
       const r = await req("PROPFIND", "", { depth: "1", "content-type": "application/xml; charset=utf-8" }, body);
-      if (r.status === 404) throw fail("WebDAV 上找不到这个目录（地址要写到 Joplin 的同步文件夹）", 404);
-      if (r.status !== 207 && !r.ok) throw fail("WebDAV 返回 " + r.status);
+      if (r.status === 404) throw fail(tr(ctx, "WebDAV 上找不到这个目录（地址要写到 Joplin 的同步文件夹）"), 404);
+      if (r.status !== 207 && !r.ok) throw fail(tr(ctx, "WebDAV 返回 {status}", { status: r.status }));
       const xml = await r.text();
       const out = [];
       for (const m of xml.matchAll(/<(?:[\w-]+:)?response[\s>][\s\S]*?<\/(?:[\w-]+:)?response>/gi)) {
@@ -84,12 +89,12 @@ function webdav(ctx, c) {
     async text(name) {
       const r = await req("GET", name);
       if (r.status === 404) return null;
-      if (!r.ok) throw fail("WebDAV 返回 " + r.status);
+      if (!r.ok) throw fail(tr(ctx, "WebDAV 返回 {status}", { status: r.status }));
       return r.text();
     },
     async bytes(name) {
       const r = await req("GET", name);
-      if (!r.ok) throw fail("WebDAV 返回 " + r.status);
+      if (!r.ok) throw fail(tr(ctx, "WebDAV 返回 {status}", { status: r.status }));
       return Buffer.from(await r.arrayBuffer());
     },
   };
@@ -106,10 +111,10 @@ function joplinServer(ctx, c) {
       body: JSON.stringify({ email: c.user, password: c.password }),
       signal: AbortSignal.timeout(30e3),
     });
-    if (r.status === 403 || r.status === 401) throw fail("Joplin Server 的邮箱或密码不对", 401);
-    if (!r.ok) throw fail("Joplin Server 登录返回 " + r.status);
+    if (r.status === 403 || r.status === 401) throw fail(tr(ctx, "Joplin Server 的邮箱或密码不对"), 401);
+    if (!r.ok) throw fail(tr(ctx, "Joplin Server 登录返回 {status}", { status: r.status }));
     const j = await r.json();
-    if (!j.id) throw fail("Joplin Server 没给登录凭证");
+    if (!j.id) throw fail(tr(ctx, "Joplin Server 没给登录凭证"));
     session = { key: c.url + "|" + c.user, id: j.id };
   };
   const req = async (path) => {
@@ -129,7 +134,7 @@ function joplinServer(ctx, c) {
   const content = async (name) => {
     const r = await req("api/items/root:/" + name + ":/content");
     if (r.status === 404) return null;
-    if (!r.ok) throw fail("Joplin Server 返回 " + r.status);
+    if (!r.ok) throw fail(tr(ctx, "Joplin Server 返回 {status}", { status: r.status }));
     return r;
   };
   return {
@@ -138,7 +143,7 @@ function joplinServer(ctx, c) {
       let cursor = "";
       for (let page = 0; page < 1000; page++) {
         const r = await req("api/items/root:/:/children" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""));
-        if (!r.ok) throw fail("Joplin Server 返回 " + r.status);
+        if (!r.ok) throw fail(tr(ctx, "Joplin Server 返回 {status}", { status: r.status }));
         const j = await r.json();
         for (const it of j.items || []) {
           const name = str(it.name);
@@ -155,15 +160,17 @@ function joplinServer(ctx, c) {
     },
     async bytes(name) {
       const r = await content(name);
-      if (!r) throw fail("附件不在同步目标上");
+      if (!r) throw fail(tr(ctx, "附件不在同步目标上"));
       return Buffer.from(await r.arrayBuffer());
     },
   };
 }
 
 function target(ctx, c) {
-  if (!c.url) throw fail("还没设置同步目标：在宿主面板“应用 › Joplin › 设置”里填", 400);
-  if (!/^https?:\/\//.test(c.url)) throw fail("同步地址要以 http:// 或 https:// 开头", 400);
+  if (!c.url) throw fail(tr(ctx, "还没设置同步目标：在宿主面板“应用 › Joplin › 设置”里填"), 400);
+  if (!/^https?:\/\//.test(c.url)) {
+    throw fail(tr(ctx, "同步地址要以 http:// 或 https:// 开头"), 400);
+  }
   return c.kind === "joplinServer" ? joplinServer(ctx, c) : webdav(ctx, c);
 }
 
@@ -280,7 +287,7 @@ async function runSync(ctx) {
   const c = cfg(ctx);
   const api = target(ctx, c);
   await loadIndex(ctx);
-  progress.phase = "正在列出同步目标上的文件…";
+  progress.phase = tr(ctx, "正在列出同步目标上的文件…");
   const files = await api.list();
   await loadKeys(ctx, c, api);
   const seen = new Set(files.map((f) => f.name));
@@ -334,7 +341,7 @@ async function runSync(ctx) {
   // try the keys again if so.
   if (!keys.size && c.master && index.e2ee) await loadKeys(ctx, c, api);
   index.synced = Date.now();
-  index.error = locked && !c.master ? "笔记开了端到端加密：在宿主面板“应用 › Joplin › 设置”里填主密码" : locked ? "有 " + locked + " 条解不开：主密码不对，或者用的是很早期的加密格式" : "";
+  index.error = locked && !c.master ? tr(ctx, "笔记开了端到端加密：在宿主面板“应用 › Joplin › 设置”里填主密码") : locked ? tr(ctx, "有 {n} 条解不开：主密码不对，或者用的是很早期的加密格式", { n: locked }) : "";
   await saveIndex(ctx);
   ctx.log?.("同步完了：" + files.length + " 个文件，这次下了 " + todo.length + " 个" + (locked ? "，" + locked + " 个解不开" : ""));
 }
@@ -389,14 +396,14 @@ function isUnlocked(ctx) {
 // expiry back.
 async function guard(ctx) {
   if (!(await pinRecord(ctx))) return;
-  if (!isUnlocked(ctx)) throw fail("已锁定，请输入打开密码", 423);
+  if (!isUnlocked(ctx)) throw fail(tr(ctx, "已锁定，请输入打开密码"), 423);
   unlocked.set(devId(ctx), Date.now() + UNLOCK_MS);
 }
 
 function checkPin(ctx, rec, pin) {
   const dev = devId(ctx);
   const m = misses.get(dev) || { n: 0, until: 0, round: 0 };
-  if (m.until > Date.now()) return { ok: false, message: "输错太多次，" + Math.ceil((m.until - Date.now()) / 1000) + " 秒后再试" };
+  if (m.until > Date.now()) return { ok: false, message: tr(ctx, "输错太多次，{s} 秒后再试", { s: Math.ceil((m.until - Date.now()) / 1000) }) };
   const ok = /^\d{4}$/.test(str(pin)) && timingSafeEqual(Buffer.from(pinHash(pin, rec.salt), "hex"), Buffer.from(rec.hash, "hex"));
   if (ok) {
     misses.delete(dev);
@@ -409,10 +416,10 @@ function checkPin(ctx, rec, pin) {
     m.n = 0;
     m.until = Date.now() + wait;
     misses.set(dev, m);
-    return { ok: false, message: "输错 5 次了，" + Math.round(wait / 60e3) + " 分钟后再试" };
+    return { ok: false, message: tr(ctx, "输错 5 次了，{min} 分钟后再试", { min: Math.round(wait / 60e3) }) };
   }
   misses.set(dev, m);
-  return { ok: false, message: "密码不对（还能试 " + (5 - m.n) + " 次）" };
+  return { ok: false, message: tr(ctx, "密码不对（还能试 {n} 次）", { n: 5 - m.n }) };
 }
 
 export async function unlock(ctx, { pin } = {}) {
@@ -438,13 +445,13 @@ export async function setPin(ctx, { pin = "", old = "" } = {}) {
   }
   if (!pin) {
     await ctx.kv.set("pin", null);
-    return { ok: true, message: "打开密码已关闭" };
+    return { ok: true, message: tr(ctx, "打开密码已关闭") };
   }
-  if (!/^\d{4}$/.test(str(pin))) return { ok: false, message: "要 4 位数字" };
+  if (!/^\d{4}$/.test(str(pin))) return { ok: false, message: tr(ctx, "要 4 位数字") };
   const salt = randomBytes(16).toString("hex");
   await ctx.kv.set("pin", { salt, hash: pinHash(pin, salt), t: Date.now() });
   unlocked.set(devId(ctx), Date.now() + UNLOCK_MS);
-  return { ok: true, message: rec ? "打开密码已修改" : "打开密码已设置" };
+  return { ok: true, message: rec ? tr(ctx, "打开密码已修改") : tr(ctx, "打开密码已设置") };
 }
 
 /* ---- 给设备 / For the device ---- */
@@ -499,7 +506,7 @@ export async function folders(ctx) {
   const out = [];
   const walk = (p, depth) => {
     for (const f of (kids.get(p) || []).sort((a, b) => a.title.localeCompare(b.title, "zh"))) {
-      out.push({ id: f.id, title: f.title || "（无名）", depth, count: n[f.id] || 0 });
+      out.push({ id: f.id, title: f.title || tr(ctx, "（无名）"), depth, count: n[f.id] || 0 });
       if (depth < 8) walk(f.id, depth + 1);
     }
   };
@@ -515,7 +522,7 @@ async function bodyOf(ctx, id) {
   }
 }
 
-const row = (id, it) => ({ id, title: it.title || "（无标题）", updated: it.updated, todo: it.todo, done: it.done, snippet: it.snippet || "", pics: it.pics || 0 });
+const row = (ctx, id, it) => ({ id, title: it.title || tr(ctx, "（无标题）"), updated: it.updated, todo: it.todo, done: it.done, snippet: it.snippet || "", pics: it.pics || 0 });
 
 // 笔记列表：folder 给某个笔记本的，不给就是全部（最近更新的在前）；q 搜标题和正文。/ Note list: one notebook's with
 // folder, all of them otherwise (latest first); q searches titles and bodies.
@@ -535,7 +542,7 @@ export async function notes(ctx, { folder = "", q = "", page = 1 } = {}) {
   }
   list.sort((a, b) => b[1].updated - a[1].updated);
   const slice = list.slice((page - 1) * PAGE, page * PAGE);
-  return { notes: slice.map(([id, it]) => row(id, it)), total: list.length, more: page * PAGE < list.length, page };
+  return { notes: slice.map(([id, it]) => row(ctx, id, it)), total: list.length, more: page * PAGE < list.length, page };
 }
 
 /* ---- 打开笔记 / Opening a note ---- */
@@ -568,7 +575,7 @@ export async function note(ctx, { id } = {}) {
   await loadIndex(ctx);
   id = str(id);
   const it = index.items[id];
-  if (!/^[0-9a-f]{32}$/.test(id) || !it || it.type !== T.NOTE) throw fail("笔记不在了，刷新一下", 404);
+  if (!/^[0-9a-f]{32}$/.test(id) || !it || it.type !== T.NOTE) throw fail(tr(ctx, "笔记不在了，刷新一下"), 404);
   const body = await bodyOf(ctx, id);
   if (!it.pics && body.length <= TEXT_MAX) {
     return { state: "done", text: true, title: it.title, updated: it.updated, todo: it.todo, done: it.done, body: plainParagraphs(body) };
@@ -619,17 +626,17 @@ export async function release(ctx, { id } = {}) {
 export async function panel(ctx) {
   const s = await status(ctx, { sync: false });
   if (!s.configured) {
-    return { blocks: [{ type: "text", muted: true, text: "先在“设置”里选同步方式（WebDAV 或 Joplin Server）、填地址和账号；开了端到端加密的再填主密码。只读，不会往同步目标写任何东西。" }] };
+    return { blocks: [{ type: "text", muted: true, text: tr(ctx, "先在“设置”里选同步方式（WebDAV 或 Joplin Server）、填地址和账号；开了端到端加密的再填主密码。只读，不会往同步目标写任何东西。") }] };
   }
   return {
     blocks: [
-      { type: "row", text: "同步目标", sub: (s.kind === "joplinServer" ? "Joplin Server" : "WebDAV") + (s.e2ee ? "，端到端加密" : "") },
-      { type: "row", text: "笔记", sub: s.notes + " 条" + (s.synced ? "，上次同步 " + new Date(s.synced).toLocaleString("zh-CN") : "，还没同步过") },
-      ...(s.syncing ? [{ type: "row", text: "正在同步", sub: s.done + " / " + s.total }] : []),
+      { type: "row", text: tr(ctx, "同步目标"), sub: (s.kind === "joplinServer" ? "Joplin Server" : "WebDAV") + (s.e2ee ? tr(ctx, "，端到端加密") : "") },
+      { type: "row", text: tr(ctx, "笔记"), sub: s.synced ? tr(ctx, "{n} 条，上次同步 {when}", { n: s.notes, when: new Date(s.synced).toLocaleString("zh-CN") }) : tr(ctx, "{n} 条，还没同步过", { n: s.notes }) },
+      ...(s.syncing ? [{ type: "row", text: tr(ctx, "正在同步"), sub: s.done + " / " + s.total }] : []),
       ...(s.error ? [{ type: "text", text: s.error }] : []),
-      { type: "row", text: "打开密码", sub: s.pin ? "已开（在设备上设置和修改；忘了只能在这里卸载 Joplin 并删除数据）" : "没开（可以在设备上的 Joplin 里设置）" },
-      { type: "button", text: "立即同步", fn: "syncNow" },
-      { type: "button", text: "清空缓存重新同步", fn: "resync", confirm: "清空宿主上 Joplin 的缓存，全部重新下载？同步目标上的笔记不受影响。" },
+      { type: "row", text: tr(ctx, "打开密码"), sub: s.pin ? tr(ctx, "已开（在设备上设置和修改；忘了只能在这里卸载 Joplin 并删除数据）") : tr(ctx, "没开（可以在设备上的 Joplin 里设置）") },
+      { type: "button", text: tr(ctx, "立即同步"), fn: "syncNow" },
+      { type: "button", text: tr(ctx, "清空缓存重新同步"), fn: "resync", confirm: tr(ctx, "清空宿主上 Joplin 的缓存，全部重新下载？同步目标上的笔记不受影响。") },
     ],
   };
 }
@@ -637,16 +644,16 @@ export async function panel(ctx) {
 export async function syncNow(ctx) {
   await loadIndex(ctx);
   startSync(ctx, true);
-  return { ok: true, message: "开始同步" };
+  return { ok: true, message: tr(ctx, "开始同步") };
 }
 
 export async function resync(ctx) {
-  if (ctx.isRunning("sync")) return { ok: false, message: "正在同步，等它做完再清" };
+  if (ctx.isRunning("sync")) return { ok: false, message: tr(ctx, "正在同步，等它做完再清") };
   for (const f of await ctx.files.list()) await ctx.files.remove(String(f)).catch(() => {});
   index = { stamps: {}, items: {}, synced: 0, error: "" };
   keys = new Map();
   keysFor = "";
   startSync(ctx, true);
-  return { ok: true, message: "已清空，开始重新同步" };
+  return { ok: true, message: tr(ctx, "已清空，开始重新同步") };
 }
 

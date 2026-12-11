@@ -29,6 +29,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "ttf_font.h"
+#include "tos_i18n.h"
 #include "tos_ui_priv.h"
 #include "vendor/qrcodegen.h"
 
@@ -789,7 +790,7 @@ static int chip_step(void) { return S(72); }
 // One pass: returns the batch count; with place, batch pg becomes boxes, rows gives the rows it takes and sel_page the
 // batch holding the selection.
 static int chips_flow(cursor_t* c, const tos_node_t* n, int pg, bool place_boxes, int* rows, int* sel_page) {
-    const int gap = S(10), right = MARGIN + content_w(), more_w = chip_w("更多 ›");
+    const int gap = S(10), right = MARGIN + content_w(), more_w = chip_w(T("更多 ›"));
     int page = 0, row = 0, x = MARGIN, used = 1;
     *sel_page = 0;
     for (int i = 0; i < n->item_n; i++) {
@@ -1087,7 +1088,7 @@ static uint32_t box_hash(const box_t* b) {
         }
         if (b->role == BX_TAB) {
             h = mix_int(h, b->index);
-            h = mix_str(h, b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "更多 ›");
+            h = mix_str(h, b->index >= 0 && b->index < n->item_n ? n->items[b->index] : T("更多 ›"));
         } else if (b->role == BX_DIALOG) {
             h = mix_str(h, n->text);
             h = mix_int(h, b->line1);
@@ -1330,7 +1331,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
     switch (b->role) {
     case BX_TAB: {
         const bool on = b->index >= 0 && n->num == b->index;
-        const char* label = b->index == CHIP_MORE ? "更多 ›" : b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "";
+        const char* label = b->index == CHIP_MORE ? T("更多 ›") : b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "";
         // 选中的实心黑，其余白底黑细框、黑字：浅灰底上的小字在屏上看不清（真机试过），只用黑白也能 DU 快刷。
         // The selection is solid black, the rest white with a thin black outline and black text: small type on light
         // gray was hard to read on the panel (tried on the device), and black and white alone allows a DU refresh.

@@ -38,7 +38,7 @@ export function scheduleJobs(manifest) {
   return s
     .filter((j) => j && typeof j.fn === "string" && /^[A-Za-z_$][\w$]{0,63}$/.test(j.fn) && j.every !== undefined)
     .slice(0, 8)
-    .map((j) => ({ fn: j.fn, args: j.args && typeof j.args === "object" ? j.args : {}, label: String(j.label || j.fn), every: j.every, on: j.on, sleep: j.sleep }));
+    .map((j) => ({ fn: j.fn, args: j.args && typeof j.args === "object" ? j.args : {}, label: j.label && typeof j.label === "object" ? j.label : String(j.label || j.fn), every: j.every, on: j.on, sleep: j.sleep }));
 }
 
 export class Runner {
@@ -135,7 +135,7 @@ export class Runner {
 
   // via：device（设备）、panel（面板）、schedule（定时任务），决定能调哪些函数。/ via: device, panel or schedule,
   // deciding which functions may be called.
-  call(id, short, fn, args, device, via = "device") {
+  call(id, short, fn, args, device, via = "device", lang = undefined) {
     const k = this.key(id, short);
     const entry = this.workers.get(k) || this.spawn(id, short);
     entry.last = Date.now();
@@ -148,7 +148,7 @@ export class Runner {
         reject(Object.assign(new Error("app server timed out"), { status: 504 }));
       }, this.timeoutMs);
       entry.pending.set(callId, { resolve, reject, timer });
-      entry.w.postMessage({ type: "call", callId, fn, args, device, via });
+      entry.w.postMessage({ type: "call", callId, fn, args, device, via, lang });
     });
   }
 

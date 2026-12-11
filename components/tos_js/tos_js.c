@@ -902,7 +902,7 @@ static bool frame_net(tos_net_result_t* r) {
         e->job = 0;
         if (r->err != ESP_OK || r->status != 200 || !r->body) {
             const tos_frame_result_t res = {.err = TOS_FRAME_NETWORK};
-            char msg[120];
+            char msg[160];
             snprintf(msg, sizeof(msg), "%s", r->error[0] ? r->error : r->status ? "HTTP error" : "network");
             frame_report(e, &res, 0, e->job_ms, msg);
         } else {
@@ -2481,7 +2481,10 @@ void tos_js_set_info(const char* version, const char* font) {
 static JSValue js_info(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     JSValue o = JS_NewObject(c);
     JS_SetPropertyStr(c, o, "version", JS_NewString(c, s_info_version));
-    JS_SetPropertyStr(c, o, "font", JS_NewString(c, s_info_font));
+    // 内建字体的名字是 ttf_font_display_name() 给的中文“内建”（tos_font 不依赖 tos_i18n），在这里按当前语言换。
+    // The built-in font is named "内建" in Chinese by ttf_font_display_name() (tos_font does not depend on tos_i18n);
+    // it is swapped for the current language here.
+    JS_SetPropertyStr(c, o, "font", JS_NewString(c, strcmp(s_info_font, "内建") ? s_info_font : T("内建")));
     JS_SetPropertyStr(c,o,"device",JS_NewString(c,s_info_device));
     JS_SetPropertyStr(c,o,"firmwareUpdates",JS_NewBool(c,s_info_updates));
     // 设备支持的应用运行时版本（固件 0.0.12 起；没有这一项就是 1）。/ The app runtime version the device supports
@@ -3342,7 +3345,7 @@ static void settle(pending_t* q, tos_net_result_t* r) {
                 }
             } else {
                 JS_FreeValue(c, JS_GetException(c));
-                v = error_value(c, "宿主的回复看不懂");
+                v = error_value(c, T("宿主的回复看不懂"));
             }
             JS_FreeValue(c, parsed);
         } else if (r->err != ESP_OK && q->cache[0]) {
@@ -3359,11 +3362,11 @@ static void settle(pending_t* q, tos_net_result_t* r) {
                 ok = true;
             } else {
                 if (JS_IsException(parsed)) JS_FreeValue(c, JS_GetException(c));
-                v = error_value(c, r->error[0] ? r->error : "连不上宿主");
+                v = error_value(c, r->error[0] ? r->error : T("连不上宿主"));
             }
             JS_FreeValue(c, parsed);
         } else {
-            char msg[120];
+            char msg[160];
             // 宿主出错时回 {"error": 原因}：应用自己的原因（比如“微信读书登录过期了”）照原样显示。以前 401 一律当成设备没
             // 配对，应用用 401 表示自己的登录过期时也显示“设备还没有配对”。/ On errors the host answers {"error": reason}:
             // an app's own reason (say its sign-in expired) is shown as is. Every 401 used to read as an unpaired device,
@@ -3385,11 +3388,11 @@ static void settle(pending_t* q, tos_net_result_t* r) {
                 JS_FreeValue(c, ej);
             }
             const bool unpaired = r->status == 401 && (!why[0] || strstr(why, "not paired"));
-            if (r->err != ESP_OK) snprintf(msg, sizeof(msg), "%s", r->error[0] ? r->error : "连不上宿主");
-            else if (r->status == 409) snprintf(msg, sizeof(msg), "应用需要更新");
-            else if (unpaired) snprintf(msg, sizeof(msg), "设备还没有配对");
+            if (r->err != ESP_OK) snprintf(msg, sizeof(msg), "%s", r->error[0] ? r->error : T("连不上宿主"));
+            else if (r->status == 409) snprintf(msg, sizeof(msg), "%s", T("应用需要更新"));
+            else if (unpaired) snprintf(msg, sizeof(msg), "%s", T("设备还没有配对"));
             else if (why[0]) snprintf(msg, sizeof(msg), "%s", why);
-            else snprintf(msg, sizeof(msg), "宿主出错（%d）", r->status);
+            else snprintf(msg, sizeof(msg), T("宿主出错（%d）"), r->status);
             v = error_value(c, msg);
         }
     } else if (q->kind == PK_SCAN) {
@@ -3400,7 +3403,7 @@ static void settle(pending_t* q, tos_net_result_t* r) {
         } else {
             if (JS_IsException(list)) JS_FreeValue(c, JS_GetException(c));
             JS_FreeValue(c, list);
-            v = error_value(c, r->error[0] ? r->error : "扫描失败");
+            v = error_value(c, r->error[0] ? r->error : T("扫描失败"));
         }
     } else if (q->kind == PK_RELEASE) {
         // 最新固件：只交出发布名和说明（版本号在名字里，更新记录在说明末尾）。/ Latest firmware: only the release
@@ -3414,10 +3417,10 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             ok = true;
         } else {
             if (JS_IsException(rel)) JS_FreeValue(c, JS_GetException(c));
-            v = error_value(c, r->err != ESP_OK ? (r->error[0] ? r->error : "连不上 GitHub，稍后再试")
-                             : r->status == 404 ? "最新固件正在发布，过几分钟再试"
-                             : r->status == 403 || r->status == 429 ? "GitHub 暂时不让查（次数太多），过一会儿再试"
-                                                                    : "GitHub 出错，稍后再试");
+            v = error_value(c, r->err != ESP_OK ? (r->error[0] ? r->error : T("连不上 GitHub，稍后再试"))
+                             : r->status == 404 ? T("最新固件正在发布，过几分钟再试")
+                             : r->status == 403 || r->status == 429 ? T("GitHub 暂时不让查（次数太多），过一会儿再试")
+                                                                    : T("GitHub 出错，稍后再试"));
         }
         JS_FreeValue(c, rel);
     } else if (q->kind == PK_PACK) {
@@ -3425,17 +3428,17 @@ static void settle(pending_t* q, tos_net_result_t* r) {
         // (no small file on the card).
         ok = r->err == ESP_OK && r->status == 200 && r->body && tos_pack_put(q->cache, (const uint8_t*)r->body, r->len);
         v = ok ? JS_NewBool(c, true)
-               : error_value(c, r->error[0] ? r->error : r->status == 200 ? "写不进 TF 卡" : "下载失败");
+               : error_value(c, r->error[0] ? r->error : r->status == 200 ? T("写不进 TF 卡") : T("下载失败"));
     } else if (q->kind == PK_UNPACK) {
         const int n = r->err == ESP_OK && r->status == 200 && r->body
                           ? unpack_stored_zip((const uint8_t*)r->body, r->len, q->cache)
                           : -2;
         ok = n >= 0;
         v = ok ? JS_NewInt32(c, n)
-               : error_value(c, r->error[0] ? r->error : n == -1 ? "宿主给的包格式不对" : "下载失败");
+               : error_value(c, r->error[0] ? r->error : n == -1 ? T("宿主给的包格式不对") : T("下载失败"));
     } else if (q->kind == PK_DOWNLOAD) {
         ok = r->err == ESP_OK && r->status == 200;
-        v = ok ? JS_NewBool(c, true) : error_value(c, r->error[0] ? r->error : "下载失败");
+        v = ok ? JS_NewBool(c, true) : error_value(c, r->error[0] ? r->error : T("下载失败"));
     } else {
         if (r->err == ESP_OK) {
             // 配对批准：令牌只在 C 里存，不交给 JS。/ Pairing approved: the token is kept in C, never handed to JS.
@@ -3461,7 +3464,7 @@ static void settle(pending_t* q, tos_net_result_t* r) {
             }
             ok = true;
         } else {
-            v = error_value(c, r->error[0] ? r->error : "连不上宿主");
+            v = error_value(c, r->error[0] ? r->error : T("连不上宿主"));
         }
     }
     JSValue fn = ok ? q->resolve : q->reject;
@@ -3774,7 +3777,7 @@ static void fj_tick(void) {
         if (F.copy) {
             if (F.out) {
                 const size_t n = fread(buf, 1, sizeof(buf), F.in);
-                if (n && fwrite(buf, 1, n, F.out) != n) return fj_settle(false, "写不进 TF 卡（空间不够？）");
+                if (n && fwrite(buf, 1, n, F.out) != n) return fj_settle(false, T("写不进 TF 卡（空间不够？）"));
                 F.bytes += n;
                 if (n == sizeof(buf)) continue;
                 fclose(F.in);
@@ -3783,7 +3786,7 @@ static void fj_tick(void) {
                 F.out = NULL;
                 if (!closed || rename(F.part, F.items[F.at].dst) != 0) {
                     remove(F.part);
-                    return fj_settle(false, "写不进 TF 卡");
+                    return fj_settle(false, T("写不进 TF 卡"));
                 }
                 F.at++;
                 continue;
@@ -3798,17 +3801,17 @@ static void fj_tick(void) {
             F.in = fopen(it->src, "rb");
             snprintf(F.part, sizeof(F.part), "%.470s.part", it->dst);
             F.out = F.in ? fopen(F.part, "wb") : NULL;
-            if (!F.in || !F.out) return fj_settle(false, F.in ? "写不进 TF 卡" : "读不出源文件");
+            if (!F.in || !F.out) return fj_settle(false, F.in ? T("写不进 TF 卡") : T("读不出源文件"));
         } else {
             if (F.at >= F.n) return fj_settle(true, NULL);
             // 先文件后文件夹：文件按顺序，文件夹在所有文件删完后倒着删。/ Files in order, folders in reverse once
             // every file is gone.
             const fj_item_t* it = &F.items[F.at];
-            if (!it->dir && remove(it->src) != 0) return fj_settle(false, "有文件删不掉");
+            if (!it->dir && remove(it->src) != 0) return fj_settle(false, T("有文件删不掉"));
             F.at++;
             if (F.at == F.n)
                 for (int i = F.n - 1; i >= 0; i--)
-                    if (F.items[i].dir && rmdir(F.items[i].src) != 0) return fj_settle(false, "有文件夹删不掉");
+                    if (F.items[i].dir && rmdir(F.items[i].src) != 0) return fj_settle(false, T("有文件夹删不掉"));
         }
     }
     fj_report();
@@ -3951,7 +3954,7 @@ static void xfer_set(const char* line, const char* detail, int pct) {
 
 static void xfer_fail(const char* why) {
     X.view.state = 2;
-    xfer_set(why, "点“关闭”回去。", -1);
+    xfer_set(why, T("点“关闭”回去。"), -1);
     X.dirty = true;
 }
 
@@ -3967,27 +3970,27 @@ static void xfer_link_done(tos_net_result_t* r) {
         snprintf(X.view.url, sizeof(X.view.url), "http://%s", ip);
         if (tos_transfer_start(X.folders, X.n) != ESP_OK) {
             tos_net_submit_link(0);
-            xfer_fail("传文件服务开不起来");
+            xfer_fail(T("传文件服务开不起来"));
             return;
         }
         X.server = true;
         X.view.state = 1;
-        xfer_set("等待上传…", "传的时候不会锁屏，传完点“停止”。", -1);
+        xfer_set(T("等待上传…"), T("传的时候不会锁屏，传完点“停止”。"), -1);
         X.dirty = true;
         return;
     }
     // 自动：Wi-Fi 连不上就改开设备热点。/ Auto: when Wi-Fi fails, open the device hotspot instead.
     if (X.net == 0 && X.link_mode == 1) {
         char line[160];
-        snprintf(line, sizeof(line), "连不上 Wi-Fi，改开设备热点…");
+        snprintf(line, sizeof(line), "%s", T("连不上 Wi-Fi，改开设备热点…"));
         X.link_mode = 2;
         X.link_job = tos_net_submit_link(2);
         xfer_set(line, r->error, -1);
-        if (!X.link_job) xfer_fail("开不了设备热点");
+        if (!X.link_job) xfer_fail(T("开不了设备热点"));
         return;
     }
     char line[160];
-    snprintf(line, sizeof(line), "连不上：%s", r->error[0] ? r->error : "网络出错");
+    snprintf(line, sizeof(line), T("连不上：%s"), r->error[0] ? r->error : T("网络出错"));
     tos_net_submit_link(0);
     xfer_fail(line);
 }
@@ -4000,16 +4003,16 @@ static void xfer_poll(void) {
     tos_transfer_status(&st);
     char line[160], detail[160];
     if (st.uploading) {
-        snprintf(line, sizeof(line), "正在收：%s", st.name);
-        snprintf(detail, sizeof(detail), "已收好 %d 个", st.done);
+        snprintf(line, sizeof(line), T("正在收：%s"), st.name);
+        snprintf(detail, sizeof(detail), T("已收好 %d 个"), st.done);
         xfer_set(line, detail, st.total ? (int)(st.got * 100 / st.total) : 0);
         return;
     }
-    if (st.done) snprintf(line, sizeof(line), "已收好 %d 个文件", st.done);
-    else snprintf(line, sizeof(line), "等待上传…");
-    if (st.error[0]) snprintf(detail, sizeof(detail), "上次出错：%s", st.error);
-    else if (st.last[0]) snprintf(detail, sizeof(detail), "最近：%s", st.last);
-    else snprintf(detail, sizeof(detail), "传的时候不会锁屏，传完点“停止”。");
+    if (st.done) snprintf(line, sizeof(line), T("已收好 %d 个文件"), st.done);
+    else snprintf(line, sizeof(line), "%s", T("等待上传…"));
+    if (st.error[0]) snprintf(detail, sizeof(detail), T("上次出错：%s"), st.error);
+    else if (st.last[0]) snprintf(detail, sizeof(detail), T("最近：%s"), st.last);
+    else snprintf(detail, sizeof(detail), "%s", T("传的时候不会锁屏，传完点“停止”。"));
     xfer_set(line, detail, -1);
 }
 
@@ -4059,7 +4062,8 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
         JS_FreeValue(c, fl);
         return JS_ThrowRangeError(c, "folders: 1 to %d entries", TOS_TRANSFER_MAX_FOLDERS);
     }
-    char desc[200] = "收：";
+    char desc[200];
+    snprintf(desc, sizeof(desc), "%s", T("收："));
     for (int64_t i = 0; i < count; i++) {
         JSValue f = JS_GetPropertyUint32(c, fl, (uint32_t)i);
         tos_transfer_folder_t* d = &X.folders[X.n];
@@ -4072,7 +4076,7 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
             return JS_HasException(c) ? JS_EXCEPTION : JS_ThrowTypeError(c, "folders[%d].path", (int)i);
         }
         const char* label = prop_cstr(c, f, "label");
-        snprintf(d->label, sizeof(d->label), "%s", label ? label : "文件");
+        snprintf(d->label, sizeof(d->label), "%s", label ? label : T("文件"));
         if (label) JS_FreeCString(c, label);
         // exts：数组或空格分开的字符串，统一成小写。/ exts: an array or a space-separated string, lower-cased.
         JSValue ex = JS_GetPropertyStr(c, f, "exts");
@@ -4123,13 +4127,13 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
             JS_FreeValue(c, fo);
         }
         char part[100];
-        snprintf(part, sizeof(part), "%s%s（%s）", X.n ? "、" : "", d->label, d->exts);
+        snprintf(part, sizeof(part), T("%s%s（%s）"), X.n ? T("、") : "", d->label, d->exts);
         if (strlen(desc) + strlen(part) < sizeof(desc)) strcat(desc, part);
         X.n++;
     }
     JS_FreeValue(c, fl);
     const char* title = prop_cstr(c, argv[0], "title");
-    snprintf(X.view.title, sizeof(X.view.title), "%s", title ? title : "Wi-Fi 传文件");
+    snprintf(X.view.title, sizeof(X.view.title), "%s", title ? title : T("Wi-Fi 传文件"));
     if (title) JS_FreeCString(c, title);
     const char* net = prop_cstr(c, argv[0], "network");
     X.net = net && !strcmp(net, "wifi") ? 1 : net && !strcmp(net, "hotspot") ? 2 : 0;
@@ -4147,7 +4151,7 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
     X.on = true;
     X.server = false;
     X.view.state = 0;
-    xfer_set(X.link_mode == 2 ? "正在开设备热点…" : "正在连 Wi-Fi…", "", -1);
+    xfer_set(X.link_mode == 2 ? T("正在开设备热点…") : T("正在连 Wi-Fi…"), "", -1);
     X.dirty = true;
     return p;
 }

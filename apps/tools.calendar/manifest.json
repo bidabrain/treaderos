@@ -1,11 +1,11 @@
 {
   "id": "tools.calendar",
-  "name": { "zh": "日历", "en": "Calendar" },
+  "name": { "zh": "日历", "en": "Calendar", "ja": "カレンダー", "ko": "캘린더" },
   "description": {
     "zh": "订阅 Google、iCloud 等日历的 ICS 地址，宿主定时拉取并展开重复日程，设备上按月历或列表看，离线也能看；还能记只存在设备上的本地日程",
     "en": "Read-only ICS calendars (Google, iCloud…) pulled by the host, shown as a month grid or a list, offline too, plus local events kept on the device"
   },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "icon": "assets/icon.png",
   "runtime": 2,
   "permissions": ["storage", "remote"],
@@ -18,27 +18,27 @@
     "settingHosts": ["ics1", "ics2", "ics3", "ics4"]
   },
   "settings": [
-    { "key": "s1", "type": "section", "label": "日历订阅（ICS 地址）" },
-    { "key": "ics1", "type": "string", "label": "日历 1 地址", "help": "Google：日历设置 › 集成日历 › “iCal 格式的私密地址”；iCloud：把日历设为公开日历后复制链接，webcal:// 开头也行" },
-    { "key": "name1", "type": "string", "label": "日历 1 名字", "default": "日历 1" },
-    { "key": "ics2", "type": "string", "label": "日历 2 地址" },
-    { "key": "name2", "type": "string", "label": "日历 2 名字", "default": "日历 2" },
-    { "key": "ics3", "type": "string", "label": "日历 3 地址" },
-    { "key": "name3", "type": "string", "label": "日历 3 名字", "default": "日历 3" },
-    { "key": "ics4", "type": "string", "label": "日历 4 地址" },
-    { "key": "name4", "type": "string", "label": "日历 4 名字", "default": "日历 4" },
-    { "key": "s2", "type": "section", "label": "显示" },
-    { "key": "tz", "type": "string", "label": "时区", "default": "Asia/Seoul", "help": "IANA 时区名，比如 Asia/Shanghai、Asia/Seoul；日程按这个时区显示" },
+    { "key": "s1", "type": "section", "label": { "zh": "日历订阅（ICS 地址）", "en": "Calendar subscriptions (ICS links)", "ja": "カレンダーの購読（ICS アドレス）", "ko": "캘린더 구독(ICS 주소)" } },
+    { "key": "ics1", "type": "string", "label": { "zh": "日历 1 地址", "en": "Calendar 1 link", "ja": "カレンダー 1 のアドレス", "ko": "캘린더 1 주소" }, "help": { "zh": "Google：日历设置 › 集成日历 › “iCal 格式的私密地址”；iCloud：把日历设为公开日历后复制链接，webcal:// 开头也行", "en": "Google: calendar settings › Integrate calendar › “Secret address in iCal format”. iCloud: make the calendar public and copy the link; webcal:// links work too", "ja": "Google：カレンダーの設定 › カレンダーの統合 ›「iCal 形式の非公開 URL」。iCloud：カレンダーを公開カレンダーにしてリンクをコピー（webcal:// で始まるものも可）", "ko": "Google: 캘린더 설정 › 캘린더 통합 › 'iCal 형식의 비공개 주소'. iCloud: 캘린더를 공개 캘린더로 설정한 뒤 링크 복사(webcal://로 시작해도 됨)" } },
+    { "key": "name1", "type": "string", "label": { "zh": "日历 1 名字", "en": "Calendar 1 name", "ja": "カレンダー 1 の名前", "ko": "캘린더 1 이름" }, "default": "日历 1" },
+    { "key": "ics2", "type": "string", "label": { "zh": "日历 2 地址", "en": "Calendar 2 link", "ja": "カレンダー 2 のアドレス", "ko": "캘린더 2 주소" } },
+    { "key": "name2", "type": "string", "label": { "zh": "日历 2 名字", "en": "Calendar 2 name", "ja": "カレンダー 2 の名前", "ko": "캘린더 2 이름" }, "default": "日历 2" },
+    { "key": "ics3", "type": "string", "label": { "zh": "日历 3 地址", "en": "Calendar 3 link", "ja": "カレンダー 3 のアドレス", "ko": "캘린더 3 주소" } },
+    { "key": "name3", "type": "string", "label": { "zh": "日历 3 名字", "en": "Calendar 3 name", "ja": "カレンダー 3 の名前", "ko": "캘린더 3 이름" }, "default": "日历 3" },
+    { "key": "ics4", "type": "string", "label": { "zh": "日历 4 地址", "en": "Calendar 4 link", "ja": "カレンダー 4 のアドレス", "ko": "캘린더 4 주소" } },
+    { "key": "name4", "type": "string", "label": { "zh": "日历 4 名字", "en": "Calendar 4 name", "ja": "カレンダー 4 の名前", "ko": "캘린더 4 이름" }, "default": "日历 4" },
+    { "key": "s2", "type": "section", "label": { "zh": "显示", "en": "Display", "ja": "表示", "ko": "표시" } },
+    { "key": "tz", "type": "string", "label": { "zh": "时区", "en": "Time zone", "ja": "タイムゾーン", "ko": "시간대" }, "default": "Asia/Seoul", "help": { "zh": "IANA 时区名，比如 Asia/Shanghai、Asia/Seoul；日程按这个时区显示", "en": "IANA time zone name such as Asia/Shanghai or Asia/Seoul; events are shown in this zone", "ja": "IANA のタイムゾーン名（例：Asia/Tokyo、Asia/Seoul）。予定はこのタイムゾーンで表示されます", "ko": "IANA 시간대 이름(예: Asia/Seoul, Asia/Shanghai). 일정은 이 시간대로 표시됩니다" } },
     {
       "key": "weekStart",
       "type": "select",
-      "label": "每周从哪天开始",
-      "options": [{ "value": "1", "label": "周一" }, { "value": "0", "label": "周日" }],
+      "label": { "zh": "每周从哪天开始", "en": "Week starts on", "ja": "週の始まり", "ko": "한 주의 시작" },
+      "options": [{ "value": "1", "label": { "zh": "周一", "en": "Monday", "ja": "月曜日", "ko": "월요일" } }, { "value": "0", "label": { "zh": "周日", "en": "Sunday", "ja": "日曜日", "ko": "일요일" } }],
       "default": "1"
     },
-    { "key": "s3", "type": "section", "label": "同步" },
-    { "key": "auto", "type": "bool", "label": "宿主定时拉取", "default": true },
-    { "key": "everyMin", "type": "number", "label": "拉取间隔（分钟）", "default": 30, "min": 10, "max": 1440 }
+    { "key": "s3", "type": "section", "label": { "zh": "同步", "en": "Sync", "ja": "同期", "ko": "동기화" } },
+    { "key": "auto", "type": "bool", "label": { "zh": "宿主定时拉取", "en": "Pull on the host on a schedule", "ja": "ホストで定期的に取得", "ko": "호스트에서 주기적으로 가져오기" }, "default": true },
+    { "key": "everyMin", "type": "number", "label": { "zh": "拉取间隔（分钟）", "en": "Pull interval (minutes)", "ja": "取得間隔（分）", "ko": "가져오기 간격(분)" }, "default": 30, "min": 10, "max": 1440 }
   ],
   "panel": {
     "functions": ["refreshAll"]

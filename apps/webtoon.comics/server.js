@@ -10,15 +10,21 @@
 // episodes: no sign-in, no paid or early-access ones; at most two requests at once, lists cached for 30 minutes and a
 // random 0.4-1.2 s wait between source images. A site redesign touches only the parsing here.
 
+// 多语言：给设备看的文字用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: text for the device goes through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;   // 只标出要翻的常量，用时再 tr / Marks constants to translate; tr() them where used
+
 const BASE = "https://www.webtoons.com";
 const MOBILE = "https://m.webtoons.com";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 const REFERER = "https://www.webtoons.com/";
 const ID_RE = /^c?\d{1,10}$/;
 const LANG_RE = /^[a-z]{2}(-[a-z]{4})?$/;
-const RANKS = [["trending", "趋势"], ["popular", "人气"], ["originals", "原创"]];
-const DAYS = [["monday", "周一"], ["tuesday", "周二"], ["wednesday", "周三"], ["thursday", "周四"], ["friday", "周五"],
-  ["saturday", "周六"], ["sunday", "周日"]];
+const RANKS = [["trending", N_("趋势")], ["popular", N_("人气")], ["originals", N_("原创")]];
+const DAYS = [["monday", N_("周一")], ["tuesday", N_("周二")], ["wednesday", N_("周三")], ["thursday", N_("周四")],
+  ["friday", N_("周五")], ["saturday", N_("周六")], ["sunday", N_("周日")]];
 const LIST_TTL = 30 * 60 * 1000;
 const PAGE_W = 684;
 const PAGE_H = 1216;
@@ -54,11 +60,11 @@ async function get(ctx, url, { json = false, parse, ttl = LIST_TTL, referer = fa
         headers: { "user-agent": UA, "accept-language": "zh-TW,zh;q=0.9,en;q=0.8", ...(referer ? { referer: REFERER } : {}) },
       });
     } catch (e) {
-      throw fail("连不上 WEBTOON：" + (e.cause?.code || e.message));
+      throw fail(tr(ctx, "连不上 WEBTOON：{error}", { error: e.cause?.code || e.message }));
     }
   });
-  if (r.status === 404) throw fail("WEBTOON 上没有这个页面", 404);
-  if (r.status >= 400) throw fail(`WEBTOON 返回 HTTP ${r.status}`);
+  if (r.status === 404) throw fail(tr(ctx, "WEBTOON 上没有这个页面"), 404);
+  if (r.status >= 400) throw fail(tr(ctx, "WEBTOON 返回 HTTP {status}", { status: r.status }));
   let value = json ? await r.json() : await r.text();
   if (parse) value = parse(value);
   if (ttl > 0) {
@@ -71,7 +77,7 @@ async function get(ctx, url, { json = false, parse, ttl = LIST_TTL, referer = fa
 async function getImage(ctx, url, pace) {
   if (pace) await sleep(400 + Math.random() * 800);
   const r = await slot(() => ctx.fetch(url, { headers: { "user-agent": UA, referer: REFERER } }));
-  if (r.status >= 400) throw fail(`图片下载失败：HTTP ${r.status}`);
+  if (r.status >= 400) throw fail(tr(ctx, "图片下载失败：HTTP {status}", { status: r.status }));
   return Buffer.from(await r.arrayBuffer());
 }
 
@@ -182,12 +188,12 @@ function parseEpisodes(data) {
 
 function lang(ctx) {
   const l = String(ctx.settings().lang || "zh-hant");
-  if (!LANG_RE.test(l)) throw fail("设置里的语言不对", 400);
+  if (!LANG_RE.test(l)) throw fail(tr(ctx, "设置里的语言不对"), 400);
   return l;
 }
 
-function checkId(id) {
-  if (!ID_RE.test(String(id))) throw fail("作品编号不对", 400);
+function checkId(ctx, id) {
+  if (!ID_RE.test(String(id))) throw fail(tr(ctx, "作品编号不对"), 400);
   return String(id);
 }
 
@@ -197,22 +203,22 @@ export async function store(ctx, { seg = "rank", key = "" } = {}) {
   let keys = [];
   let url;
   if (seg === "rank") {
-    keys = RANKS.map(([k, n]) => ({ key: k, name: n }));
+    keys = RANKS.map(([k, n]) => ({ key: k, name: tr(ctx, n) }));
     key = RANKS.some(([k]) => k === key) ? key : "trending";
     url = `${BASE}/${l}/ranking/${key}`;
   } else if (seg === "genre") {
     keys = await get(ctx, `${BASE}/${l}/genres`, { parse: parseGenres });
-    if (!keys.length) throw fail("读不到类型列表（网页可能改版了）");
+    if (!keys.length) throw fail(tr(ctx, "读不到类型列表（网页可能改版了）"));
     key = keys.some((k) => k.key === key) ? key : keys[0].key;
     url = `${BASE}/${l}/genres/${key}?sortOrder=MANA`;
   } else if (seg === "day") {
-    keys = DAYS.map(([k, n]) => ({ key: k, name: n }));
+    keys = DAYS.map(([k, n]) => ({ key: k, name: tr(ctx, n) }));
     key = DAYS.some(([k]) => k === key) ? key : DAYS[(new Date().getDay() + 6) % 7][0];
     url = `${BASE}/${l}/originals/${key}?sortOrder=MANA`;
   } else if (seg === "done") {
     url = `${BASE}/${l}/originals/complete?sortOrder=MANA`;
   } else {
-    throw fail("分段不对", 400);
+    throw fail(tr(ctx, "分段不对"), 400);
   }
   const items = (await get(ctx, url, { parse: parseCards })).filter((c) => !c.canvas).slice(0, 60);
   return { seg, key, keys, items };
@@ -220,7 +226,7 @@ export async function store(ctx, { seg = "rank", key = "" } = {}) {
 
 export async function search(ctx, { q } = {}) {
   q = String(q || "").trim().slice(0, 40);
-  if (!q) throw fail("没有关键词", 400);
+  if (!q) throw fail(tr(ctx, "没有关键词"), 400);
   const items = await get(ctx, `${BASE}/${lang(ctx)}/search?keyword=${encodeURIComponent(q)}`, { parse: parseCards, ttl: 300000 });
   items.sort((a, b) => a.canvas - b.canvas);
   return { q, items: items.slice(0, 60) };
@@ -240,9 +246,9 @@ function listUrl(l, id) {
 }
 
 export async function title(ctx, { id } = {}) {
-  id = checkId(id);
+  id = checkId(ctx, id);
   const info = await get(ctx, listUrl(lang(ctx), id), { parse: parseTitle });
-  if (!info.title) throw fail("没有这部作品", 404);
+  if (!info.title) throw fail(tr(ctx, "没有这部作品"), 404);
   const eps = await episodes(ctx, id);
   return { id, ...info, episodes: eps.slice(-200), count: eps.length, latest: eps.length ? eps.at(-1).no : 0 };
 }
@@ -252,7 +258,7 @@ export async function check(ctx, { items = [] } = {}) {
   const out = {};
   for (const it of items.slice(0, 100)) {
     try {
-      const id = checkId(it.id);
+      const id = checkId(ctx, it.id);
       out[id] = (await episodes(ctx, id)).filter((e) => e.no > (Number(it.last) || 0)).map((e) => ({ no: e.no, title: e.title }));
     } catch (e) {
       out[it.id] = { error: e.message };
@@ -271,7 +277,7 @@ async function convert(ctx, id, no, key) {
     ? `${BASE}/${l}/canvas/x/x/viewer?title_no=${id.slice(1)}&episode_no=${no}`
     : `${BASE}/${l}/x/x/x/viewer?title_no=${id}&episode_no=${no}`;
   const urls = await get(ctx, viewer, { parse: parseImages, ttl: 600000 });
-  if (!urls.length) throw fail("这一话不能免费看，或者网页改版了", 403);
+  if (!urls.length) throw fail(tr(ctx, "这一话不能免费看，或者网页改版了"), 403);
   const st = { done: 0, total: urls.length };
   progress.set(key, st);
   const pager = ctx.image.stripPager({ width: PAGE_W, height: PAGE_H, quality: 85 });
@@ -292,9 +298,9 @@ async function convert(ctx, id, no, key) {
 // 要一话：转好了给 blob；在转给进度；还没开始就在后台开始转。/ Ask for an episode: the blob when converted, progress
 // while converting, and a background conversion started when it has not begun.
 export async function episode(ctx, { id, no } = {}) {
-  id = checkId(id);
+  id = checkId(ctx, id);
   no = Number(no);
-  if (!Number.isInteger(no) || no <= 0) throw fail("话数不对", 400);
+  if (!Number.isInteger(no) || no <= 0) throw fail(tr(ctx, "话数不对"), 400);
   const key = `${lang(ctx)}:${id}:${no}`;
   const ready = ((await ctx.kv.get("ready")) || {})[key];
   if (ready) return { state: "done", blob: ready.blob, pages: ready.pages };
@@ -330,7 +336,7 @@ export async function episode(ctx, { id, no } = {}) {
 // the app's data for the store and my-comics cover grids); best effort, {blob: null} when none and the device draws a
 // text cover. coverDone removes the host copy once the device saved it.
 export async function cover(ctx, { id, thumb } = {}) {
-  id = checkId(id);
+  id = checkId(ctx, id);
   thumb = String(thumb || "");
   if (!/^https:\/\/[\w.-]+\.pstatic\.net\//.test(thumb)) thumb = "";
   if (!thumb) {
@@ -356,7 +362,7 @@ export async function cover(ctx, { id, thumb } = {}) {
 }
 
 export async function coverDone(ctx, { id } = {}) {
-  id = checkId(id);
+  id = checkId(ctx, id);
   const covers = (await ctx.kv.get("covers")) || {};
   if (covers[id]) {
     await ctx.blob.remove(covers[id]);
@@ -368,7 +374,7 @@ export async function coverDone(ctx, { id } = {}) {
 
 // 设备存好了：删掉宿主上的这份 CBZ。/ The device saved it: remove this CBZ from the host.
 export async function release(ctx, { id, no } = {}) {
-  const key = `${lang(ctx)}:${checkId(id)}:${Number(no)}`;
+  const key = `${lang(ctx)}:${checkId(ctx, id)}:${Number(no)}`;
   const ready = (await ctx.kv.get("ready")) || {};
   if (ready[key]) {
     await ctx.blob.remove(ready[key].blob);

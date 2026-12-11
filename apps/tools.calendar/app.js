@@ -10,7 +10,15 @@
 // "Local events" live only on the device (storage), are shown alongside, and are never written back to Google / iCloud.
 // Dock: previous month (day) | today (also resyncs) | next month (day) | grid / list | new local event.
 
-const WD = ["日", "一", "二", "三", "四", "五", "六"];
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
+const WD = [N_("日"), N_("一"), N_("二"), N_("三"), N_("四"), N_("五"), N_("六")]; // 月历表头 / grid header
+const WEEK = [N_("周日"), N_("周一"), N_("周二"), N_("周三"), N_("周四"), N_("周五"), N_("周六")];
+const MONTHS = [N_("1月"), N_("2月"), N_("3月"), N_("4月"), N_("5月"), N_("6月"), N_("7月"), N_("8月"), N_("9月"), N_("10月"), N_("11月"), N_("12月")];
 const DAY = 86400e3;
 const MARK = "☆"; // 本地日程标题前的记号（不同步）/ Marker before local event titles (not synced)
 
@@ -40,8 +48,8 @@ function ds(y, m, d) {
 function ms(s) {
   return Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
 }
-function fromMs(t) {
-  const x = new Date(t);
+function fromMs(v) {
+  const x = new Date(v);
   return ds(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate());
 }
 function addDays(s, n) {
@@ -59,7 +67,7 @@ function deviceToday() {
   return ds(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 function label(s) {
-  return +s.slice(5, 7) + "月" + +s.slice(8, 10) + "日 周" + WD[weekday(s)];
+  return t("{m}月{d}日 {w}", { m: +s.slice(5, 7), d: +s.slice(8, 10), w: t(WEEK[weekday(s)]) });
 }
 
 function gridOf(y, m) {
@@ -76,10 +84,10 @@ function listSpan() {
 
 function cached(key) {
   if (data[key]) return data[key];
-  const t = fs.readText("data:months.pack#" + key);
-  if (!t) return null;
+  const text = fs.readText("data:months.pack#" + key);
+  if (!text) return null;
   try {
-    data[key] = JSON.parse(t);
+    data[key] = JSON.parse(text);
   } catch (e) {
     return null;
   }
@@ -90,7 +98,7 @@ async function fetchSpan(span, force) {
   const have = cached(span.key);
   if (busy[span.key] || (have && !force && Date.now() - (have.got || 0) < 10 * 60e3)) return;
   busy[span.key] = true;
-  ui.note && ui.note("正在同步…");
+  ui.note && ui.note(t("正在同步…"));
   try {
     const r = await remote.call("range", { from: span.from, to: span.to });
     r.got = Date.now();
@@ -137,13 +145,13 @@ function byDay(span) {
 }
 
 function calName(r, c) {
-  if (!c) return "本地 · 不同步";
+  if (!c) return t("本地 · 不同步");
   const x = r && r.cals && r.cals.find((k) => k.n === c);
   return x ? x.name : "";
 }
 
 function timeText(e, s) {
-  if (e.allday) return e.sd === e.ed ? "全天" : "全天 · " + label(e.sd) + " 到 " + label(e.ed);
+  if (e.allday) return e.sd === e.ed ? t("全天") : t("全天 · {from} 到 {to}", { from: label(e.sd), to: label(e.ed) });
   const a = e.sd === s ? e.st : "00:00";
   const b = e.ed === s ? e.et : "24:00";
   return b ? a + "–" + b : a;
@@ -174,7 +182,7 @@ function fit(text, size, width) {
 function monthOps(span, map) {
   const ops = [];
   for (let i = 0; i < 7; i++) {
-    ops.push({ text: WD[(weekStart + i) % 7], px: i * CW + 32, py: 8, size: 20, gray: 6 });
+    ops.push({ text: t(WD[(weekStart + i) % 7]), px: i * CW + 32, py: 8, size: 20, gray: 6 });
   }
   for (let i = 0; i < 42; i++) {
     const s = addDays(span.from, i);
@@ -197,7 +205,7 @@ function monthOps(span, map) {
       if (e.allday) ops.push({ rect: [x + 3, ty - 2, CW - 6, 26], gray: 12 });
       ops.push({ text: fit((e.c ? "" : MARK) + e.title, 18, CW - 8), px: x + 5, py: ty, size: 18, gray: inMonth ? 0 : 7 });
     }
-    if (evs.length > 3) ops.push({ text: "还有 " + (evs.length - 2) + " 条", px: x + 5, py: y + 42 + 2 * 29, size: 18, gray: 5 });
+    if (evs.length > 3) ops.push({ text: t("还有 {n} 条", { n: evs.length - 2 }), px: x + 5, py: y + 42 + 2 * 29, size: 18, gray: 5 });
   }
   return ops;
 }
@@ -207,7 +215,7 @@ function monthOps(span, map) {
 function warnText(r) {
   if (!r) return "";
   const w = (r.warn || []).slice();
-  if (r.offline) w.unshift("离线，显示的是上次同步的（" + r.offline + "）");
+  if (r.offline) w.unshift(t("离线，显示的是上次同步的（{msg}）", { msg: r.offline }));
   return w.join("\n");
 }
 
@@ -239,18 +247,18 @@ function goToday() {
 function dock() {
   const paging = !(page === "main" && view === "list"); // 列表不分月 / the list has no months
   const items = [];
-  if (paging) items.push({ text: page === "day" ? "前一天" : "上月", onTap() { step(-1); } });
-  items.push({ text: "今天", icon: "clock", onTap: goToday });
-  if (paging) items.push({ text: page === "day" ? "后一天" : "下月", onTap() { step(1); } });
+  if (paging) items.push({ text: page === "day" ? t("前一天") : t("上月"), onTap() { step(-1); } });
+  items.push({ text: t("今天"), icon: "clock", onTap: goToday });
+  if (paging) items.push({ text: page === "day" ? t("后一天") : t("下月"), onTap() { step(1); } });
   if (page === "main") {
-    items.push({ text: view === "month" ? "列表" : "月历", icon: view === "month" ? "list" : "grid", onTap() {
+    items.push({ text: view === "month" ? t("列表") : t("月历"), icon: view === "month" ? "list" : "grid", onTap() {
       view = view === "month" ? "list" : "month";
       storage.set("view", view);
       fetchSpan(currentSpan());
       draw();
     } });
   }
-  items.push({ text: "新建", icon: "plus", onTap: addLocal });
+  items.push({ text: t("新建"), icon: "plus", onTap: addLocal });
   return items;
 }
 
@@ -281,7 +289,7 @@ function drawMain() {
       },
     }];
     if (w) body.push({ type: "text", text: w });
-    ui.render(withNote({ title: cur.y + "年" + cur.m + "月", back: true, body, dock: dock() }));
+    ui.render(withNote({ title: t("{y}年{month}", { y: cur.y, month: t(MONTHS[cur.m - 1]) }), back: true, body, dock: dock() }));
     return;
   }
   const body = [];
@@ -290,21 +298,21 @@ function drawMain() {
   for (let s = span.from; s <= span.to; s = addDays(s, 1)) {
     const evs = map[s];
     if (!evs) continue;
-    body.push({ type: "section", text: label(s) + (s === today ? " · 今天" : "") });
+    body.push({ type: "section", text: s === today ? t("{date} · 今天", { date: label(s) }) : label(s) });
     for (const e of evs) body.push(eventRow(e, s, r));
     n += evs.length;
   }
-  if (!n) body.push({ type: "text", text: r ? "接下来 30 天没有日程。" : "正在同步…" });
-  ui.render(withNote({ title: "接下来 30 天", back: true, body, dock: dock() }), { keepPage: "list" });
+  if (!n) body.push({ type: "text", text: r ? t("接下来 30 天没有日程。") : t("正在同步…") });
+  ui.render(withNote({ title: t("接下来 30 天"), back: true, body, dock: dock() }), { keepPage: "list" });
 }
 
 function drawDay() {
   const span = gridOf(cur.y, cur.m);
   const r = cached(span.key);
   const evs = byDay(span)[day] || [];
-  const body = [{ type: "section", text: evs.length ? evs.length + " 条日程" : "这天没有日程" }];
+  const body = [{ type: "section", text: evs.length ? t("{n} 条日程", { n: evs.length }) : t("这天没有日程") }];
   for (const e of evs) body.push(eventRow(e, day, r));
-  ui.render(withNote({ title: label(day) + (day === today ? " · 今天" : ""), back: true, body, dock: dock() }));
+  ui.render(withNote({ title: day === today ? t("{date} · 今天", { date: label(day) }) : label(day), back: true, body, dock: dock() }));
 }
 
 function drawDetail() {
@@ -312,22 +320,22 @@ function drawDetail() {
   const span = currentSpan();
   const r = cached(span.key) || cached(gridOf(cur.y, cur.m).key);
   const body = [
-    { type: "row", text: "时间", value: (e.allday ? "" : label(s) + " ") + timeText(e, s) },
+    { type: "row", text: t("时间"), value: (e.allday ? "" : label(s) + " ") + timeText(e, s) },
   ];
-  if (e.loc) body.push({ type: "row", text: "地点", sub: e.loc });
-  body.push({ type: "row", text: "日历", value: calName(r, e.c) });
-  if (e.note) body.push({ type: "section", text: "备注" }, { type: "text", text: e.note });
+  if (e.loc) body.push({ type: "row", text: t("地点"), sub: e.loc });
+  body.push({ type: "row", text: t("日历"), value: calName(r, e.c) });
+  if (e.note) body.push({ type: "section", text: t("备注") }, { type: "text", text: e.note });
   const page_ = { title: e.title, back: true, body };
   if (!e.c) {
-    body.push({ type: "text", text: "这是本地日程，只存在这台设备上，不会同步到 Google、iCloud 或手机日历。" });
-    body.push({ type: "spacer", height: 16 }, { type: "button", text: "删除这条本地日程", onTap() { confirmDel = true; draw(); } });
+    body.push({ type: "text", text: t("这是本地日程，只存在这台设备上，不会同步到 Google、iCloud 或手机日历。") });
+    body.push({ type: "spacer", height: 16 }, { type: "button", text: t("删除这条本地日程"), onTap() { confirmDel = true; draw(); } });
     if (confirmDel) {
       page_.dialog = {
-        title: "删除本地日程",
-        text: "“" + e.title + "”会从设备上删掉。",
+        title: t("删除本地日程"),
+        text: t("“{title}”会从设备上删掉。", { title: e.title }),
         buttons: [
-          { text: "取消", onTap() { confirmDel = false; draw(); } },
-          { text: "删除", primary: true, onTap() {
+          { text: t("取消"), onTap() { confirmDel = false; draw(); } },
+          { text: t("删除"), primary: true, onTap() {
             local = local.filter((x) => x.id !== e.id);
             storage.set("local", local);
             confirmDel = false;
@@ -342,16 +350,16 @@ function drawDetail() {
 }
 
 // 第一次点“新建”时的说明：本地日程只在这台设备上。/ The note on the first "new": local events stay on this device.
-const LOCAL_NOTE = "本地日程只存在这台设备上，不会同步到 Google、iCloud 或手机日历；删除应用数据后就没了。月历和列表里，本地日程前面带 ☆。要同步的日程请在手机日历里加。";
+const LOCAL_NOTE = N_("本地日程只存在这台设备上，不会同步到 Google、iCloud 或手机日历；删除应用数据后就没了。月历和列表里，本地日程前面带 ☆。要同步的日程请在手机日历里加。");
 
 function withNote(p) {
   if (tellLocal) {
     p.dialog = {
-      title: "只记在这台设备上",
-      text: LOCAL_NOTE,
+      title: t("只记在这台设备上"),
+      text: t(LOCAL_NOTE),
       buttons: [
-        { text: "取消", onTap() { tellLocal = false; draw(); } },
-        { text: "知道了", primary: true, onTap() { tellLocal = false; storage.set("localTold", true); addLocal(); } },
+        { text: t("取消"), onTap() { tellLocal = false; draw(); } },
+        { text: t("知道了"), primary: true, onTap() { tellLocal = false; storage.set("localTold", true); addLocal(); } },
       ],
     };
   }
@@ -370,8 +378,8 @@ function draw() {
 // 认这几种写法：“14:30”（就是那天）、“12-25”、“12-25 14:30”、“2027-01-03 9:00”。/ Accepts "14:30" (that day),
 // "12-25", "12-25 14:30" and "2027-01-03 9:00".
 function parseWhen(text, base) {
-  const t = text.trim().replace(/[／/.]/g, "-").replace(/：/g, ":");
-  const m = t.match(/^(?:(?:(\d{4})-)?(\d{1,2})-(\d{1,2}))?\s*(?:(\d{1,2}):(\d{2}))?$/);
+  const s = text.trim().replace(/[／/.]/g, "-").replace(/：/g, ":");
+  const m = s.match(/^(?:(?:(\d{4})-)?(\d{1,2})-(\d{1,2}))?\s*(?:(\d{1,2}):(\d{2}))?$/);
   if (!m || (!m[2] && !m[4])) return null;
   let d = base;
   if (m[2]) {
@@ -394,25 +402,25 @@ async function addLocal() {
     tellLocal = true;
     return draw();
   }
-  const title = await ui.keyboard({ title: "新建本地日程（不同步）", placeholder: "写什么事" });
+  const title = await ui.keyboard({ title: t("新建本地日程（不同步）"), placeholder: t("写什么事") });
   if (!title || !title.trim()) return draw();
   const base = page === "day" && day ? day : today;
   let when = null;
   for (let tries = 0; !when && tries < 3; tries++) {
-    const t = await ui.keyboard({
-      title: tries ? "没看懂，再写一次" : "哪天、几点",
+    const typed = await ui.keyboard({
+      title: tries ? t("没看懂，再写一次") : t("哪天、几点"),
       value: base.slice(5) + " ",
-      placeholder: "12-25 14:30；只写日期就是全天",
+      placeholder: t("12-25 14:30；只写日期就是全天"),
       chinese: false,
     });
-    if (t === null) return draw();
-    when = parseWhen(t, base);
+    if (typed === null) return draw();
+    when = parseWhen(typed, base);
   }
   if (!when) return draw();
   local.push({ id: "L" + Date.now(), title: title.trim(), sd: when.sd, st: when.st, note: "" });
   local.sort((a, b) => (a.sd + a.st < b.sd + b.st ? -1 : 1));
   storage.set("local", local);
-  ui.note && ui.note("已记在这台设备上（不同步）：" + label(when.sd) + (when.st ? " " + when.st : ""));
+  ui.note && ui.note(t("已记在这台设备上（不同步）：{when}", { when: label(when.sd) + (when.st ? " " + when.st : "") }));
   draw();
 }
 

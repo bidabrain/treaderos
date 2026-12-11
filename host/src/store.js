@@ -99,8 +99,9 @@ export class Store {
 
   // 安装或升级：解到临时目录再改名，最后才改 state.json。/ Install or upgrade: unpack into a temp folder, rename,
   // and only then update state.json.
-  install(buf) {
-    const pkg = readPackage(buf);
+  install(buf, lang = "zh") {
+    const pkg = readPackage(buf, lang);
+
     const { id } = pkg.manifest;
     const target = this.versionDir(id, pkg.short);
     const part = target + ".part";

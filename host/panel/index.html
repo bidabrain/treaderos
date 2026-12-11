@@ -43,7 +43,7 @@
             </div>
           </div>
           <p id="page-msg" class="muted"></p>
-          <div id="page-body"></div>
+          <div id="page-body" data-dynamic></div>
         </div>
       </div>
       <div id="app-home">
@@ -55,7 +55,7 @@
         <label class="primary button">选择 .tpk<input id="upload" type="file" accept=".tpk" hidden></label>
       </div>
       <p id="upload-msg"></p>
-      <div id="app-list"></div>
+      <div id="app-list" data-dynamic></div>
       </div>
     </section>
 
@@ -73,7 +73,7 @@
         <p class="muted">点“安装”从商店装到宿主，之后设备上点“从宿主同步应用”。“检查更新”只在点的时候进行：宿主上装着、商店里也有的应用，商店版本更高才更新；宿主上的版本更新、或版本一样但内容不同（改过的）都不动，商店里没有的应用完全不动。</p>
         <p id="store-msg"></p>
       </div>
-      <div id="store-list"></div>
+      <div id="store-list" data-dynamic></div>
       <div class="card">
         <h2>商店地址</h2>
         <p class="muted">默认是项目网页。国内打不开时可以换成同样布局的镜像（地址下面要有 store/apps.json）。</p>
@@ -93,7 +93,7 @@
       </div>
       <div class="card">
         <h2>已配对的设备</h2>
-        <div id="device-list"></div>
+        <div id="device-list" data-dynamic></div>
       </div>
     </section>
 
@@ -148,7 +148,7 @@
           <select id="log-app"></select>
           <button id="log-refresh">刷新</button>
         </div>
-        <pre id="log-lines"></pre>
+        <pre id="log-lines" data-dynamic></pre>
       </div>
     </section>
   </main>
@@ -157,7 +157,7 @@
 <dialog id="dlg">
   <form method="dialog" id="dlg-form">
     <h2 id="dlg-title"></h2>
-    <div id="dlg-body"></div>
+    <div id="dlg-body" data-dynamic></div>
     <div class="row end">
       <button value="cancel">取消</button>
       <button value="ok" class="primary" id="dlg-ok">确定</button>

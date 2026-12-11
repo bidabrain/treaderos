@@ -51,6 +51,7 @@
 #include "tos_startup.h"
 #include "tos_board.h"
 #include "tos_bt.h"
+#include "tos_i18n.h"
 #include "book_image.h"
 #include "tos_transfer.h"
 #include "tos_ui.h"
@@ -76,7 +77,7 @@ extern const char launcher_js[] asm("_binary_launcher_js_start");
 // Bluetooth pages add a couple dozen KB to the first compile, so 640 KB leaves headroom; it never runs alongside
 // another app and uses the same app area.
 static const tos_js_app_t APPS[] = {
-    {"os.launcher", "桌面", launcher_js, 640 * 1024, NULL},
+    {"os.launcher", N_("桌面"), launcher_js, 640 * 1024, NULL},
 };
 
 static EpdiyHighlevelState s_hl;
@@ -194,7 +195,7 @@ static void pump(int force) {
         // reads the card and paginates before it shows: flash "正在打开…" at the bottom first so the tap does not look
         // lost.
         const char* dot = strrchr(rr.path, '.');
-        if (dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".epub"))) present(tos_ui_note("正在打开…"));
+        if (dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".epub"))) present(tos_ui_note(T("正在打开…")));
         tos_ui_read_comic(rr.rtl, rr.prev, rr.next);
         const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir);
         if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){.handler = TOS_H_READ_DONE, .index = 1});
@@ -359,7 +360,7 @@ static void system_face(const char* line1, const char* line2) {
 // still owns it. Keep a lock face and let the board's safe shallow fallback wait
 // for a fresh power press; never restart or unmount over that writer.
 static void power_down_busy(void) {
-    system_face("暂时无法休眠", "短按电源键返回桌面");
+    system_face(T("暂时无法休眠"), T("短按电源键返回桌面"));
     tos_board_light_sleep(false,tos_internal_call);
     tos_bt_resume();
     tos_net_resume();
@@ -372,11 +373,11 @@ static void do_system(tos_sys_t what) {
     if (what == TOS_SYS_NONE) return;
     tos_js_stop();
     if (what == TOS_SYS_RESTART) {
-        system_face("TreaderOS", "正在重启…");
+        system_face("TreaderOS", T("正在重启…"));
         epd_poweroff();
         esp_restart();
     }
-    system_face("已关机", "长按电源键约 1 秒开机");
+    system_face(T("已关机"), T("长按电源键约 1 秒开机"));
     tos_crash_note_stage("power off");
     tos_bt_suspend();
     if(tos_board_power_off()==ESP_ERR_NOT_FINISHED) { power_down_busy();return; }
@@ -618,7 +619,7 @@ static void draw_lock_face(bool deep) {
     }
     if (deep) {
         const int px = 30, y = pic || tarot ? s_h - 96 : s_h / 2 + 40;
-        lock_text(s_w / 2, y, px, "深睡中 · 短按电源键开机");
+        lock_text(s_w / 2, y, px, T("深睡中 · 短按电源键开机"));
     }
 }
 

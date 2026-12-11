@@ -62,7 +62,8 @@ with zipfile.ZipFile(DB_OUT / "posters.zip", "w", zipfile.ZIP_STORED) as z:
 todo = Path("apps/library.todo")
 m = json.loads((todo / "manifest.json").read_text(encoding="utf-8"))
 m["version"] = "1.1.0"
-write("library.todo-1.1.0.tpk", {"manifest.json": json.dumps(m).encode(), "app.js": (todo / "app.js").read_bytes()})
+write("library.todo-1.1.0.tpk", {"manifest.json": json.dumps(m).encode(), "app.js": (todo / "app.js").read_bytes(),
+                                 **{f"i18n/{p.name}": p.read_bytes() for p in sorted((todo / "i18n").glob("*.json"))}})
 
 ok_js = b'ui.render({title: "Crashy", back: true, body: [{type: "text", text: "v1 works"}]});'
 bad_js = b'throw new Error("v2 is broken");'

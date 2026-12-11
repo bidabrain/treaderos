@@ -29,11 +29,17 @@
 // storage holds only a few KB: the segment, the favourite ids, the font size and how far each full text on the card
 // is read; everything larger sits in files on the card, read when needed.
 
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
 const LIST = "data:list.json";
 const FAV = "data:fav.json";
 const absPath = (id) => "data:abs.pack#" + id.replace(/\//g, "_");
-const FIELDS = [["all", "全部"], ["ti", "标题"], ["au", "作者"], ["abs", "摘要"]];
-const SORTS = [["rel", "相关度"], ["sub", "最新提交"], ["upd", "最新更新"]];
+const FIELDS = [["all", N_("全部")], ["ti", N_("标题")], ["au", N_("作者")], ["abs", N_("摘要")]];
+const SORTS = [["rel", N_("相关度")], ["sub", N_("最新提交")], ["upd", N_("最新更新")]];
 
 let seg = storage.get("seg", 0);               // 0 今日新论文 1 收藏 / 0 new papers, 1 favourites
 let favIds = storage.get("favIds", []);
@@ -85,7 +91,7 @@ function save() {
 /* ---- 列表 / List ---- */
 
 async function loadList(fresh) {
-  busy = fresh ? "正在请宿主去 arXiv 取…" : "正在取…";
+  busy = fresh ? t("正在请宿主去 arXiv 取…") : t("正在取…");
   note = "";
   draw();
   try {
@@ -94,9 +100,9 @@ async function loadList(fresh) {
     const added = list.items.length ? r.items.filter((p) => !had.has(p.id)).length : 0;
     list = { items: r.items, at: r.at || Date.now() };
     fs.writeText(LIST, JSON.stringify(list));
-    note = r.note || (fresh ? (added ? "新到 " + added + " 篇" : "没有新的（arXiv 每天公布一次，周末不公布）") : "");
+    note = r.note || (fresh ? (added ? t("新到 {n} 篇", { n: added }) : t("没有新的（arXiv 每天公布一次，周末不公布）")) : "");
   } catch (e) {
-    note = "没取到：" + e.message;
+    note = t("没取到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -126,7 +132,7 @@ async function openPaper(p, from) {
   } catch {}
   draw();
   if (page.abs) return;
-  busy = "正在取摘要…";
+  busy = t("正在取摘要…");
   draw();
   const me = page;
   try {
@@ -134,7 +140,7 @@ async function openPaper(p, from) {
     fs.writeText(absPath(p.id), JSON.stringify(r));
     if (page === me) page.abs = r;
   } catch (e) {
-    if (page === me) note = "摘要没取到：" + e.message;
+    if (page === me) note = t("摘要没取到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -142,7 +148,7 @@ async function openPaper(p, from) {
 
 async function toggleFav(p) {
   const on = !favIds.includes(p.id);
-  busy = on ? "收藏中…" : "取消收藏…";
+  busy = on ? t("收藏中…") : t("取消收藏…");
   draw();
   try {
     const r = await remote.call("fav", { id: p.id, on });
@@ -150,9 +156,9 @@ async function toggleFav(p) {
     favIds = r.items.map((x) => x.id);
     fs.writeText(FAV, JSON.stringify(favList));
     save();
-    note = on ? "已收藏" : "已取消收藏";
+    note = on ? t("已收藏") : t("已取消收藏");
   } catch (e) {
-    note = "没改成：" + e.message;
+    note = t("没改成：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -162,7 +168,7 @@ async function toggleFav(p) {
 
 async function runSearch(more) {
   if (!find.q) return draw();
-  busy = more ? "正在取更多…" : "正在搜…";
+  busy = more ? t("正在取更多…") : t("正在搜…");
   note = "";
   draw();
   try {
@@ -171,7 +177,7 @@ async function runSearch(more) {
     find.items = more ? [...find.items, ...r.items] : r.items;
     find.total = r.total;
   } catch (e) {
-    note = "没搜到：" + e.message;
+    note = t("没搜到：{msg}", { msg: e.message });
   }
   busy = "";
   draw();
@@ -208,7 +214,7 @@ async function sweep(keepId) {
 async function openFull(p) {
   note = "";
   if (!caps) {
-    note = "读全文要固件 0.0.18 以上";
+    note = t("读全文要固件 0.0.18 以上");
     return draw();
   }
   const old = kept[p.id];
@@ -223,7 +229,7 @@ async function openFull(p) {
     if (reader && reader.p === p && reader.got < reader.n) fetchScreens(reader);
     return;
   }
-  const me = { p, n: 0, got: 0, i: 0, toc: [], prep: "正在请宿主排版…", bar: false };
+  const me = { p, n: 0, got: 0, i: 0, toc: [], prep: t("正在请宿主排版…"), bar: false };
   reader = me;
   draw();
   await sweep(p.id);
@@ -242,24 +248,24 @@ async function openFull(p) {
       r = await remote.call("fulltext", { id: p.id, size: fsize, w: FW, h: FH });
       if (reader !== me) return;
       if (r.state !== "working") break;
-      me.prep = "宿主：" + r.step + "…";
+      me.prep = t("宿主：{step}…", { step: r.step });
       draw();
       await sleep(2000);
       if (reader !== me) return;
     }
-    if (r.state === "failed") throw new Error(r.error || "宿主没说原因");
-    if (r.state !== "done") throw new Error("等太久了");
+    if (r.state === "failed") throw new Error(r.error || t("宿主没说原因"));
+    if (r.state !== "done") throw new Error(t("等太久了"));
     me.n = r.n;
     me.toc = r.toc || [];
     fs.writeText(paperDir(p.id) + "/paper.json", JSON.stringify({ id: p.id, n: r.n, toc: me.toc }));
     saveReading();
-    me.prep = "正在下载 0 / " + r.n + " 屏…";
+    me.prep = t("正在下载 {got} / {n} 屏…", { got: 0, n: r.n });
     draw();
     await fetchScreens(me);
   } catch (e) {
     if (reader !== me) return;
     reader = null;
-    note = "全文没取到：" + e.message;
+    note = t("全文没取到：{msg}", { msg: e.message });
     draw();
   }
 }
@@ -281,7 +287,7 @@ async function fetchScreens(me) {
         me.prep = null;
         draw();
       } else if (me.prep) {
-        me.prep = "正在下载 " + me.got + " / " + me.n + " 屏…";
+        me.prep = t("正在下载 {got} / {n} 屏…", { got: me.got, n: me.n });
         draw();
       } else if (me.bar || me.got === me.n) draw();
     }
@@ -289,8 +295,8 @@ async function fetchScreens(me) {
     if (reader === me) {
       if (me.prep) {
         reader = null;
-        note = "全文没下完：" + e.message;
-      } else note = "后面的没下完（" + e.message + "），点右上角再试";
+        note = t("全文没下完：{msg}", { msg: e.message });
+      } else note = t("后面的没下完（{msg}），点右上角再试", { msg: e.message });
       draw();
     }
   } finally {
@@ -303,11 +309,11 @@ function turn(d) {
   const j = reader.i + d;
   if (j < 0) return;
   if (j >= reader.n) {
-    note = "已经是最后一屏";
+    note = t("已经是最后一屏");
     return draw();
   }
   if (j >= reader.got) {
-    note = "还在下载，稍等";
+    note = t("还在下载，稍等");
     return draw();
   }
   reader.i = j;
@@ -332,7 +338,7 @@ function card(p, from) {
   return {
     type: "post",
     avatar: false,
-    author: [p.c, p.d, p.x ? "跨分类" : "", favIds.includes(p.id) ? "已收藏" : "", kept[p.id] ? "已下载" : ""].filter(Boolean).join(" · "),
+    author: [p.c, p.d, p.x ? t("跨分类") : "", favIds.includes(p.id) ? t("已收藏") : "", kept[p.id] ? t("已下载") : ""].filter(Boolean).join(" · "),
     text: p.t,
     lines: 2,
     foot: p.a,
@@ -348,7 +354,7 @@ function head(body) {
 function mainPage() {
   const body = [{
     type: "tabs",
-    items: ["今日新论文", "收藏"],
+    items: [t("今日新论文"), t("收藏")],
     value: seg,
     onChange(i) {
       seg = i;
@@ -360,16 +366,16 @@ function mainPage() {
   }];
   head(body);
   if (seg === 0) {
-    if (!list.items.length && !busy) body.push({ type: "text", text: "还没有论文。先在宿主面板“应用 › arXiv › 面板”里选订阅的分类，再点右上角刷新。" });
+    if (!list.items.length && !busy) body.push({ type: "text", text: t("还没有论文。先在宿主面板“应用 › arXiv › 面板”里选订阅的分类，再点右上角刷新。") });
     for (const p of list.items) body.push(card(p, "list"));
   } else {
     const items = (favList && favList.items) || [];
-    if (!items.length && !busy) body.push({ type: "text", text: "还没有收藏。打开一篇论文，点“收藏”。" });
+    if (!items.length && !busy) body.push({ type: "text", text: t("还没有收藏。打开一篇论文，点“收藏”。") });
     for (const p of items) body.push(card(p, "fav"));
   }
   const actions = [
-    { text: "搜索", icon: "search", onTap() { find = find || { q: "", field: 0, sort: 0, items: [], total: 0 }; note = ""; draw(); } },
-    { text: "刷新", icon: "refresh", disabled: !!busy, onTap() { seg === 1 ? loadFavs() : loadList(true); } },
+    { text: t("搜索"), icon: "search", onTap() { find = find || { q: "", field: 0, sort: 0, items: [], total: 0 }; note = ""; draw(); } },
+    { text: t("刷新"), icon: "refresh", disabled: !!busy, onTap() { seg === 1 ? loadFavs() : loadList(true); } },
   ];
   ui.render({ title: "arXiv", back: true, body, actions }, { keepPage: "main-" + seg });
 }
@@ -377,26 +383,26 @@ function mainPage() {
 function searchPage() {
   const body = [{
     type: "input",
-    text: "搜索",
+    text: t("搜索"),
     value: find.q,
-    placeholder: "英文关键词，加引号是整段",
+    placeholder: t("英文关键词，加引号是整段"),
     chinese: false,
     onSubmit(v) {
       find.q = v.trim();
       runSearch(false);
     },
   }];
-  body.push({ type: "section", text: "搜哪里" });
-  body.push({ type: "tabs", items: FIELDS.map((f) => f[1]), value: find.field, onChange(i) { find.field = i; runSearch(false); } });
-  body.push({ type: "section", text: "排序" });
-  body.push({ type: "tabs", items: SORTS.map((s) => s[1]), value: find.sort, onChange(i) { find.sort = i; runSearch(false); } });
+  body.push({ type: "section", text: t("搜哪里") });
+  body.push({ type: "tabs", items: FIELDS.map((f) => t(f[1])), value: find.field, onChange(i) { find.field = i; runSearch(false); } });
+  body.push({ type: "section", text: t("排序") });
+  body.push({ type: "tabs", items: SORTS.map((s) => t(s[1])), value: find.sort, onChange(i) { find.sort = i; runSearch(false); } });
   head(body);
-  if (find.q && !busy) body.push({ type: "section", text: "找到 " + find.total + " 篇" });
+  if (find.q && !busy) body.push({ type: "section", text: t("找到 {n} 篇", { n: find.total }) });
   for (const p of find.items) body.push(card(p, "search"));
   if (find.items.length && find.items.length < find.total && !busy) {
-    body.push({ type: "button", text: "加载更多", onTap() { runSearch(true); } });
+    body.push({ type: "button", text: t("加载更多"), onTap() { runSearch(true); } });
   }
-  ui.render({ title: "搜索", back: true, body }, { keepPage: "search" });
+  ui.render({ title: t("搜索"), back: true, body }, { keepPage: "search" });
 }
 
 function paperPage() {
@@ -411,38 +417,38 @@ function paperPage() {
   }];
   head(body);
   if (a) {
-    body.push({ type: "section", text: "作者" });
+    body.push({ type: "section", text: t("作者") });
     body.push({ type: "text", text: a.au.join(", ") });
-    body.push({ type: "section", text: "摘要" });
+    body.push({ type: "section", text: t("摘要") });
     body.push({ type: "text", text: a.abs });
   }
   const on = favIds.includes(p.id);
   body.push({
     type: "stack",
     items: [
-      { type: "button", text: on ? "取消收藏" : "收藏", disabled: !!busy, onTap() { toggleFav(p); } },
+      { type: "button", text: on ? t("取消收藏") : t("收藏"), disabled: !!busy, onTap() { toggleFav(p); } },
       fullButton(p),
     ],
   });
-  ui.render({ title: "论文", back: true, body }, { keepPage: "paper-" + p.id });
+  ui.render({ title: t("论文"), back: true, body }, { keepPage: "paper-" + p.id });
 }
 
 function fullButton(p) {
-  if (!caps) return { type: "button", text: "读全文（要固件 0.0.18）", primary: true, disabled: true };
+  if (!caps) return { type: "button", text: t("读全文（要固件 0.0.18）"), primary: true, disabled: true };
   const r = kept[p.id];
   const again = r && r.size === fsize && r.dim === DIM && r.got > 0;
-  return { type: "button", text: again ? "接着读（" + (r.i + 1) + " / " + r.n + "）" : "读全文", primary: true, disabled: !!busy, onTap() { openFull(p); } };
+  return { type: "button", text: again ? t("接着读（{i} / {n}）", { i: r.i + 1, n: r.n }) : t("读全文"), primary: true, disabled: !!busy, onTap() { openFull(p); } };
 }
 
 function prepPage() {
-  const body = [{ type: "post", avatar: false, author: "读全文", text: reader.p.t, lines: 3 }];
+  const body = [{ type: "post", avatar: false, author: t("读全文"), text: reader.p.t, lines: 3 }];
   body.push({ type: "text", text: reader.prep });
-  body.push({ type: "text", text: "第一次打开要等宿主排版，十几秒；以后直接打开。下完就不用联网了。" });
-  ui.render({ title: "读全文", back: true, body });
+  body.push({ type: "text", text: t("第一次打开要等宿主排版，十几秒；以后直接打开。下完就不用联网了。") });
+  ui.render({ title: t("读全文"), back: true, body });
 }
 
 function readPage() {
-  const tail = reader.got < reader.n ? "（已下 " + reader.got + "）" : "";
+  const tail = reader.got < reader.n ? t("（已下 {n}）", { n: reader.got }) : "";
   ui.render({
     fullscreen: true,
     body: [
@@ -459,7 +465,7 @@ function readPage() {
         // say so and drop the record so the next open downloads again.
         onError(err) {
           console.log("screen " + reader.i + ": " + err.code + " " + err.message);
-          note = "这一屏打不开（" + err.code + "）";
+          note = t("这一屏打不开（{code}）", { code: err.code });
           const next = { ...kept };
           delete next[reader.p.id];
           setKept(next);
@@ -483,11 +489,11 @@ function readPage() {
 // 工具条：字号、目录、收藏、退出。/ The toolbar: size, contents, favourite and leave.
 function barPage() {
   const p = reader.p;
-  const body = [{ type: "section", text: "第 " + (reader.i + 1) + " / " + reader.n + " 屏" + (reader.got < reader.n ? "，已下 " + reader.got : "") }];
-  body.push({ type: "section", text: "字号（换了要宿主重新排）" });
+  const body = [{ type: "section", text: t("第 {i} / {n} 屏", { i: reader.i + 1, n: reader.n }) + (reader.got < reader.n ? t("，已下 {n}", { n: reader.got }) : "") }];
+  body.push({ type: "section", text: t("字号（换了要宿主重新排）") });
   body.push({
     type: "tabs",
-    items: ["小", "中", "大"],
+    items: [t("小"), t("中"), t("大")],
     value: fsize,
     onChange(i) {
       if (i === fsize) return;
@@ -500,23 +506,23 @@ function barPage() {
   body.push({
     type: "stack",
     items: [
-      { type: "button", text: on ? "取消收藏" : "收藏", onTap() { toggleFav(p); } },
-      { type: "button", text: "退出阅读", onTap() { reader = null; note = ""; draw(); } },
+      { type: "button", text: on ? t("取消收藏") : t("收藏"), onTap() { toggleFav(p); } },
+      { type: "button", text: t("退出阅读"), onTap() { reader = null; note = ""; draw(); } },
     ],
   });
   if (reader.toc.length) {
-    body.push({ type: "section", text: "目录" });
-    for (const t of reader.toc) {
+    body.push({ type: "section", text: t("目录") });
+    for (const e of reader.toc) {
       body.push({
         type: "row",
-        text: (t.l > 1 ? "　" : "") + t.t,
-        value: String(t.i + 1),
+        text: (e.l > 1 ? "　" : "") + e.t,
+        value: String(e.i + 1),
         onTap() {
-          if (t.i >= reader.got) {
-            note = "那里还没下好";
+          if (e.i >= reader.got) {
+            note = t("那里还没下好");
             return draw();
           }
-          reader.i = t.i;
+          reader.i = e.i;
           reader.bar = false;
           note = "";
           saveReading();

@@ -20,6 +20,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { t } from "./i18n.js";
 
 const DISPLAY = ":99";
 const CDP_PORT = 9222;
@@ -137,12 +138,14 @@ export class BrowserService {
 
   // 进登录模式：不开调试端口的普通浏览器打开 url。浏览器正被应用用着时不行。/ Enter login mode: a plain browser without a
   // debugging port opens url. Not while an app holds the browser.
-  async startLogin(app, url) {
-    if (!app || !/^[a-z0-9_.-]{3,64}$/.test(app)) throw Object.assign(new Error("要说明是哪个应用登录"), { code: 400 });
-    if (this.holder) throw Object.assign(new Error(this.holder + " 正在用浏览器，等它用完"), { code: 409 });
-    if (!this.available()) throw Object.assign(new Error("这个宿主镜像里没有浏览器"), { code: 503 });
+  // lang：报错用的语言（面板的）。/ lang: the language for errors (the panel's).
+  async startLogin(app, url, lang = "zh") {
+    if (!app || !/^[a-z0-9_.-]{3,64}$/.test(app)) throw Object.assign(new Error(t(lang, "要说明是哪个应用登录")), { code: 400 });
+    if (this.holder) throw Object.assign(new Error(t(lang, "{app} 正在用浏览器，等它用完", { app: this.holder })), { code: 409 });
+    if (!this.available()) throw Object.assign(new Error(t(lang, "这个宿主镜像里没有浏览器")), { code: 503 });
     const u = new URL(String(url || "about:blank"), "https://x.invalid");
-    if (!["https:", "http:", "about:"].includes(u.protocol)) throw Object.assign(new Error("地址不对"), { code: 400 });
+    if (!["https:", "http:", "about:"].includes(u.protocol)) throw Object.assign(new Error(t(lang, "地址不对")), { code: 400 });
+
     if (this.starting) await this.starting.catch(() => {});
     await this.stopChromium();
     await this.startScreen();

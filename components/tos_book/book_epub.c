@@ -15,6 +15,7 @@
 #include "book_epub.h"
 #include "zip_reader.h"
 #include "book_image.h"
+#include "tos_i18n.h"
 #include "esp_heap_caps.h"
 #include <stdbool.h>
 #include <stdlib.h>
@@ -559,7 +560,7 @@ esp_err_t book_epub_chapter_title(const book_epub_t *book, size_t i, char *buf, 
     if (!book || i >= book->count || !buf || !cap) return ESP_ERR_INVALID_ARG;
     buf[0] = 0;
     if (!book->chapters[i].title) {
-        int n = snprintf(buf, cap, "第 %u 节", (unsigned)i + 1);
+        int n = snprintf(buf, cap, T("第 %u 节"), (unsigned)i + 1);
         return n < 0 || (size_t)n >= cap ? ESP_ERR_INVALID_SIZE : ESP_OK;
     }
     size_t n = strlen(book->chapters[i].title);

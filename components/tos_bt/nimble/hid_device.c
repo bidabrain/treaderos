@@ -35,6 +35,7 @@
 #include "os/os_mbuf.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "tos_i18n.h"
 
 static const char* TAG = "bt_remote";
 
@@ -108,7 +109,7 @@ static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static char s_name[25];
 static char s_peer[18];
 static volatile uint32_t s_passkey;
-static char s_error[64];
+static char s_error[128];
 static uint8_t s_own_type;
 static const key_t_* s_tap_key;
 static uint32_t s_tap_up_at, s_adv_retry_at;
@@ -400,7 +401,7 @@ static int dev_gap_cb(struct ble_gap_event* e, void* arg) {
                                            name_cb, NULL);
                 }
             } else {
-                snprintf(s_error, sizeof(s_error), "配对失败（%d），在对方设备上忘记后再配一次", e->enc_change.status);
+                snprintf(s_error, sizeof(s_error), T("配对失败（%d），在对方设备上忘记后再配一次"), e->enc_change.status);
             }
             return 0;
 

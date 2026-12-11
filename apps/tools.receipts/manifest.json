@@ -2,13 +2,15 @@
   "id": "tools.receipts",
   "name": {
     "zh": "收据夹",
-    "en": "Receipts"
+    "en": "Receipts",
+    "ja": "レシート",
+    "ko": "영수증함"
   },
   "description": {
     "zh": "用手机客户端拍收据、传到自己的宿主（在外面也能传），设备上按月份看、搜索、收藏后离线看，导出到图片文件夹",
     "en": "Photograph receipts with the phone client and send them to your own host from anywhere; browse by month, search, keep favorites offline and export to pictures on the device"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "icon": "scroll",
   "runtime": 1,
   "permissions": [
@@ -49,64 +51,134 @@
     {
       "key": "s1",
       "type": "section",
-      "label": "收据"
+      "label": {
+        "zh": "收据",
+        "en": "Receipts",
+        "ja": "レシート",
+        "ko": "영수증"
+      }
     },
     {
       "key": "keepOriginal",
       "type": "bool",
-      "label": "保留手机拍的原图",
+      "label": {
+        "zh": "保留手机拍的原图",
+        "en": "Keep the phone's original photos",
+        "ja": "スマホで撮った元画像を残す",
+        "ko": "휴대폰 원본 사진 보관"
+      },
       "default": true,
-      "help": "关掉只留处理后的灰度图，省一半以上空间；已经存下的原图不删"
+      "help": {
+        "zh": "关掉只留处理后的灰度图，省一半以上空间；已经存下的原图不删",
+        "en": "When off, only the processed grayscale image is kept, saving over half the space; originals already stored are not deleted",
+        "ja": "オフにすると処理済みのグレースケール画像だけを残し、容量を半分以上節約します。保存済みの元画像は削除しません",
+        "ko": "끄면 처리된 흑백 이미지만 남겨 공간을 절반 이상 아낍니다. 이미 저장된 원본은 지우지 않습니다"
+      }
     },
     {
       "key": "tags",
       "type": "string",
-      "label": "标签（空格隔开）",
+      "label": {
+        "zh": "标签（空格隔开）",
+        "en": "Tags (separated by spaces)",
+        "ja": "タグ（スペース区切り）",
+        "ko": "태그(공백으로 구분)"
+      },
       "default": "买菜 餐饮 医疗 交通 家居 其他"
     },
     {
       "key": "s2",
       "type": "section",
-      "label": "WebDAV 备份"
+      "label": {
+        "zh": "WebDAV 备份",
+        "en": "WebDAV backup",
+        "ja": "WebDAV バックアップ",
+        "ko": "WebDAV 백업"
+      }
     },
     {
       "key": "davUrl",
       "type": "string",
-      "label": "WebDAV 地址（比如 https://dav.jianguoyun.com/dav）",
-      "help": "收据存在这个地址下的 treaderos-receipts 文件夹里"
+      "label": {
+        "zh": "WebDAV 地址（比如 https://dav.jianguoyun.com/dav）",
+        "en": "WebDAV address (e.g. https://dav.jianguoyun.com/dav)",
+        "ja": "WebDAV のアドレス（例：https://dav.jianguoyun.com/dav）",
+        "ko": "WebDAV 주소(예: https://dav.jianguoyun.com/dav)"
+      },
+      "help": {
+        "zh": "收据存在这个地址下的 treaderos-receipts 文件夹里",
+        "en": "Receipts are stored in the treaderos-receipts folder at this address",
+        "ja": "レシートはこのアドレスの treaderos-receipts フォルダーに保存されます",
+        "ko": "영수증은 이 주소의 treaderos-receipts 폴더에 저장됩니다"
+      }
     },
     {
       "key": "davUser",
       "type": "string",
-      "label": "用户名"
+      "label": {
+        "zh": "用户名",
+        "en": "Username",
+        "ja": "ユーザー名",
+        "ko": "사용자 이름"
+      }
     },
     {
       "key": "davPass",
       "type": "secret",
-      "label": "密码（坚果云填应用密码）"
+      "label": {
+        "zh": "密码（坚果云填应用密码）",
+        "en": "Password (for Jianguoyun, use an app password)",
+        "ja": "パスワード（Jianguoyun はアプリパスワード）",
+        "ko": "비밀번호(Jianguoyun은 앱 비밀번호)"
+      }
     },
     {
       "key": "davOrig",
       "type": "bool",
-      "label": "备份也带原图",
+      "label": {
+        "zh": "备份也带原图",
+        "en": "Include originals in backups",
+        "ja": "バックアップに元画像も含める",
+        "ko": "백업에 원본도 포함"
+      },
       "default": false
     },
     {
       "key": "davAuto",
       "type": "bool",
-      "label": "每天自动备份",
+      "label": {
+        "zh": "每天自动备份",
+        "en": "Back up automatically every day",
+        "ja": "毎日自動でバックアップ",
+        "ko": "매일 자동 백업"
+      },
       "default": true
     },
     {
       "key": "s3",
       "type": "section",
-      "label": "连接手机"
+      "label": {
+        "zh": "连接手机",
+        "en": "Connect a phone",
+        "ja": "スマホを接続",
+        "ko": "휴대폰 연결"
+      }
     },
     {
       "key": "publicUrl",
       "type": "string",
-      "label": "宿主的外网地址（可不填）",
-      "help": "不填时用设备经外网连宿主时见到的地址；隧道地址会变的话在这里填固定的"
+      "label": {
+        "zh": "宿主的外网地址（可不填）",
+        "en": "Host's public address (optional)",
+        "ja": "ホストの外部アドレス（任意）",
+        "ko": "호스트 외부 주소(선택)"
+      },
+      "help": {
+        "zh": "不填时用设备经外网连宿主时见到的地址；隧道地址会变的话在这里填固定的",
+        "en": "If empty, the address the device saw when reaching the host from outside is used; if your tunnel address changes, enter a fixed one here",
+        "ja": "空欄の場合は、デバイスが外部からホストに接続したときのアドレスを使います。トンネルのアドレスが変わる場合は固定のアドレスを入力してください",
+        "ko": "비워 두면 기기가 외부에서 호스트에 연결할 때 본 주소를 씁니다. 터널 주소가 바뀐다면 여기에 고정 주소를 입력하세요"
+      }
     }
   ],
   "panel": {
