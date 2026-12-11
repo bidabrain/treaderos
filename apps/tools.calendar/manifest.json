@@ -1,0 +1,49 @@
+{
+  "id": "tools.calendar",
+  "name": { "zh": "日历", "en": "Calendar" },
+  "description": {
+    "zh": "订阅 Google、iCloud 等日历的 ICS 地址，宿主定时拉取并展开重复日程，设备上按月历或列表看，离线也能看；还能记只存在设备上的本地日程",
+    "en": "Read-only ICS calendars (Google, iCloud…) pulled by the host, shown as a month grid or a list, offline too, plus local events kept on the device"
+  },
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "runtime": 2,
+  "permissions": ["storage", "remote"],
+  "memory": "1.5M",
+  "remote": {
+    "functions": ["range"]
+  },
+  "server": {
+    "hosts": ["calendar.google.com", "icloud.com"],
+    "settingHosts": ["ics1", "ics2", "ics3", "ics4"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": "日历订阅（ICS 地址）" },
+    { "key": "ics1", "type": "string", "label": "日历 1 地址", "help": "Google：日历设置 › 集成日历 › “iCal 格式的私密地址”；iCloud：把日历设为公开日历后复制链接，webcal:// 开头也行" },
+    { "key": "name1", "type": "string", "label": "日历 1 名字", "default": "日历 1" },
+    { "key": "ics2", "type": "string", "label": "日历 2 地址" },
+    { "key": "name2", "type": "string", "label": "日历 2 名字", "default": "日历 2" },
+    { "key": "ics3", "type": "string", "label": "日历 3 地址" },
+    { "key": "name3", "type": "string", "label": "日历 3 名字", "default": "日历 3" },
+    { "key": "ics4", "type": "string", "label": "日历 4 地址" },
+    { "key": "name4", "type": "string", "label": "日历 4 名字", "default": "日历 4" },
+    { "key": "s2", "type": "section", "label": "显示" },
+    { "key": "tz", "type": "string", "label": "时区", "default": "Asia/Seoul", "help": "IANA 时区名，比如 Asia/Shanghai、Asia/Seoul；日程按这个时区显示" },
+    {
+      "key": "weekStart",
+      "type": "select",
+      "label": "每周从哪天开始",
+      "options": [{ "value": "1", "label": "周一" }, { "value": "0", "label": "周日" }],
+      "default": "1"
+    },
+    { "key": "s3", "type": "section", "label": "同步" },
+    { "key": "auto", "type": "bool", "label": "宿主定时拉取", "default": true },
+    { "key": "everyMin", "type": "number", "label": "拉取间隔（分钟）", "default": 30, "min": 10, "max": 1440 }
+  ],
+  "panel": {
+    "functions": ["refreshAll"]
+  },
+  "schedule": [
+    { "fn": "refreshAll", "label": "拉取日历", "every": "everyMin", "on": "auto" }
+  ]
+}

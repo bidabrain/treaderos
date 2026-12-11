@@ -235,6 +235,12 @@ static const char* weather_host(const char* path) {
                "{\"date\":\"2026-12-04\",\"label\":\"周五\",\"max\":2,\"min\":-3,\"rain\":60,\"sunrise\":\"\",\"sunset\":\"\",\"icon\":\"snow\",\"text\":\"小雪\"}]}}";
     return NULL;
 }
+// 日历用的宿主回答：2026 年 12 月的月历（apps/tools.calendar/server.js 用测试 ICS 算出来的）。/ Host answer for
+// the calendar app: the December 2026 grid (computed by apps/tools.calendar/server.js from a test ICS).
+static const char* calendar_host(const char* path) {
+    if (strstr(path, "/call/range")) return "{\"result\":{\"from\":\"2026-11-30\",\"to\":\"2027-01-10\",\"today\":\"2026-12-11\",\"weekStart\":1,\"cals\":[{\"n\":1,\"name\":\"Google\"}],\"events\":[{\"id\":\"daily-old|2026-12-01T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-02\",\"st\":\"07:00\",\"ed\":\"2026-12-02\",\"et\":\"08:00\"},{\"id\":\"weekly1|2026-12-03T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-04\",\"st\":\"10:00\",\"ed\":\"2026-12-04\",\"et\":\"11:00\"},{\"id\":\"daily-old|2026-12-05T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-06\",\"st\":\"07:00\",\"ed\":\"2026-12-06\",\"et\":\"08:00\"},{\"id\":\"daily-old|2026-12-08T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-09\",\"st\":\"07:00\",\"ed\":\"2026-12-09\",\"et\":\"08:00\"},{\"id\":\"utc1|2026-12-11T15:00:00Z\",\"c\":1,\"title\":\"Zoom\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-12\",\"st\":\"00:00\",\"ed\":\"2026-12-12\",\"et\":\"01:00\"},{\"id\":\"daily-old|2026-12-12T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-13\",\"st\":\"07:00\",\"ed\":\"2026-12-13\",\"et\":\"08:00\"},{\"id\":\"x1|2026-12-15\",\"c\":1,\"title\":\"KIAS 续签材料截止\",\"loc\":\"\",\"note\":\"\",\"allday\":true,\"sd\":\"2026-12-15\",\"ed\":\"2026-12-15\",\"st\":\"\",\"et\":\"\"},{\"id\":\"x2|2026-12-15T01:00:00Z\",\"c\":1,\"title\":\"和 Isaac 讨论 filament\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-15\",\"st\":\"10:00\",\"ed\":\"2026-12-15\",\"et\":\"11:00\"},{\"id\":\"x3|2026-12-15T10:00:00Z\",\"c\":1,\"title\":\"踢球\",\"loc\":\"清凉里体育场\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-15\",\"st\":\"19:00\",\"ed\":\"2026-12-15\",\"et\":\"21:00\"},{\"id\":\"daily-old|2026-12-15T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-16\",\"st\":\"07:00\",\"ed\":\"2026-12-16\",\"et\":\"08:00\"},{\"id\":\"weekly1|2026-12-17T22:00:00\",\"c\":1,\"title\":\"组会（改时间）\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-18\",\"st\":\"12:00\",\"ed\":\"2026-12-18\",\"et\":\"13:00\"},{\"id\":\"daily-old|2026-12-19T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-20\",\"st\":\"07:00\",\"ed\":\"2026-12-20\",\"et\":\"08:00\"},{\"id\":\"daily-old|2026-12-22T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-23\",\"st\":\"07:00\",\"ed\":\"2026-12-23\",\"et\":\"08:00\"},{\"id\":\"allday|2026-12-24\",\"c\":1,\"title\":\"圣诞假期\",\"loc\":\"\",\"note\":\"\",\"allday\":true,\"sd\":\"2026-12-24\",\"ed\":\"2026-12-26\",\"st\":\"\",\"et\":\"\"},{\"id\":\"weekly1|2026-12-24T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-25\",\"st\":\"10:00\",\"ed\":\"2026-12-25\",\"et\":\"11:00\"},{\"id\":\"daily-old|2026-12-26T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-27\",\"st\":\"07:00\",\"ed\":\"2026-12-27\",\"et\":\"08:00\"},{\"id\":\"x4|2026-12-30\",\"c\":1,\"title\":\"回上海\",\"loc\":\"\",\"note\":\"\",\"allday\":true,\"sd\":\"2026-12-30\",\"ed\":\"2027-01-02\",\"st\":\"\",\"et\":\"\"},{\"id\":\"daily-old|2026-12-29T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2026-12-30\",\"st\":\"07:00\",\"ed\":\"2026-12-30\",\"et\":\"08:00\"},{\"id\":\"weekly1|2026-12-31T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-01\",\"st\":\"10:00\",\"ed\":\"2027-01-01\",\"et\":\"11:00\"},{\"id\":\"daily-old|2027-01-02T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-03\",\"st\":\"07:00\",\"ed\":\"2027-01-03\",\"et\":\"08:00\"},{\"id\":\"daily-old|2027-01-05T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-06\",\"st\":\"07:00\",\"ed\":\"2027-01-06\",\"et\":\"08:00\"},{\"id\":\"weekly1|2027-01-07T20:00:00\",\"c\":1,\"title\":\"组会\",\"loc\":\"KIAS 1층\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-08\",\"st\":\"10:00\",\"ed\":\"2027-01-08\",\"et\":\"11:00\"},{\"id\":\"daily-old|2027-01-09T22:00:00Z\",\"c\":1,\"title\":\"每天跑步\",\"loc\":\"\",\"note\":\"\",\"allday\":false,\"sd\":\"2027-01-10\",\"st\":\"07:00\",\"ed\":\"2027-01-10\",\"et\":\"08:00\"}],\"warn\":[],\"at\":0}}";
+    return NULL;
+}
 // 航班用的宿主回答：一班已起飞的航班（机场名故意长，看截短）。/ Host answer for the flights app: one departed flight
 // (airport names deliberately long to exercise shortening).
 static const char* flight_host(const char* path) {
@@ -2246,6 +2252,72 @@ int main(int argc, char** argv) {
         g_net_answer = NULL;
     }
 
+    // 日历：月历画布、点一天看日程、列表、本地日程。/ Calendar: the month canvas, a day's events, the list and a local
+    // event.
+    {
+        put_inbox("tools.calendar-current.tpk");
+        launcher();
+        g_net_answer = calendar_host;
+        open_app("tools.calendar");
+        settle_net();
+        settle_net();
+        shot("calendar_month");
+        check("the calendar opens", on("tools.calendar") && tos_ui_has_text("圣诞假期"));
+        int cx = 0, cy = 0, cw = 0, ch = 0;
+        check("the month canvas is laid out", tos_ui_canvas_rect(&cx, &cy, &cw, &ch) && cw == 616);
+        // 12 月 15 日：周一开头，第 3 行第 2 列。/ December 15: rows start on Monday, row 3 column 2.
+        tos_ui_press(cx + 1 * 88 + 40, cy + 40 + 2 * 132 + 60);
+        tos_present_t o;
+        tos_js_event(tos_ui_release(true, &o));
+        pump();
+        shot("calendar_day");
+        check("tapping a day lists its events", tos_ui_has_text("踢球") && tos_ui_has_text("和 Isaac 讨论 filament"));
+        tap_text("踢球");
+        pump();
+        shot("calendar_detail");
+        check("the detail shows the place", tos_ui_has_text("清凉里体育场"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("列表");
+        settle_net();
+        shot("calendar_list");
+        check("the list shows the coming days", tos_ui_has_text("KIAS 续签材料截止") && tos_ui_has_text("Zoom"));
+        // 第一次新建本地日程先说明只存在设备上、不同步。/ The first local event first explains it stays on the device,
+        // unsynced.
+        tap_text("新建");
+        pump();
+        shot("calendar_local_note");
+        check("a first local event says it is not synced", tos_ui_has_text("只记在这台设备上") && tos_ui_has_text("知道了"));
+        tap_text("取消");
+        pump();
+        check("cancel closes the note", !tos_ui_has_text("知道了"));
+        // 知道了以后记一条（今天，全天）：列表里带 ☆ 和“本地 · 不同步”，月历格子里也带 ☆。/ After "got it", add one
+        // (today, all day): the list shows ☆ and "本地 · 不同步", and so does the month cell.
+        tap_text("新建");
+        pump();
+        tap_text("知道了");
+        pump();
+        check("got it opens the keyboard", tos_ui_kbd_active());
+        type_keys("abc");
+        if (!tos_ui_kbd_text()[0]) type_keys("\x01");
+        type_keys("\n");
+        pump();
+        check("then the date keyboard", tos_ui_kbd_active());
+        type_keys("\n");
+        pump();
+        shot("calendar_list_local");
+        check("the list marks the local event", tos_ui_has_text("☆ ") && tos_ui_has_text("本地 · 不同步"));
+        tap_text("月历");
+        settle_net();
+        shot("calendar_month_local");
+        check("the month cell marks it too", tos_ui_has_text("☆"));
+        tap_text("列表");
+        settle_net();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+    }
     // 天气：搜索地点保存，新固件用包里的天气图（app: 路径换成应用的代码目录），老固件换成纯文字；切换页能看到地点。
     // 豆瓣影视：电影和剧集的分段、详情、影评、想看、搜索（仓库样例，占位海报）。/ Douban Movies & TV: film and
     // series segments, details, a review, the watch list and search (repository samples, placeholder posters).
