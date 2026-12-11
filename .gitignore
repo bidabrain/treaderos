@@ -13,3 +13,5 @@ docs/local/
 !sdcard/ime/*.bin
 # 自己本地做的应用，不上传 GitHub。/ Apps made locally for yourself; never pushed to GitHub.
 local_app/
+# PDF 阅读随包的 pdf.js 分块（见 tools/pdfjs_bundle.py）。/ The PDF Reader's chunked pdf.js (see tools/pdfjs_bundle.py).
+!apps/tools.pdf/pdfjs/*.bin
