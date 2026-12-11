@@ -194,7 +194,7 @@ pairing.
 
 “番茄书库”应用（`apps/tomato.books`）要一个 [Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader)。两种用法：
 
-- **跟宿主一起起**（默认）：`.env` 里有 `COMPOSE_PROFILES=tomato`（例子里默认就有；以前照旧例子建的 `.env` 没有这行，要自己加），再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。下载器默认跟官方最新版，升级宿主时的 `docker compose pull` 会一起更新它；想固定版本，在 `.env` 里写 `DOWNLOADER_VERSION=v2.5.1-musl` 这样的标签。
+- **跟宿主一起起**（默认）：`.env` 里有 `COMPOSE_PROFILES=tomato`（例子里默认就有；以前照旧例子建的 `.env` 没有这行，要自己加），再 `docker compose up -d`，会顺带拉官方镜像。下载器只在 compose 内部网络里，不对外开端口；书存在 `data/tomato/books`。应用设置里的地址默认就是 `http://tomato-downloader:18423`，不用改。下载器默认跟官方最新版，升级宿主时的 `docker compose pull` 会一起更新它；想固定版本，在 `.env` 里写 `DOWNLOADER_VERSION=v2.5.1-musl` 这样的标签。下载器和宿主用同一个用户（`PUID:PGID`）跑：新版下载器要求 `config.yml` 的属主就是运行它的用户，以前的 compose 用 root 跑，升级后会一直重启、日志里是 “config permissions do not match the private policy”，应用提示“找不到番茄下载器”。换成新的 `docker-compose.yml`（或者给 `tomato-downloader` 加一行 `user: "1000:1000"`）再 `docker compose up -d` 就好。
 - **用已有的**：比如 Treader 那套番茄服务器，就把 `.env` 里的 `COMPOSE_PROFILES=tomato` 删掉。在面板“应用 › 番茄书库 › 设置”里把地址改成它的地址（连 Treader 的 hub 就再填 hub 的密码）。这样 Treader、安卓 App 和 TreaderOS 共用一个书库。下载器 2.5 起只认白名单里的主机名：地址用 IP 不用管；用主机名或域名的，要在下载器的 `TOMATO_WEB_ALLOWED_HOSTS` 里加上它（不带端口），否则应用会提示“番茄下载器不认这个地址”。
 
 The Tomato app (`apps/tomato.books`) needs a Tomato-Novel-Downloader. Either start one with the host (the default):
@@ -209,6 +209,10 @@ Treader's hub) under Apps › Tomato › Settings in the panel, so Treader, the 
 library. From 2.5 the downloader accepts only listed host names: an IP address needs nothing, but a host or domain
 name must be added to the downloader's `TOMATO_WEB_ALLOWED_HOSTS` (without the port), or the app reports that the
 downloader does not accept the address.
+The downloader runs as the same user as the host (`PUID:PGID`): newer downloaders require `config.yml` to belong to
+the user running them, so under the older compose, which ran it as root, an upgrade leaves it restarting with "config
+permissions do not match the private policy" and the app reports that it cannot find the downloader. Use the new
+`docker-compose.yml` (or add `user: "1000:1000"` to `tomato-downloader`) and run `docker compose up -d`.
 
 ## 共享浏览器和远程画面 / Shared browser and remote screen
 

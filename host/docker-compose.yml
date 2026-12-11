@@ -51,6 +51,14 @@ services:
     container_name: treaderos-tomato
     profiles: ["tomato"]
     restart: unless-stopped
+    # 和宿主用同一个用户：宿主启动时把 ./data（连 data/tomato）的属主改成 PUID:PGID，下载器新版又要求配置文件的
+    # 属主就是运行它的用户，用 root 跑会报“config permissions do not match the private policy”起不来。等宿主先起来
+    # 改好属主再起。/ The same user as the host: the host hands ./data (data/tomato included) to PUID:PGID on start,
+    # and newer downloaders require config.yml to belong to the user running them, so as root they stop with "config
+    # permissions do not match the private policy". Start after the host has fixed ownership.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    depends_on:
+      - host
     # 书存在 /data/books（宿主机 data/tomato/books）。/ Books go to /data/books (data/tomato/books on the NAS).
     working_dir: /data/books
     command: ["--server", "--data-dir", "/data"]
