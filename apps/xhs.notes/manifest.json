@@ -5,7 +5,7 @@
     "en": "Xiaohongshu"
   },
   "description": { "zh": "小红书关注和推荐，一屏一张看图，正文和评论", "en": "Xiaohongshu following and recommendations, one picture per screen, text and comments" },
-  "version": "0.3.22",
+  "version": "0.3.23",
   "icon": "xhs",
   "runtime": 1,
   "permissions": [
@@ -115,6 +115,13 @@
       "label": "每天最多请求几次",
       "default": 200,
       "min": 10
+    },
+    {
+      "key": "retryHours",
+      "type": "number",
+      "label": "碰到验证暂停后，几小时后自动再试一次（0 = 不自动，等人点继续）",
+      "default": 6,
+      "min": 0
     },
     {
       "key": "s3",

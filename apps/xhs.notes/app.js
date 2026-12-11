@@ -497,7 +497,12 @@ function listPage() {
     },
   });
   if (status && status.paused) {
-    body.push({ type: "text", text: "已暂停：" + status.paused + "。在宿主面板“远程画面”里处理好，再点继续。" });
+    // 宿主会在 retryAt 自己再试一次（宿主设置“暂停后几小时自动再试”）。/ The host retries by itself at retryAt.
+    const h = status.retryAt ? Math.max(1, Math.ceil((status.retryAt - Date.now()) / 3600000)) : 0;
+    body.push({
+      type: "text",
+      text: "已暂停：" + status.paused + "。在宿主面板“远程画面”里处理好，再点继续" + (h ? "；不点的话约 " + h + " 小时后自动再试" : "") + "。",
+    });
     body.push({ type: "button", text: "继续", primary: true, onTap: resume });
   }
   if (busy) body.push({ type: "text", text: busy });

@@ -32,10 +32,11 @@ const CFG = {
   maxImages: 18,
   keep: 300,
   comments: 20,
+  retryHours: 6,
 };
 // 设置里能改的数值（manifest 的 settings 同名）；每次调用先读一遍。/ Numbers adjustable in settings (same keys in
 // the manifest's settings); read at the start of every call.
-const TUNABLE = ["everyMin", "gapMin", "gapMax", "perCreator", "dailyCap", "recCacheMin", "recMax", "recDailyCap", "maxImages", "keep"];
+const TUNABLE = ["everyMin", "gapMin", "gapMax", "perCreator", "dailyCap", "recCacheMin", "recMax", "recDailyCap", "maxImages", "keep", "retryHours"];
 function useSettings(ctx) {
   const s = (ctx.settings && ctx.settings()) || {};
   for (const k of TUNABLE) {
@@ -135,6 +136,7 @@ async function guarded(ctx, st, fn) {
     const msg = String(e.message || e);
     if (e instanceof Pause || PAUSE_WORDS.some((w) => msg.includes(w))) {
       st.paused = msg.slice(0, 120);
+      st.pausedAt = Date.now();
       await save(ctx, st);
       ctx.browser.needHuman("小红书需要处理：" + st.paused + "。在远程画面里登录或过验证，好了在设备上点“继续”。", {
         loginUrl: BASE + "/explore",
@@ -143,6 +145,29 @@ async function guarded(ctx, st, fn) {
     }
     throw e;
   }
+}
+
+// 暂停够 retryHours 小时就自己再试一次（0 = 只等人点继续）：清掉暂停接着拉，还被拦就又暂停、再等这么久。没记暂停时间
+// 的老状态从现在开始算。/ After retryHours of pause, try once more by itself (0 = wait for a person): the pause is
+// cleared and pulling goes on; if it is blocked again it pauses and waits as long again. An old state without a pause
+// time starts counting now.
+async function autoResume(ctx, st) {
+  if (!st.paused || !(CFG.retryHours > 0)) return;
+  if (!st.pausedAt) {
+    st.pausedAt = Date.now();
+    await save(ctx, st);
+    return;
+  }
+  if (Date.now() - st.pausedAt < CFG.retryHours * 3600000) return;
+  console.log("xhs: paused " + CFG.retryHours + " h (" + st.paused + "), trying again");
+  st.paused = "";
+  st.pausedAt = 0;
+  await save(ctx, st);
+  ctx.browser.done();
+}
+
+function retryAt(st) {
+  return st.paused && CFG.retryHours > 0 && st.pausedAt ? st.pausedAt + CFG.retryHours * 3600000 : 0;
 }
 
 function noteOf(item, source) {
@@ -367,6 +392,8 @@ export async function status(ctx) {
   const left = st.count.day === today() ? CFG.dailyCap - st.count.total : CFG.dailyCap;
   return {
     paused: st.paused || "",
+    // 暂停时什么时候自己再试（0 = 不自动）。/ When a pause retries by itself (0 = never).
+    retryAt: retryAt(st),
     creators: (await creators(ctx)).length,
     lastRound: st.lastRound || 0,
     nextRound: st.lastRound ? st.lastRound + CFG.intervalMin * 60000 : 0,
@@ -402,6 +429,7 @@ export async function feed(ctx, { seg = "follow", limit = 40, before = "" } = {}
 export async function refresh(ctx, { seg = "follow" } = {}) {
   useSettings(ctx);
   const st = await load(ctx);
+  await autoResume(ctx, st);
   if (st.paused) return { started: false, message: "已暂停：" + st.paused };
   if (seg === "rec") {
     if (st.recAt && Date.now() - st.recAt < CFG.recCacheMin * 60000) return { started: false, message: "推荐刚刷过，" + CFG.recCacheMin + " 分钟内给的是同一批" };
@@ -495,6 +523,7 @@ export async function release(ctx, { id } = {}) {
 export async function resume(ctx) {
   const st = await load(ctx);
   st.paused = "";
+  st.pausedAt = 0;
   await save(ctx, st);
   ctx.browser.done();
   return { ok: true };
@@ -508,6 +537,7 @@ export async function resume(ctx) {
 export async function pull(ctx) {
   useSettings(ctx);
   const st = await load(ctx);
+  await autoResume(ctx, st);
   if (st.paused) return { started: false, message: "已暂停：" + st.paused };
   const list = await creators(ctx);
   if (!list.length) return { started: false, message: "还没有关注的作者" };
@@ -575,6 +605,7 @@ export async function importCookies(ctx, { values } = {}) {
   const st = await load(ctx);
   if (st.paused && /没登录/.test(st.paused)) {
     st.paused = "";
+    st.pausedAt = 0;
     await save(ctx, st);
     ctx.browser.done();
   }
@@ -589,7 +620,11 @@ export async function panel(ctx) {
   const blocks = [];
   blocks.push({ type: "section", text: "登录" });
   if (st.paused) {
-    blocks.push({ type: "notice", text: "已暂停：" + st.paused + "。在远程画面里登录或过验证后点“继续”。" });
+    const at = retryAt(st);
+    blocks.push({
+      type: "notice",
+      text: "已暂停：" + st.paused + "。在远程画面里登录或过验证后点“继续”" + (at ? "；不点的话 " + when(at) + " 自动再试一次" : "") + "。",
+    });
     blocks.push({ type: "button", text: "继续", primary: true, fn: "resume" });
   }
   blocks.push({

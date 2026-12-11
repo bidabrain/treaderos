@@ -122,6 +122,20 @@ test("xiaohongshu: follow round, recommendations, details, images, pause and lim
   assert.equal(f.human().loginUrl, "https://www.xiaohongshu.com/explore");
   assert.match((await xhs.status(f.ctx)).paused, /没登录/);
   assert.equal((await xhs.refresh(f.ctx, { seg: "rec" })).started, false);
+  assert.ok((await xhs.status(f.ctx)).retryAt > Date.now(), "a pause says when it retries");
+  // 没到时间，定时拉取不动。/ Before the retry time the scheduled pull stays put.
+  assert.match((await xhs.pull(f.ctx)).message, /已暂停/);
+  // 暂停够 6 小时：定时拉取自己清掉暂停再试一次。/ After 6 hours of pause the scheduled pull clears it and tries again.
+  const st = await f.ctx.kv.get("state");
+  st.pausedAt = Date.now() - 6 * 3600 * 1000 - 1000;
+  await f.ctx.kv.set("state", st);
+  const retry = await xhs.pull(f.ctx);
+  assert.notEqual(retry.message && /已暂停/.test(retry.message), true, "the pause is lifted for the retry");
+  assert.equal(f.human(), null);
+  await Promise.all(f.tasks);
+  // 还没登录：又暂停，从现在再等 6 小时。/ Still signed out: paused again, waiting another 6 hours from now.
+  assert.match((await xhs.status(f.ctx)).paused, /没登录|暂停|登录/);
+  assert.ok((await xhs.status(f.ctx)).retryAt > Date.now() + 5 * 3600 * 1000);
   await xhs.resume(f.ctx);
   assert.equal((await xhs.status(f.ctx)).paused, "");
   assert.equal(f.human(), null);
