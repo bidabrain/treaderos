@@ -4134,8 +4134,10 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
             return JS_ThrowTypeError(c, "folders[%d].exts: extensions like \".txt\"", (int)i);
         }
         snprintf(d->exts, sizeof(d->exts), "%s", list);
-        // 图片默认在手机上先缩小转灰度（convert: false 关掉，传原图）。/ Pictures are shrunk and grayed on the phone by
-        // default (convert: false turns it off and sends originals).
+        // 收图片的目录默认在手机上先缩小转灰度（convert: false 关掉，传原图）；不收图片的目录默认不转，网页也就不加
+        // image/*（否则安卓浏览器直接打开相册选不了 .tpk 这类文件）。/ Folders taking pictures shrink and gray them on the
+        // phone by default (convert: false sends originals); other folders default to off, so the page adds no image/*
+        // (which makes Android browsers open the photo picker and hides files like .tpk).
         {
             JSValue fo = JS_GetPropertyUint32(c, fl, (uint32_t)i);
             JSValue cv = JS_GetPropertyStr(c, fo, "convert");

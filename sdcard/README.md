@@ -46,7 +46,7 @@ TF 卡根目录/
 ## 来源和许可 / Sources and licences
 
 - 字体：固件内置思源宋体（Noto Serif CJK SC）常用字版本，SIL Open Font License 1.1；卡上 `fonts/` 默认不放字体。/ Fonts: the firmware carries a common-character Noto Serif CJK SC (SIL OFL 1.1); `fonts/` on the card is empty by default.
-- `ime/pinyin-v1.bin`：由 jieba 0.42.1 和 pypinyin 0.55.0（都是 MIT）生成，见 `ime/NOTICE.txt` 和 `ime/licenses/`；和 Treader 用的是同一份。/ Generated from jieba 0.42.1 and pypinyin 0.55.0 (both MIT); see `ime/NOTICE.txt` and `ime/licenses/`; the same file Treader uses.
+- `ime/pinyin-v1.bin`：由 jieba 0.42.1 和 pypinyin 0.55.0（都是 MIT）生成，另外补了常用口语异读（如“谁” shei），见 `ime/NOTICE.txt` 和 `ime/licenses/`；生成脚本是 `tools/ime/build_pico_ime_dictionary.py`。/ Generated from jieba 0.42.1 and pypinyin 0.55.0 (both MIT), plus common spoken readings (such as 谁 shei); see `ime/NOTICE.txt` and `ime/licenses/`; built by `tools/ime/build_pico_ime_dictionary.py`.
 - `Apps/.inbox/*.tpk`：本仓库 `apps/` 里的书架、漫画、图库、待办，改了以后重新打包 / Books, Comics, Gallery and To-do from `apps/`; repack after changing them:
 
 ```

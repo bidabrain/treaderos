@@ -63,18 +63,12 @@ async function load() {
   render();
 }
 
-// 与 C 侧 xfer_exts_have_picture 保持一致：只有这些扩展名才该追加 image/*。
-// Keep in sync with xfer_exts_have_picture on the C side.
-const PIC_EXTS = [".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp"];
-
 function render() {
-const t = info.targets.find((x) => x.key === cur);
+  const t = info.targets.find((x) => x.key === cur);
   [...$("tabs").children].forEach((b, i) => (b.className = info.targets[i].key === cur ? "on" : ""));
   // 要转图的目录也收手机相册里的 HEIC、WebP 这类，先在手机上转成 JPEG。/ Folders that convert pictures also take
   // HEIC, WebP and the like from the phone's album, converted to JPEG on the phone first.
-  const exts = t.exts.split(" ");
-$("file").accept = exts.join(",") +
-    (t.convert && exts.some((e) => PIC_EXTS.includes(e)) ? ",image/*" : "");
+  $("file").accept = t.exts.split(" ").join(",") + (t.convert ? ",image/*" : "");
   $("pick").textContent = "点这里选" + t.label + "（" + t.exts.split(" ").join(" ") + "）";
   $("list").innerHTML = t.files.length ? "" : "<li><span>还没有文件</span><span></span></li>";
   for (const f of t.files.sort((a, b) => a.name.localeCompare(b.name))) {
