@@ -477,6 +477,66 @@ When the network fails the device looks for an offline save covering the positio
 only then reports the error. A display-size change breaks the picture size: recent screens are deleted when the app
 opens and offline saves are marked to be saved again.
 
+### 7.8.6 PDF 阅读 / PDF Reader
+
+`apps/tools.pdf`，独立的 tpk（runtime 3）。设备画不了 PDF（固件里没有 PDF 渲染器，flash 和内存也放不下），所以由宿主画：宿主用自己的浏览器跑 pdf.js（随应用带着：legacy 构建、CMap、标准字体、JPX / JBIG2 解码，Apache-2.0，许可证在 `pdfjs/LICENSES/`。这些文件由 `tools/pdfjs_bundle.py` 拼成一个 gzip 归档、切成不超过 240 KB 的 `pdfjs/part-NN.bin`，宿主第一次用时拼回来解开：设备装应用时要把包里每个文件整块解出来算哈希，1.3 MB 的 worker 在 PSRAM 碎了时分配不到，装不上），设备只下画好的屏。浏览器打开的是一个假网址上的空白页，pdf.js、字体表和 PDF 本身都由 `page.route` 从应用包和宿主文件里给，不上网；pdf.js 在主线程里跑（不开 Worker，所有请求都经过 `page.route`），PDF 按需一段一段读（`PDFDataRangeTransport`），大文件不用整个送进浏览器。安卓宿主的 WebView 也经 CDP 用同一套。
+
+PDF 怎么进来：设备上点“上传”，宿主给一个一次性上传链接（`ctx.upload`，30 分钟、只收 `.pdf`、大小上限在设置里），设备同时显示二维码和完整网址，手机扫码、电脑浏览器打开都能传。设备不能把卡上的文件传给宿主，所以卡上已有的 PDF 用不了。宿主收到后查文件头、按内容去重（编号是 SHA-1 前 16 位），存到 `files/pdf/<编号>.pdf`，后台读一遍：页数、两层目录，再从均匀挑的最多 12 页定整本的左右裁切（各页有字范围靠外 15% 处那一页，加 1% 余量）和分栏位置（每页在中间 35%–65% 找最宽的无墨竖条投一票，单栏页不投，取中位数）。
+
+三种显示方式：
+- **整页**：裁掉白边，一页缩进一屏，居中。幻灯片、扫描件、图多的。
+- **按屏宽**：裁掉左右白边按屏宽放大，整本接成一长条（页和页之间一条浅灰虚线），在空白行处分屏（从一屏高往上找到 60%，找不到硬切），一屏开头的空白不要。论文、正文多的。
+- **双栏**：每页从分栏处切成左右两栏，各按屏宽放大，先左后右接进长条。双栏论文。
+
+宿主按“哪本 + 显示方式 + 屏幕大小”各画一份，存成 `files/r/<键>/00000.tfrm …`（每屏一张独立关键帧），画完写 `meta.json`（屏数、每页开头在第几屏，空白页指向下一页）。第一次打开时才画，一批 6 页地占用浏览器（别的应用不用等太久），画好一屏设备就能取一屏。墨水屏上细字发灰，所以中间调压暗一点（纯白不动）。排好的总量超过设置里的上限（默认 1 GB）就从最久没打开的删，原始 PDF 不删，再打开重画；只有手动删（设备上“宿主上也删”或宿主面板）才删原始 PDF。
+
+设备：列表是宿主上的 PDF（最近读过或传上来的在前），离线时只列卡上有的。打开时下到 `data:docs/<编号>/`，从读到的那一屏开始下（那里还没画好就等），要读的那屏和下一屏到了就能读，其余在阅读页上接着下。下好的屏记成区间表，翻到没下好的地方会提示。工具条：显示方式（换了整本删掉按新方式重下，“保留”照旧）、跳页、保留在卡上、目录、删除（只删卡上的，或宿主上也删）。卡上自动留最近读过的 5 本，多了删最久没读的那本；“保留在卡上”的不自动删。显示大小变了，自动留的直接删，保留的标“要重新下载”。阅读位置存在设备上（屏号、页号、显示方式、屏幕大小、时间），离开阅读页时和刷新列表时交给宿主；宿主上的比设备上的新（别的设备读过）就按宿主的页开始。
+
+PDF Reader: a standalone tpk (runtime 3). The device cannot draw PDFs (the firmware has no PDF renderer and lacks the
+flash and memory for one), so the host draws them: its browser runs pdf.js (shipped with the app: the legacy build, CMaps,
+standard fonts and JPX / JBIG2 decoders, Apache-2.0, licences in `pdfjs/LICENSES/`; `tools/pdfjs_bundle.py` joins them
+into one gzip archive cut into `pdfjs/part-NN.bin` pieces of at most 240 KB that the host joins and unpacks on first
+use, because the device extracts every file whole to hash it when installing and the 1.3 MB worker fails to allocate
+in fragmented PSRAM) and the device only downloads finished screens. The browser opens a blank page on a fake address and
+`page.route` serves pdf.js, its font tables and the PDF from the app package and the host's files, offline; pdf.js runs
+in the main thread (no Worker, so every request goes through `page.route`) and reads the PDF piece by piece on demand
+(`PDFDataRangeTransport`), so large files never go into the browser whole. The Android host's WebView works the same
+way over CDP.
+
+Getting PDFs in: "上传" on the device asks the host for a one-time upload link (`ctx.upload`, 30 minutes, `.pdf` only,
+size cap in the settings); the device shows the QR code and the full address, so a phone can scan it and a computer
+browser can open it. The device cannot send card files to the host, so PDFs already on the card are not usable. The
+host checks the header, deduplicates by content (the id is the first 16 hex digits of SHA-1), keeps the file at
+`files/pdf/<id>.pdf` and takes a first look in the background: the page count, a two-level outline, and from up to 12
+evenly spread pages the document's left/right crop (the page 15% in from the outside, plus 1%) and column gutter (each
+page votes for the widest ink-free band in the middle 35%–65%, single-column pages abstain, the median wins).
+
+Three modes:
+- **Whole page**: margins trimmed, one page fitted and centred per screen. Slides, scans, picture-heavy files.
+- **Screen width**: side margins trimmed, scaled to the screen width, the document joined into one strip (a light gray
+  dashed line between pages) and cut at blank rows (searching up from one screen to 60%, cutting hard when there is
+  none); blank rows at the top of a screen are dropped. Papers and text-heavy files.
+- **Two columns**: each page split at the gutter, each column scaled to the screen width, left then right, joined into
+  the strip. Two-column papers.
+
+The host draws one copy per book, mode and screen size into `files/r/<key>/00000.tfrm …` (each screen a standalone
+keyframe) and writes `meta.json` when done (the screen count and where each page starts, blank pages pointing at the
+next). Drawing happens on first opening, six pages per turn with the browser so other apps do not wait long, and each
+screen is fetchable as soon as it is drawn. Thin text looks gray on e-ink, so midtones are darkened (pure white is
+left alone). Past the cap in the settings (1 GB by default) the least recently opened copy goes; the original stays and
+is drawn again when opened. Originals go only when deleted by hand ("宿主上也删" on the device, or the host panel).
+
+Device: the list shows the host's PDFs (most recently read or uploaded first), or only what is on the card when
+offline. Opening downloads into `data:docs/<id>/`, starting at the screen to be read (waiting if that part is not drawn
+yet); reading starts once that screen and the next are down and the rest continue while the reading page is open.
+Downloaded screens are kept as a range list and a turn onto a missing one says so. The toolbar has the mode (a change
+drops the copy and downloads in the new mode, keeping "keep"), go to page, keep on card, contents and delete (card only,
+or the host too). The card keeps the 5 most recently read books automatically, the oldest going when there are more;
+books marked "保留在卡上" are never removed automatically. When the display size changes, automatic copies are deleted
+and kept ones are marked "要重新下载". The reading position (screen, page, mode, screen size and time) is kept on the
+device and handed to the host on leaving the reader and on refreshing the list; a newer one on the host (another device)
+decides the starting page.
+
 ### 7.9 小红书、微博、X / Xiaohongshu, Weibo, X
 
 三个独立的 tpk（`apps/xhs.notes`、`apps/weibo.posts`、`apps/x.posts`），设备部分同一个写法：分段列表（离线能看上次的）、刷新（宿主后台取，按各自的防风控节奏）、正文和评论、看图（宿主把图转灰度装进整屏、长图按屏切，打成 CBZ，一条帖子一个文件，设备存进 `data:cache/` 用阅读页看，最多留 30 条、合计不超过 48 MB，旧的先删；列表只有文字，不下缩略图；宿主上打好的图包设备取走就删，6 小时没取走也删；工具条“存图”把当前这张存进共享图片 `pictures/小红书/`、`pictures/微博/`、`pictures/X/`，可以拿来当锁屏壁纸）、暂停时显示原因和“继续”。都用宿主的共享浏览器，不加镜像：

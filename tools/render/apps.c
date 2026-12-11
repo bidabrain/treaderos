@@ -315,6 +315,34 @@ static const char* map_host(const char* path) {
     if (strstr(path, "/blob/")) return snprintf(buf, sizeof(buf), "@file:build/tpk-test/map-%d.tfrm", s_map_h), buf;
     return NULL;
 }
+// PDF 阅读用的宿主回答：两本（一本 3 页带目录，排好 4 屏：第 1 页两屏，第 2、3 页开头都在第 3 屏）、上传链接、每屏一个 blob（按顺序给三张测试
+// 帧）、记位置、删除；s_pdf_offline 时一律不回答。/ Host answers for PDF Reader: two books (one of 3 pages with an
+// outline, laid out as 4 screens: page 1 takes two and pages 2 and 3 both start on the third), an upload link, a blob
+// per screen (the three test frames in turn), positions and deletion; nothing answers while s_pdf_offline is set.
+static int s_pdf_offline, s_pdf_pos, s_pdf_removed;
+static const char* pdf_host(const char* path) {
+    if (s_pdf_offline) return NULL;
+    if (strstr(path, "/call/list"))
+        return "{\"result\":{\"items\":[{\"id\":\"0123456789abcdef\",\"name\":\"测试文档\",\"pages\":3,\"size\":123456,\"t\":2,\"pos\":null,"
+               "\"error\":\"\",\"probing\":false},{\"id\":\"fedcba9876543210\",\"name\":\"第二本\",\"pages\":0,\"size\":5000,\"t\":1,"
+               "\"pos\":null,\"error\":\"\",\"probing\":true}]}}";
+    if (strstr(path, "/call/uploadStart"))
+        return "{\"result\":{\"url\":\"http://192.168.1.5:8080/v1/apps/tools.pdf/up/0123456789abcdef0123456789abcdef\",\"expires\":1,\"maxMB\":300}}";
+    if (strstr(path, "/call/open"))
+        return "{\"result\":{\"state\":\"done\",\"n\":4,\"pageStart\":[0,2,2],\"screenPage\":[0,0,1,2],\"pages\":3,\"toc\":[{\"t\":\"第一章\",\"l\":1,\"p\":0},"
+               "{\"t\":\"第二章\",\"l\":1,\"p\":1}],\"pos\":null}}";
+    if (strstr(path, "/call/screen"))
+        return "{\"result\":{\"blob\":{\"$blob\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}}}";
+    if (strstr(path, "/call/pos")) return s_pdf_pos++, "{\"result\":{\"pos\":null}}";
+    if (strstr(path, "/call/remove")) return s_pdf_removed++, "{\"result\":{\"ok\":true}}";
+    if (strstr(path, "/blob/")) {
+        static int k;
+        static char f[64];
+        snprintf(f, sizeof(f), "@file:build/tpk-test/arxiv-screen-%d.tfrm", k++ % 3);
+        return f;
+    }
+    return NULL;
+}
 // 航班用的宿主回答：一班已起飞的航班（机场名故意长，看截短）。/ Host answer for the flights app: one departed flight
 // (airport names deliberately long to exercise shortening).
 static const char* flight_host(const char* path) {
@@ -2749,6 +2777,120 @@ int main(int argc, char** argv) {
         }
         launcher();
         g_net_answer = NULL;
+    }
+    // PDF 阅读：宿主上的列表、上传页（二维码和网址）、打开一本（下 4 屏到卡上，从第一屏开始）、翻页和屏下键、工具条
+    // 里的目录跳页、退出后列表记着读到哪、没联网时只列卡上的并照样能读、只删卡上的、三档显示大小列表都点得到。
+    // PDF Reader: the host's list, the upload page (QR code and address), opening a book (4 screens to the card,
+    // starting at the first), turning and the keys, a contents jump in the toolbar, the list remembering the page
+    // after leaving, offline listing and reading from the card, deleting from the card only, and the list reachable at
+    // all three display sizes.
+    {
+        put_inbox("tools.pdf-current.tpk");
+        tos_js_set_info("0.0.18", "");
+        launcher();
+        g_net_answer = pdf_host;
+        open_app("tools.pdf");
+        settle_net();
+        shot("pdf_list");
+        check("pdf lists the host's books", on("tools.pdf") && find_any("测试文档") && tos_ui_has_text("3 页") && tos_ui_has_text("宿主正在读取…"));
+        tap_text("上传");
+        settle_net();
+        shot("pdf_upload");
+        check("the upload page shows the QR code and the address",
+              tos_ui_has_text("http://192.168.1.5:8080/v1/apps/tools.pdf/up/0123456789abcdef0123456789abcdef") && find_any("换一个"));
+        tap_text("回到列表");
+        settle_net();
+        tap_text("测试文档");
+        for (int k = 0; k < 10; k++) {
+            settle_net();
+            tos_js_tick();
+            pump();
+        }
+        check("the reader opens on page 1", tos_ui_has_text("第 1 / 3 页"));
+        for (int k = 0; k < 6; k++) {
+            settle_net();
+            tos_js_tick();
+            pump();
+        }
+        check("all four screens and the contents reach the card", count_files(ROOT "/tools.pdf/data/docs/0123456789abcdef") == 5);
+        {
+            static uint8_t px[684 * 1136];
+            int fw = 0, fh = 0;
+            tos_ui_frame_pixels("pdf", px, sizeof(px), &fw, &fh);
+            check("the screen fills the frame", fw == 684 && fh == 1136);
+        }
+        shot("pdf_read");
+        tos_ui_press(600, 500);
+        {
+            tos_present_t o;
+            tos_js_event(tos_ui_release(true, &o));
+        }
+        pump();
+        check("the second screen is still page 1", tos_ui_has_text("第 1 / 3 页"));
+        check("a screen holding two page starts shows the range", tos_js_key("key3") && (pump(), tos_ui_has_text("第 2–3 / 3 页")));
+        tos_ui_press(342, 500);
+        {
+            tos_present_t o;
+            tos_js_event(tos_ui_release(true, &o));
+        }
+        pump();
+        shot("pdf_bar");
+        check("the toolbar has modes, keep and contents", find_any("按屏宽") && find_any("保留在卡上（不自动删）") && find_any("第一章"));
+        tap_find("第一章");
+        pump();
+        check("a contents entry jumps to its page", tos_ui_has_text("第 1 / 3 页"));
+        check("key1 leaves the reader", tos_js_key("key1") && (pump(), find_any("测试文档")));
+        settle_net();
+        check("the list remembers the page and the card copy", tos_ui_has_text("3 页 · 读到第 1 页") && tos_ui_has_text("在卡上") && s_pdf_pos > 0);
+        s_pdf_offline = 1;
+        tap_text("刷新");
+        settle_net();
+        shot("pdf_offline");
+        check("offline lists what is on the card", tos_ui_has_text("卡上的") && find_any("测试文档") && !find_any("第二本"));
+        tap_text("测试文档");
+        pump();
+        check("offline reading comes from the card", tos_ui_has_text("第 1 / 3 页"));
+        tos_ui_press(342, 500);
+        {
+            tos_present_t o;
+            tos_js_event(tos_ui_release(true, &o));
+        }
+        pump();
+        tap_find("删除");
+        pump();
+        check("delete asks card only or host too", find_any("只删卡上的") && find_any("宿主上也删"));
+        tap_find("只删卡上的");
+        pump();
+        tos_js_tick();
+        pump();
+        check("card-only delete removes the screens", count_files(ROOT "/tools.pdf/data/docs/0123456789abcdef") == 0 && s_pdf_removed == 0);
+        s_pdf_offline = 0;
+        tap_text("刷新");
+        settle_net();
+        // 列表没有“列表 / 封面”切换，用刷新让它按新的显示大小重画。/ The list has no list / cover switch; refresh
+        // redraws it at the new display size.
+        for (int k = 0; k < 3; k++) {
+            static const int scales[] = {115, 130, 100};
+            static const char* const want[] = {"测试文档", "第二本", "上传", "刷新"};
+            tos_ui_set_scale(scales[k]);
+            tap_text("刷新");
+            settle_net();
+            if (scales[k] == 100) break;
+            for (int i = 0; i < 4; i++) {
+                char what[160];
+                snprintf(what, sizeof(what), "pdf list at %d%%: \"%s\" is reachable", scales[k], want[i]);
+                check(what, find_any(want[i]));
+            }
+            char shotname[32];
+            snprintf(shotname, sizeof(shotname), "pdf_list_%d", scales[k]);
+            shot(shotname);
+        }
+        launcher();
+        g_net_answer = NULL;
+        // 卸掉，桌面上的应用数照旧（后面的桌面测试按图标位置查）。/ Uninstall so the launcher keeps its app count
+        // (the launcher tests later look at icon positions).
+        tos_pkg_uninstall("tools.pdf", true);
+        tos_js_refresh_apps();
     }
     // 天气：搜索地点保存，新固件用包里的天气图（app: 路径换成应用的代码目录），老固件换成纯文字；切换页能看到地点。
     // 豆瓣影视：电影和剧集的分段、详情、影评、想看、搜索（仓库样例，占位海报）。/ Douban Movies & TV: film and

@@ -1,0 +1,35 @@
+{
+  "id": "tools.pdf",
+  "name": { "zh": "PDF 阅读", "en": "PDF Reader", "ja": "PDF リーダー", "ko": "PDF 리더" },
+  "description": {
+    "zh": "用手机或电脑把 PDF 传给宿主，宿主按屏幕画好每一页（整页、按屏宽或双栏），设备下到卡上离线读；记阅读位置、目录、跳页",
+    "en": "Send PDFs to the host from a phone or computer; the host draws pages for the screen (whole page, screen width or two columns) and the device reads them offline, remembering your place"
+  },
+  "version": "0.1.2",
+  "icon": "assets/icon.png",
+  "runtime": 3,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["list", "uploadStart", "open", "screen", "pos", "remove"]
+  },
+  "upload": {
+    "functions": ["uploaded"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": { "zh": "空间", "en": "Storage", "ja": "容量", "ko": "저장 공간" } },
+    { "key": "maxMB", "type": "number", "label": { "zh": "一个 PDF 最大多少 MB", "en": "Max size per PDF (MB)", "ja": "PDF 1 件の最大サイズ（MB）", "ko": "PDF 하나 최대 크기(MB)" }, "default": 300, "min": 10, "max": 2048 },
+    {
+      "key": "cacheMB",
+      "type": "number",
+      "label": { "zh": "宿主上排好的画面最多多大（MB）", "en": "Max space for drawn screens on the host (MB)", "ja": "ホスト上の描画済み画面の上限（MB）", "ko": "호스트에 그려 둔 화면 최대 용량(MB)" },
+      "default": 1024,
+      "min": 100,
+      "max": 20000,
+      "help": { "zh": "超了先删最久没打开的；原始 PDF 不删，再打开会重新画", "en": "The least recently opened go first; original PDFs stay and are drawn again when opened", "ja": "超えたら最も長く開いていないものから削除。元の PDF は残り、開くと描き直します", "ko": "초과하면 가장 오래 열지 않은 것부터 삭제해요. 원본 PDF는 남고 다시 열면 새로 그려요" }
+    }
+  ],
+  "panel": {
+    "functions": ["panelRemove", "clearCache"]
+  }
+}
