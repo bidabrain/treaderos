@@ -1,5 +1,6 @@
 {
  "时间线": "Timeline",
+ "收藏": "Favorites",
  "相册": "Albums",
  "正在取照片…": "Loading photos…",
  "没取到：{msg}": "Couldn't load: {msg}",
@@ -13,6 +14,7 @@
  "没有更多了": "No more",
  "Immich 里还没有相册。": "No albums in Immich yet.",
  "{n} 张": "{n} photos",
+ "Immich 里还没有收藏的照片。在 Immich 里点照片上的心形就会出现在这里。": "No favorites in Immich yet. Tap the heart on a photo in Immich and it shows up here.",
  "Immich 里还没有照片。": "No photos in Immich yet.",
  "刷新": "Refresh",
  "这个相册是空的。": "This album is empty.",

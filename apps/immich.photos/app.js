@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// Immich（设备部分）：只读看照片。顶部分段“时间线 | 相册”，三列缩略图网格，“加载更多”往前翻，点进相册再返回停在原来那页。
+// Immich（设备部分）：只读看照片。顶部分段“时间线 | 收藏 | 相册”，三列缩略图网格，“加载更多”往前翻，点进相册再返回停在原来那页。
 // - 缩略图由宿主裁好转灰度，存在应用数据的打包缓存里（两个 3 MB 段文件轮换，不在卡上留一堆小文件）。
 // - 点一张：先只要这一张，宿主整张缩进屏幕打成 CBZ，马上用阅读页打开；后面 12 张在后台接着取。左右翻，翻过头自动
 //   接上前后一段；阅读页的“存图”存进 pictures/Immich/。看过的几段存在应用缓存里，只留最近 6 段。
 // - 视频只出封面，网格上标“视频”。
-// Immich (device half): read-only photos. "时间线 | 相册" on top, a three-column thumbnail grid, "加载更多" going back in
+// Immich (device half): read-only photos. "时间线 | 收藏 | 相册" on top, a three-column thumbnail grid, "加载更多" going back in
 // time, and back from an album lands on the same page.
 // - Thumbnails are cropped and grayed by the host and kept in a pack cache in the app's data (two 3 MB segment files
 //   in turn, no pile of small files on the card).
@@ -20,7 +20,7 @@
 const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
 const N_ = (s) => s;
 
-const SEGS = [["timeline", N_("时间线")], ["albums", N_("相册")]];
+const SEGS = [["timeline", N_("时间线")], ["favorites", N_("收藏")], ["albums", N_("相册")]];
 const GROUP = 12;          // 一段最多几张，和宿主一样 / Most photos per range, as on the host
 const KEEP = 600;          // 一个列表最多留几张 / Most photos kept per list
 const GROUPS_KEPT = 6;     // 卡上留几段大图 / Picture ranges kept on the card
@@ -29,6 +29,7 @@ let seg = storage.get("seg", "timeline");
 let groups = storage.get("groups", []);   // 卡上的组文件，新的在前 / Group files on the card, newest first
 
 let timeline = null;       // {items, page, more, skipped}
+let favorites = null;      // 收藏，和时间线一样的列表 / Favorites, a list like the timeline
 let albums = null;
 let stack = [];            // {kind: "album", album, list}
 let busy = "";
@@ -53,8 +54,16 @@ function when(ms) {
 
 /* ---- 列表 / Lists ---- */
 
-function emptyList(album) {
-  return { album: album || "", items: [], page: 0, more: true, skipped: 0 };
+function emptyList(album, fav) {
+  return { album: album || "", fav: !!fav, items: [], page: 0, more: true, skipped: 0 };
+}
+
+// 时间线和收藏两个分段各自的列表，第一次用时建。/ The lists behind the timeline and favorites segments, made on first
+// use.
+function segList() {
+  if (seg === "timeline") return timeline || (timeline = emptyList(""));
+  if (seg === "favorites") return favorites || (favorites = emptyList("", true));
+  return null;
 }
 
 async function more(list, fresh) {
@@ -63,7 +72,7 @@ async function more(list, fresh) {
   draw();
   try {
     const page = fresh ? 1 : list.page + 1;
-    const r = await remote.call("photos", { album: list.album, page, fresh: !!fresh });
+    const r = await remote.call("photos", { album: list.album, favorite: list.fav, page, fresh: !!fresh });
     const have = new Set(fresh ? [] : list.items.map((x) => x.id));
     const all = [...(fresh ? [] : list.items), ...(r.items || []).filter((x) => !have.has(x.id))];
     // 超过 KEEP 张收起最前面的，接着往前翻。/ Past KEEP the earliest fold away and paging goes on.
@@ -94,7 +103,7 @@ async function loadAlbums(fresh) {
 
 function current() {
   const tp = top();
-  return tp ? tp.list : seg === "timeline" ? timeline : null;
+  return tp ? tp.list : segList();
 }
 
 // 后台一张张取缩略图，每到六张重画；换了列表就停。/ Fetch thumbnails one by one in the background, redrawing every
@@ -294,12 +303,11 @@ function mainPage() {
       seg = SEGS[i][0];
       note = "";
       save();
+      const list = segList();
       if (seg === "albums" && !albums) loadAlbums(false);
-      else if (seg === "timeline" && !timeline) {
-        timeline = emptyList("");
-        more(timeline, false);
-      } else draw();
-      if (seg === "timeline") fetchThumbs(timeline);
+      else if (list && !list.page) more(list, false);
+      else draw();
+      if (list && list.page) fetchThumbs(list);
     },
   }];
   head(body);
@@ -318,13 +326,15 @@ function mainPage() {
         },
       });
     }
-  } else if (timeline) {
-    if (!timeline.items.length && !busy && !timeline.more) body.push({ type: "text", text: t("Immich 里还没有照片。") });
-    grid(body, timeline);
+  } else {
+    const list = segList();
+    if (!list.items.length && !busy && !list.more)
+      body.push({ type: "text", text: seg === "favorites" ? t("Immich 里还没有收藏的照片。在 Immich 里点照片上的心形就会出现在这里。") : t("Immich 里还没有照片。") });
+    grid(body, list);
   }
   // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
   // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: () => (seg === "albums" ? loadAlbums(true) : more(timeline, true)) }];
+  const actions = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: () => (seg === "albums" ? loadAlbums(true) : more(segList(), true)) }];
   ui.render({ title: "Immich", back: true, body, actions }, { keepPage: "main-" + seg });
 }
 
@@ -353,8 +363,6 @@ app.onBack(() => {
 });
 
 draw();
+if (!SEGS.some(([k]) => k === seg)) seg = "timeline";
 if (seg === "albums") loadAlbums(false);
-else {
-  timeline = emptyList("");
-  more(timeline, false);
-}
+else more(segList(), false);

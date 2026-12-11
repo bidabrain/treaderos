@@ -152,15 +152,18 @@ export async function done(ctx, { key } = {}) {
 
 /* ---- 列表 / Lists ---- */
 
-// 时间线或某个相册的一页（album 为空是时间线）。/ One page of the timeline or of an album (empty album: timeline).
-export async function photos(ctx, { album = "", page = 1, fresh = false } = {}) {
+// 时间线、收藏或某个相册的一页（album 为空、favorite 为假是时间线；favorite 为真只要收藏的）。/ One page of the
+// timeline, the favorites or an album (empty album without favorite: the timeline; favorite: favorites only).
+export async function photos(ctx, { album = "", favorite = false, page = 1, fresh = false } = {}) {
   cfg(ctx);
   album = str(album);
   if (album && !/^[0-9a-f-]{36}$/i.test(album)) throw fail(tr(ctx, "相册编号不对"), 400);
   page = Math.max(1, Math.min(10000, Number(page) || 1));
-  return cached(ctx, "p_" + (album || "all") + "_" + page, fresh, async () => {
+  favorite = favorite === true;
+  return cached(ctx, "p_" + (album || "all") + (favorite ? "_fav" : "") + "_" + page, fresh, async () => {
     const body = { page, size: PAGE, order: "desc", withDeleted: false };
     if (album) body.albumIds = [album];
+    if (favorite) body.isFavorite = true;
     const r = await api(ctx, "POST", "/search/metadata", body);
     const a = r && r.assets;
     if (!a || !Array.isArray(a.items)) throw fail(tr(ctx, "Immich 回复的格式变了，请更新应用"));

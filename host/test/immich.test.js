@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// Immich 应用（宿主部分），对着一个模拟的 Immich（回复格式照 Immich 3.4 实测）：时间线和相册翻页、缩略图 300×400、
+// Immich 应用（宿主部分），对着一个模拟的 Immich（回复格式照 Immich 3.4 实测）：时间线、收藏和相册翻页、缩略图 300×400、
 // 一组大图整张缩进屏幕不切、视频标出来、取走的 blob 删掉、没设置时的提示。应用已在本机官方 Immich 3.4.2 上实测过。
-// Immich app (host half) against a fake Immich (replies shaped as measured on Immich 3.4): timeline and album paging,
+// Immich app (host half) against a fake Immich (replies shaped as measured on Immich 3.4): timeline, favorites and album paging,
 // 300x400 thumbnails, a group fitted whole into the screen without cutting, videos marked, collected blobs removed,
 // and the hint when unset. The app was also checked against a local official Immich 3.4.2.
 
@@ -33,7 +33,8 @@ test("immich: lists, thumbnails, viewing groups and cleanup", async () => {
       const u = new URL(url);
       if (u.pathname === "/api/search/metadata") {
         const b = JSON.parse(opts.body);
-        const list = b.albumIds ? assets.slice(0, 8) : assets;
+        // 收藏：每 5 张一张。/ Favorites: one in five.
+        const list = b.albumIds ? assets.slice(0, 8) : b.isFavorite ? assets.filter((_, i) => i % 5 === 0) : assets;
         const items = list.slice((b.page - 1) * b.size, b.page * b.size);
         return Response.json({ assets: { total: items.length, count: items.length, items, nextPage: b.page * b.size < list.length ? String(b.page + 1) : null } });
       }
@@ -68,6 +69,11 @@ test("immich: lists, thumbnails, viewing groups and cleanup", async () => {
   const al = await im.albums(ctx);
   assert.deepEqual(al.albums.map((a) => [a.name, a.count]), [["旅行", 8]]);
   assert.equal((await im.photos(ctx, { album: id(900) })).items.length, 8);
+  // 收藏只要标了心形的，和时间线分开缓存。/ Favorites take only hearted photos, cached apart from the timeline.
+  const fav = await im.photos(ctx, { favorite: true });
+  assert.equal(fav.items.length, 14);
+  assert.deepEqual(fav.items.slice(0, 2).map((x) => x.id), [id(1), id(6)]);
+  assert.equal((await im.photos(ctx, {})).items.length, 60, "the timeline cache is not the favorites one");
 
   const t = await im.thumb(ctx, { id: id(1) });
   const ts = await imageSize(blobs.get(t.blob.$blob));
