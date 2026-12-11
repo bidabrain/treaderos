@@ -5,7 +5,7 @@
     "zh": "订阅 Google、iCloud 等日历的 ICS 地址，宿主定时拉取并展开重复日程，设备上按月历或列表看，离线也能看；还能记只存在设备上的本地日程",
     "en": "Read-only ICS calendars (Google, iCloud…) pulled by the host, shown as a month grid or a list, offline too, plus local events kept on the device"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "assets/icon.png",
   "runtime": 2,
   "permissions": ["storage", "remote"],

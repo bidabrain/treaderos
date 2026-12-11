@@ -155,17 +155,20 @@ const CW = 88; // 7 × 88 = 616
 const HEAD = 40;
 const RH = 132; // 40 + 6 × 132 = 832，老固件带底栏时一页约 850 / about 850 per page on old firmware with a dock
 
-// 估一下字宽：中日韩一个字一个字号宽，别的大约一半。/ Rough text width: CJK one em, others about half.
+// 估一下字宽：中日韩一个字一个字号宽，别的大约一半。按下标逐个码点走、用 slice 截，不用 for…of 字符串：设备上的
+// QuickJS 那样每次都拿到第一个字，标题会画成“韩韩韩韩…”。/ Rough text width: CJK one em, others about half. Walks
+// code points by index and cuts with slice instead of for…of over the string: on the device's QuickJS that yields the
+// first character every time and titles come out as "韩韩韩韩…".
 function fit(text, size, width) {
   let w = 0;
-  let out = "";
-  for (const ch of text) {
-    const cw = ch.charCodeAt(0) > 0x2500 ? size : size * 0.56; // 中日韩和 ☆ 这类符号占一个字宽 / CJK and symbols such as ☆ take one em
-    if (w + cw > width) return out + "…";
+  for (let i = 0; i < text.length; ) {
+    const c = text.codePointAt(i);
+    const cw = c > 0x2500 ? size : size * 0.56; // 中日韩和 ☆ 这类符号占一个字宽 / CJK and symbols such as ☆ take one em
+    if (w + cw > width) return text.slice(0, i) + "…";
     w += cw;
-    out += ch;
+    i += c > 0xffff ? 2 : 1;
   }
-  return out;
+  return text;
 }
 
 function monthOps(span, map) {
