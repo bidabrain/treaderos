@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,7 +36,7 @@ import java.io.RandomAccessFile
 // 宿主（Node）和番茄下载器输出的最后一段。/ The tail of the host (Node) and Tomato downloader output.
 class LogActivity : ComponentActivity() {
     private fun tail(f: File, max: Int = 32 * 1024): String {
-        if (!f.exists()) return "（还没有）"
+        if (!f.exists()) return getString(R.string.log_none)
         RandomAccessFile(f, "r").use { r ->
             val start = (r.length() - max).coerceAtLeast(0)
             r.seek(start)
@@ -60,8 +61,8 @@ class LogActivity : ComponentActivity() {
                 }
                 Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
                     Row {
-                        OutlinedButton(onClick = { which = 0 }) { Text(if (which == 0) "● 宿主" else "宿主") }
-                        OutlinedButton(onClick = { which = 1 }, modifier = Modifier.padding(start = 8.dp)) { Text(if (which == 1) "● 番茄下载器" else "番茄下载器") }
+                        OutlinedButton(onClick = { which = 0 }) { Text(stringResource(R.string.log_host).let { if (which == 0) "● $it" else it }) }
+                        OutlinedButton(onClick = { which = 1 }, modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.log_tomato).let { if (which == 1) "● $it" else it }) }
                     }
                     Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp))
                 }

@@ -49,7 +49,13 @@ export function createHost({ dataDir, adminPassword, port = Number(process.env.P
   // 安卓宿主（TOS_WEBVIEW=1）用 App 里的 WebView 当浏览器。/ The Android host (TOS_WEBVIEW=1) uses the app's WebView as
   // the browser.
   const browser = process.env.TOS_WEBVIEW === "1"
-    ? new WebViewBrowser(layout, logs, { nameOf: (id) => appName(store.current(id)?.manifest, id) })
+    ? new WebViewBrowser(layout, logs, {
+        nameOf: (id) => appName(store.current(id)?.manifest, id),
+        namesOf: (id) => {
+          const n = store.current(id)?.manifest?.name;
+          return n && typeof n === "object" ? n : null;
+        },
+      })
     : new BrowserService(layout, logs);
   browser.priorityOf = (id) => store.priority(id);
   const runner = new Runner(store, settings, logs, browser);

@@ -19,6 +19,8 @@ Runs the TreaderOS host on an Android phone. The app runs the same host code as 
 4. 在 App 里点“打开面板”批准配对，上传应用包（从[应用商店](https://bidabrain.github.io/treaderos/store.html)下载 `.tpk`）。App 会自动登录面板；面板密码显示在主界面，电脑连同一个网络、在浏览器里打开 App 上的宿主地址加 `/panel/`（比如 `http://192.168.1.5:8090/panel/`）时要用。/ Tap 打开面板 (Open panel) to approve the pairing and upload app packages (`.tpk` from the store). The app signs in to the panel by itself; the password on the main screen is for a computer on the same network opening the app's host address plus `/panel/` (such as `http://192.168.1.5:8090/panel/`).
 5. 点“允许后台运行”关闭电池优化。有的手机还要在系统设置里允许“自启动”“后台运行”，否则熄屏后会被停掉。手机最好插着电。/ Tap 允许后台运行 to turn off battery optimization. Some phones also need auto-start and background running allowed in system settings, or the host stops with the screen off. Keep the phone on a charger.
 
+App 的界面跟着手机的系统语言显示中文、英文、日文或韩文（其他语言显示英文，**0.1.16 起**）；面板的语言在面板右上角另选，默认也跟手机语言。/ The app's screens follow the phone's system language: Chinese, English, Japanese or Korean, and English for any other language (**from 0.1.16**). The panel has its own language picker at the top right, which also defaults to the phone's language.
+
 “开机自动启动”默认打开：手机重启或 App 升级后，如果宿主之前在运行（最后点的是“启动”，不是“停止”），会自动启动。/ 开机自动启动 (start on boot) is on by default: after a reboot or an app upgrade the host starts again if it was running before (the last tap was Start, not Stop).
 
 热点模式下手机用移动数据上网，应用下载书和图片会用流量。/ In hotspot mode the phone uses mobile data, so book and image downloads count against it.

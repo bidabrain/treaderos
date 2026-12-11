@@ -24,7 +24,9 @@ test("webview browser: debugging port, sign-in on the phone, queueing", async ()
     res.end();
   });
   await new Promise((r) => cdp.listen(0, "127.0.0.1", r));
-  const b = new WebViewBrowser(layout, logs, { port: cdp.address().port, nameOf: (id) => (id === "weibo.posts" ? "微博" : id) });
+  const b = new WebViewBrowser(layout, logs, { port: cdp.address().port, nameOf: (id) => (id === "weibo.posts" ? "微博" : id),
+    namesOf: (id) => (id === "weibo.posts" ? { zh: "微博", en: "Weibo" } : null),
+  });
   try {
     assert.equal(b.status().mode, "phone");
     await assert.rejects(b.startScreen(), /远程画面/);
@@ -52,6 +54,8 @@ test("webview browser: debugging port, sign-in on the phone, queueing", async ()
     const login = JSON.parse(readFileSync(file, "utf8"));
     assert.equal(login.app, "weibo.posts");
     assert.equal(login.name, "微博");
+    // 各语言的名字也带上，App 按手机语言挑。/ The per-language names come too; the app picks by the phone's language.
+    assert.deepEqual(login.names, { zh: "微博", en: "Weibo" });
     assert.equal(login.url, "https://m.weibo.cn/");
     assert.equal(b.status().login.app, "weibo.posts");
     assert.equal(b.status().holder, null);

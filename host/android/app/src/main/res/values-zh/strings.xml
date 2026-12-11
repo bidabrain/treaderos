@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 中文。/ Chinese. -->
+<resources>
+    <string name="app_name">TreaderOS 宿主</string>
+    <string name="title_panel">宿主面板</string>
+    <string name="title_log">日志</string>
+    <string name="title_login">登录</string>
+    <string name="channel_running">宿主运行中</string>
+    <string name="notify_running">TreaderOS 宿主运行中</string>
+    <string name="channel_login">需要登录</string>
+    <string name="login_title">在手机上登录%1$s</string>
+    <string name="login_hint">点这里打开登录页，登好了点“登录好了”</string>
+    <string name="login_done">登录好了</string>
+    <string name="log_none">（还没有）</string>
+    <string name="log_host">宿主</string>
+    <string name="log_tomato">番茄下载器</string>
+    <string name="status_running">运行中 · 宿主 %1$s</string>
+    <string name="status_starting">启动中…</string>
+    <string name="status_stopped">未运行</string>
+    <string name="start">启动</string>
+    <string name="stop">停止</string>
+    <string name="open_panel">打开面板</string>
+    <string name="addr_title">宿主地址</string>
+    <string name="addr_hint">在小纸 Pico 的“设置 › 宿主”里填下面的地址。手机开热点让设备连上，或者手机和设备连同一个 Wi-Fi。</string>
+    <string name="addr_none">没有局域网地址：打开手机热点，或者连上 Wi-Fi。</string>
+    <string name="addr_hotspot">热点</string>
+    <string name="addr_wired">有线</string>
+    <string name="copy">复制</string>
+    <string name="pw_title">面板密码</string>
+    <string name="pw_hint">在面板里批准设备配对、上传应用、填应用设置时要用。</string>
+    <string name="pw_new">换一个</string>
+    <string name="pw_restart">换了密码要停止再启动宿主才生效。</string>
+    <string name="bg_title">后台运行</string>
+    <string name="bg_ok">已允许在后台一直运行。</string>
+    <string name="bg_warn">手机可能在熄屏后停掉宿主。请允许不受电池优化限制；有的手机还要在系统设置里允许“自启动”和“后台运行”。</string>
+    <string name="bg_allow">允许后台运行</string>
+    <string name="autostart">开机自动启动</string>
+    <string name="autostart_hint">手机重启或 App 升级后，如果宿主之前在运行，就自动启动。</string>
+    <string name="footer">小红书、微博、X 用手机自带的浏览器内核（WebView）抓取，要登录时登录页会在手机上打开。内置了番茄下载器，番茄书库直接能用。手机上的宿主没有 Python。</string>
+</resources>

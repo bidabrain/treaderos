@@ -57,12 +57,12 @@ class HostService : Service() {
 
     private fun startInForeground() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "宿主运行中", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_running), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val addr = HostFiles.addresses().firstOrNull()?.url ?: "http://127.0.0.1:${HostFiles.PORT}"
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("TreaderOS 宿主运行中")
+            .setContentTitle(getString(R.string.notify_running))
             .setContentText(addr)
             .setContentIntent(open)
             .setOngoing(true)

@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -118,62 +119,62 @@ class MainActivity : ComponentActivity() {
             Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("TreaderOS 宿主", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.app_name), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(
                 when {
-                    version != null -> "运行中 · 宿主 $version"
-                    starting -> "启动中…"
-                    else -> "未运行"
+                    version != null -> stringResource(R.string.status_running, version!!)
+                    starting -> stringResource(R.string.status_starting)
+                    else -> stringResource(R.string.status_stopped)
                 },
                 fontSize = 16.sp,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (version == null && !starting) {
-                    Button(onClick = { startedAt = System.currentTimeMillis(); HostService.start(this@MainActivity) }) { Text("启动") }
+                    Button(onClick = { startedAt = System.currentTimeMillis(); HostService.start(this@MainActivity) }) { Text(stringResource(R.string.start)) }
                 } else {
-                    OutlinedButton(onClick = { startedAt = 0; HostService.stop(this@MainActivity) }) { Text("停止") }
+                    OutlinedButton(onClick = { startedAt = 0; HostService.stop(this@MainActivity) }) { Text(stringResource(R.string.stop)) }
                 }
-                Button(enabled = version != null, onClick = { startActivity(Intent(this@MainActivity, PanelActivity::class.java)) }) { Text("打开面板") }
+                Button(enabled = version != null, onClick = { startActivity(Intent(this@MainActivity, PanelActivity::class.java)) }) { Text(stringResource(R.string.open_panel)) }
             }
             HorizontalDivider()
 
-            Text("宿主地址", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("在小纸 Pico 的“设置 › 宿主”里填下面的地址。手机开热点让设备连上，或者手机和设备连同一个 Wi-Fi。", fontSize = 14.sp)
+            Text(stringResource(R.string.addr_title), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.addr_hint), fontSize = 14.sp)
             if (addresses.isEmpty()) {
-                Text("没有局域网地址：打开手机热点，或者连上 Wi-Fi。", fontSize = 14.sp)
+                Text(stringResource(R.string.addr_none), fontSize = 14.sp)
             }
             for (a in addresses) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Qr(a.url, 96)
                     Column {
-                        Text(a.label, fontSize = 13.sp)
+                        Text(addrLabel(a.label), fontSize = 13.sp)
                         Text(a.url, fontSize = 18.sp, fontFamily = FontFamily.Monospace)
-                        OutlinedButton(onClick = { copy(a.url) }) { Text("复制") }
+                        OutlinedButton(onClick = { copy(a.url) }) { Text(stringResource(R.string.copy)) }
                     }
                 }
             }
             HorizontalDivider()
 
-            Text("面板密码", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("在面板里批准设备配对、上传应用、填应用设置时要用。", fontSize = 14.sp)
+            Text(stringResource(R.string.pw_title), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.pw_hint), fontSize = 14.sp)
             Text(password, fontSize = 20.sp, fontFamily = FontFamily.Monospace)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { copy(password) }) { Text("复制") }
-                OutlinedButton(onClick = { password = HostFiles.newPassword(this@MainActivity) }) { Text("换一个") }
+                OutlinedButton(onClick = { copy(password) }) { Text(stringResource(R.string.copy)) }
+                OutlinedButton(onClick = { password = HostFiles.newPassword(this@MainActivity) }) { Text(stringResource(R.string.pw_new)) }
             }
-            if (version != null) Text("换了密码要停止再启动宿主才生效。", fontSize = 13.sp)
+            if (version != null) Text(stringResource(R.string.pw_restart), fontSize = 13.sp)
             HorizontalDivider()
 
-            Text("后台运行", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.bg_title), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (exempt) "已允许在后台一直运行。" else "手机可能在熄屏后停掉宿主。请允许不受电池优化限制；有的手机还要在系统设置里允许“自启动”和“后台运行”。",
+                stringResource(if (exempt) R.string.bg_ok else R.string.bg_warn),
                 fontSize = 14.sp,
             )
-            if (!exempt) Button(onClick = { askBattery() }) { Text("允许后台运行") }
+            if (!exempt) Button(onClick = { askBattery() }) { Text(stringResource(R.string.bg_allow)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("开机自动启动", fontSize = 16.sp)
-                    Text("手机重启或 App 升级后，如果宿主之前在运行，就自动启动。", fontSize = 13.sp)
+                    Text(stringResource(R.string.autostart), fontSize = 16.sp)
+                    Text(stringResource(R.string.autostart_hint), fontSize = 13.sp)
                 }
                 Switch(
                     checked = autostart,
@@ -184,11 +185,20 @@ class MainActivity : ComponentActivity() {
             HorizontalDivider()
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { startActivity(Intent(this@MainActivity, LogActivity::class.java)) }) { Text("日志") }
+                OutlinedButton(onClick = { startActivity(Intent(this@MainActivity, LogActivity::class.java)) }) { Text(stringResource(R.string.title_log)) }
             }
-            Text("小红书、微博、X 用手机自带的浏览器内核（WebView）抓取，要登录时登录页会在手机上打开。内置了番茄下载器，番茄书库直接能用。手机上的宿主没有 Python。", fontSize = 13.sp)
+            Text(stringResource(R.string.footer), fontSize = 13.sp)
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    // 地址那一行的说明：热点、Wi-Fi、有线按手机语言显示，别的网卡照写名字。/ The address line's label: hotspot,
+    // Wi-Fi and wired follow the phone's language; other interfaces show their name.
+    @Composable
+    private fun addrLabel(label: String): String = when (label) {
+        HostFiles.HOTSPOT -> stringResource(R.string.addr_hotspot)
+        HostFiles.WIRED -> stringResource(R.string.addr_wired)
+        else -> label
     }
 
     @Composable

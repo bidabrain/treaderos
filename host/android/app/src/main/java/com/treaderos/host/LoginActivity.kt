@@ -32,13 +32,13 @@ class LoginActivity : ComponentActivity() {
             return
         }
         val title = TextView(this).apply {
-            text = "在手机上登录${login.name}"
+            text = getString(R.string.login_title, login.displayName())
             textSize = 16f
             setTextColor(Color.BLACK)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val done = Button(this).apply {
-            text = "登录好了"
+            text = getString(R.string.login_done)
             setOnClickListener { end() }
         }
         val bar = LinearLayout(this).apply {

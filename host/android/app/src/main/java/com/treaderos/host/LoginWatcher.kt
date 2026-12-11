@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 // 看宿主要不要在手机上登录：宿主进登录模式时写 data/host/webview-login.json，结束时删掉。出现了就打开 LoginActivity，
 // 同时发一条通知（App 不在前台时系统不让直接弹页面，点通知进去）；消失了就关掉登录页和通知。
@@ -19,7 +20,18 @@ import java.io.File
 // deletes it afterwards. When it appears, LoginActivity opens and a notification is posted too (the system blocks
 // opening screens while the app is in the background, so the notification leads there); when it goes, both close.
 object LoginWatcher {
-    data class Login(val app: String, val name: String, val url: String, val t: Long)
+    // names：manifest 里按语言写的应用名（没有就是 null），按手机语言挑，挑不到用 name。/ names: the manifest's app name
+    // per language (null if not given), picked by the phone's language, else name.
+    data class Login(val app: String, val name: String, val url: String, val t: Long, val names: JSONObject? = null) {
+        fun displayName(): String {
+            val n = names ?: return name
+            for (k in listOf(Locale.getDefault().language, "en", "zh")) {
+                val v = n.optString(k)
+                if (v.isNotEmpty()) return v
+            }
+            return name
+        }
+    }
 
     @Volatile var current: Login? = null
         private set
@@ -34,7 +46,7 @@ object LoginWatcher {
         val tick = object : Runnable {
             override fun run() {
                 val now = try {
-                    if (file.exists()) JSONObject(file.readText()).let { Login(it.getString("app"), it.optString("name", it.getString("app")), it.getString("url"), it.optLong("t")) } else null
+                    if (file.exists()) JSONObject(file.readText()).let { Login(it.getString("app"), it.optString("name", it.getString("app")), it.getString("url"), it.optLong("t"), it.optJSONObject("names")) } else null
                 } catch (_: Exception) {
                     null
                 }
@@ -55,14 +67,14 @@ object LoginWatcher {
     private fun show(c: Context, login: Login) {
         val intent = Intent(c, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val nm = c.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "需要登录", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, c.getString(R.string.channel_login), NotificationManager.IMPORTANCE_HIGH))
         val pi = PendingIntent.getActivity(c, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         nm.notify(
             NOTIFY_ID,
             Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("在手机上登录${login.name}")
-                .setContentText("点这里打开登录页，登好了点“登录好了”")
+                .setContentTitle(c.getString(R.string.login_title, login.displayName()))
+                .setContentText(c.getString(R.string.login_hint))
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build(),

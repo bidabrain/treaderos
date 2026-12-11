@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 默认（手机语言不是中、日、韩时）用英文。/ English is the default when the phone's language is not Chinese, Japanese or Korean. -->
+<resources>
+    <string name="app_name">TreaderOS Host</string>
+    <string name="title_panel">Host panel</string>
+    <string name="title_log">Log</string>
+    <string name="title_login">Sign in</string>
+    <string name="channel_running">Host running</string>
+    <string name="notify_running">TreaderOS host is running</string>
+    <string name="channel_login">Sign-in needed</string>
+    <string name="login_title">Sign in to %1$s on the phone</string>
+    <string name="login_hint">Tap to open the sign-in page, then tap “Signed in” when done</string>
+    <string name="login_done">Signed in</string>
+    <string name="log_none">(nothing yet)</string>
+    <string name="log_host">Host</string>
+    <string name="log_tomato">Tomato downloader</string>
+    <string name="status_running">Running · host %1$s</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_stopped">Not running</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="open_panel">Open panel</string>
+    <string name="addr_title">Host address</string>
+    <string name="addr_hint">Enter the address below in the device\'s Settings › Host. Turn on the phone\'s hotspot and join it from the device, or put the phone and the device on the same Wi-Fi.</string>
+    <string name="addr_none">No local network address: turn on the phone\'s hotspot or join a Wi-Fi network.</string>
+    <string name="addr_hotspot">Hotspot</string>
+    <string name="addr_wired">Wired</string>
+    <string name="copy">Copy</string>
+    <string name="pw_title">Panel password</string>
+    <string name="pw_hint">Needed in the panel to approve device pairing, upload apps and fill in app settings.</string>
+    <string name="pw_new">New password</string>
+    <string name="pw_restart">A new password takes effect after you stop and start the host.</string>
+    <string name="bg_title">Background running</string>
+    <string name="bg_ok">Allowed to keep running in the background.</string>
+    <string name="bg_warn">The phone may stop the host when the screen turns off. Exempt it from battery optimization; some phones also need auto-start and background running allowed in system settings.</string>
+    <string name="bg_allow">Allow background running</string>
+    <string name="autostart">Start on boot</string>
+    <string name="autostart_hint">After a reboot or an app upgrade, start the host again if it was running before.</string>
+    <string name="footer">Xiaohongshu, Weibo and X are fetched with the phone\'s own browser engine (WebView); sign-in pages open on the phone. The Tomato downloader is built in, so the Tomato app works right away. The phone host has no Python.</string>
+</resources>

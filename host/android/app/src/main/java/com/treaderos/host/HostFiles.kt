@@ -156,6 +156,11 @@ object HostFiles {
         }
     }
 
+    // 地址的种类，界面上再换成当前语言的文字。/ Address kinds; the screen turns them into the current language.
+    const val HOTSPOT = "hotspot"
+    const val WIFI = "Wi-Fi"
+    const val WIRED = "wired"
+
     data class Address(val label: String, val ip: String) {
         val url get() = "http://$ip:$PORT"
     }
@@ -179,15 +184,15 @@ object HostFiles {
             val name = ni.name.lowercase()
             if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("dummy") || name.startsWith("tun")) continue
             val label = when {
-                name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") || name == "wlan1" || name.startsWith("wigig") -> "热点"
-                name.startsWith("wlan") -> "Wi-Fi"
-                name.startsWith("eth") -> "有线"
+                name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") || name == "wlan1" || name.startsWith("wigig") -> HOTSPOT
+                name.startsWith("wlan") -> WIFI
+                name.startsWith("eth") -> WIRED
                 else -> ni.name
             }
             for (a in ni.inetAddresses) {
                 if (a is Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress) out += Address(label, a.hostAddress ?: continue)
             }
         }
-        return out.sortedBy { if (it.label == "热点") 0 else if (it.label == "Wi-Fi") 1 else 2 }
+        return out.sortedBy { if (it.label == HOTSPOT) 0 else if (it.label == WIFI) 1 else 2 }
     }
 }

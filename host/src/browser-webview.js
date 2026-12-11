@@ -22,11 +22,14 @@ const PORT = 9223;
 const LOGIN = "_login";
 
 export class WebViewBrowser extends BrowserService {
-  constructor(layout, logs, { port = PORT, nameOf = (id) => id, lockWaitMs = 3 * 60 * 1000 } = {}) {
+  constructor(layout, logs, { port = PORT, nameOf = (id) => id, namesOf = () => null, lockWaitMs = 3 * 60 * 1000 } = {}) {
     super(layout, logs, { chromium: "/nonexistent" });
     this.port = port;
     this.lockWaitMs = lockWaitMs;
     this.nameOf = nameOf;
+    // 应用名的各语言版本（manifest 里写成对象时），App 按手机语言挑。/ The app name per language (when the manifest
+    // gives an object); the Android app picks one by the phone's language.
+    this.namesOf = namesOf;
     this.ready = false;
     this.loginFile = join(layout.host, "webview-login.json");
     rmSync(this.loginFile, { force: true });
@@ -103,7 +106,7 @@ export class WebViewBrowser extends BrowserService {
 
     await this.takeLock();
     this.login = { app, url: u.href, proc: null, t: Date.now() };
-    writeFileSync(this.loginFile, JSON.stringify({ app, name: this.nameOf(app), url: u.href, t: this.login.t }));
+    writeFileSync(this.loginFile, JSON.stringify({ app, name: this.nameOf(app), names: this.namesOf(app) || undefined, url: u.href, t: this.login.t }));
     this.last = Date.now();
     this.log("info", `login on the phone for ${app}: ${u.origin}`);
   }

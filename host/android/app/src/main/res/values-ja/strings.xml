@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 日本語。/ Japanese. -->
+<resources>
+    <string name="app_name">TreaderOS ホスト</string>
+    <string name="title_panel">ホストパネル</string>
+    <string name="title_log">ログ</string>
+    <string name="title_login">ログイン</string>
+    <string name="channel_running">ホスト実行中</string>
+    <string name="notify_running">TreaderOS ホストが実行中です</string>
+    <string name="channel_login">ログインが必要</string>
+    <string name="login_title">スマートフォンで%1$sにログイン</string>
+    <string name="login_hint">タップしてログインページを開き、終わったら「ログイン完了」をタップ</string>
+    <string name="login_done">ログイン完了</string>
+    <string name="log_none">（まだありません）</string>
+    <string name="log_host">ホスト</string>
+    <string name="log_tomato">Tomato ダウンローダー</string>
+    <string name="status_running">実行中 · ホスト %1$s</string>
+    <string name="status_starting">起動中…</string>
+    <string name="status_stopped">停止中</string>
+    <string name="start">起動</string>
+    <string name="stop">停止</string>
+    <string name="open_panel">パネルを開く</string>
+    <string name="addr_title">ホストアドレス</string>
+    <string name="addr_hint">デバイスの「設定 › ホスト」に下のアドレスを入力します。スマートフォンのテザリングにデバイスを接続するか、スマートフォンとデバイスを同じ Wi-Fi に接続してください。</string>
+    <string name="addr_none">LAN のアドレスがありません。テザリングをオンにするか、Wi-Fi に接続してください。</string>
+    <string name="addr_hotspot">テザリング</string>
+    <string name="addr_wired">有線</string>
+    <string name="copy">コピー</string>
+    <string name="pw_title">パネルのパスワード</string>
+    <string name="pw_hint">パネルでデバイスのペア設定の承認、アプリのアップロード、アプリ設定の入力に使います。</string>
+    <string name="pw_new">新しくする</string>
+    <string name="pw_restart">新しいパスワードはホストを停止して起動し直すと有効になります。</string>
+    <string name="bg_title">バックグラウンド実行</string>
+    <string name="bg_ok">バックグラウンドで実行し続けられます。</string>
+    <string name="bg_warn">画面がオフになるとホストが停止されることがあります。電池の最適化の対象外にしてください。機種によってはシステム設定で「自動起動」と「バックグラウンド実行」の許可も必要です。</string>
+    <string name="bg_allow">バックグラウンド実行を許可</string>
+    <string name="autostart">起動時に自動で開始</string>
+    <string name="autostart_hint">再起動やアプリの更新のあと、ホストが実行中だった場合は自動で開始します。</string>
+    <string name="footer">小紅書・微博・X はスマートフォン内蔵のブラウザエンジン（WebView）で取得し、ログインが必要なときはスマートフォンでログインページが開きます。Tomato ダウンローダーを内蔵しているので、Tomato アプリはそのまま使えます。スマートフォンのホストには Python がありません。</string>
+</resources>
