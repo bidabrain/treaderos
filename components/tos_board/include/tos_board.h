@@ -51,6 +51,10 @@ const EpdWaveform* tos_board_waveform(void);
 /// 跟手用的短波形；板子没有就返回 NULL。/ The short waveform for live tracking; NULL when the board has none.
 const EpdWaveform* tos_board_follow_waveform(void);
 
+/// 只分 8 级灰的快一点的波形（GL16 少几相），桌面翻页用；板子没有就返回 NULL。/ A faster waveform with only 8 gray
+/// steps (GL16 with fewer phases), for launcher page turns; NULL when the board has none.
+const EpdWaveform* tos_board_gray8_waveform(void);
+
 /// 每次推屏、打开高压轨之前调：按这次的波形和模式调好板级扫描时序。bulk_io 为真表示后台在大量读写 PSRAM（联网），
 /// 需要给喂行多留余量。/ Call before every update, before the rails go on: set the board's scan timing for this
 /// waveform and mode. bulk_io means the background is moving a lot through PSRAM (networking), so line feeding needs

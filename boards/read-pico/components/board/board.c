@@ -71,6 +71,7 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
 const EpdWaveform* tos_board_waveform(void) { return &E0470_WAVEFORM; }
 
 const EpdWaveform* tos_board_follow_waveform(void) { return &E0470_FOLLOW_WAVEFORM; }
+const EpdWaveform* tos_board_gray8_waveform(void) { return &E0470_GRAY8_WAVEFORM; }
 
 // 20 相完整/原厂 DU 按厂家时序走 FULL；只有触摸笔迹用的 8 帧跟随 DU 走 FAST。
 // 20-phase full / vendor DU uses FULL timing; the 8-frame FOLLOW DU used for ink trails uses FAST.

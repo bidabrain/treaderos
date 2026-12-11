@@ -207,6 +207,9 @@ typedef struct {
     /// between); with more_n 0 there is only area.
     EpdRect more[TOS_PRESENT_MORE];
     int more_n;
+    /// 这是列表的翻页：桌面上 GL16 可以改用只分 8 级灰的快波形（板子有的话）。/ A list page turn: on the launcher
+    /// GL16 may use the faster 8-gray waveform (when the board has one).
+    bool gray8;
 } tos_present_t;
 
 typedef enum {

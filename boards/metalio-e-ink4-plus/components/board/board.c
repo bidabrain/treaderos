@@ -638,6 +638,7 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
 const EpdWaveform* tos_board_waveform(void) { return &E0470_WAVEFORM; }
 
 const EpdWaveform* tos_board_follow_waveform(void) { return &E0470_FOLLOW_WAVEFORM; }
+const EpdWaveform* tos_board_gray8_waveform(void) { return &E0470_GRAY8_WAVEFORM; }
 
 // 行队列 104 格，预填最多约 200 行；联网时多预填。/ Line queues hold 104 slots, so prefill stays under about 200
 // lines; more while online.

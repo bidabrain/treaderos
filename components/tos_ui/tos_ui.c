@@ -2187,7 +2187,7 @@ tos_present_t tos_ui_turn(int dir) {
     s_pending = (EpdRect){0};
     const EpdRect body = {0, header_h(), s_w, s_h - header_h()};
     ESP_LOGI(TAG, "turn to page %d/%d (draw %d ms)", s_page + 1, s_cur.pages, draw_ms);
-    return (tos_present_t){.mode = TOS_REFRESH_GL16, .area = body};
+    return (tos_present_t){.mode = TOS_REFRESH_GL16, .area = body, .gray8 = true};
 }
 
 static bool hit(EpdRect r, int x, int y) {

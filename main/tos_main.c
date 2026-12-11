@@ -84,17 +84,24 @@ static EpdiyHighlevelState s_hl;
 static uint8_t* s_fb;
 static int s_w, s_h;
 
+
 static void present(tos_present_t p) {
     if (p.mode == TOS_REFRESH_NONE) return;
     const int64_t t0 = esp_timer_get_time();
     enum EpdDrawError err;
     const bool whole = p.area.x == 0 && p.area.y == 0 && p.area.width >= s_w && p.area.height >= s_h;
+    // 翻页（滑动、点底部箭头、按键都算）在桌面上用 8 级灰的波形：30 相比 37 相每页快约 70 ms，图标和大字看不出
+    // 差别；别的应用和阅读、看图照旧 16 级。/ Page turns (swipe, the bottom arrows or keys) on the launcher use the
+    // 8-gray waveform: 30 phases instead of 37, about 70 ms faster a page, with no visible difference on icons and
+    // large text; other apps, reading and pictures keep 16 grays.
+    const EpdWaveform* gray8 = p.gray8 && tos_js_current() == &APPS[0] ? tos_board_gray8_waveform() : NULL;
     switch (p.mode) {
     case TOS_REFRESH_DU: err = update_display_area_with(&s_hl, tos_board_waveform(), MODE_DU, p.area); break;
     case TOS_REFRESH_GC16: err = update_display_full(&s_hl); break;
     default:
-        err = whole ? update_display_mode(&s_hl, MODE_GL16)
-                    : update_display_area_with(&s_hl, tos_board_waveform(), MODE_GL16, p.area);
+        err = gray8   ? update_display_area_with(&s_hl, gray8, MODE_GL16, p.area)
+              : whole ? update_display_mode(&s_hl, MODE_GL16)
+                      : update_display_area_with(&s_hl, tos_board_waveform(), MODE_GL16, p.area);
         break;
     }
     guard_draw_result(&s_hl, err);
@@ -104,7 +111,7 @@ static void present(tos_present_t p) {
         guard_draw_result(&s_hl, err);
     }
     ESP_LOGI(TAG, "present %s %dx%d+%d+%d%s in %lld ms",
-             p.mode == TOS_REFRESH_DU ? "DU" : p.mode == TOS_REFRESH_GC16 ? "GC16" : "GL16", p.area.width,
+             p.mode == TOS_REFRESH_DU ? "DU" : p.mode == TOS_REFRESH_GC16 ? "GC16" : gray8 ? "GL16/8" : "GL16", p.area.width,
              p.area.height, p.area.x, p.area.y, p.more_n ? " (+ more)" : "", (esp_timer_get_time() - t0) / 1000);
 }
 
