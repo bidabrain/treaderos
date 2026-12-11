@@ -191,20 +191,73 @@ static void refresh_cands(void) {
         K.cand_count = pinyin_ime_query(K.comp, K.mode == M_T9 ? PINYIN_IME_T9 : PINYIN_IME_QWERTY, K.cands, CANDS);
 }
 
-static int cand_visible(int xs[], int ws[], bool* more) {
-    int x = TUI_MARGIN, n = 0;
-    const int limit = W - TUI_MARGIN - S(60);
-    for (int i = K.cand_first; i < K.cand_count; i++) {
-        int w = ttf_text_width_px(CAND_PX, K.cands[i].text) + S(48);
+/* PURE_PAGE_LOGIC_BEGIN — 与 UI/字体无关，宿主机测试直接抽取本段 */
+// 给定每个 chip 的宽度和可用区间，按 cand_visible 的真实规则算从 start 起这一页装得下几个。
+// Count the chips that fit from start under cand_visible's real rule; widths are supplied by the caller.
+static int cand_page_fit(const int* widths, int count, int start, int x0, int limit) {
+    int x = x0, n = 0;
+    for (int i = start; i < count; i++) {
+        int w = widths[i];
         if (x + w > limit && n) break;
-        if (x + w > limit) w = limit - x;
-        xs[n] = x;
-        ws[n] = w;
+        if (x + w > limit) w = limit - x; // 第一个就超宽时压到可用宽度 / clamp an over-wide first chip
         x += w;
         n++;
     }
-    *more = K.cand_first + n < K.cand_count || K.cand_first > 0;
     return n;
+}
+
+// 从 0 按真实排版逐页前进，找到 first 的上一页起点；第一页返回 -1。chip 变宽、每页个数不定时不能简单减一页。
+// Walk pages from 0 with the forward rule to find the page before first; -1 on page 0. Variable-width chips
+// mean the previous page cannot be found by simply subtracting the current page's count.
+static int cand_prev_start(const int* widths, int count, int first, int x0_first, int x0_later, int limit) {
+    if (first <= 0 || count <= 0 || limit <= x0_first) return -1;
+    int prev = -1, start = 0;
+    for (int guard = 0; guard <= count; guard++) {
+        const int x0 = start ? x0_later : x0_first;
+        const int n = cand_page_fit(widths, count, start, x0, limit);
+        if (n <= 0) return -1;
+        const int advanced = start + n;
+        const int next = advanced >= count ? 0 : advanced; // 与右箭头一致：越过末页回绕 / wrap like the right arrow
+        if (start == first) return prev;
+        prev = start;
+        start = next;
+        if (start == 0) return -1; // 回绕了还没找到 first / wrapped without finding first
+    }
+    return -1;
+}
+/* PURE_PAGE_LOGIC_END */
+
+static int cand_visible(int xs[], int ws[], bool* more, int first) {
+    // 第一页没有左箭头，从 TUI_MARGIN 起；后续页给左箭头让出与右侧对称的 S(60)。
+    // Page 0 has no left arrow; later pages reserve the same S(60) as the right arrow.
+    const int x0 = TUI_MARGIN + (first > 0 ? S(60) : 0);
+    const int limit = W - TUI_MARGIN - S(60);
+    int widths[CANDS];
+    const int avail = K.cand_count - first > CANDS ? CANDS : K.cand_count - first;
+    for (int i = 0; i < avail; i++)
+        widths[i] = ttf_text_width_px(CAND_PX, K.cands[first + i].text) + S(48);
+    const int n = cand_page_fit(widths, avail, 0, x0, limit);
+    int x = x0;
+    for (int i = 0; i < n; i++) {
+        int w = widths[i];
+        if (x + w > limit) w = limit - x;
+        xs[i] = x;
+        ws[i] = w;
+        x += w;
+    }
+    *more = first + n < K.cand_count || first > 0;
+    return n;
+}
+
+// 用当前词库和真实排版算上一页起点；第一页返回 -1。
+// Previous page start under the real layout; -1 on page 0.
+static int cand_prev_page(void) {
+    int widths[CANDS];
+    const int count = K.cand_count < CANDS ? K.cand_count : CANDS;
+    for (int i = 0; i < count; i++)
+        widths[i] = ttf_text_width_px(CAND_PX, K.cands[i].text) + S(48);
+    return cand_prev_start(widths, count, K.cand_first, TUI_MARGIN, TUI_MARGIN + S(60),
+                           W - TUI_MARGIN - S(60));
 }
 
 static bool append_text(const char* s) {
@@ -389,7 +442,7 @@ static void draw_strip(void) {
         text_b(TUI_MARGIN, COMP_Y, S(30), K.comp, EPD_DRAW_ALIGN_LEFT, true);
         int xs[CANDS], ws[CANDS];
         bool more = false;
-        const int n = cand_visible(xs, ws, &more);
+        const int n = cand_visible(xs, ws, &more, K.cand_first);
         for (int i = 0; i < n; i++) {
             const pinyin_ime_cand_t* c = &K.cands[K.cand_first + i];
             if (i) tui_fill((EpdRect){xs[i], CAND_Y + S(16), 2, CAND_H - S(32)}, TUI_LINE);
@@ -399,6 +452,8 @@ static void draw_strip(void) {
             text_b(xs[i] + ws[i] / 2, CAND_Y + (CAND_H - CAND_PX) / 2 - S(2), CAND_PX, t, EPD_DRAW_ALIGN_CENTER,
                    i == 0 && K.cand_first == 0);
         }
+        if (K.cand_first > 0)
+            tui_chevron(TUI_MARGIN + S(20), CAND_Y + CAND_H / 2, S(28), -1, S(4), TUI_BLACK);
         if (more) tui_chevron(W - TUI_MARGIN - S(20), CAND_Y + CAND_H / 2, S(28), 1, S(4), TUI_BLACK);
         if (!K.comp[0])
             tui_text(TUI_MARGIN, CAND_Y + S(18), S(28), K.mode == M_T9 ? "按字母所在的键，点候选上屏" : "输入拼音，点候选上屏",
@@ -604,8 +659,11 @@ tkbd_result_t tkbd_release(bool inside, EpdRect* area, bool* gray) {
     if (pressed == P_CAND) {
         int xs[CANDS], ws[CANDS];
         bool more = false;
-        const int n = cand_visible(xs, ws, &more);
-        if (more && K.press_x >= W - TUI_MARGIN - S(60)) {
+        const int n = cand_visible(xs, ws, &more, K.cand_first);
+        if (K.cand_first > 0 && K.press_x < TUI_MARGIN + S(60)) {
+            const int prev = cand_prev_page();
+            if (prev >= 0) K.cand_first = prev;
+        } else if (more && K.press_x >= W - TUI_MARGIN - S(60)) {
             K.cand_first += n;
             if (K.cand_first >= K.cand_count) K.cand_first = 0;
         } else {
@@ -649,7 +707,7 @@ bool tkbd_find(int c, int* x, int* y) {
     if (c >= 1 && c <= 4) {
         int xs[CANDS], ws[CANDS];
         bool more = false;
-        if (!composing() || !K.cand_count || cand_visible(xs, ws, &more) < c) return false;
+        if (!composing() || !K.cand_count || cand_visible(xs, ws, &more, K.cand_first) < c) return false;
         *x = xs[c - 1] + ws[c - 1] / 2;
         *y = CAND_Y + CAND_H / 2;
         return true;
