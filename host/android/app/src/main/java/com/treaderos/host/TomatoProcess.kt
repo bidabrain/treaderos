@@ -32,6 +32,7 @@ class TomatoProcess(private val c: Context) {
                 val dir = HostFiles.tomatoDir(c)
                 val books = File(dir, "books").apply { mkdirs() }
                 val tmp = File(c.cacheDir, "tomato").apply { mkdirs() }
+                privateConfig(File(dir, "config.yml"))
                 val pb = ProcessBuilder(binary().absolutePath, "--server", "--data-dir", dir.absolutePath)
                     .directory(books)
                     .redirectErrorStream(true)
@@ -57,6 +58,19 @@ class TomatoProcess(private val c: Context) {
             } catch (_: InterruptedException) {
                 break
             }
+        }
+    }
+
+    // 新版下载器要求配置文件只有自己能读写（600），老版本写出的 644 会让它起不来（“config permissions do not match
+    // the private policy”）。每次启动前收紧一次，内容不动。/ Newer downloaders require the config to be readable and
+    // writable by the owner only (600); a 644 file from an older version stops them ("config permissions do not match
+    // the private policy"). Tighten it before every start, leaving the content alone.
+    private fun privateConfig(f: File) {
+        if (!f.exists()) return
+        try {
+            android.system.Os.chmod(f.absolutePath, "600".toInt(8))
+        } catch (e: Exception) {
+            HostFiles.tomatoLog(c).appendText("\ncould not chmod config.yml: $e\n")
         }
     }
 

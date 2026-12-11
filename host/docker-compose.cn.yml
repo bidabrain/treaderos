@@ -70,6 +70,11 @@ services:
       - host
     # 书存在 /data/books（宿主机 data/tomato/books）。/ Books go to /data/books (data/tomato/books on the NAS).
     working_dir: /data/books
+    # 新版下载器要求 config.yml 只有自己能读写（600），老版本写出的 644 会让它起不来（“config permissions do not
+    # match the private policy”）：启动前收紧一次再走镜像原来的入口。/ Newer downloaders require config.yml to be
+    # owner-only (600); a 644 file from an older version stops them ("config permissions do not match the private
+    # policy"): tighten it, then run the image's own entrypoint.
+    entrypoint: ["sh", "-c", "chmod 600 /data/config.yml 2>/dev/null || true; exec /app/entrypoint.sh \"$$@\"", "entrypoint"]
     command: ["--server", "--data-dir", "/data"]
     environment:
       TOMATO_WEB_ADDR: 0.0.0.0:18423
