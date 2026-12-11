@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 番茄书库（设备部分）：书架、书城（照 Treader：男频 / 女频分类 → 榜单封面网格 → 书的详情 → 下载到书库）、番茄
+// 番茄书库（设备部分）：书架（最上面“继续阅读”最近读的那本）、书城（照 Treader：男频 / 女频分类 → 榜单封面网格 → 书的详情 → 下载到书库）、番茄
 // 搜索（结果也进详情页）、检查更新和下载更新，点书用系统阅读页读（ui.read），阅读位置和字号存在应用数据里。联网的
 // 事都在宿主上的 server.js 里做；书下载好以后离线照样能读。文件名照 Treader：书名.txt，重名加书号尾号。书城的封面
 // 缓存在打包缓存 data:store.pack#<书号>。
-// Tomato (device half): the shelf, the store (after Treader: male / female categories → a rank cover grid → book
+// Tomato (device half): the shelf (Continue at the top with the book read last), the store (after Treader: male / female categories → a rank cover grid → book
 // detail → download), Tomato search (hits open the same detail), adding books downloaded to books/ on the card, update checks and
 // update downloads; a tapped book opens in the system reading page (ui.read), with the position and font size kept in
 // the app's data. Networking happens in server.js on the host; downloaded books stay readable offline. File names
@@ -294,13 +294,15 @@ async function openBook(b) {
     offset: pos.offset || 0,
     px: storage.get("px", 40),
     onProgress(p) {
-      b.pos = p;
+      // t 记什么时候读的，书架上的“继续阅读”按它挑最近那本。/ t records when it was read; Continue on the shelf picks
+      // the latest by it.
+      b.pos = { ...p, t: Date.now() };
       save();
     },
   });
   if (r.error) note = "打不开《" + b.title + "》：" + r.error;
   else {
-    b.pos = r;
+    b.pos = { ...r, t: Date.now() };
     storage.set("px", r.px);
     save();
     note = "";
@@ -355,6 +357,14 @@ function shelfPage() {
       primary: true,
       onTap() { enqueue(pending.map((b) => b.bookId)); },
     });
+  }
+  // 继续阅读：最近读过、卡上还在的那本（老版本存的位置没有时间，排在有时间的后面）。/ Continue: the downloaded book
+  // read most recently (positions saved by older versions have no time and come after those that do).
+  let last = null;
+  for (const b of books) if (b.file && b.pos && (!last || (b.pos.t || 0) > (last.pos.t || 0))) last = b;
+  if (last && !manage) {
+    body.push({ type: "section", text: "继续阅读" });
+    body.push({ type: "row", text: last.title, sub: last.author || undefined, value: (last.pos.pct || 0) + "%", chevron: true, onTap() { openBook(last); } });
   }
   if (!books.length) body.push({ type: "text", text: "书架是空的。点下面的“书城”看榜单，或者“搜索”找书，在详情页点“下载到书库”。" });
   else body.push({ type: "section", text: (manage ? "点一本看详情、重新下载或删除 · " : "") + books.length + " 本" });

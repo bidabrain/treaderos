@@ -1720,8 +1720,20 @@ int main(int argc, char** argv) {
     // gives a readable error without crashing the app.
     put_inbox("tomato.books-current.tpk");
     launcher();
+    {
+        // 书架上两本下好的书，后读的那本出现在“继续阅读”。/ Two downloaded books on the shelf; the one read later
+        // shows under Continue.
+        mkdir(ROOT "/tomato.books/data", 0755);
+        FILE* f = fopen(ROOT "/tomato.books/data/store.json", "w");
+        fputs("{\"books\":[{\"bookId\":\"1\",\"title\":\"先读的书\",\"author\":\"甲\",\"file\":\"先读的书.txt\",\"chapters\":3,"
+              "\"remote\":3,\"pos\":{\"chapter\":0,\"offset\":0,\"pct\":10,\"t\":1000}},{\"bookId\":\"2\",\"title\":\"后读的书\","
+              "\"author\":\"乙\",\"file\":\"后读的书.txt\",\"chapters\":3,\"remote\":3,\"pos\":{\"chapter\":1,\"offset\":0,\"pct\":42,"
+              "\"t\":2000}}]}", f);
+        fclose(f);
+    }
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
+    check("the shelf shows the latest book under Continue", tos_ui_has_text("继续阅读") && tos_ui_has_text("42%") && find_any("后读的书"));
     shot("tomato_shelf");
     {
         static const char* const want[] = {"书城", "搜索", "检查更新", "列表", "管理书架"};
