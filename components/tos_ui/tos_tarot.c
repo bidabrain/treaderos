@@ -803,10 +803,9 @@ void tos_ui_draw_tarot_strip(EpdRect r) {
     tui_text(tx, y1 + (npx2 - lpx) / 2, lpx, T("今日塔罗"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, BG, false);
     tui_bold(false);
     const int nx = tx + ttf_text_width_px(lpx, T("今日塔罗")) + tui_S(14);
-    const char* pos = s_reversed ? T("逆位") : T("正位");
-    const char* name = T(c->name);
-    if (strcasecmp(name, c->name_en)) snprintf(line, sizeof(line), "%s · %s", name, pos);
-    else snprintf(line, sizeof(line), "%s", pos);
+    // 这一条上面没有英文大标题，名字总要写（英文系统下就是英文名）。/ This strip has no English title above it, so
+    // the name is always shown (the English name on an English system).
+    snprintf(line, sizeof(line), "%s · %s", T(c->name), s_reversed ? T("逆位") : T("正位"));
     tui_bold(true);
     tui_text(nx, y1, npx2, tui_fit(line, npx2, right - date_w - nx, fitted, sizeof(fitted)), EPD_DRAW_ALIGN_LEFT,
              TUI_BLACK, BG, false);

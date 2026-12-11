@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.29
+
+- 桌面翻页快了一倍：图标缓存从 24 个加到 64 个，应用多到两页时来回翻页不再每次从卡上重读图标（每次重画约 400 ms → 200 ms），翻页时点了没反应的情况也少了。
+- 英文系统下首页“今日塔罗”那一条补上牌名（原来只写 Reversed / Upright）。
+- 没有封面的英文书，书架上的文字封面按单词换行，不再把单词从中间断开。
+
 ## 0.0.28
 
 - 新增语言设置：“设置 › 语言”里可以换成 English、日本語、한국어，系统界面、阅读页、键盘、传文件页面和今日塔罗马上换；应用跟着系统语言显示（做了翻译的官方应用有英文、日文、韩文），没翻译的应用照旧显示中文。

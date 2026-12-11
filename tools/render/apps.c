@@ -687,6 +687,59 @@ static int douban_preview(void) {
     return s_bad ? 1 : 0;
 }
 
+// 多语言展示图（TOS_SHOWCASE=lang）：五个自带应用，桌面和设置按中、英、日、韩各出一张，再加一页英文书（公版《爱丽丝
+// 漫游奇境》开头，看按单词折行）。/ Language showcase (TOS_SHOWCASE=lang): the five built-in apps, the launcher and
+// settings in Chinese, English, Japanese and Korean, plus an English book page (the public-domain opening of Alice's
+// Adventures in Wonderland, showing word wrapping).
+static int showcase_lang(void) {
+    system("rm -rf build/sdcard/books build/sdcard/comics");
+    mkdir("/sdcard", 0755);
+    mkdir("/sdcard/books", 0755);
+    write_text("/sdcard/books/Alice in Wonderland.txt",
+               "CHAPTER I. Down the Rabbit-Hole\n\n"
+               "Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do: "
+               "once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations "
+               "in it, \"and what is the use of a book,\" thought Alice \"without pictures or conversations?\"\n\n"
+               "So she was considering in her own mind (as well as she could, for the hot day made her feel very sleepy "
+               "and stupid), whether the pleasure of making a daisy-chain would be worth the trouble of getting up and "
+               "picking the daisies, when suddenly a White Rabbit with pink eyes ran close by her.\n\n"
+               "There was nothing so very remarkable in that; nor did Alice think it so very much out of the way to hear "
+               "the Rabbit say to itself, \"Oh dear! Oh dear! I shall be late!\" (when she thought it over afterwards, it "
+               "occurred to her that she ought to have wondered at this, but at the time it all seemed quite natural); "
+               "but when the Rabbit actually took a watch out of its waistcoat-pocket, and looked at it, and then hurried "
+               "on, Alice started to her feet.\n");
+    write_text("/sdcard/books/西游记.txt", "第一回 灵根育孕源流出 心性修持大道生\n\n诗曰：混沌未分天地乱，茫茫渺渺无人见。\n");
+    const char* apps[] = {"library.books-current.tpk", "library.comics-current.tpk", "library.pictures-current.tpk",
+                          "library.todo-current.tpk", "library.files-current.tpk"};
+    for (int i = 0; i < 5; i++) put_inbox(apps[i]);
+    launcher();
+    tap_text("知道了");
+    static const struct { tos_lang_t lang; const char* code; } L[] = {
+        {TOS_LANG_ZH, "zh"}, {TOS_LANG_EN, "en"}, {TOS_LANG_JA, "ja"}, {TOS_LANG_KO, "ko"}};
+    char name[48];
+    for (int i = 0; i < 4; i++) {
+        tos_lang_set(L[i].lang);
+        tos_js_refresh_apps();
+        launcher();
+        snprintf(name, sizeof(name), "lang_%s_home", L[i].code);
+        shot(name);
+        tap_xy(405, 1168);   // 底栏的设置（齿轮）/ Settings (the gear) in the dock
+        snprintf(name, sizeof(name), "lang_%s_settings", L[i].code);
+        shot(name);
+    }
+    tos_lang_set(TOS_LANG_EN);
+    tos_js_refresh_apps();
+    launcher();
+    open_app("library.books");
+    for (int i = 0; i < 4; i++) settle_net();
+    shot("lang_en_shelf");
+    tap_find("Alice in Wonderland");
+    if (tos_ui_read_active()) shot("lang_en_reader");
+    tos_lang_set(TOS_LANG_ZH);
+    printf("showcase lang done\n");
+    return 0;
+}
+
 static int showcase(void) {
     system("rm -rf build/sdcard/books build/sdcard/comics");
     mkdir("/sdcard", 0755);
@@ -1256,6 +1309,7 @@ int main(int argc, char** argv) {
     handler_limit_checks(builtin, 1);
     ime_info_check(builtin, 1);
     bt_info_check(builtin, 1);
+    if (getenv("TOS_SHOWCASE") && !strcmp(getenv("TOS_SHOWCASE"), "lang")) return showcase_lang();
     if (getenv("TOS_SHOWCASE")) return showcase();
     if (getenv("TOS_PROMO")) return promo_screens(builtin);
     if (getenv("TOS_DOUBAN_PREVIEW")) return douban_preview();

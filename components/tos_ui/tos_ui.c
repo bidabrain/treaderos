@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <ctype.h>
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -1432,11 +1433,19 @@ static void draw_box(const frame_t* f, const box_t* b) {
                         best = len;
                     }
                     if (!best) break;
+                    // 英文书名不从单词中间断：断点落在字母中间就退到这一行最后一个空格。/ English titles do not break
+                    // inside a word: a break between two letters backs up to the line's last space.
+                    if (p[best] && isalnum((unsigned char)p[best]) && isalnum((unsigned char)p[best - 1])) {
+                        size_t sp = best;
+                        while (sp > 0 && p[sp - 1] != ' ') sp--;
+                        if (sp > 1) best = sp - 1;
+                    }
                     memcpy(line, p, best);
                     line[best] = 0;
                     text_at(img.x + img.width / 2, y, px, line, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT, false);
                     y += px * 3 / 2;
                     p += best;
+                    while (*p == ' ') p++;
                     lines++;
                 }
                 bold(false);

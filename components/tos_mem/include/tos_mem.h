@@ -48,12 +48,15 @@ static inline size_t tos_mem_glyph_cache(void) {
 #endif
 }
 
-/// 图标图块缓存几个：每 MB 3 个，限 16～48。/ How many icon tiles to cache: 3 per MB, kept within 16 to 48.
+/// 图标图块缓存几个：每 MB 8 个，限 24～64（一个图块几 KB，在 PSRAM 里）。要放得下桌面两页的图标加底栏，不然来回
+/// 翻页时每页图标都被挤掉、重新从卡上读。/ How many icon tiles to cache: 8 per MB, kept within 24 to 64 (a tile is a
+/// few KB of PSRAM). It must hold two launcher pages of icons plus the dock, or flipping back and forth pushes each
+/// page's icons out and rereads them from the card.
 static inline int tos_mem_icon_tiles(void) {
 #ifdef BOARD_MEM_ICON_TILES
     return BOARD_MEM_ICON_TILES;
 #else
-    return (int)tos_mem_clamp(tos_mem_psram_mb() * 3, 16, 48);
+    return (int)tos_mem_clamp(tos_mem_psram_mb() * 8, 24, 64);
 #endif
 }
 

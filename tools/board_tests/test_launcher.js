@@ -3,7 +3,8 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 let screen, state={available:false,enabled:false,brightness:50,warmth:50};
 const info={scale:100};
 const context = vm.createContext({
-  os:{install:()=>[],startPage:()=>'',apps:()=>[],info:()=>info,
+  // os.t / os.lang: the firmware's translation (here Chinese, placeholders filled in).
+  os:{t:(s,a)=>a?s.replace(/\{(\w+)\}/g,(m,k)=>a[k]===undefined?m:String(a[k])):s,lang:()=>'zh',install:()=>[],startPage:()=>'',apps:()=>[],info:()=>info,
     wallpaper:{get:()=>''}, display:{scale:()=>100,textDepth:()=>0,tarot:()=>false},
     host:{status:()=>({})},frontlight:{get:()=>({...state}),set:v=>{Object.assign(state,v);return true;}},
     recents:()=>[],power:{get:()=>({})}},
