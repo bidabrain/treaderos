@@ -151,8 +151,42 @@ export function chapterOfTitle(title, chapters) {
 // 登录时就是微信读书上记的阅读位置。/ Open the book: sign-in cookies, the recording hook, wait for the page's contents.
 // Returns the contents, their match to the public list, and which chapter the page opened on, which signed in is the
 // reading position WeRead keeps.
+// 把扫码登录的 Cookie 放进浏览器。安卓宿主的 WebView 不认 Playwright 整个浏览器级的 addCookies（“Browser context
+// management is not supported”），以前这个错被吞掉，网页没登录，自己上传的书目录一直出不来；失败就改用这个页面自己的
+// Network.setCookies。/ Put the QR sign-in cookies into the browser. The Android host's WebView rejects Playwright's
+// browser-level addCookies ("Browser context management is not supported"); that error used to be swallowed, the page
+// stayed signed out and an upload's contents never appeared. On failure use this page's own Network.setCookies.
+export async function setCookies(page, cookies) {
+  if (!cookies.length) return;
+  try {
+    await page.context().addCookies(cookies);
+    return;
+  } catch {}
+  const s = await page.context().newCDPSession(page);
+  try {
+    await s.send("Network.setCookies", { cookies });
+  } finally {
+    await s.detach().catch(() => {});
+  }
+}
+
+// 读回浏览器里的 Cookie（网页自己续期后存回宿主），同样在 WebView 上退回页面自己的 Network.getCookies。/ Read the
+// browser's cookies back (stored on the host after the page renews them), likewise falling back to the page's own
+// Network.getCookies on the WebView.
+export async function getCookies(page, url) {
+  try {
+    return await page.context().cookies(url);
+  } catch {}
+  const s = await page.context().newCDPSession(page);
+  try {
+    return (await s.send("Network.getCookies", { urls: [url] })).cookies || [];
+  } finally {
+    await s.detach().catch(() => {});
+  }
+}
+
 async function openBook(page, { link, chapters, cookies = [] }) {
-  if (cookies.length) await page.context().addCookies(cookies).catch(() => {});
+  await setCookies(page, cookies);
   await page.setViewportSize({ width: 1000, height: 2200 }).catch(() => {});
   await page.addInitScript(HOOK);
   await page.goto(link, { waitUntil: "domcontentloaded", timeout: 45000 });
@@ -283,7 +317,7 @@ export async function moveTo(page, { link, chapters, index, frac = 0, cookies = 
 // 不是“加入书架”）返回 already。/ Add the book to the WeRead shelf: open the reader, click "加入书架" in the top bar with a
 // real mouse click and check it changed. Already on the shelf (no such button, or not "加入书架") returns already.
 export async function addToShelf(page, { link, cookies = [] }) {
-  if (cookies.length) await page.context().addCookies(cookies).catch(() => {});
+  await setCookies(page, cookies);
   await page.setViewportSize({ width: 1000, height: 2200 }).catch(() => {});
   await page.goto(link, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForSelector(".readerCatalog_list_item", { state: "attached", timeout: 30000 }).catch(() => {});

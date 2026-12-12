@@ -13,7 +13,7 @@
 // shelf is never changed.
 
 import { createHash } from "node:crypto";
-import { addToShelf, captureBatch, moveTo } from "./capture.js";
+import { addToShelf, captureBatch, getCookies, moveTo } from "./capture.js";
 
 const HOST = "https://weread.qq.com";
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -308,10 +308,10 @@ async function browserCookies(ctx) {
 }
 
 // 网页自己续了期：把浏览器里新的 Cookie 存回来。/ The page renewed the sign-in itself: keep the browser's new cookies.
-async function keepCookies(ctx, context) {
+async function keepCookies(ctx, context, page) {
   const s = await session(ctx);
   if (!s.wr_vid) return;
-  const got = await context.cookies(HOST).catch(() => []);
+  const got = page ? await getCookies(page, HOST).catch(() => []) : await context.cookies(HOST).catch(() => []);
   let changed = false;
   for (const c of got) {
     if (COOKIES.includes(c.name) && c.value && s[c.name] !== c.value) {
@@ -726,7 +726,7 @@ export async function shelfAdd(ctx, { bookId } = {}) {
         try {
           return await addToShelf(page, { link: meta.link, cookies });
         } finally {
-          await keepCookies(ctx, context);
+          await keepCookies(ctx, context, page);
         }
       }, { timeoutMs: 120e3 });
       const ids = (await ctx.kv.get("shelf")) || [];
@@ -788,7 +788,7 @@ export async function uploadProgress(ctx, { bookId, chapter = 0, offset = 0 } = 
         try {
           await moveTo(page, { link: meta.link, chapters: list, index: u.index, frac: u.frac, cookies });
         } finally {
-          await keepCookies(ctx, context);
+          await keepCookies(ctx, context, page);
         }
         await markUpload(ctx, bookId, { state: "done", t: Date.now() });
       }, { timeoutMs: 180e3 });
@@ -1094,7 +1094,7 @@ async function runBatch(ctx, job) {
       try {
         return await captureBatch(page, { link: meta.link, chapters: list, from: job.next, maxMs: BATCH_MS, maxChapters, pace: paceOf(ctx), cookies, back });
       } finally {
-        await keepCookies(ctx, context);
+        await keepCookies(ctx, context, page);
       }
     }, { timeoutMs: BATCH_MS + 150e3 });
   } finally {
