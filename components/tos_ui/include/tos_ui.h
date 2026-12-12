@@ -338,6 +338,10 @@ bool tos_ui_read_active(void);
 /// 阅读页空闲时预读下一页（主循环没按着屏幕时调）；做了事返回 true。/ Prefetch the reader's next page while idle
 /// (called by the main loop when no finger is down); returns true when it did work.
 bool tos_ui_read_prefetch(void);
+/// 主循环空闲时把解得慢的网格缩略图写一张进卡上缓存（TreaderOS/thumbs.pack，32 MB 封顶）；写了返回 true。
+/// / While the main loop is idle, write one slow-to-decode grid thumbnail into the card cache (TreaderOS/thumbs.pack,
+/// 32 MB at most); returns true when it wrote one.
+bool tos_ui_thumbs_idle(void);
 /// 返回键（照安卓）：先收起工具条、目录、菜单，在正文就退出阅读页、画回下面的页面；退出时返回值的 *done 为真，调用方
 /// 再发 TOS_H_READ_DONE。/ The Back key (as Android): close the toolbar, contents or menu first; from the text, exit the
 /// reading page and draw the page beneath; *done is set on exit and the caller then sends TOS_H_READ_DONE.

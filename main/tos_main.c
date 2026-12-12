@@ -71,13 +71,22 @@ static const char* TAG = "tos";
 // 内置应用只有桌面；其他应用装在 TF 卡 Apps/ 下。/ The launcher is the only built-in app; others are installed under
 // Apps/ on the TF card.
 extern const char launcher_js[] asm("_binary_launcher_js_start");
+#ifdef TOS_LAUNCHER_BC
+// 编固件时用同一份 QuickJS 预编译好的桌面字节码（main/CMakeLists.txt），在 flash 里只读，开机不用再编译。
+// The launcher's bytecode, precompiled at build time with the same QuickJS (main/CMakeLists.txt); read-only in flash,
+// so nothing is compiled at boot.
+extern const uint8_t launcher_bc_start[] asm("_binary_launcher_bc_start");
+extern const uint8_t launcher_bc_end[] asm("_binary_launcher_bc_end");
+#endif
 
 // 桌面的 JS 堆：壁纸页最重（约 450 KB），加了蓝牙设置页以后首次编译又多二十几 KB，给 640 KB 留余量；它和别的应用
 // 不同时跑，用的是同一块应用区。/ The launcher's JS heap: the wallpaper page is the heaviest (about 450 KB) and the
 // Bluetooth pages add a couple dozen KB to the first compile, so 640 KB leaves headroom; it never runs alongside
 // another app and uses the same app area.
-static const tos_js_app_t APPS[] = {
-    {"os.launcher", N_("桌面"), launcher_js, 640 * 1024, NULL},
+// 字节码地址开机时填（两个符号相减不是编译期常量）。/ The bytecode is filled in at boot (the difference of two
+// symbols is not a compile-time constant).
+static tos_js_app_t APPS[] = {
+    {"os.launcher", N_("桌面"), launcher_js, 640 * 1024, NULL, NULL, 0},
 };
 
 static EpdiyHighlevelState s_hl;
@@ -896,6 +905,10 @@ static void ui_run(void) {
         tos_net_status(&ns);
         tos_board_sound_set_volume(ns.volume);
     }
+#ifdef TOS_LAUNCHER_BC
+    APPS[0].bc = launcher_bc_start;
+    APPS[0].bc_len = (size_t)(launcher_bc_end - launcher_bc_start);
+#endif
     tos_js_set_catalog(APPS, sizeof(APPS) / sizeof(APPS[0]));
     tos_js_set_data_root("/sdcard/Apps");
     tos_pkg_set_root("/sdcard/Apps");
@@ -1017,10 +1030,18 @@ static void ui_run(void) {
                         // pressed state; otherwise clear it on its own.
                         tos_commit_t how;
                         tos_tree_t* tree = tos_js_take(&how);
-                        if (tree) present(tos_ui_commit(tree, how));
-                        else present(out);
                         const tos_js_app_t* next = tos_js_take_switch();
-                        if (next) launch(next, false);
+                        if (next) {
+                            // 马上换应用：新应用整页刷会盖掉按下态，这里只交接画面不刷屏，省一次 GL16（约 0.4 秒）。
+                            // / Switching apps: the new app's whole-page refresh covers the pressed state, so hand
+                            // over the page without refreshing and save one GL16 (about 0.4 s).
+                            if (tree) (void)tos_ui_commit(tree, how);
+                            launch(next, false);
+                        } else if (tree) {
+                            present(tos_ui_commit(tree, how));
+                        } else {
+                            present(out);
+                        }
                     }
                 }
             }
@@ -1078,7 +1099,9 @@ static void ui_run(void) {
         do_system(tos_js_take_system());
         // 阅读页空闲时把下一页先画好，翻过去就不用等读卡和解码（照 Treader）。/ While the reader is idle, draw the next
         // page ahead so turning to it waits for neither the card nor the decoder (after Treader).
-        if (!down) tos_ui_read_prefetch();
+        // 预读没事做时，把网格里解得慢的缩略图写一张进卡上缓存。/ With no prefetch to do, write one slow grid
+        // thumbnail into the card cache.
+        if (!down && !tos_ui_read_prefetch()) tos_ui_thumbs_idle();
 
         // 刚联网对过时或手动设过：写进板上的时钟，状态栏马上换。/ Just synced online or set by hand: write it to the
         // board clock and refresh the status bar now.

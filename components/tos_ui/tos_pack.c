@@ -39,7 +39,8 @@ static const char* TAG = "tos_pack";
 #define REC_HDR 9
 #define KEY_MAX 48
 #define DATA_MAX (2 * 1024 * 1024)
-#define MAX_PACKS 6
+#define MAX_PACKS 8
+#define MAX_SIZES 4
 #define CHECK_US 1000000   // 段还在不在最多多久看一次 / How often at most to check the segment is still there
 
 typedef struct {
@@ -64,8 +65,40 @@ typedef struct {
     bool hdirty;       // 条目挪动过，下次找之前重建 / Entries moved; rebuild before the next lookup
 } pack_t;
 
-static pack_t s_packs[MAX_PACKS];
+// 另定了段大小的缓存（没定的用 SEG_CAP）。/ Caches given their own segment size (others use SEG_CAP).
+typedef struct {
+    char base[200];
+    uint32_t cap;
+} seg_size_t;
+
+// 槽位和段大小表放 PSRAM、第一次用时分配：内部内存要留给 Wi-Fi 的收包缓冲（静态数组会占内部内存，多占几 KB
+// Wi-Fi 就起不来）。/ The slots and the size table live in PSRAM, allocated on first use: internal RAM is kept for
+// Wi-Fi's receive buffers (static arrays take internal RAM, and a few KB more stops Wi-Fi from starting).
+static pack_t* s_packs;
+static seg_size_t* s_sizes;
 static unsigned s_tick;
+
+static bool slots(void) {
+    if (!s_packs) s_packs = heap_caps_calloc(MAX_PACKS, sizeof(pack_t), PSRAM);
+    if (!s_sizes) s_sizes = heap_caps_calloc(MAX_SIZES, sizeof(seg_size_t), PSRAM);
+    return s_packs && s_sizes;
+}
+
+static uint32_t seg_cap(const pack_t* p) {
+    for (int i = 0; i < MAX_SIZES; i++)
+        if (s_sizes[i].cap && !strcmp(s_sizes[i].base, p->base)) return s_sizes[i].cap;
+    return SEG_CAP;
+}
+
+void tos_pack_segment_size(const char* base, uint32_t bytes) {
+    if (!slots()) return;
+    for (int i = 0; i < MAX_SIZES; i++) {
+        if (s_sizes[i].cap && strcmp(s_sizes[i].base, base)) continue;
+        snprintf(s_sizes[i].base, sizeof(s_sizes[i].base), "%s", base);
+        s_sizes[i].cap = bytes;
+        return;
+    }
+}
 
 bool tos_pack_split(const char* path, char* base, size_t base_cap, char* key, size_t key_cap) {
     const char* m = path ? strstr(path, ".pack#") : NULL;
@@ -232,6 +265,7 @@ static void load(pack_t* p) {
 // 找到（或建起）一个缓存；当前段不见了（卸载、删数据、换卡）就重建索引。/ Find (or set up) a cache; rebuild the index
 // when the current segment vanished (uninstall, data wipe, card swap).
 static pack_t* open_pack(const char* base) {
+    if (!slots()) return NULL;
     pack_t* p = NULL;
     for (int i = 0; i < MAX_PACKS; i++)
         if (s_packs[i].loaded && !strcmp(s_packs[i].base, base)) p = &s_packs[i];
@@ -305,8 +339,9 @@ bool tos_pack_put(const char* path, const uint8_t* data, size_t len) {
     char base[200], key[KEY_MAX];
     if (!tos_pack_split(path, base, sizeof(base), key, sizeof(key)) || len > DATA_MAX) return false;
     pack_t* p = open_pack(base);
+    if (!p) return false;
     const uint32_t kl = (uint32_t)strlen(key), rec = REC_HDR + kl + (uint32_t)len;
-    if (!p->end[p->cur] || p->end[p->cur] + rec > SEG_CAP) {
+    if (!p->end[p->cur] || p->end[p->cur] + rec > seg_cap(p)) {
         if (!rotate(p)) {
             ESP_LOGW(TAG, "%s: cannot start a segment", base);
             return false;
@@ -338,7 +373,8 @@ bool tos_pack_put(const char* path, const uint8_t* data, size_t len) {
 bool tos_pack_stat(const char* path, size_t* len) {
     char base[200], key[KEY_MAX];
     if (!tos_pack_split(path, base, sizeof(base), key, sizeof(key))) return false;
-    const entry_t* e = find(open_pack(base), key);
+    pack_t* p = open_pack(base);
+    const entry_t* e = p ? find(p, key) : NULL;
     if (e && len) *len = e->len;
     return e != NULL;
 }
@@ -347,7 +383,7 @@ uint8_t* tos_pack_read(const char* path, size_t* len) {
     char base[200], key[KEY_MAX];
     if (!tos_pack_split(path, base, sizeof(base), key, sizeof(key))) return NULL;
     pack_t* p = open_pack(base);
-    const entry_t* e = find(p, key);
+    const entry_t* e = p ? find(p, key) : NULL;
     if (!e) return NULL;
     char seg[220];
     seg_path(p, e->seg, seg, sizeof(seg));
@@ -364,6 +400,14 @@ uint8_t* tos_pack_read(const char* path, size_t* len) {
     return data;
 }
 
+bool tos_pack_old(const char* path) {
+    char base[200], key[KEY_MAX];
+    if (!tos_pack_split(path, base, sizeof(base), key, sizeof(key))) return false;
+    pack_t* p = open_pack(base);
+    const entry_t* e = p ? find(p, key) : NULL;
+    return e && e->seg != p->cur;
+}
+
 void tos_pack_recheck(void) {
-    for (int i = 0; i < MAX_PACKS; i++) s_packs[i].checked = 0;
+    for (int i = 0; s_packs && i < MAX_PACKS; i++) s_packs[i].checked = 0;
 }

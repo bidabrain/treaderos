@@ -36,6 +36,10 @@ typedef struct {
     const char* code;   ///< 内置应用的源码；装在 TF 卡上的为 NULL / Built-in source; NULL for apps on the card
     size_t heap;
     const char* dir;    ///< 装在 TF 卡上的应用的代码目录 / Code folder of an app installed on the card
+    /// 内置应用编固件时预编译好的字节码（在 flash 里，只读）；没有为 NULL，现场编译 code。/ Bytecode of a built-in
+    /// app precompiled with the firmware (read-only, in flash); NULL when absent, and code is compiled on the device.
+    const uint8_t* bc;
+    size_t bc_len;
 } tos_js_app_t;
 
 /// 重新读 TF 卡上已装的应用。/ Re-read the apps installed on the card.

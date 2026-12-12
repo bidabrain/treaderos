@@ -216,6 +216,11 @@ esp_err_t tos_secret_save(const char* path, const char* purpose, const void* dat
 /// ESP_FAIL（这时不能覆盖）。/ Read a file written by tos_secret_save. A missing, wrong-key or corrupt file returns
 /// ESP_ERR_NOT_FOUND (treat as none); a card read failure returns ESP_FAIL (do not overwrite then).
 esp_err_t tos_secret_load(const char* path, const char* purpose, void* buf, size_t cap, size_t* len);
+/// 本机生成、存在 TF 卡上的东西（应用字节码缓存）用的校验钥匙：同一个设备钥匙按 purpose 和这份固件的 ELF 哈希派生，
+/// 换固件就换钥匙，旧缓存自然校验不过。没有设备钥匙时新建。/ The key that authenticates things this device makes and
+/// keeps on the TF card (the app bytecode cache): derived from the same device key with purpose and this firmware's ELF
+/// hash, so a new firmware means a new key and old caches stop verifying. Creates the device key when missing.
+bool tos_secret_build_key(const char* purpose, uint8_t key[32]);
 /// 起帮手任务（开机调一次）。/ Start the helper task (once at boot).
 esp_err_t tos_internal_start(void);
 

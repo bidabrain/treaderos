@@ -23,6 +23,7 @@
 #include <time.h>
 
 #include "bootloader_random.h"
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_wifi.h"
@@ -218,6 +219,19 @@ esp_err_t tos_secret_load(const char* path, const char* purpose, void* buf, size
     secret_arg_t a = {.path = path, .purpose = purpose, .buf = buf, .cap = cap, .got = len, .err = ESP_FAIL};
     tos_internal_call(secret_load_call, &a);
     return a.err;
+}
+
+bool tos_secret_build_key(const char* purpose, uint8_t key[32]) {
+    if (!purpose || !purpose[0] || !key) return false;
+    // 用途后面接这份固件的 ELF 哈希：换一次固件钥匙就变。/ The firmware's ELF hash follows the purpose, so the key
+    // changes with every firmware.
+    const uint8_t* elf = esp_app_get_description()->app_elf_sha256;
+    char info[96];
+    int n = snprintf(info, sizeof(info), "%s:", purpose);
+    for (int i = 0; i < 16 && n > 0 && n + 2 < (int)sizeof(info); i++) n += snprintf(info + n, sizeof(info) - n, "%02x", elf[i]);
+    key_arg_t a = {"tos", "wkey", info, key, true, false};
+    tos_internal_call(key_get_call, &a);
+    return a.ok;
 }
 
 /* ---- 其他来源 / Other sources ---- */

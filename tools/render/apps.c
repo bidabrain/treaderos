@@ -25,6 +25,12 @@
 #include "tos_pkg.h"
 #include "tos_ui.h"
 #include "tos_pack.h"
+#include <fcntl.h>
+#include <sys/stat.h>
+// tos_ui 内部的两个缩略图函数（tos_ui_priv.h 带着屏幕驱动的头，这里只要声明）。/ Two internal tos_ui thumbnail
+// functions (tos_ui_priv.h pulls in display driver headers; only the declarations are needed here).
+void ticon_thumb_save_ms(int ms);
+void ticon_flush_thumbs(void);
 #include "pinyin_ime.h"
 #include "tos_net.h"
 #include "ttf_font.h"
@@ -392,6 +398,26 @@ static char* slurp(const char* path) {
     s[n] = 0;
     fclose(f);
     return s;
+}
+
+// 整个读出二进制文件（没有返回 NULL）。/ Read a whole binary file (NULL when missing).
+static uint8_t* read_bin(const char* path, size_t* n) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    const long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t* b = malloc(len > 0 ? (size_t)len : 1);
+    *n = b ? fread(b, 1, (size_t)len, f) : 0;
+    fclose(f);
+    return b;
+}
+
+static void write_bin(const char* path, const uint8_t* b, size_t n) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(b, 1, n, f);
+    fclose(f);
 }
 
 static void put_inbox(const char* name) {
@@ -2784,6 +2810,71 @@ int main(int argc, char** argv) {
     // starting at the first), turning and the keys, a contents jump in the toolbar, the list remembering the page
     // after leaving, offline listing and reading from the card, deleting from the card only, and the list reachable at
     // all three display sizes.
+    // 卡上应用的字节码缓存：第一次打开编译并存 code/app.bc；把 app.js 换成等长的空白后照样从缓存起来（证明真用了
+    // 缓存）；改坏一个字节、换了“固件”（校验钥匙变了）都重编并覆盖，应用照常打开。/ The card app bytecode cache: the
+    // first open compiles and saves code/app.bc; with app.js replaced by blanks of the same length the app still starts
+    // from the cache (proving it is used); a flipped byte or a new "firmware" (another key) recompiles and overwrites,
+    // and the app opens as usual.
+    {
+        put_inbox("tools.pdf-current.tpk");
+        tos_js_set_info("0.0.18", "");
+        launcher();
+        g_net_answer = pdf_host;
+        char cur[64], bc[256], js[300];
+        current_of("tools.pdf", cur, sizeof(cur));
+        cur[strcspn(cur, "\r\n ")] = 0;
+        snprintf(bc, sizeof(bc), "%s/tools.pdf/code/app.bc", ROOT);
+        snprintf(js, sizeof(js), "%s/tools.pdf/code/%s/app.js", ROOT, cur);
+        remove(bc);
+        open_app("tools.pdf");
+        settle_net();
+        size_t n1 = 0, n2 = 0;
+        uint8_t* first = read_bin(bc, &n1);
+        check("bytecode cache: the first open saves code/app.bc", first && n1 > 100 && !memcmp(first, "TOSBC1\n", 8));
+        char* src = slurp(js);
+        const size_t src_n = strlen(src);
+        FILE* f = fopen(js, "wb");
+        for (size_t i = 0; f && i < src_n; i++) fputc(' ', f);
+        if (f) fclose(f);
+        launcher();
+        open_app("tools.pdf");
+        settle_net();
+        check("bytecode cache: the next open runs from it", on("tools.pdf") && find_any("测试文档"));
+        write_bin(js, (const uint8_t*)src, src_n);
+        if (first && n1 > 200) {
+            first[n1 - 50] ^= 0x5a;
+            write_bin(bc, first, n1);
+            first[n1 - 50] ^= 0x5a;
+        }
+        launcher();
+        open_app("tools.pdf");
+        settle_net();
+        uint8_t* again = read_bin(bc, &n2);
+        check("bytecode cache: a damaged file is rebuilt and the app opens",
+              on("tools.pdf") && find_any("测试文档") && again && n2 == n1 && !memcmp(again, first, n1));
+        free(again);
+        // 旧固件留下的：内容完好，但用另一把钥匙签（文件头 56 字节后是 32 字节 HMAC）。/ Left by an older firmware:
+        // intact, but signed with another key (the 32-byte HMAC follows the first 56 header bytes).
+        if (first && n1 > 88) {
+            uint8_t other[32];
+            for (int i = 0; i < 32; i++) other[i] = (uint8_t)(0xa5 ^ i);
+            uint8_t* old = malloc(n1);
+            memcpy(old, first, n1);
+            tos_pkg_hmac_sha256(other, old, 56, old + 88, n1 - 88, old + 56);
+            write_bin(bc, old, n1);
+            free(old);
+        }
+        launcher();
+        open_app("tools.pdf");
+        settle_net();
+        again = read_bin(bc, &n2);
+        check("bytecode cache: one signed by another firmware is rebuilt",
+              on("tools.pdf") && find_any("测试文档") && again && n2 == n1 && !memcmp(again, first, n1));
+        free(again);
+        free(first);
+        free(src);
+        g_net_answer = NULL;
+    }
     {
         put_inbox("tools.pdf-current.tpk");
         tos_js_set_info("0.0.18", "");
@@ -3206,6 +3297,35 @@ int main(int argc, char** argv) {
         check("pack forgets deleted files", !tos_pack_stat("build/render/pack/t.pack#k39", NULL));
         check("pack starts over", tos_pack_put("build/render/pack/t.pack#new", (const uint8_t*)"x", 1) &&
                                       tos_pack_stat("build/render/pack/t.pack#new", NULL));
+        // 另定段大小（64 KB）：写 30 条 10 KB，两段加起来不超过 128 KB；较旧那段里的条目 tos_pack_old 为真，再存一遍
+        // 就挪到新段。/ A segment size of its own (64 KB): 30 entries of 10 KB keep both segments within 128 KB; entries
+        // in the older segment report tos_pack_old, and storing again moves them to the current one.
+        remove("build/render/pack/s.pack.0");
+        remove("build/render/pack/s.pack.1");
+        tos_pack_segment_size("build/render/pack/s.pack", 64 * 1024);
+        all = true;
+        for (int i = 0; i < 30; i++) {
+            snprintf(key, sizeof(key), "build/render/pack/s.pack#k%d", i);
+            big[0] = (uint8_t)i;
+            all = all && tos_pack_put(key, big, 10 * 1024);
+        }
+        stat("build/render/pack/s.pack.0", &st0);
+        stat("build/render/pack/s.pack.1", &st1);
+        check("pack segment size is per cache", all && st0.st_size <= 64 * 1024 && st1.st_size <= 64 * 1024 &&
+                                                    !tos_pack_stat("build/render/pack/s.pack#k0", NULL));
+        int oldest = -1;
+        for (int i = 0; i < 30 && oldest < 0; i++) {
+            snprintf(key, sizeof(key), "build/render/pack/s.pack#k%d", i);
+            if (tos_pack_stat(key, NULL)) oldest = i;
+        }
+        snprintf(key, sizeof(key), "build/render/pack/s.pack#k%d", oldest);
+        const bool was_old = oldest >= 0 && tos_pack_old(key);
+        check("pack tells entries in the older segment", was_old && !tos_pack_old("build/render/pack/s.pack#k29"));
+        got = tos_pack_read(key, &len);
+        check("pack moves a stored-again entry forward", got && tos_pack_put(key, got, len) && !tos_pack_old(key));
+        free(got);
+        remove("build/render/pack/s.pack.0");
+        remove("build/render/pack/s.pack.1");
     }
 
     // 小红书、微博、X：打开列表，离线点刷新给出能看懂的提示、应用不崩。/ Xiaohongshu, Weibo, X: the list opens and an
@@ -3690,6 +3810,12 @@ int main(int argc, char** argv) {
             if (out) fclose(out);
         }
         put_inbox("library.pictures-current.tpk");
+        // 卡上缩略图缓存：测试图很小解得快，门槛降到 0 让每张都存。/ The card thumbnail cache: the test pictures
+        // decode fast, so the threshold drops to 0 and every one is stored.
+        ticon_thumb_save_ms(0);
+        remove("/sdcard/TreaderOS/thumbs.pack.0");
+        remove("/sdcard/TreaderOS/thumbs.pack.1");
+        tos_pack_recheck();
         launcher();
         tap_text("知道了");
         open_app("library.pictures");
@@ -3697,6 +3823,49 @@ int main(int argc, char** argv) {
         shot("gallery_albums");
         tap_text("图库测试");
         shot("gallery_album");
+        {
+            static uint8_t drawn[W * H / 2];
+            memcpy(drawn, host_fb(), sizeof(drawn));
+            check("thumbnail cache: nothing is written while drawing", !exists("/sdcard/TreaderOS/thumbs.pack.0"));
+            int saved = 0;
+            while (tos_ui_thumbs_idle()) saved++;
+            check("thumbnail cache: idle passes write them one at a time", saved >= 3 && !tos_ui_thumbs_idle());
+            check("thumbnail cache: they go into TreaderOS/thumbs.pack", exists("/sdcard/TreaderOS/thumbs.pack.0"));
+            // 原图换成同样大小的乱码、修改时间不变：只有从缓存画才画得出来，而且要逐像素一样。/ The original replaced
+            // by junk of the same size with the same mtime: only the cache can draw it, and pixel for pixel the same.
+            const char* pic = "build/sdcard/pictures/图库测试/pic-1.png";
+            struct stat st0;
+            size_t n = 0;
+            uint8_t* orig = read_bin(pic, &n);
+            const bool got = orig && n && stat(pic, &st0) == 0;
+            if (got) {
+                uint8_t* junk = malloc(n);
+                memset(junk, 0x5A, n);
+                write_bin(pic, junk, n);
+                free(junk);
+                struct timespec ts[2] = {{st0.st_atime, 0}, {st0.st_mtime, 0}};
+                utimensat(AT_FDCWD, pic, ts, 0);
+            }
+            ticon_flush_thumbs();
+            tos_ui_redraw(TOS_REFRESH_GC16);
+            check("thumbnail cache: a flushed grid redraws from the card identically",
+                  got && !memcmp(drawn, host_fb(), sizeof(drawn)));
+            check("thumbnail cache: hits from the current segment are not written again", !tos_ui_thumbs_idle());
+            // 修改时间变了：认不出来，要重新解（乱码解不开，画面就不一样了）。/ A changed mtime is not recognised and
+            // decodes again (the junk will not decode, so the screen differs).
+            if (got) {
+                struct timespec ts[2] = {{st0.st_atime, 0}, {st0.st_mtime + 10, 0}};
+                utimensat(AT_FDCWD, pic, ts, 0);
+            }
+            ticon_flush_thumbs();
+            tos_ui_redraw(TOS_REFRESH_GC16);
+            check("thumbnail cache: a changed original is not taken from the cache", memcmp(drawn, host_fb(), sizeof(drawn)));
+            if (got) write_bin(pic, orig, n);
+            free(orig);
+            ticon_flush_thumbs();
+            tos_ui_redraw(TOS_REFRESH_GC16);
+            while (tos_ui_thumbs_idle()) {}
+        }
         tap_text("pic-2");
         check("a picture opens full screen", tos_ui_read_active() && tos_ui_read_position().offset == 1);
         tos_ui_turn(1);

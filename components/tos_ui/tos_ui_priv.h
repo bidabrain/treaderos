@@ -98,6 +98,9 @@ void ticon_badge(int x0, int y0, int size, const char* icon);
 /// 放掉内存里缓存的缩略图（解大图前、内存不够时）；需要时再从卡上读。/ Free the cached thumbnails (before decoding a
 /// large picture, or when memory runs short); they are read from the card again when needed.
 void ticon_flush_thumbs(void);
+/// 测试用：缩略图解得多慢才存进卡上缓存（默认 50 毫秒）。/ For tests: how slow a thumbnail decode must be to go into
+/// the card cache (50 ms by default).
+void ticon_thumb_save_ms(int ms);
 
 // 画布（tos_canvas.c）。/ Canvas (tos_canvas.c).
 void tcanvas_draw(const tos_canvas_t* cv, const char* sheet, EpdRect r);

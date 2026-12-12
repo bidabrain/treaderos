@@ -99,3 +99,22 @@ void sha256_final(sha256_t* s, uint8_t out[32]) {
         out[i * 4 + 3] = (uint8_t)s->h[i];
     }
 }
+
+// HMAC-SHA256（RFC 2104），钥匙 32 字节，消息是 a、b 两段接起来。/ HMAC-SHA256 (RFC 2104) with a 32-byte key over a
+// followed by b.
+void tos_pkg_hmac_sha256(const uint8_t key[32], const void* a, size_t a_len, const void* b, size_t b_len,
+                         uint8_t out[32]) {
+    uint8_t pad[64], inner[32];
+    sha256_t s;
+    for (int i = 0; i < 64; i++) pad[i] = (uint8_t)((i < 32 ? key[i] : 0) ^ 0x36);
+    sha256_init(&s);
+    sha256_update(&s, pad, sizeof(pad));
+    if (a_len) sha256_update(&s, a, a_len);
+    if (b_len) sha256_update(&s, b, b_len);
+    sha256_final(&s, inner);
+    for (int i = 0; i < 64; i++) pad[i] = (uint8_t)((i < 32 ? key[i] : 0) ^ 0x5c);
+    sha256_init(&s);
+    sha256_update(&s, pad, sizeof(pad));
+    sha256_update(&s, inner, sizeof(inner));
+    sha256_final(&s, out);
+}

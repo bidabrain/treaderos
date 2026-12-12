@@ -226,3 +226,11 @@ void tos_net_free(tos_net_result_t* r) {
     free(r->body);
     r->body = NULL;
 }
+
+// 电脑上的校验钥匙是固定的（设备上由设备钥匙和固件 ELF 哈希派生）。/ A fixed authentication key on the host (on the
+// device it is derived from the device key and the firmware's ELF hash).
+bool tos_secret_build_key(const char* purpose, uint8_t key[32]) {
+    if (!purpose || !purpose[0]) return false;
+    for (int i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7 + (unsigned char)purpose[i % strlen(purpose)]);
+    return true;
+}

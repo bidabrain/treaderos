@@ -26,6 +26,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -78,6 +79,11 @@ bool tos_pkg_uninstall(const char* id, bool keep_data);
 
 /// 读当前版本的 app.js（PSRAM，调用方 free）。/ Read the current version's app.js (PSRAM; caller frees).
 char* tos_pkg_read_code(const char* dir, size_t* len);
+
+/// HMAC-SHA256：钥匙 32 字节，消息是 a、b 两段接起来（软件实现，和包内容哈希同一份 SHA-256）。/ HMAC-SHA256 with a
+/// 32-byte key over a followed by b (in software, the same SHA-256 as the package content hash).
+void tos_pkg_hmac_sha256(const uint8_t key[32], const void* a, size_t a_len, const void* b, size_t b_len,
+                         uint8_t out[32]);
 
 /// 试用期记录：应用开始运行 / 10 秒内崩溃 / 正常运行过 10 秒或正常退出。崩溃满两次退回上一版，返回 true。
 /// Trial bookkeeping: the app started / crashed within 10 s / ran 10 s or exited normally. Two crashes roll back to

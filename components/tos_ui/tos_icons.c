@@ -637,6 +637,136 @@ static uint8_t* crop_fill(const uint8_t* src, int sw, int sh, int dw, int dh) {
     return out;
 }
 
+/* ---- 卡上的缩略图缓存 / Thumbnail cache on the card ---- */
+
+// 内存里只留一页网格的缩略图，大照片每次回来都要从卡上读整张再解码（一张一百多毫秒）。解得慢的（读加解码超过
+// THUMB_SAVE_MS）把画好的格子大小半字节灰度存进 TF 卡上的打包缓存 TreaderOS/thumbs.pack（两段各 16 MB，共 32 MB 封顶，
+// 写满一段就清掉较旧的那段），下次直接读这一份。只存卡上的普通图片文件：打包缓存里的（服务器已经缩好的小图）和
+// fs.makeCover 的封面本来就快，不存。key 是路径、大小、修改时间和格子大小的哈希，原图换了自然认不出来，旧的随换段
+// 作废。写卡不在画的时候做：先记下来，主循环空闲时（tos_ui_thumbs_idle）一轮写一张。
+// Memory keeps only one grid page of thumbnails, so a large photo is read whole from the card and decoded again (over
+// 100 ms each) every time it comes back. Slow ones (read plus decode over THUMB_SAVE_MS) have their finished cell-sized
+// half-byte gray stored in the pack cache TreaderOS/thumbs.pack on the TF card (two 16 MB segments, 32 MB at most, the
+// older segment emptied when one fills), and are read from there next time. Only plain picture files on the card are
+// stored: entries in pack caches (small copies a server already made) and fs.makeCover covers are fast anyway. The key
+// hashes the path, size, mtime and cell size, so a changed original is simply not recognised and the old copy goes
+// with its segment. Writing is never done while drawing: it is noted and the main loop writes one per pass when idle
+// (tos_ui_thumbs_idle).
+#define THUMB_PACK "/sdcard/TreaderOS/thumbs.pack"
+#define THUMB_SEG (16u * 1024 * 1024)
+#define THUMB_SAVE_MS 50
+#define THUMB_TODO 16
+
+typedef struct {
+    char key[96];
+    char path[200];
+    int cw, ch;
+} thumb_todo_t;
+
+// 待写清单放 PSRAM（第一次要记时分配），不占内部内存。/ The to-write list lives in PSRAM (allocated on first
+// note), not internal RAM.
+static thumb_todo_t* s_todo;
+static int s_todo_n;
+static int s_save_ms = THUMB_SAVE_MS;
+
+void ticon_thumb_save_ms(int ms) { s_save_ms = ms; }
+
+static uint64_t fnv64(uint64_t h, const void* p, size_t n) {
+    const uint8_t* b = p;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+
+// 普通图片文件的缓存 key；打包缓存里的、读不到大小的给 false。/ The cache key of a plain picture file; false for pack
+// entries and files that will not stat.
+static bool thumb_key(const char* path, EpdRect r, char* out, size_t cap) {
+    if (strchr(path, '#')) return false;
+    struct stat st;
+    if (stat(path, &st) != 0) return false;
+    static bool sized;
+    if (!sized) {
+        sized = true;
+        tos_pack_segment_size(THUMB_PACK, THUMB_SEG);
+    }
+    const int64_t size = st.st_size, mtime = st.st_mtime;
+    const int format = 1;   // 存法换了就加一 / Bump when the stored format changes
+    uint64_t h = 14695981039346656037ull;
+    h = fnv64(h, path, strlen(path));
+    h = fnv64(h, &size, sizeof(size));
+    h = fnv64(h, &mtime, sizeof(mtime));
+    h = fnv64(h, &format, sizeof(format));
+    snprintf(out, cap, THUMB_PACK "#g%dx%d-%016llx", r.width, r.height, (unsigned long long)h);
+    return true;
+}
+
+// 记下一张要存（或要挪到新段）的缩略图，同一张不重复记；满了丢掉最早的。/ Note a thumbnail to store (or move to
+// the current segment), once each; when full the oldest is dropped.
+static void thumb_note(const char* key, const char* path, EpdRect r) {
+    if (!s_todo && !(s_todo = heap_caps_calloc(THUMB_TODO, sizeof(thumb_todo_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)))
+        return;
+    for (int i = 0; i < s_todo_n; i++)
+        if (!strcmp(s_todo[i].key, key)) return;
+    if (s_todo_n == THUMB_TODO) memmove(s_todo, s_todo + 1, sizeof(s_todo[0]) * --s_todo_n);
+    thumb_todo_t* d = &s_todo[s_todo_n++];
+    snprintf(d->key, sizeof(d->key), "%s", key);
+    snprintf(d->path, sizeof(d->path), "%s", path);
+    d->cw = r.width;
+    d->ch = r.height;
+}
+
+bool tos_ui_thumbs_idle(void) {
+    while (s_todo_n) {
+        const thumb_todo_t d = s_todo[0];
+        memmove(s_todo, s_todo + 1, sizeof(s_todo[0]) * --s_todo_n);
+        // 还在内存里才写（看图时缩略图已经放掉，就算了，下次再来）。/ Written only while still in memory (once
+        // thumbnails were freed for viewing, it waits for next time).
+        for (int i = 0; i < THUMB_N; i++) {
+            const thumb_t* t = &s_thumbs[i];
+            if (!t->px || t->cw != d.cw || t->ch != d.ch || t->w != d.cw || t->h != d.ch || strcmp(t->path, d.path))
+                continue;
+            const int64_t t0 = esp_timer_get_time();
+            const bool ok = tos_pack_put(d.key, t->px, nib_bytes((size_t)t->w * t->h));
+            // 存好的不记（每张一行太吵），存不进去才记。/ Saved ones are not logged (a line each is noise); only
+            // failures are.
+            if (!ok)
+                ESP_LOGW("tos_icons", "thumb %s: not saved to the card cache (%lld ms)", d.path,
+                         (long long)((esp_timer_get_time() - t0) / 1000));
+            return true;
+        }
+    }
+    return false;
+}
+
+// 从卡上缓存取一张；有就给出半字节灰度（malloc 来的），在较旧那段的记下来挪到新段。/ Take one from the card cache:
+// the half-byte gray (malloc'd) when present, noted for moving when it sits in the older segment.
+static uint8_t* thumb_cached(const char* key, const char* path, EpdRect r) {
+    size_t len = 0;
+    uint8_t* data = tos_pack_read(key, &len);
+    if (!data) return NULL;
+    uint8_t* px = len == nib_bytes((size_t)r.width * r.height) ? malloc(len) : NULL;
+    if (px) memcpy(px, data, len);
+    heap_caps_free(data);
+    if (px && tos_pack_old(key)) thumb_note(key, path, r);
+    return px;
+}
+
+// 把一张放进内存里的缩略图槽（空的先用，否则换掉最久没用的）。/ Put a thumbnail in a memory slot (an empty one
+// first, else the least recently used).
+static thumb_t* thumb_keep(const char* path, EpdRect r, uint8_t* px, uint16_t w, uint16_t h) {
+    thumb_t* t = &s_thumbs[0];
+    for (int i = 0; i < THUMB_N; i++) {
+        if (!s_thumbs[i].px) {
+            t = &s_thumbs[i];
+            break;
+        }
+        if (s_thumbs[i].used < t->used) t = &s_thumbs[i];
+    }
+    free(t->px);
+    *t = (thumb_t){.w = w, .h = h, .cw = r.width, .ch = r.height, .px = px};
+    snprintf(t->path, sizeof(t->path), "%s", path);
+    return t;
+}
+
 bool ticon_thumb(EpdRect r, const char* path) {
     if (!path || r.width <= 0 || r.height <= 0 || !thumb_slots()) return false;
     thumb_t* t = NULL;
@@ -645,7 +775,14 @@ bool ticon_thumb(EpdRect r, const char* path) {
             t = &s_thumbs[i];
             break;
         }
+    char ck[96];
+    const bool keyed = !t && thumb_key(path, r, ck, sizeof(ck));
+    if (keyed) {
+        uint8_t* px = thumb_cached(ck, path, r);
+        if (px) t = thumb_keep(path, r, px, (uint16_t)r.width, (uint16_t)r.height);
+    }
     if (!t) {
+        const int64_t t0 = esp_timer_get_time();
         uint8_t* data = NULL;
         long n = 0;
         bool ok = false;
@@ -728,17 +865,9 @@ bool ticon_thumb(EpdRect r, const char* path) {
             free(px);
             return false;
         }
-        t = &s_thumbs[0];
-        for (int i = 0; i < THUMB_N; i++) {
-            if (!s_thumbs[i].px) {
-                t = &s_thumbs[i];
-                break;
-            }
-            if (s_thumbs[i].used < t->used) t = &s_thumbs[i];
-        }
-        free(t->px);
-        *t = (thumb_t){.w = w, .h = h, .cw = r.width, .ch = r.height, .px = px};
-        snprintf(t->path, sizeof(t->path), "%s", path);
+        t = thumb_keep(path, r, px, w, h);
+        if (keyed && w == r.width && h == r.height && (esp_timer_get_time() - t0) / 1000 >= s_save_ms)
+            thumb_note(ck, path, r);
     }
     t->used = ++s_tick;
     blit_nib(t->px, t->w, t->h, r.x + (r.width - t->w) / 2, r.y + (r.height - t->h) / 2);

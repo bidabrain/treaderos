@@ -300,7 +300,7 @@ ui.render({
 | `tabs` / `choice` | 分段选择，`items`、`value`、`onChange` |
 | `list` | `rows`，按页显示，左右滑和翻页条翻页 |
 | `row` | `text`、`sub`、`icon`、`thumb`、`badge`、`check`、`onTap`、`onHold`；有 `icon` 时画成设置页那种大行（黑色图形、粗体名字、灰字摘要），`pill` 是右边小胶囊 |
-| `grid` | 封面网格，`cells`（`image` 卡上图片路径、`text`、`badge`），缩略图缓存最近 12 张 |
+| `grid` | 封面网格，`cells`（`image` 卡上图片路径、`text`、`badge`），内存里缓存最近 12 张缩略图；卡上普通图片文件读加解码超过 50 毫秒的，主循环空闲时把画好的格子大小灰度存进 `TreaderOS/thumbs.pack`（打包缓存，两段各 16 MB、共 32 MB 封顶，满了清掉较旧那段，还在用的先挪到新段），按路径、大小、修改时间和格子大小认，下次直接读；打包缓存里的小图和 `fs.makeCover` 封面不存 |
 | `post` | 帖子卡片（照 Treader 的小红书、微博、X 列表）：`author`、`meta`、`text`（`lines` 行）、`image`（`imageLeft` 放左边，否则在正文下面）、`foot`、`dot`、`avatar: false`（评论），一张卡不跨页 |
 | `apps` | 桌面大图标网格，`items`（`text`、`icon`、`badge`、`onTap`），一行 4 个，排不下翻页 |
 | 页面的 `dock` | 贴底的底栏（白底、上边一道细线），`[{text, icon, onTap}]` 最多 5 个，每页都在。0.0.22 起底栏和翻页键合成贴底的一条：左边是底栏按钮（只画图标，没有图标的才写名字），右边固定一对上下翻页键（胶囊，只有一页或到头时变灰）；没有底栏的页面这一条只有翻页键；全屏页不画翻页键。以前底栏占整条、翻页条另起一行在它上方，两条共 216 点高。应用的常用操作（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传）都放底栏，右上角不放按钮。图标除了应用图标还有 search、refresh、trash、store、list、grid |
@@ -576,7 +576,7 @@ separate from the Tomato, WeRead and WEBTOON apps.
 
 **睡眠与锁屏**（照 Treader）：多久不碰自动锁屏（1 / 2 / 5 / 10 分钟 / 从不，默认 2 分钟）；锁屏时三选一（照 Treader）：浅睡（短按电源键回到当前页）、深睡（PMU 拉低主机使能断电，锁屏画面下面写“短按电源键开机”，短按开机重新启动）、关机（PMU 关机，长按约 1 秒开机）；`lock_mode` 0 浅睡、1 关机、2 深睡。传文件开着、应用有没回来的联网请求、后台在复制或删除时不算空闲。**抬起唤醒**（照 Treader，默认关）：浅睡锁屏前打开加速度计的运动中断（INT1，自己的引脚），等它安静下来才当唤醒源，刚睡下 80 毫秒内的晃动算放下时的余震不算，一直静不下来就只用按键；醒来把加速度计恢复成睡前的状态。深睡和关机时主机断电，拿起不会醒。存在 `config.json` 的 `lock_idle` / `lock_mode` / `pickup_wake`，JS 接口（只有桌面）：`os.power.get()` → `{idle, mode, pickup}` / `os.power.set({idle, mode, pickup})`。闹钟唤醒还没做（要在真机上调 PMU 闹钟）。
 
-**回桌面**（0.0.22 起）：桌面每次从首页启动画好后，把屏上画面游程压缩存在 PSRAM（有对话框时不存，压缩后超过 256 KB 不存）；按 Home 回桌面首页时先把它解开、画上现在的状态栏、整页 GL16 刷上去，再启动桌面脚本，脚本画出的第一张和屏上逐字节一样就不刷，不一样照常整页 GL16（只有变了的点会动）并丢掉期间按存图点的触摸。桌面脚本（内置、源码在固件里）开机后第一次启动时编成 QuickJS 字节码留在 PSRAM，之后直接载入；字节码只在本机内存里，不落卡，卡上的应用照旧每次解析源码。深睡唤醒同一套思路：深睡前把锁屏画面和画好的桌面首页存到卡上，醒来锁屏读进 back（屏上现状）、桌面读进 front 先刷出来。
+**回桌面**（0.0.22 起）：桌面每次从首页启动画好后，把屏上画面游程压缩存在 PSRAM（有对话框时不存，压缩后超过 256 KB 不存）；按 Home 回桌面首页时先把它解开、画上现在的状态栏、整页 GL16 刷上去，再启动桌面脚本，脚本画出的第一张和屏上逐字节一样就不刷，不一样照常整页 GL16（只有变了的点会动）并丢掉期间按存图点的触摸。桌面脚本（内置、源码在固件里）在编固件时用同一份 QuickJS 预编译成字节码（`tools/qjs_bytecode.c`，由 `main/CMakeLists.txt` 调用），和固件一起烧进 flash，运行时只读，开机直接载入，不占常驻内存；编固件的电脑上没有 C 编译器时只嵌源码，开机后第一次启动时现场编译并把字节码留在 PSRAM（CI 必须带编译器，发布的固件都是前一种）。卡上的应用第一次打开时编译，字节码存成 `Apps/<id>/code/app.bc`（和版本目录同级，每个应用一份，换版本、退回上一版都覆盖它，卸载随 `code/` 删掉），之后直接载入；文件头记版本目录名和 `app.js` 长度，对不上就重编。QuickJS 载入字节码几乎不做检查，而卡可能被改过，所以整份带 HMAC-SHA256，钥匙由设备钥匙（NVS）和这份固件的 ELF 哈希派生（`tos_secret_build_key`），校验不过当没有缓存、重编覆盖；换固件钥匙随之变，旧缓存自然作废。点了会换应用时（比如在桌面点应用图标），松手不再单独刷一次擦掉按下态，由新应用的整页刷盖掉。深睡唤醒同一套思路：深睡前把锁屏画面和画好的桌面首页存到卡上，醒来锁屏读进 back（屏上现状）、桌面读进 front 先刷出来。
 
 **锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。
 Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level and one folder down); a tap offers a full-screen preview and "set as wallpaper", or "no wallpaper". Locking draws it filling the screen like a comic page, falling back to TreaderOS when unset, missing or undecodable. Launcher-only JS: `os.wallpaper.get()` and `os.wallpaper.set(name)` with `name` relative to `pictures/`, `""` for none.

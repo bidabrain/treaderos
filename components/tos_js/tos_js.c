@@ -321,7 +321,7 @@ void tos_js_refresh_apps(void) {
     s_pkg_n = tos_pkg_list(s_pkgs, TOS_PKG_MAX_APPS);
     for (int i = 0; i < s_pkg_n; i++)
         s_pkg_apps[i] = (tos_js_app_t){s_pkgs[i].id, s_pkgs[i].name, NULL, (size_t)s_pkgs[i].heap_kb * 1024,
-                                       s_pkgs[i].dir};
+                                       s_pkgs[i].dir, NULL, 0};
     for (int i = s_recent_n - 1; i >= 0; i--)
         if (!tos_js_find(s_recent[i])) recent_remove(s_recent[i]);
 }
@@ -4322,11 +4322,113 @@ static void install_api(void) {
 
 /* ---- 生命周期 / Lifecycle ---- */
 
-// 内置桌面的字节码：开机后第一次启动时编好，存在 PSRAM（约 80 KB），之后每次回桌面直接载入，不再解析源码。源码在
-// 固件里不会变，字节码由同一个引擎在本机生成、只在内存里，不落卡；卡上的应用照旧每次解析。
-// The built-in launcher's bytecode: compiled on its first start after boot and kept in PSRAM (about 80 KB); every
-// later return to the desktop loads it instead of parsing the source. The source is in the firmware and never
-// changes, and the bytecode is made on the device by the same engine and never leaves memory; card apps still parse.
+/* ---- 字节码 / Bytecode ---- */
+
+// 卡上应用的字节码缓存：第一次打开时编译，存成 code/app.bc（和版本目录同级，换版本、退回上一版都覆盖这一份，卸载时随
+// code/ 删掉），之后直接载入，不再解析源码。文件头记版本目录名和 app.js 长度，对不上就重编。QuickJS 载入字节码时几乎
+// 不做检查，卡上的文件可能被改过，所以整份用本机钥匙做 HMAC（钥匙随固件变，换固件旧缓存自然作废），校验不过当没有。
+// The bytecode cache of card apps: compiled on the first open and kept as code/app.bc (beside the version folders;
+// a new version or a rollback overwrites the same file, and it goes with code/ on uninstall), then loaded instead of
+// parsing the source. The header names the version folder and app.js's length; a mismatch recompiles. QuickJS barely
+// checks bytecode it loads and a card file may have been altered, so the whole file carries an HMAC under this
+// device's key (which changes with the firmware, retiring old caches); a file that fails it counts as absent.
+#define BC_MAGIC "TOSBC1\n"
+#define BC_MAX (4 * 1024 * 1024)
+typedef struct {
+    char magic[8];
+    uint32_t src_len;   // app.js 的长度 / app.js's length
+    uint32_t bc_len;
+    char src_id[40];    // 版本目录名（内容哈希前 16 位）/ Version folder name (first 16 hex of the content hash)
+    uint8_t mac[32];    // 上面各项加字节码的 HMAC-SHA256 / HMAC-SHA256 of the fields above and the bytecode
+} bc_head_t;
+
+static uint8_t s_bc_key[32];
+static int s_bc_key_state;   // 0 还没取，1 有，-1 取不到（这次开机不用缓存）/ 0 not yet, 1 have it, -1 unavailable
+
+static bool bc_key(void) {
+    if (s_bc_key_state == 0) s_bc_key_state = tos_secret_build_key("tos-bytecode-v1", s_bc_key) ? 1 : -1;
+    return s_bc_key_state > 0;
+}
+
+static void bc_mac(const bc_head_t* h, const uint8_t* bc, uint8_t out[32]) {
+    tos_pkg_hmac_sha256(s_bc_key, h, offsetof(bc_head_t, mac), bc, h->bc_len, out);
+}
+
+// 卡上应用的缓存路径和来源名：dir 是 .../code/<版本>，缓存是 .../code/app.bc。/ A card app's cache path and source
+// name: dir is .../code/<version>, the cache is .../code/app.bc.
+static bool bc_where(const tos_js_app_t* app, char* path, size_t cap, char* id, size_t id_cap) {
+    const char* slash = app->dir ? strrchr(app->dir, '/') : NULL;
+    if (!slash || !slash[1] || strlen(slash + 1) >= id_cap) return false;
+    const int n = snprintf(path, cap, "%.*s/app.bc", (int)(slash - app->dir), app->dir);
+    if (n <= 0 || (size_t)n >= cap) return false;
+    snprintf(id, id_cap, "%s", slash + 1);
+    return true;
+}
+
+// 读缓存：文件头、来源、长度和 HMAC 都对上才返回字节码（PSRAM，调用方放）。/ Read the cache: returns the bytecode
+// (PSRAM; caller frees) only when the header, source, length and HMAC all match.
+static uint8_t* bc_load(const char* path, const char* id, size_t src_len, size_t* len) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return NULL;
+    bc_head_t h;
+    uint8_t* bc = NULL;
+    if (fread(&h, 1, sizeof(h), f) == sizeof(h) && !memcmp(h.magic, BC_MAGIC, sizeof(h.magic)) &&
+        h.src_len == src_len && h.bc_len > 0 && h.bc_len <= BC_MAX && !strncmp(h.src_id, id, sizeof(h.src_id)) &&
+        bc_key()) {
+        bc = heap_caps_malloc(h.bc_len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (bc && fread(bc, 1, h.bc_len, f) == h.bc_len) {
+            uint8_t mac[32];
+            bc_mac(&h, bc, mac);
+            uint8_t diff = 0;
+            for (int i = 0; i < 32; i++) diff |= mac[i] ^ h.mac[i];
+            if (diff) {
+                ESP_LOGW(TAG, "%s: bytecode cache fails its check, recompiling", path);
+                heap_caps_free(bc);
+                bc = NULL;
+            } else {
+                *len = h.bc_len;
+            }
+        } else {
+            heap_caps_free(bc);
+            bc = NULL;
+        }
+    }
+    fclose(f);
+    return bc;
+}
+
+// 写缓存：整份写临时文件再改名，断电不会留下半个。/ Write the cache to a temp file and rename it, so a power cut
+// never leaves half of one.
+static void bc_save(const char* path, const char* id, size_t src_len, const uint8_t* bc, size_t len) {
+    if (len == 0 || len > BC_MAX || !bc_key()) return;
+    bc_head_t h;
+    memset(&h, 0, sizeof(h));
+    memcpy(h.magic, BC_MAGIC, sizeof(h.magic));
+    h.src_len = (uint32_t)src_len;
+    h.bc_len = (uint32_t)len;
+    snprintf(h.src_id, sizeof(h.src_id), "%s", id);
+    bc_mac(&h, bc, h.mac);
+    char tmp[272];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE* f = fopen(tmp, "wb");
+    bool ok = false;
+    if (f) {
+        ok = fwrite(&h, 1, sizeof(h), f) == sizeof(h) && fwrite(bc, 1, len, f) == len;
+        ok = fclose(f) == 0 && ok;
+        if (ok) {
+            remove(path);
+            ok = rename(tmp, path) == 0;
+        }
+        if (!ok) remove(tmp);
+    }
+    if (!ok) ESP_LOGW(TAG, "%s: bytecode cache not saved (%d)", path, errno);
+}
+
+// 内置桌面没有预编译字节码时（编固件的电脑上没有 C 编译器）：开机后第一次启动时编好，存在 PSRAM（约 80 KB），之后
+// 每次回桌面直接载入。有预编译字节码时直接从 flash 载入，不占这块内存。
+// When the built-in launcher has no precompiled bytecode (the build machine had no C compiler): compiled on its first
+// start after boot and kept in PSRAM (about 80 KB), then loaded on every return to the desktop. With precompiled
+// bytecode it loads straight from flash and this memory is not used.
 static uint8_t* s_launcher_bc;
 static size_t s_launcher_bc_len;
 static const char* s_launcher_bc_src;   // 编出这份字节码的源码（地址和长度对上才用）/ The source it came from
@@ -4363,6 +4465,58 @@ static JSValue eval_launcher(const char* code, const char* name) {
             s_launcher_bc_src_len = code_len;
         }
         js_free(s_ctx, bc);
+    }
+    return JS_EvalFunction(s_ctx, fn);
+}
+
+// 跑一个应用的代码：内置的有预编译字节码就从 flash 载入，没有就用内存里那份（eval_launcher）；卡上的先试缓存，没有
+// 或不对就编译、存一份再跑。from 记用了哪种，写日志用。/ Run an app's code: a built-in one loads its precompiled
+// bytecode from flash, else the copy in memory (eval_launcher); a card app tries its cache first, and compiles, saves
+// a copy and runs when there is none or it does not match. from records which, for the log.
+static const char* const FROM[] = {"", " (bytecode)", " (flash bytecode)", " (card bytecode)", " (compiled, cached)"};
+static JSValue run_code(const tos_js_app_t* app, const char* code, size_t code_len, int* from) {
+    *from = 0;
+    if (app->code) {
+        if (app->bc && app->bc_len) {
+            JSValue fn = JS_ReadObject(s_ctx, app->bc, app->bc_len, JS_READ_OBJ_BYTECODE);
+            if (!JS_IsException(fn)) {
+                *from = 2;
+                return JS_EvalFunction(s_ctx, fn);
+            }
+            // 读不出来（不该发生，字节码和引擎是一起编的）：照源码来。/ Unreadable (should not happen: the bytecode
+            // and the engine are built together): use the source.
+            JS_FreeValue(s_ctx, JS_GetException(s_ctx));
+            ESP_LOGW(TAG, "%s: precompiled bytecode unreadable, compiling the source", app->id);
+        }
+        if (is_launcher()) {
+            *from = s_launcher_bc && s_launcher_bc_src == code && s_launcher_bc_src_len == code_len ? 1 : 0;
+            return eval_launcher(code, app->id);
+        }
+        return JS_Eval(s_ctx, code, code_len, app->id, JS_EVAL_TYPE_GLOBAL);
+    }
+    char path[256], id[40];
+    if (!bc_where(app, path, sizeof(path), id, sizeof(id))) return JS_Eval(s_ctx, code, code_len, app->id, JS_EVAL_TYPE_GLOBAL);
+    size_t n = 0;
+    uint8_t* cached = bc_load(path, id, code_len, &n);
+    if (cached) {
+        JSValue fn = JS_ReadObject(s_ctx, cached, n, JS_READ_OBJ_BYTECODE);
+        heap_caps_free(cached);
+        if (!JS_IsException(fn)) {
+            *from = 3;
+            return JS_EvalFunction(s_ctx, fn);
+        }
+        JS_FreeValue(s_ctx, JS_GetException(s_ctx));
+    }
+    JSValue fn = JS_Eval(s_ctx, code, code_len, app->id, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(fn)) return fn;
+    uint8_t* bc = JS_WriteObject(s_ctx, &n, fn, JS_WRITE_OBJ_BYTECODE);
+    if (bc) {
+        bc_save(path, id, code_len, bc, n);
+        js_free(s_ctx, bc);
+        *from = 4;
+    } else {
+        // 堆不够写不出字节码：这次不存，照常跑。/ Not enough heap to write the bytecode: skip saving, run as usual.
+        JS_FreeValue(s_ctx, JS_GetException(s_ctx));
     }
     return JS_EvalFunction(s_ctx, fn);
 }
@@ -4420,14 +4574,12 @@ bool tos_js_start(const tos_js_app_t* app) {
     s_started_ms = now_ms();
     s_confirmed = !pkg_of(app);
     enter();
-    const bool builtin = app->code && is_launcher();
-    const bool had_bc = builtin && s_launcher_bc && s_launcher_bc_src == code && s_launcher_bc_src_len == strlen(code);
-    const bool ok = leave(builtin ? eval_launcher(code, app->id)
-                                  : JS_Eval(s_ctx, code, app->code ? strlen(code) : code_len, app->id, JS_EVAL_TYPE_GLOBAL));
+    int from = 0;
+    const bool ok = leave(run_code(app, code, app->code ? strlen(code) : code_len, &from));
     heap_caps_free(loaded);
     s_launch_ms = now_ms() - t0;
     ESP_LOGI(TAG, "%s started in %lld ms%s: heap %u KB, used %u KB", app->id, (long long)s_launch_ms,
-             had_bc ? " (bytecode)" : "", (unsigned)(bytes / 1024), (unsigned)(heap_used() / 1024));
+             FROM[from], (unsigned)(bytes / 1024), (unsigned)(heap_used() / 1024));
     // 打开成功的应用记进“最近”（桌面不记）。/ A successfully opened app goes into Recents (the launcher does not).
     if (ok && s_catalog_n > 0 && app != &s_catalog[0]) recent_push(app->id);
     return ok;

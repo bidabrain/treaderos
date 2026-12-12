@@ -20,6 +20,7 @@ TF 卡根目录/
   - `TreaderOS/config.json`：设置页里填的宿主地址、显示大小和锁屏壁纸；
   - `TreaderOS/wifi.bin`：Wi-Fi 页保存的网络，加密存放，钥匙在这台设备里，换设备读不出来；
   - `TreaderOS/bt-hid.bin`：“设置 › 蓝牙”配对过的遥控器、鼠标和设过的翻页键，和 `wifi.bin` 一样加密；
+  - `TreaderOS/icons.pack.*`、`TreaderOS/thumbs.pack.*`：图标和网格缩略图的缓存（缩略图最多 32 MB），删掉只是下次重新生成；
   - `Apps/<应用 id>/`：装好的应用和它们的数据。
 - 可选：中日韩字体 `NotoSansCJKsc-VF.ttf`（36 MB）在 Treader 仓库的 `sdcard/fonts/` 里，要看日文、韩文时拷进 `fonts/`。开机用 Treader 设置里选的字体，没选过就用 `fonts/` 里按名字排第一个。
 - 和 Treader 共用一张卡也可以：Treader 的 `books/`、`fonts/`、`ime/` 等照样留着，TreaderOS 只多出 `Apps/` 和 `TreaderOS/`；Treader 保存的 Wi-Fi 会被只读拿来用。
@@ -35,7 +36,9 @@ TF 卡根目录/
   picks the lock wallpaper; JPEG and PNG copied from a computer work too.
 - The device creates these itself, so do not copy them: `TreaderOS/config.json` (host address, display size and lock
   wallpaper from Settings), `TreaderOS/wifi.bin` (networks saved on the Wi-Fi page, encrypted under a key held by this device),
-  `TreaderOS/bt-hid.bin` (remotes paired in Settings › Bluetooth and their page keys, encrypted the same way) and
+  `TreaderOS/bt-hid.bin` (remotes paired in Settings › Bluetooth and their page keys, encrypted the same way),
+  `TreaderOS/icons.pack.*` and `TreaderOS/thumbs.pack.*` (icon and grid thumbnail caches, thumbnails at most 32 MB;
+  deleting them only means they are made again) and
   `Apps/<app id>/`.
 - Optional: the CJK font `NotoSansCJKsc-VF.ttf` (36 MB) is in the Treader repository under `sdcard/fonts/`; copy it into
   `fonts/` for Japanese or Korean. At boot the font picked in Treader's settings is used, else the first one by name
