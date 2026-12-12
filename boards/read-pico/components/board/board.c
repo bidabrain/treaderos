@@ -18,6 +18,8 @@
 #include "board_priv.h"
 #include "e0470_epaper_waveform.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "pico_battery.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "read_pico_board.h"
@@ -121,13 +123,19 @@ int tos_board_take_page_key(void) { return 0; }
 
 /* ---- 电源 / Power ---- */
 
+// 电量按电池静置电压查表（pico_battery.c），不用电源芯片自己算的百分比：它的表中低段偏高，3.7 V 只剩一成左右时还显示
+// 四成多。/ The level comes from the battery's rest voltage via a table (pico_battery.c), not the power chip's own
+// percentage: its table reads high in the middle and low range, still showing over 40% at 3.7 V with about a tenth left.
+static pico_battery_t s_battery;
+
 bool tos_board_battery(int* percent, bool* charging) {
     if (!s_hw.pmu_ready || read_pico_pmu_refresh() != ESP_OK) return false;
     const pmu_snapshot_t* p = read_pico_pmu_get();
-    int battery = (p->soc_permille + 5) / 10;
-    if (battery > 100) battery = 100;
-    *percent = battery;
-    *charging = p->charge_state == PMU_CHARGE_CHARGING;
+    if (!(p->flags & PMU_STATUS_BATTERY_VALID) || p->battery_mv == 0) return false;
+    const bool on_charge = p->charge_state == PMU_CHARGE_CHARGING;
+    const bool full = p->charge_state == PMU_CHARGE_FULL_INFERRED;
+    *percent = pico_battery_update(&s_battery, p->battery_mv, on_charge, full, esp_timer_get_time() / 1000);
+    *charging = on_charge;
     return true;
 }
 

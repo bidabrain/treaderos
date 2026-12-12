@@ -2,6 +2,7 @@
 idf_component_register(
     SRCS
         "board.c"
+        "pico_battery.c"
         "power.c"
         "sound.c"
     REQUIRES
