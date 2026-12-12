@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "0.0.31")
+set(PROJECT_VER "0.0.32")
 
 # 板型：idf.py -DBOARD=<板型>（boards/ 下的目录名），或环境变量 TREADEROS_BOARD；都没给时是 read-pico，
 # 照旧 idf.py build 编出来的还是小纸 Pico。用 tools/build_board.py 每块板各用一个构建目录。
@@ -63,5 +63,10 @@ idf_build_set_property(TOS_BOARD_BT ${BOARD_BT})
 # gamma (BOARD_TTF_COVER_GAMMA in board.cmake; see ttf_font.h).
 if(DEFINED BOARD_TTF_COVER_GAMMA)
     idf_build_set_property(COMPILE_DEFINITIONS "TTF_COVER_GAMMA=${BOARD_TTF_COVER_GAMMA}" APPEND)
+endif()
+# 板子自己的高压轨空闲保持时间（board.cmake 的 BOARD_RAILS_IDLE_MS，见 main/display.c）。/ The board's own rail idle
+# hold time (BOARD_RAILS_IDLE_MS in board.cmake; see main/display.c).
+if(DEFINED BOARD_RAILS_IDLE_MS)
+    idf_build_set_property(COMPILE_DEFINITIONS "BOARD_RAILS_IDLE_MS=${BOARD_RAILS_IDLE_MS}" APPEND)
 endif()
 project(TreaderOS)

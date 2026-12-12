@@ -35,7 +35,15 @@ void display_set_bulk_io(bool active) {
 // How long HV rails stay up when idle. Power-off waits 500 ms to discharge,
 // and power-on takes tens of ms, so keep them on during a burst of work and
 // drop them — and VCOM — only when nothing is happening.
+// 板子可以改短（board.cmake 的 BOARD_RAILS_IDLE_MS）：Metalio 的 TPS65185 在高压保持、VCOM 撤掉时，静置的画面会慢慢
+// 发灰发黑，官方固件和 FreeInk 都是每刷一帧就断电。/ A board may shorten it (BOARD_RAILS_IDLE_MS in board.cmake): on
+// Metalio's TPS65185 a still image drifts gray while the rails are held with VCOM released; the stock firmware and
+// FreeInk power down after every frame.
+#ifdef BOARD_RAILS_IDLE_MS
+#define RAILS_IDLE_TIMEOUT_MS BOARD_RAILS_IDLE_MS
+#else
 #define RAILS_IDLE_TIMEOUT_MS 8000
+#endif
 
 // 0 表示轨道已断电；否则是到期时间（ms），到点后主循环断电。
 // 0 means the rails are off; otherwise a deadline (ms) after which the loop powers them down.

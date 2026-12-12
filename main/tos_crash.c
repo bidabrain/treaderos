@@ -38,6 +38,8 @@ typedef struct {
     uint32_t opened_s;      // 开机后第几秒打开的 / Seconds after boot when it opened
     uint32_t psram_kb;      // 那时 PSRAM 还剩 / PSRAM free then
     uint32_t largest_kb;    // 最大连续块 / Largest free block then
+    uint32_t internal_kb;   // 片内内存还剩（Wi-Fi、蓝牙都从这里拿）/ Internal RAM free then (Wi-Fi and Bluetooth draw on it)
+    uint32_t internal_largest_kb;
     char stage[32];
     uint32_t stage_s;
     uint32_t boots;         // 连续异常重启次数 / Abnormal restarts in a row
@@ -65,6 +67,8 @@ void tos_crash_note_app(const char* id) {
     s_crumb.opened_s = (uint32_t)(esp_timer_get_time() / 1000000);
     s_crumb.psram_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
     s_crumb.largest_kb = (uint32_t)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024);
+    s_crumb.internal_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024);
+    s_crumb.internal_largest_kb = (uint32_t)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024);
 }
 
 static const char* reason_name(esp_reset_reason_t r) {
@@ -129,10 +133,11 @@ void tos_crash_report(bool card) {
         return;
     }
     if (have) s_crumb.boots++;
-    char line[320];
-    snprintf(line, sizeof(line), "%s | 应用 %s | 打开于开机后 %lu 秒 | 当时 PSRAM 剩 %lu KB，最大块 %lu KB | 连续第 %lu 次 | 阶段 %s @%lu s\n", why,
+    char line[384];
+    snprintf(line, sizeof(line), "%s | 应用 %s | 打开于开机后 %lu 秒 | 当时 PSRAM 剩 %lu KB，最大块 %lu KB | 片内剩 %lu KB，最大块 %lu KB | 连续第 %lu 次 | 阶段 %s @%lu s\n", why,
              have && s_crumb.app[0] ? s_crumb.app : "?", (unsigned long)(have ? s_crumb.opened_s : 0),
              (unsigned long)(have ? s_crumb.psram_kb : 0), (unsigned long)(have ? s_crumb.largest_kb : 0),
+             (unsigned long)(have ? s_crumb.internal_kb : 0), (unsigned long)(have ? s_crumb.internal_largest_kb : 0),
              (unsigned long)(have ? s_crumb.boots : 1), have && s_crumb.stage[0] ? s_crumb.stage : "?",
              (unsigned long)(have ? s_crumb.stage_s : 0));
     ESP_LOGW(TAG, "last restart: %s", line);

@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.32
+
+- Metalio：画面放着不动时慢慢发灰发黑的问题，改成刷完屏 0.5 秒没有新操作就关掉屏幕高压（原来挂 8 秒），和官方固件的做法一致；翻页间隔久了会多几十毫秒上电时间。这一条还没在实机上验证，欢迎反馈。
+- Metalio：电量改读电量计芯片自己算的百分比，不再按电压估算；插着线或刚充满时不会一直显示 100%。
+- 异常重启的记录（TF 卡 TreaderOS/crash.log）多记一项片内内存，方便查联网时的重启。
+
 ## 0.0.31
 
 - 看书时正文终于有抗锯齿了：原来书里的字边缘一律画成纯黑，看着发硬、有锯齿；现在和应用里的字一样有灰阶过渡（字会显得细一点）。

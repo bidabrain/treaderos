@@ -724,7 +724,20 @@ static int voltage_to_percent(int mv) {
 bool tos_board_battery(int* percent, bool* charging) {
     uint16_t mv = 0;
     if (s_gauge == NULL || bq27220_voltage_mv(s_gauge, &mv) != ESP_OK) return false;
-    *percent = voltage_to_percent(mv);
+    // 优先用电量计自己累计的百分比：按电压换算时，插着线电压被抬到 4.2 V 左右，一直显示 100%。读不到或不合理才退回电压。
+    // Prefer the gauge's own coulomb-counted percent: from voltage, a plugged-in cable lifts it to about 4.2 V and the
+    // icon sits at 100%. Fall back to voltage only when the gauge has no sane value.
+    uint16_t soc = 0;
+    // 电量计还没学好时可能报 0，电压明明还高就不信它。/ An unlearned gauge may report 0; distrust it while the voltage
+    // is clearly above empty.
+    const bool read = bq27220_soc_percent(s_gauge, &soc) == ESP_OK;
+    if (read && soc <= 100 && !(soc == 0 && mv > DISCHARGE_MV[1])) *percent = soc;
+    else *percent = voltage_to_percent(mv);
+    static bool logged;
+    if (!logged) {
+        logged = true;
+        ESP_LOGI(TAG, "battery: gauge %u%%, %u mV (voltage table %d%%)", soc, mv, voltage_to_percent(mv));
+    }
     cx25601n_charge_t state = CX25601N_CHARGE_OFF;
     if (s_charger != NULL && cx25601n_charge_state(s_charger, &state) == ESP_OK) {
         *charging = state != CX25601N_CHARGE_OFF;
