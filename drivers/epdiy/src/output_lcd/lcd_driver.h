@@ -15,3 +15,6 @@ void epd_lcd_start_frame();
 /// task when the end-of-frame signal never comes: stop the LCD and DMA and drop the callbacks without reporting the
 /// frame done. The next start_frame works as usual.
 void epd_lcd_abort_frame(void);
+/// 这一帧是不是因为 DMA 错位被中途停掉的（只有 S31 版会检测，S3 版总是 false）。/ Whether this frame was stopped
+/// midway because the DMA lost sync (only the S31 driver detects it; the S3 driver always returns false).
+bool epd_lcd_scan_failed(void);

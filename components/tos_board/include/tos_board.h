@@ -55,6 +55,15 @@ const EpdWaveform* tos_board_follow_waveform(void);
 /// steps (GL16 with fewer phases), for launcher page turns; NULL when the board has none.
 const EpdWaveform* tos_board_gray8_waveform(void);
 
+/// GC16 补全刷、整屏刷和出错恢复用的波形；返回 NULL 就和日常一样用 tos_board_waveform()。/ The waveform for GC16
+/// cleanups, full refreshes and recovery; NULL means the everyday tos_board_waveform().
+const EpdWaveform* tos_board_cleanup_waveform(void);
+
+/// 上次推屏以后 VCOM 换成了新读到的值就返回 true（读一次就清掉）：系统下一次推屏升成整屏 GC16，把旧 VCOM 留下的
+/// 偏差刷掉。/ True once VCOM has switched to a newly read value since the last update (cleared when read): the
+/// system turns the next update into a full-screen GC16 to wipe what the old VCOM left behind.
+bool tos_board_epd_vcom_changed(void);
+
 /// 每次推屏、打开高压轨之前调：按这次的波形和模式调好板级扫描时序。bulk_io 为真表示后台在大量读写 PSRAM（联网），
 /// 需要给喂行多留余量。/ Call before every update, before the rails go on: set the board's scan timing for this
 /// waveform and mode. bulk_io means the background is moving a lot through PSRAM (networking), so line feeding needs

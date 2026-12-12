@@ -72,6 +72,10 @@ const EpdWaveform* tos_board_waveform(void) { return &E0470_WAVEFORM; }
 
 const EpdWaveform* tos_board_follow_waveform(void) { return &E0470_FOLLOW_WAVEFORM; }
 const EpdWaveform* tos_board_gray8_waveform(void) { return &E0470_GRAY8_WAVEFORM; }
+// 小纸官方固件补全刷也用裁剪过的表，VCOM 开机读一次不再变。/ The Read Pico vendor firmware cleans up with the trimmed
+// tables too, and VCOM is read once at boot.
+const EpdWaveform* tos_board_cleanup_waveform(void) { return NULL; }
+bool tos_board_epd_vcom_changed(void) { return false; }
 
 // 20 相完整/原厂 DU 按厂家时序走 FULL；只有触摸笔迹用的 8 帧跟随 DU 走 FAST。
 // 20-phase full / vendor DU uses FULL timing; the 8-frame FOLLOW DU used for ink trails uses FAST.

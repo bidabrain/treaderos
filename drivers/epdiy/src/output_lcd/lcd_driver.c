@@ -788,6 +788,10 @@ void epd_lcd_set_pixel_clock_MHz(int frequency) {
     );
 }
 
+bool IRAM_ATTR epd_lcd_scan_failed(void) {
+    return false;
+}
+
 void epd_lcd_abort_frame(void) {
     taskENTER_CRITICAL(&frame_start_spinlock);
     lcd.frame_done_cb = NULL;

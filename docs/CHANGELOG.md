@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.34
+
+- Metalio：针对锁屏唤醒后过一阵随机重启，对照官方固件补上 ESP32-S31 浅睡醒来的时钟修复（睡前 PSRAM 时钟切到晶振，醒来重新校准主时钟），锁屏前先关 Wi-Fi，TF 卡读写一律经片内缓冲中转，屏幕中断挪到另一个核，刷屏数据错位时停下重画，崩溃重启后清掉残留的中断设置。
+- Metalio：残影再减轻。刷完屏马上关高压（原来留 0.5 秒），补全刷和出错恢复改用完整波形，每 15 次局部刷补全一次，VCOM 读到新值就立即生效并整屏刷一次。
+- Metalio 的这些改动还没在实机上验证，锁屏唤醒、翻页、联网有问题请把 TF 卡上的 TreaderOS/crash.log 发来。
+
 ## 0.0.33
 
 - Metalio：残影再减轻。刷屏时偶尔数据跟不上会临时降低屏幕时钟，原来降下去就一直不回来，整段刷新变慢、灰阶偏移；现在连续正常刷二十来次就恢复原速。

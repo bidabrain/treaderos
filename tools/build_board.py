@@ -49,6 +49,10 @@ def main():
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import idf_s31_flash_guard
         print("S31 flash guard:", idf_s31_flash_guard.apply(os.environ["IDF_PATH"]))
+        # 浅睡醒来的 PSRAM 时钟和 MPLL 校准（见 idf_s31_sleep_clock.py）。/ The light-sleep wake PSRAM clock and MPLL
+        # calibration fix (see idf_s31_sleep_clock.py).
+        import idf_s31_sleep_clock
+        print("S31 sleep clock:", idf_s31_sleep_clock.apply(os.environ["IDF_PATH"]))
     idf = shutil.which("idf.py") or shutil.which("idf.py.exe")
     cmd = ([idf] if idf else [sys.executable, os.path.join(os.environ.get("IDF_PATH", ""), "tools", "idf.py")])
     build_dir = os.path.join(ROOT, "build-" + board + ("-diag" if diag else ""))

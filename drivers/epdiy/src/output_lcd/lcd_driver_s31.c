@@ -51,6 +51,8 @@ int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
 #include <driver/gpio.h>
 #include <esp_cache.h>
 #include <esp_check.h>
+#include <esp_ipc.h>
+#include <esp_timer.h>
 #include <esp_clk_tree.h>
 #include <esp_err.h>
 #include <esp_heap_caps.h>
@@ -64,7 +66,9 @@ int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <hal/axi_dma_ll.h>
 #include <hal/dma_types.h>
+#include <hal/gdma_ll.h>
 #include <hal/gpio_hal.h>
 #include <hal/lcd_hal.h>
 #include <hal/lcd_ll.h>
@@ -121,6 +125,18 @@ typedef struct {
 
     gdma_channel_handle_t dma_chan;
     dma_descriptor_align8_t* dma_nodes;
+    axi_dma_dev_t* dma_dev;
+    int dma_channel;
+
+    // LCD 和 DMA 的中断都装在最后一个核上（见 init_lcd_peripheral）。/ Both LCD and DMA interrupts live on the last
+    // core (see init_lcd_peripheral).
+    int irq_core;
+    // 错位检测：一块回弹缓冲的扫描时间、上次 EOF 的时刻和描述符。/ Desync detection: one bounce buffer's scan time,
+    // the last EOF's time and descriptor.
+    int bounce_period_us;
+    int64_t eof_last_us;
+    uint32_t previous_eof_desc;
+    bool stream_fault;
 
     int line_bytes;
     int display_lines;
@@ -175,6 +191,7 @@ static void rebuild_line_geometry(int pclk_mhz) {
     lcd.line_time_01us = (lcd.line_cycles * 10 + pclk_mhz / 2) / pclk_mhz;
     if (lcd.line_time_01us < 1) lcd.line_time_01us = 1;
     lcd.line_length_us = (lcd.line_time_01us + 9) / 10;
+    lcd.bounce_period_us = (lcd.line_cycles * BOUNCE_BUF_LINES + pclk_mhz - 1) / pclk_mhz;
 }
 
 static void ckv_rmt_build_signal(void) {
@@ -213,11 +230,23 @@ static void deinit_ckv_rmt(void) {
 
 /* ---- 中断 / Interrupts ---- */
 
+static IRAM_ATTR void enable_dma_eof(bool enable) {
+    axi_dma_ll_tx_enable_interrupt(lcd.dma_dev, lcd.dma_channel, GDMA_LL_EVENT_TX_EOF, enable);
+}
+
+static IRAM_ATTR void clear_dma_pending(void) {
+    axi_dma_ll_tx_clear_interrupt_status(lcd.dma_dev, lcd.dma_channel, UINT32_MAX);
+}
+
 static IRAM_ATTR void finish_frame_from_isr(void) {
+    // 两个中断在同一个核上：先关 EOF，已经进来的回调一定先于结束通知退出。/ Both interrupts share a core: turn EOF
+    // off first so a callback already running exits before the done notification.
+    enable_dma_eof(false);
     if (lcd.frame_finishing) return;
     lcd.frame_finishing = true;
     lcd_ll_enable_interrupt(lcd.hal.dev, LCD_LL_EVENT_VSYNC_END | LCD_LL_EVENT_TRANS_DONE, false);
     lcd.line_source_cb = NULL;
+    if (lcd.stream_fault) rmt_compat_tx_stop(RMT_CKV_CHAN);
     lcd_ll_stop(lcd.hal.dev);
     gdma_stop(lcd.dma_chan);
     lcd_ll_clear_interrupt_status(lcd.hal.dev, lcd_ll_get_interrupt_status(lcd.hal.dev));
@@ -259,17 +288,43 @@ __attribute__((optimize("O3"))) IRAM_ATTR static void lcd_isr(void* args) {
 // refill it and hand it back to the DMA (AXI-GDMA checks ownership).
 static IRAM_ATTR bool lcd_eof_handler(gdma_channel_handle_t dma_chan, gdma_event_data_t* event_data, void* user_data) {
     (void)dma_chan;
-    (void)event_data;
     (void)user_data;
     if (lcd.frame_finishing) return false;
-    const int bb = (int)(lcd.bb_eof_count & 1u);
-    lcd.bb_eof_count += 1;
-    const bool awoken = fill_bounce_buffer(lcd.bounce_buffer[bb]);
-    lcd.dma_nodes[bb].dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
+    // 错位检测（照 Metalio 官方固件）：同一个描述符连着报两次，或者两次 EOF 隔了两块缓冲的扫描时间以上，说明按次数
+    // 选缓冲已经和 DMA 对不上了，继续填只会把错位的行刷到屏上。已经发出去的错行补不回来，就停掉这一帧，让上层按欠载
+    // 清屏重画。回填本身超过一块缓冲的时间也一样。/ Desync detection (after the Metalio vendor firmware): the same
+    // descriptor reported twice in a row, or two EOFs more than two buffers' scan time apart, means count-based buffer
+    // picking no longer matches the DMA, and filling on would drive shifted lines onto the panel. Lines already sent
+    // cannot be fixed, so stop this frame and let the caller clear and redraw as after an underrun. A refill that
+    // itself takes longer than one buffer counts too.
+    const int64_t t0 = esp_timer_get_time();
+    bool desynced = false;
+    if (event_data != NULL && event_data->tx_eof_desc_addr != 0) {
+        desynced = event_data->tx_eof_desc_addr == lcd.previous_eof_desc;
+        lcd.previous_eof_desc = event_data->tx_eof_desc_addr;
+    }
+    if (lcd.eof_last_us > 0 && t0 - lcd.eof_last_us >= 2 * (int64_t)lcd.bounce_period_us) desynced = true;
+    lcd.eof_last_us = t0;
+    bool awoken = false;
+    if (!desynced) {
+        const int bb = (int)(lcd.bb_eof_count & 1u);
+        lcd.bb_eof_count += 1;
+        awoken = fill_bounce_buffer(lcd.bounce_buffer[bb]);
+        lcd.dma_nodes[bb].dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
+    }
+    if (desynced || esp_timer_get_time() - t0 >= lcd.bounce_period_us) {
+        lcd.stream_fault = true;
+        finish_frame_from_isr();
+    }
     return awoken;
 }
 
 /* ---- 初始化 / Setup ---- */
+
+static void register_dma_callback(void* arg) {
+    gdma_tx_event_callbacks_t cbs = { .on_trans_eof = lcd_eof_handler };
+    *(esp_err_t*)arg = gdma_register_tx_event_callbacks(lcd.dma_chan, &cbs, NULL);
+}
 
 static esp_err_t init_dma_trans_link(void) {
     for (int i = 0; i < 2; i++) {
@@ -297,8 +352,15 @@ static esp_err_t init_dma_trans_link(void) {
     // ext_mem off so AXI does not apply PSRAM alignment checks.
     gdma_transfer_config_t trans_cfg = { .max_data_burst_size = 64, .access_ext_mem = false };
     ESP_RETURN_ON_ERROR(gdma_config_transfer(lcd.dma_chan, &trans_cfg), TAG, "dma setup error");
-    gdma_tx_event_callbacks_t cbs = { .on_trans_eof = lcd_eof_handler };
-    ESP_RETURN_ON_ERROR(gdma_register_tx_event_callbacks(lcd.dma_chan, &cbs, NULL), TAG, "dma setup error");
+    int group;
+    ESP_RETURN_ON_ERROR(gdma_get_group_channel_id(lcd.dma_chan, &group, &lcd.dma_channel), TAG, "dma group");
+    lcd.dma_dev = AXI_DMA_LL_GET_HW(group - GDMA_LL_AXI_GROUP_START_ID);
+    // DMA 的中断在注册回调时装在当前核上，所以到 LCD 中断那个核上去注册。/ The DMA interrupt is installed on the
+    // calling core when the callback is registered, so register from the LCD interrupt's core.
+    esp_err_t ret = ESP_FAIL;
+    ESP_RETURN_ON_ERROR(esp_ipc_call_blocking(lcd.irq_core, register_dma_callback, &ret), TAG, "dma callback ipc");
+    ESP_RETURN_ON_ERROR(ret, TAG, "dma setup error");
+    enable_dma_eof(false);
     return ESP_OK;
 }
 
@@ -376,6 +438,14 @@ static void free_lcd_buffers(void) {
     lcd.dma_nodes = NULL;
 }
 
+static void install_lcd_interrupt(void* arg) {
+    const int flags = ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_INTRDISABLED | ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_LOWMED;
+    *(esp_err_t*)arg = esp_intr_alloc_intrstatus(LCD_SIG(irq_id), flags,
+                                                 (uint32_t)lcd_ll_get_interrupt_status_reg(lcd.hal.dev),
+                                                 LCD_LL_EVENT_VSYNC_END | LCD_LL_EVENT_TRANS_DONE, lcd_isr, NULL,
+                                                 &lcd.intr);
+}
+
 static esp_err_t init_lcd_peripheral(void) {
     PERIPH_RCC_ACQUIRE_ATOMIC(LCD_SIG(module), ref_count) {
         if (ref_count == 0) {
@@ -397,12 +467,14 @@ static esp_err_t init_lcd_peripheral(void) {
 
     // VSYNC_END 和 TRANS_DONE 只装一个处理函数：分开装时第一个会把第二个的事件清掉。/ One handler for VSYNC_END and
     // TRANS_DONE: with two, the first clears the second's event before it is seen.
-    const int flags = ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_INTRDISABLED | ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_LOWMED;
-    ESP_RETURN_ON_ERROR(esp_intr_alloc_intrstatus(LCD_SIG(irq_id), flags,
-                                                  (uint32_t)lcd_ll_get_interrupt_status_reg(lcd.hal.dev),
-                                                  LCD_LL_EVENT_VSYNC_END | LCD_LL_EVENT_TRANS_DONE, lcd_isr, NULL,
-                                                  &lcd.intr),
-                        TAG, "install interrupt failed");
+    // 中断装在最后一个核上（照 Metalio 官方固件）：核 0 上 Wi-Fi 的 PHY 校准会长时间关中断，LCD 收尾和 DMA 回填
+    // 赶不上就会欠载或错位。/ Install on the last core (after the Metalio vendor firmware): Wi-Fi PHY calibration on
+    // core 0 masks interrupts for long stretches, and a late frame end or refill underruns or desyncs the scan.
+    lcd.irq_core = portNUM_PROCESSORS - 1;
+    esp_err_t ret = ESP_FAIL;
+    ESP_RETURN_ON_ERROR(esp_ipc_call_blocking(lcd.irq_core, install_lcd_interrupt, &ret), TAG, "lcd irq ipc");
+    ESP_RETURN_ON_ERROR(ret, TAG, "install interrupt failed");
+    lcd.irq_core = esp_intr_get_cpu(lcd.intr);
 
     lcd_ll_fifo_reset(lcd.hal.dev);
     lcd_ll_reset(lcd.hal.dev);
@@ -504,16 +576,26 @@ void epd_lcd_set_pixel_clock_MHz(int frequency) {
              lcd.line_time_01us % 10, lcd.line_cycles, lcd.ckv_high_time / 10, lcd.ckv_high_time % 10);
 }
 
-void epd_lcd_abort_frame(void) {
-    taskENTER_CRITICAL(&frame_start_spinlock);
-    lcd.frame_finishing = true;
+static void abort_frame_on_irq_core(void* arg) {
+    (void)arg;
     lcd.frame_done_cb = NULL;
-    lcd.line_source_cb = NULL;
+    finish_frame_from_isr();
+    lcd.frame_finishing = true;
+    gdma_reset(lcd.dma_chan);
+    clear_dma_pending();
+}
+
+bool IRAM_ATTR epd_lcd_scan_failed(void) {
+    return lcd.stream_fault;
+}
+
+// 中断在另一个核上：先关掉它们，再到那个核上收尾，等已经读到旧状态的中断退出后才复用缓冲。/ The interrupts live on
+// the other core: mask them, then finish on that core, so a handler that already read the old state exits before the
+// buffers are reused.
+void epd_lcd_abort_frame(void) {
+    enable_dma_eof(false);
     lcd_ll_enable_interrupt(lcd.hal.dev, LCD_LL_EVENT_VSYNC_END | LCD_LL_EVENT_TRANS_DONE, false);
-    lcd_ll_stop(lcd.hal.dev);
-    taskEXIT_CRITICAL(&frame_start_spinlock);
-    gdma_stop(lcd.dma_chan);
-    lcd_ll_clear_interrupt_status(lcd.hal.dev, lcd_ll_get_interrupt_status(lcd.hal.dev));
+    ESP_ERROR_CHECK(esp_ipc_call_blocking(lcd.irq_core, abort_frame_on_irq_core, NULL));
 }
 
 void IRAM_ATTR epd_lcd_start_frame(void) {
@@ -526,6 +608,7 @@ void IRAM_ATTR epd_lcd_start_frame(void) {
     lcd_ll_set_vertical_timing(lcd.hal.dev, 1, 0, initial_lines, 1);
     lcd_ll_set_hsync_position(lcd.hal.dev, 1);
 
+    enable_dma_eof(false);
     gdma_reset(lcd.dma_chan);
     lcd_ll_stop(lcd.hal.dev);
     // 关屏时板子可能把 XSTL 切成了普通 GPIO 拉低，扫描前接回 LCD DE。/ The board may have switched XSTL to a plain
@@ -539,11 +622,18 @@ void IRAM_ATTR epd_lcd_start_frame(void) {
     lcd.bb_eof_count = 0;
     lcd.lines_fed = 0;
     lcd.frame_finishing = false;
+    lcd.eof_last_us = 0;
+    lcd.previous_eof_desc = 0;
+    lcd.stream_fault = false;
+    // 通道复位不清中断标志：停着时攒下的 EOF 在开始前丢掉。/ A channel reset leaves interrupt flags set: drop EOFs
+    // collected while stopped before starting.
+    clear_dma_pending();
     fill_bounce_buffer(lcd.bounce_buffer[0]);
     fill_bounce_buffer(lcd.bounce_buffer[1]);
     lcd.dma_nodes[0].dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
     lcd.dma_nodes[1].dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
     // DMA 要先于 LCD 启动。/ DMA must start before the LCD engine.
+    enable_dma_eof(true);
     gdma_start(lcd.dma_chan, (intptr_t)&lcd.dma_nodes[0]);
 
     taskENTER_CRITICAL(&frame_start_spinlock);

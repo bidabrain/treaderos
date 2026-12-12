@@ -43,6 +43,10 @@
 #include "esp_memory_utils.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
+#include "esp_private/regi2c_ctrl.h"
+#include "hal/gpio_ll.h"
+#include "soc/gpio_struct.h"
+#include "soc/regi2c_bias.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "fca9555.h"
@@ -156,6 +160,9 @@ static SemaphoreHandle_t s_io_lock, s_key_gate;
 static portMUX_TYPE s_event_lock = portMUX_INITIALIZER_UNLOCKED;
 static uint16_t s_out;  // TCA9555 输出脚当前值 / Current TCA9555 output levels
 static int s_vcom_mv = DEFAULT_VCOM_MV;
+// 上电时换成了新读到的 VCOM（见 tos_board_epd_vcom_changed）。/ VCOM switched to a newly read value at power-on (see
+// tos_board_epd_vcom_changed).
+static volatile bool s_vcom_changed;
 static sdmmc_card_t* s_card;
 static int64_t s_card_retry_ms;
 
@@ -332,7 +339,14 @@ static bool epd_power_on_once(epd_ctrl_state_t* state) {
     // The UART worker only caches calibration. Adopt it at a full power-on,
     // before panel output, never in the middle of a refresh or warm resume.
     unsigned factory_vcom;
-    if(metalio_sound_vcom(&factory_vcom)) s_vcom_mv=(int)factory_vcom;
+    if(metalio_sound_vcom(&factory_vcom) && (int)factory_vcom!=s_vcom_mv) {
+        // 高压轨现在每刷一次就断，新值下一次上电就生效；再让系统整屏 GC16 一次（照 Metalio 官方固件）。/ The rails
+        // now drop after every update, so a new value takes effect at the next power-on; also have the system do one
+        // full GC16 (after the Metalio vendor firmware).
+        ESP_LOGI(TAG,"VCOM %d -> %u mV",s_vcom_mv,factory_vcom);
+        s_vcom_mv=(int)factory_vcom;
+        s_vcom_changed=true;
+    }
     if (tps65185_set_vcom_mv(s_tps, (unsigned)s_vcom_mv) != ESP_OK) return false;
     if (!wait_rails_good(200)) {
         ESP_LOGE(TAG, "TPS65185 rails not good");
@@ -433,6 +447,36 @@ static void release_holds(void) {
     for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) gpio_hold_dis(pins[i]);
 }
 
+// S31 软重启（包括崩溃后的重启）不复位外设：上次留下的 GPIO 中断使能、唤醒设置和挂着的中断标志还在，装中断服务前先清掉
+// （照 Metalio 官方固件）。2 是扩展口中断，3、5、61 是官方用作中断的脚，这里一并清。/ A software reset on the S31
+// (including the one after a crash) does not reset peripherals: GPIO interrupt enables, wake settings and pending flags
+// from the last run remain, so clear them before installing the ISR service (after the Metalio vendor firmware). Pin 2
+// is the expander interrupt; 3, 5 and 61 are the pins the vendor firmware uses for interrupts.
+static void clear_retained_irqs(void) {
+    const gpio_num_t pins[] = {PIN_EXP_INT, GPIO_NUM_3, GPIO_NUM_5, GPIO_NUM_61};
+    uint64_t retained = 0;
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+        const gpio_num_t pin = pins[i];
+        if (GPIO.pin[pin].int_ena) retained |= 1ull << pin;
+        gpio_intr_disable(pin);
+        gpio_wakeup_disable(pin);
+        gpio_set_intr_type(pin, GPIO_INTR_DISABLE);
+        if (pin < 32) gpio_ll_clear_intr_status(&GPIO, 1u << pin);
+        else gpio_ll_clear_intr_status_high(&GPIO, 1u << (pin - 32));
+    }
+    if (retained) ESP_LOGW(TAG, "boot: cleared retained GPIO interrupts 0x%llx", (unsigned long long)retained);
+}
+
+// S31 MPLL 校准要的启动偏置（12/12，乐鑫提交 9726078b；醒来时由 tools/idf_s31_sleep_clock.py 补进 IDF 的代码重写）。
+// The startup bias the S31 MPLL calibration needs (12/12, Espressif commit 9726078b; rewritten on every wake by the IDF
+// fix in tools/idf_s31_sleep_clock.py).
+static void s31_bias_init(void) {
+    REGI2C_WRITE_MASK(I2C_BIAS, I2C_BIAS_DREG_1P1, 12);
+    REGI2C_WRITE_MASK(I2C_BIAS, I2C_BIAS_DREG_1P1_PVT, 12);
+    ESP_LOGI(TAG, "S31 MPLL bias %u/%u", (unsigned)REGI2C_READ_MASK(I2C_BIAS, I2C_BIAS_DREG_1P1),
+             (unsigned)REGI2C_READ_MASK(I2C_BIAS, I2C_BIAS_DREG_1P1_PVT));
+}
+
 static bool boot_shared(void* context) { (void)context; return exp_write(X_SHARED_EN,X_SHARED_EN); }
 static bool boot_screen(void* context) { (void)context; return exp_write(X_SCREEN_EN,X_SCREEN_EN); }
 static void boot_settle(void* context,unsigned ms) { (void)context;vTaskDelay(pdMS_TO_TICKS(ms)); }
@@ -516,8 +560,16 @@ static void init_keys(void) {
 #define SD_DMA_BOUNCE 4096
 static void* sd_dma_bounce(void) {
     static void* buf;
-    if (!buf) buf = heap_caps_malloc(SD_DMA_BOUNCE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!buf) buf = heap_caps_aligned_alloc(64, SD_DMA_BOUNCE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     return buf;
+}
+
+// 只有片内的缓冲才让 TF 卡 DMA 直接读写；PSRAM 里的数据一律经上面的片内中转缓冲（照 Metalio 官方固件）：S31 上 DMA
+// 和缓存同时访问 PSRAM 不稳。/ Only internal buffers go straight to the card DMA; PSRAM data always passes through the
+// internal bounce buffer above (after the Metalio vendor firmware): DMA and the cache touching PSRAM together is not
+// reliable on the S31.
+static bool sd_buffer_ok(int slot, const void* buf, size_t size) {
+    return esp_ptr_internal(buf) && sdmmc_host_check_buffer_alignment(slot, buf, size);
 }
 
 static esp_err_t mount_card(void) {
@@ -527,6 +579,9 @@ static esp_err_t mount_card(void) {
     // board model (CrossMux notes).
     host.max_freq_khz = SDMMC_FREQ_DEFAULT;
     host.dma_aligned_buffer = sd_dma_bounce();
+    host.check_buffer_alignment = sd_buffer_ok;
+    // 中转一次搬 8 块（4 KB），不是默认的 1 块。/ Eight blocks (4 KB) per bounce, not the default one.
+    host.unaligned_multi_block_rw_max_chunk_size = SD_DMA_BOUNCE / 512;
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
     slot.width = 1;
     slot.clk = PIN_SD_CLK;
@@ -554,7 +609,9 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     s_io_lock=xSemaphoreCreateMutex();
     s_key_gate=xSemaphoreCreateMutex();
     if (!s_io_lock || !s_key_gate) return ESP_ERR_NO_MEM;
+    s31_bias_init();
     release_holds();
+    clear_retained_irqs();
     const i2c_master_bus_config_t bus_cfg = {
         .i2c_port = -1,
         .sda_io_num = PIN_I2C_SDA,
@@ -643,6 +700,15 @@ const EpdWaveform* tos_board_waveform(void) { return &E0470_WAVEFORM; }
 
 const EpdWaveform* tos_board_follow_waveform(void) { return &E0470_FOLLOW_WAVEFORM; }
 const EpdWaveform* tos_board_gray8_waveform(void) { return &E0470_GRAY8_WAVEFORM; }
+// 补全刷、整屏刷和恢复用完整的 48 相表（照 Metalio 官方固件）：裁剪表省时间，但压残影不如完整表。/ Cleanups, full
+// refreshes and recovery use the full 48-phase tables (after the Metalio vendor firmware): the trimmed ones save time
+// but clear ghosting less well.
+const EpdWaveform* tos_board_cleanup_waveform(void) { return &E0470_FULL_WAVEFORM; }
+bool tos_board_epd_vcom_changed(void) {
+    const bool changed=s_vcom_changed;
+    s_vcom_changed=false;
+    return changed;
+}
 
 // 行队列 104 格，预填最多约 200 行；联网时多预填。/ Line queues hold 104 slots, so prefill stays under about 200
 // lines; more while online.
@@ -840,6 +906,11 @@ static bool park_audio(void) {
 
 bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
     const bool network_parked=tos_net_suspend(2000);
+    // 进浅睡前关掉 Wi-Fi（照 Metalio 官方固件）：射频开着睡下去、醒来时 PHY 和时钟一起恢复，是 S31 上醒后出错的一个来
+    // 源。醒来后下一个请求会自己重新连。/ Turn Wi-Fi off before light sleep (after the Metalio vendor firmware): sleeping
+    // with the radio up and restoring the PHY together with the clocks on wake is one source of post-wake faults on the
+    // S31. The next request reconnects by itself.
+    if (network_parked && !tos_net_radio_off(3000)) ESP_LOGW(TAG,"wifi did not stop before sleep");
     // Taking the gate is the acknowledgement that no key read is still in flight.
     xSemaphoreTake(s_key_gate,portMAX_DELAY);
     portENTER_CRITICAL(&s_event_lock);

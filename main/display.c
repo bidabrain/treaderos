@@ -55,6 +55,14 @@ static int64_t drive_retry_ms;
 // Called after every update (unchanged or failed ones too): the rails stay until the idle timeout, but the panel
 // drive and VCOM are released at once.
 void rails_keepalive(void) {
+#if RAILS_IDLE_TIMEOUT_MS == 0
+    // 板子要求刷完马上断电（Metalio）：连驱动带高压一起关。/ The board wants power off right after (Metalio): drop
+    // the drive and the rails together.
+    rails_deadline_ms = 0;
+    drive_retry_ms = 0;
+    epd_poweroff();
+    return;
+#endif
     const int64_t now_ms = esp_timer_get_time() / 1000;
     rails_deadline_ms = now_ms + RAILS_IDLE_TIMEOUT_MS;
     drive_retry_ms = tos_board_epd_release_drive() ? 0 : now_ms + 50;
@@ -110,6 +118,13 @@ static enum EpdDrawError hl_update(
         use_scan_for(waveform, mode);
     }
     full = full || (mode & 0xF) == MODE_GL16;
+    // VCOM 换了新值：这一次升成整屏 GC16。/ VCOM changed: make this one a full-screen GC16.
+    if (tos_board_epd_vcom_changed()) {
+        mode = (enum EpdDrawMode)((mode & ~0xF) | MODE_GC16);
+        full = true;
+        area = NULL;
+        ESP_LOGI(TAG, "VCOM changed: full GC16");
+    }
     if (waveform != tos_board_follow_waveform()) {
         if ((mode & 0xF) == MODE_GC16) {
             s_soft_refreshes = 0;
@@ -125,6 +140,10 @@ static enum EpdDrawError hl_update(
     perf_glyph_take(&glyphs, &glyph_us);
     PERF_T0(t_update);
 #endif
+    // GC16 用板子的补全波形（Metalio 是完整 48 相表），刷完换回这次的波形。/ GC16 uses the board's cleanup
+    // waveform (the full 48-phase tables on Metalio); this update's waveform goes back afterwards.
+    const EpdWaveform* cleanup = (mode & 0xF) == MODE_GC16 ? tos_board_cleanup_waveform() : NULL;
+    if (cleanup != NULL) epd_hl_waveform(hl, cleanup);
     enum EpdDrawError err;
     if (area != NULL) {
         err = full ? epd_hl_update_area_full(hl, mode, 25, *area)
@@ -132,6 +151,7 @@ static enum EpdDrawError hl_update(
     } else {
         err = full ? epd_hl_update_screen_full(hl, mode, 25) : epd_hl_update_screen(hl, mode, 25);
     }
+    if (cleanup != NULL) epd_hl_waveform(hl, waveform);
     PERF_LOG("refresh mode %d%s %dx%d: %ld ms; glyphs since last %ld in %ld ms", mode & 0xF, full ? " full" : "",
              area ? area->width : 0, area ? area->height : 0, PERF_US(t_update) / 1000, glyphs, glyph_us / 1000);
     return err;
@@ -152,7 +172,9 @@ enum EpdDrawError update_display_from_white_with(
 ) {
     use_scan_for(waveform, mode);
     epd_poweron();
-    epd_hl_waveform(hl, waveform);
+    const EpdWaveform* cleanup = (mode & 0xF) == MODE_GC16 && waveform == tos_board_waveform()
+                                     ? tos_board_cleanup_waveform() : NULL;
+    epd_hl_waveform(hl, cleanup != NULL ? cleanup : waveform);
     enum EpdDrawError result = epd_hl_update_screen_from_white(hl, mode, 25);
     epd_hl_waveform(hl, tos_board_waveform());
     s_soft_refreshes = 0;
@@ -220,12 +242,15 @@ enum EpdDrawError update_display_area_with(
 // returns whether it worked.
 static bool recover_baseline(EpdiyHighlevelState* hl) {
     use_scan_for(tos_board_waveform(), MODE_GC16);
+    const EpdWaveform* cleanup = tos_board_cleanup_waveform();
     for (int attempt = 0; attempt < 3; attempt++) {
         epd_poweron();
         epd_clear();
         // 清物理屏后仅重置旧帧基准，保留目标页；否则局部刷新会留下整页白屏。/ Reset only the old-frame baseline
         // after clearing; preserving the target prevents blank pages after partial updates.
+        if (cleanup != NULL) epd_hl_waveform(hl, cleanup);
         const enum EpdDrawError err = epd_hl_update_screen_from_white(hl, MODE_GC16, 25);
+        if (cleanup != NULL) epd_hl_waveform(hl, tos_board_waveform());
         if (err == EPD_DRAW_SUCCESS) {
             s_baseline_dirty = false;
             s_soft_refreshes = 0;

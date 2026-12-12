@@ -169,6 +169,10 @@ void IRAM_ATTR rmt_compat_tx_start(rmt_compat_channel_t channel) {
     rmt_ll_tx_start(&RMT, channel);
 }
 
+void IRAM_ATTR rmt_compat_tx_stop(rmt_compat_channel_t channel) {
+    rmt_ll_tx_stop(&RMT, channel);
+}
+
 void IRAM_ATTR rmt_compat_tx_reset_mem(rmt_compat_channel_t channel) {
     rmt_ll_tx_reset_pointer(&RMT, channel);
 }

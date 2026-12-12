@@ -554,6 +554,10 @@ static esp_err_t radio_on(void) {
     esp_err_t err = wifi_init_once();
     if (err == ESP_OK && !s_wifi_started) {
         if (s_activity) s_activity(true);
+        // 启动前就关省电，扫描、连接时也不进省电（照 Metalio 官方固件；连上后原来就是关的）。/ Power save off
+        // before starting, so scanning and joining run without it too (after the Metalio vendor firmware; it was
+        // already off once joined).
+        esp_wifi_set_ps(WIFI_PS_NONE);
         err = esp_wifi_start();
         mem_restore_if_pending();
         if (err == ESP_OK) s_wifi_started = true;
@@ -1379,12 +1383,23 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     }
 }
 
+// tos_net_radio_off 发来的“关射频”信号：job 号用 -1，不经过准入，也不出结果。/ The radio-off signal from
+// tos_net_radio_off: job number -1, bypassing admission and producing no result.
+#define JOB_RADIO_OFF (-1)
+static SemaphoreHandle_t s_radio_off_done;
+
 static void task(void* arg) {
     job_t j;
     for (;;) {
         const bool idle_off = s_online && !s_hold;
         if (xQueueReceive(s_jobs, &j, idle_off ? pdMS_TO_TICKS(IDLE_OFF_MS) : portMAX_DELAY) != pdTRUE) {
             wifi_down();
+            continue;
+        }
+        if (j.job == JOB_RADIO_OFF) {
+            // 传文件时（热点、一直连着）不关，和以前一样。/ Not during a transfer (hotspot, kept online), as before.
+            if (!s_hold) wifi_down();
+            xSemaphoreGive(s_radio_off_done);
             continue;
         }
         if (s_reconnect && !s_hold) {
@@ -1461,6 +1476,17 @@ esp_err_t tos_net_start(void (*activity)(bool online)) {
     }
     s_started = true;
     return ESP_OK;
+}
+
+bool tos_net_radio_off(unsigned timeout_ms) {
+    if (!s_started) return true;
+    if (!s_radio_off_done) s_radio_off_done = xSemaphoreCreateBinary();
+    if (!s_radio_off_done) return false;
+    xSemaphoreTake(s_radio_off_done, 0);
+    job_t j = {0};
+    j.job = JOB_RADIO_OFF;
+    if (xQueueSend(s_jobs, &j, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) return false;
+    return xSemaphoreTake(s_radio_off_done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
 }
 
 static bool submit_job(job_t* j, bool setup) {

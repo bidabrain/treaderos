@@ -23,3 +23,8 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
 CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=4
+# Wi-Fi 固定接收缓冲（片内内存，第一次联网时拿、不还）和小纸一样收到 8 个；接收聚合窗口不大于它。原来没写，用的是
+# 默认 16 个，多占约 13 KB。/ Fixed Wi-Fi RX buffers (internal RAM, taken when first online and kept) at 8 as on Read
+# Pico; the RX aggregation window no larger. Unset before, so the default 16 took about 13 KB more.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_RX_BA_WIN=8

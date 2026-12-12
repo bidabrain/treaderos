@@ -50,6 +50,7 @@ void rmt_compat_tx_enable_loop(rmt_compat_channel_t channel, bool enable);
 
 // TX Execution
 void rmt_compat_tx_start(rmt_compat_channel_t channel);
+void rmt_compat_tx_stop(rmt_compat_channel_t channel);
 void rmt_compat_tx_reset_mem(rmt_compat_channel_t channel);
 void rmt_compat_tx_configure_finite_loop(rmt_compat_channel_t channel, uint32_t count);
 

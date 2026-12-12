@@ -66,7 +66,7 @@ static void IRAM_ATTR handle_lcd_frame_done(RenderContext_t* ctx) {
 
     // 扫描先于供数结束时解除生产者等待，禁止残留行进入下一相位。
     // Release producers if scan ends before consumption; never carry stale lines into the next phase.
-    if (ctx->lines_consumed < ctx->lines_total) {
+    if (epd_lcd_scan_failed() || ctx->lines_consumed < ctx->lines_total) {
         ctx->error |= EPD_DRAW_EMPTY_LINE_QUEUE;
     }
 

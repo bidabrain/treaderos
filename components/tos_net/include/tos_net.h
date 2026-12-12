@@ -188,6 +188,10 @@ void tos_net_cancel_all(void);
 /// the UI/lifecycle owner, never the worker.
 bool tos_net_suspend(unsigned timeout_ms);
 void tos_net_resume(void);
+/// 关掉 Wi-Fi 射频（不在传文件时）；先 tos_net_suspend 再调。下一个请求会照常重新连。等到网络任务关好了返回 true。
+/// / Turn the Wi-Fi radio off (unless a transfer holds it); call after tos_net_suspend. The next request reconnects as
+/// usual. True once the network task has done it.
+bool tos_net_radio_off(unsigned timeout_ms);
 /// 正在写文件的请求的进度：已收 done 字节，共 total 字节（宿主没给长度时为 0）。不是这个请求在下返回 false。
 /// / Progress of a request writing to a file: done bytes received of total (0 when the host gave no length). False when
 /// that request is not the one downloading.
