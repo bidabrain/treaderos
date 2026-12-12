@@ -287,6 +287,10 @@ function addBook(h) {
 /* ---- 阅读 / Reading ---- */
 
 async function openBook(b) {
+  // 打开过就算看过这些章了，更新徽章这时才变回百分比。/ Opening counts the chapters as seen; only now does the
+  // update badge turn back into the percentage.
+  b.seen = Math.max(b.seen || 0, b.chapters || 0);
+  save();
   const pos = b.pos || {};
   const r = await ui.read({
     src: "books:" + b.file,
@@ -315,7 +319,10 @@ async function openBook(b) {
 function status(b) {
   if (queue.includes(b.bookId)) return "等待下载";
   if (!b.file) return "还没下载";
-  const extra = (b.remote || 0) - (b.chapters || 0);
+  // 徽章是“最新章数 − 上次打开时的章数”：下载了新章、还没打开看，徽章照样在。没记过的老书按已下载的算。
+  // / The badge is "latest chapters - chapters when last opened": downloaded but unopened new chapters keep it. Older
+  // books with no record count from what is downloaded.
+  const extra = Math.max(b.remote || 0, b.chapters || 0) - (b.seen != null ? b.seen : b.chapters || 0);
   if (extra > 0) return "+" + extra + " 章";
   return b.pos ? b.pos.pct + "%" : "未读";
 }

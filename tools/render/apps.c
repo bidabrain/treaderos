@@ -1782,12 +1782,17 @@ int main(int argc, char** argv) {
         fputs("{\"books\":[{\"bookId\":\"1\",\"title\":\"先读的书\",\"author\":\"甲\",\"file\":\"先读的书.txt\",\"chapters\":3,"
               "\"remote\":3,\"pos\":{\"chapter\":0,\"offset\":0,\"pct\":10,\"t\":1000}},{\"bookId\":\"2\",\"title\":\"后读的书\","
               "\"author\":\"乙\",\"file\":\"后读的书.txt\",\"chapters\":3,\"remote\":3,\"pos\":{\"chapter\":1,\"offset\":0,\"pct\":42,"
-              "\"t\":2000}}]}", f);
+              "\"t\":2000}},{\"bookId\":\"3\",\"title\":\"有新章的书\",\"author\":\"丙\",\"file\":\"有新章的书.txt\","
+              "\"chapters\":5,\"remote\":5,\"seen\":3,\"pos\":{\"chapter\":0,\"offset\":0,\"pct\":20,\"t\":500}}]}", f);
         fclose(f);
     }
     open_app("tomato.books");
     check("tomato shelf opens", on("tomato.books"));
     check("the shelf shows the latest book under Continue", tos_ui_has_text("继续阅读") && tos_ui_has_text("42%") && find_any("后读的书"));
+    // 新章下好了、还没打开：徽章照样是“+2 章”，不是 20%；没记过的老书照常显示百分比。/ New chapters downloaded
+    // but not opened: the badge stays "+2 章", not 20%; older books with no record show their percentage as before.
+    check("downloaded but unopened new chapters keep the update badge", tos_ui_has_text("+2 章") && !tos_ui_has_text("20%") &&
+                                                                             tos_ui_has_text("10%"));
     shot("tomato_shelf");
     {
         static const char* const want[] = {"书城", "搜索", "检查更新", "列表", "管理书架"};
