@@ -6,6 +6,11 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.33
+
+- Metalio：残影再减轻。刷屏时偶尔数据跟不上会临时降低屏幕时钟，原来降下去就一直不回来，整段刷新变慢、灰阶偏移；现在连续正常刷二十来次就恢复原速。
+- 异常重启的记录（TF 卡 TreaderOS/crash.log）每条前面加上日期时间和固件版本，并记下崩溃的位置和系统给的原因，配合发布页的符号文件能查到是哪段代码出的事。
+
 ## 0.0.32
 
 - Metalio：画面放着不动时慢慢发灰发黑的问题，改成刷完屏 0.5 秒没有新操作就关掉屏幕高压（原来挂 8 秒），和官方固件的做法一致；翻页间隔久了会多几十毫秒上电时间。这一条还没在实机上验证，欢迎反馈。

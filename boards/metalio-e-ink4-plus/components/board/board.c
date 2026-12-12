@@ -646,9 +646,33 @@ const EpdWaveform* tos_board_gray8_waveform(void) { return &E0470_GRAY8_WAVEFORM
 
 // 行队列 104 格，预填最多约 200 行；联网时多预填。/ Line queues hold 104 slots, so prefill stays under about 200
 // lines; more while online.
+// 供数不足时退到 16 MHz，以前一直退着到重启。这块板的行长是固定钟数，16 MHz 下每帧长 25%，波形每一相都多驱动
+// 25%，日常刷屏偏离原厂节奏，残影和发灰更重（小纸退频时按目标帧时长重算行长，帧长不变）。现在不在联网（喂行最紧张的时候）、
+// 又连续 PCLK_RESTORE_AFTER 次刷屏没出事，就回到 20 MHz；回去后又欠载，下次要等的次数翻倍。
+// An underrun drops to 16 MHz, which used to last until reboot. This board's line length is a fixed clock count, so at
+// 16 MHz every frame is 25% longer and each waveform phase drives 25% more, off the stock timing, with heavier ghosting
+// and graying (Read Pico recomputes the line length for its target frame time, so its frame length holds). Now, away
+// from networking (when feeding is tightest) and after PCLK_RESTORE_AFTER updates without trouble, it returns to
+// 20 MHz; an underrun after that doubles the wait next time.
+#define PCLK_RESTORE_AFTER 20
+#define PCLK_RESTORE_MAX 320
+static bool s_pclk_slow;
+static bool s_pclk_restored;
+static int s_pclk_clean;
+static int s_pclk_wait = PCLK_RESTORE_AFTER;
+
 void tos_board_epd_prepare(const EpdWaveform* waveform, enum EpdDrawMode mode, bool bulk_io) {
     (void)waveform;
     (void)mode;
+    if (s_pclk_slow) {
+        if (bulk_io) s_pclk_clean = 0;
+        else if (++s_pclk_clean > s_pclk_wait) {
+            epd_set_lcd_pixel_clock_MHz(METALIO_DISPLAY.bus_speed);
+            s_pclk_slow = false;
+            s_pclk_restored = true;
+            ESP_LOGI(TAG, "pixel clock back to %d MHz after %d clean updates", METALIO_DISPLAY.bus_speed, s_pclk_wait);
+        }
+    }
     epd_lcd_set_prefill_lines(bulk_io ? 192 : 128);
 }
 
@@ -667,6 +691,9 @@ bool tos_board_epd_release_drive(void) {
 }
 
 int tos_board_epd_underrun(void) {
+    if (!s_pclk_slow && s_pclk_restored && s_pclk_wait < PCLK_RESTORE_MAX) s_pclk_wait *= 2;
+    s_pclk_slow = true;
+    s_pclk_clean = 0;
     epd_set_lcd_pixel_clock_MHz(PANEL_PCLK_SAFE_MHZ);
     return PANEL_PCLK_SAFE_MHZ;
 }

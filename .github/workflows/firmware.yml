@@ -78,6 +78,9 @@ jobs:
             0x2000 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin 0x10000 TreaderOS.bin
           cd ..
           cp build-metalio-e-ink4-plus/TreaderOS.bin "out/treaderos-metalio-e-ink4-plus-${ver}-upgrade.bin"
+          # 符号文件：不用刷，拿来把 crash.log 里的崩溃地址查成函数名。/ Symbols, not for flashing: they turn the crash
+          # addresses in crash.log into function names.
+          cp build-metalio-e-ink4-plus/TreaderOS.elf "out/treaderos-metalio-e-ink4-plus-${ver}-symbols.elf"
       - uses: actions/upload-artifact@v4
         with:
           name: metalio-out
@@ -131,6 +134,7 @@ jobs:
             --flash-freq keep --flash-size 16MB 0x0 bootloader/bootloader.bin 0x8000 partition_table/partition-table.bin \
             0x10000 TreaderOS.bin
           cp TreaderOS.bin "../out/treaderos-${ver}-upgrade.bin"
+          cp TreaderOS.elf "../out/treaderos-${ver}-symbols.elf"
           cd ..
           # TF 卡文件包：仓库 sdcard/ 里的全部内容（字体、拼音词库、自带应用、空文件夹），第一次装解压到 TF 卡根目录。
           # The TF card pack: everything in sdcard/ (font, pinyin lexicon, bundled apps, empty folders), unzipped to the
