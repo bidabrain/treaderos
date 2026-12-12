@@ -1899,6 +1899,26 @@ int main(int argc, char** argv) {
             tap_xy(W / 2, H / 2);
             tap_xy(40, 50);
         }
+        // 只有一章（像 Joplin 笔记、48 KB 以内没有章节的 TXT；更大的按 48 KB 分段、走按章跳）：点进度条中间跳到正文一半
+        // 左右，点左端回开头。/ A single chapter (a Joplin note, a TXT under 48 KB without chapters; larger ones are cut
+        // into 48 KB parts and jump by part): a tap mid-track jumps to about halfway, the left end back to the start.
+        {
+            const char* one = "/tmp/tos-read-one.txt";
+            FILE* o = fopen(one, "w");
+            for (int i = 1; i <= 300; i++) fprintf(o, "没有章节的长笔记，第%d段，用来测试进度条在一章里按比例跳。\n", i);
+            fclose(o);
+            tos_ui_read_open(one, 0, 0, 40, NULL);
+            tap_xy(W / 2, H / 2);
+            tap_xy(342, 1056);   // 进度条正中 / Middle of the track
+            const tos_read_pos_t mid = tos_ui_read_position();
+            printf("      single chapter: tap mid-track -> offset %d, %d%%\n", mid.offset, mid.pct);
+            check("a single chapter jumps to the middle from the track", mid.chapter == 0 && mid.pct >= 45 && mid.pct <= 55);
+            shot("reader_single_jump");
+            tap_xy(182, 1056);   // 进度条左端 / Left end of the track
+            check("the left end of the track goes back to the start", tos_ui_read_position().offset == 0);
+            tap_xy(40, 50);
+            remove(one);
+        }
         const tos_present_t bad = tos_ui_read_open("/tmp/no-such-book.txt", 0, 0, 40, NULL);
         check("a missing book fails with a reason", bad.mode == TOS_REFRESH_NONE && tos_ui_read_error()[0]);
         remove(txt);

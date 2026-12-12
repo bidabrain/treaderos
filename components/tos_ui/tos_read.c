@@ -921,6 +921,11 @@ bool tread_open(const char* path, size_t chapter, size_t offset, int px, const c
 bool tread_active(void) { return R.on; }
 const char* tread_error(void) { return R.error; }
 
+// 整本只有一章（笔记、没有章节的 TXT、单篇 EPUB）：进度条在这一章里按比例跳。大 TXT 目录还在后台扫时也只有一章，
+// 不算。/ The whole book is one chapter (a note, a TXT without chapters, a one-piece EPUB): the track jumps
+// proportionally inside it. A big TXT whose index is still scanning has one chapter too and does not count.
+static bool single_chapter(void) { return !R.comic && R.chapters == 1 && !book_index_pending(); }
+
 void tread_position(size_t* chapter, size_t* offset, int* pct, int* px) {
     if (R.comic) {
         *chapter = 0;
@@ -931,6 +936,14 @@ void tread_position(size_t* chapter, size_t* offset, int* pct, int* px) {
     }
     *chapter = R.chapter;
     *offset = book_layout_page_start_offset(R.page);
+    if (single_chapter()) {
+        // 只有一章：按正文读到哪算，进度条上的点就落在点的地方。/ A single chapter: counted through the text, so
+        // the dot on the track lands where it was tapped.
+        *pct = R.text.len ? (int)((uint64_t)*offset * 100 / R.text.len) : 0;
+        if (book_layout_complete() && R.page + 1 >= book_layout_page_count()) *pct = 100;
+        *px = R.px;
+        return;
+    }
     const uint32_t total = book_total_bytes();
     const uint64_t at = (uint64_t)book_chapter_byte_offset(R.chapter) + *offset;
     *pct = total ? (int)(at * 100 / total) : 0;
@@ -1546,6 +1559,17 @@ tread_result_t tread_tap(int x, int y, bool* settle) {
                 return TREAD_REDRAW;
             }
             const EpdRect tr = track_rect();
+            if (in_rect((EpdRect){tr.x - S(10), tr.y, tr.width + S(20), tr.height}, x, y) && single_chapter()) {
+                // 只有一章：跳到这一章里点的那个比例的位置。/ A single chapter: jump to the tapped fraction of it.
+                long frac = (long)(x - tr.x) * 1000 / (tr.width > 0 ? tr.width : 1);
+                if (frac < 0) frac = 0;
+                if (frac > 1000) frac = 1000;
+                const size_t off = (size_t)((uint64_t)R.text.len * (uint64_t)frac / 1000);
+                if (!load_chapter(0, off, false)) return TREAD_NONE;
+                *settle = true;
+                tread_draw();
+                return TREAD_REDRAW;
+            }
             if (in_rect((EpdRect){tr.x - S(10), tr.y, tr.width + S(20), tr.height}, x, y) && R.chapters > 1) {
                 long ch = (long)(x - tr.x) * (long)R.chapters / (tr.width > 0 ? tr.width : 1);
                 if (ch < 0) ch = 0;
