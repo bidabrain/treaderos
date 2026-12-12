@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // 桌面：打开时先装 TF 卡 Apps/.inbox 里的新包，再把应用排成大图标网格（顺序在“设置 › 桌面排列”里改）；底栏是
-// Wi-Fi、应用管理（卸载）和设置三个按钮。“设置”里填宿主地址、配对和同步、改显示大小、排桌面、选锁屏壁纸（卡上共享
+// Wi-Fi、前光开关（板子有前光才有）、应用管理（卸载）和设置。“设置”里填宿主地址、配对和同步、改显示大小、排桌面、选锁屏壁纸（卡上共享
 // 图片 pictures/ 里的）、看系统信息、重启和关机。设置存在卡上 TreaderOS/config.json，Wi-Fi 加密存在
 // TreaderOS/wifi.bin，桌面排列存在桌面自己的数据里。
 // Launcher: on opening it installs new packages from Apps/.inbox on the TF card, then lays the apps out as a
-// large-icon grid (ordered in Settings › desktop order); the dock holds Wi-Fi, app management (uninstall) and
-// Settings. "Settings" sets the host address, pairs and syncs, changes the display size, orders the desktop, picks
+// large-icon grid (ordered in Settings › desktop order); the dock holds Wi-Fi, a frontlight switch (on boards with
+// one), app management (uninstall) and Settings. "Settings" sets the host address, pairs and syncs, changes the display size, orders the desktop, picks
 // the lock wallpaper from the shared pictures/ on the card, shows system info, restarts and powers off. Settings live
 // on the card in TreaderOS/config.json, Wi-Fi encrypted in TreaderOS/wifi.bin and the order in the launcher's data.
 
@@ -63,10 +63,10 @@ function go(p) {
   draw();
 }
 
-// 桌面：Firefox OS 式的大图标网格，一页排不下翻页（底栏上方的翻页条、左右滑或屏下键）；底栏胶囊三个按钮：Wi-Fi、
+// 桌面：Firefox OS 式的大图标网格，一页排不下翻页（底栏上方的翻页条、左右滑或屏下键）；底栏胶囊：Wi-Fi、前光（有才有）、
 // 应用管理、设置。刚装的应用用确认框报一下。/ Launcher: a Firefox OS style large-icon grid paged when it does not fit
-// (the pager above the dock, swipes or the keys); the dock capsule has three buttons: Wi-Fi, app management and
-// Settings. Fresh installs are reported in a dialog.
+// (the pager above the dock, swipes or the keys); the dock capsule has Wi-Fi, the frontlight (when present), app
+// management and Settings. Fresh installs are reported in a dialog.
 // 顶上的问候按钟点换；没对过时就只写“你好”。/ The greeting at the top follows the hour; "你好" when the clock was
 // never set.
 function greeting() {
@@ -99,14 +99,32 @@ function homePage() {
     text: results.map((r) => (r.ok ? t("{id} {version} 装好了", { id: r.id, version: r.version }) : t("{file} 没装上：{error}", { file: r.file, error: r.error }))).join("\n"),
     buttons: [{ text: t("知道了"), primary: true, onTap() { results = []; draw(); } }],
   };
-  ui.render({ title: greeting(), body, dock: DOCK.map((d) => ({ ...d, text: t(d.text) })), dialog });
+  ui.render({ title: greeting(), body, dock: dock(), dialog });
 }
 
-const DOCK = [
-  { text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } },
-  { text: N_("应用"), icon: "apps", onTap() { go("manage"); } },
-  { text: N_("设置"), icon: "gear", onTap() { os.host.reload(); go("settings"); } },
-];
+// 底栏：Wi-Fi、前光（板子有前光才有）、应用、设置。前光点一下开关，灯泡空心是关、实心是开；亮度是 0 时开灯先调到
+// 25%，免得开了也不亮。/ The dock: Wi-Fi, the frontlight (only on boards with one), apps and Settings. The frontlight
+// toggles on a tap, a hollow bulb when off and a solid one when on; turning it on at 0% brightness goes to 25% so it
+// actually lights.
+function dock() {
+  const items = [{ text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } }];
+  const fl = os.frontlight && os.frontlight.get();
+  if (fl && fl.available) {
+    items.push({
+      text: t("前光"),
+      icon: fl.enabled ? "light_on" : "light",
+      onTap() {
+        const value = { enabled: !fl.enabled };
+        if (value.enabled && !fl.brightness) value.brightness = 25;
+        if (!os.frontlight.set(value) && ui.note) ui.note(t("前光未能保存，请检查 TF 卡"));
+        draw();
+      },
+    });
+  }
+  items.push({ text: t("应用"), icon: "apps", onTap() { go("manage"); } });
+  items.push({ text: t("设置"), icon: "gear", onTap() { os.host.reload(); go("settings"); } });
+  return items;
+}
 
 /* ---- 最近用过 / Recent apps ---- */
 

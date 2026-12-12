@@ -226,6 +226,17 @@ static const prim_t G_BT[] = {
     SEG(0.00f, -0.80f, 0.42f, -0.40f, 0.14f), SEG(0.42f, -0.40f, -0.42f, 0.40f, 0.14f),
     SEG(0.00f, 0.80f, 0.42f, 0.40f, 0.14f),   SEG(0.42f, 0.40f, -0.42f, -0.40f, 0.14f),
 };
+// 前光（灯泡）：关着是空心灯泡，开着是实心灯泡，底下两道灯座。/ Frontlight (a bulb): hollow when off, solid when on,
+// with two base bands below.
+#define BULB_BASE SEG(-0.22f, 0.64f, 0.22f, 0.64f, 0.13f), SEG(-0.13f, 0.82f, 0.13f, 0.82f, 0.13f)
+static const prim_t G_LIGHT[] = {
+    ARC(0.00f, -0.22f, 0.50f, 0.14f, 120, 360), ARC(0.00f, -0.22f, 0.50f, 0.14f, 0, 60),
+    SEG(0.25f, 0.21f, 0.22f, 0.44f, 0.14f),     SEG(-0.25f, 0.21f, -0.22f, 0.44f, 0.14f),
+    SEG(-0.22f, 0.44f, 0.22f, 0.44f, 0.14f),    BULB_BASE,
+};
+static const prim_t G_LIGHT_ON[] = {
+    DISC(0.00f, -0.22f, 0.57f), QUAD(1, -0.31f, 0.16f, 0.31f, 0.16f, 0.27f, 0.48f, -0.27f, 0.48f), BULB_BASE,
+};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -262,6 +273,7 @@ static const struct {
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
     G("clock", G_CLOCK),      G("globe", G_GLOBE),
     G("sound", G_SOUND),     G("bluetooth", G_BT),
+    G("light", G_LIGHT),     G("light_on", G_LIGHT_ON),
     GT("x", G_X, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xE4, 0xE4, 0x00, 0x80, NULL),

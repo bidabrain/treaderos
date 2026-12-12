@@ -965,13 +965,26 @@ static void frontlight_api_checks(const tos_js_app_t* catalog, int count) {
     check("ordinary apps cannot change frontlight",tos_js_start(&ordinary) && test_light_calls==1);
     tos_js_stop();
     tos_js_set_catalog(catalog,count);
+    // 桌面底栏的前光开关：0% 时开灯先调到 25%，再点关掉，亮度不动。/ The launcher dock's frontlight switch: turning on
+    // at 0% goes to 25%, another tap turns it off and keeps the brightness.
+    test_light_enabled=false; test_light_brightness=0; test_light_warmth=50; test_light_calls=0;
     launcher();
+    check("the dock has a frontlight switch on a capable board",find_any("前光"));
+    tap_text("前光");
+    shot("metalio_dock_light_on");
+    check("the dock switch turns the frontlight on at 25%",test_light_enabled && test_light_brightness==25 && test_light_calls==1);
+    tap_text("前光");
+    shot("metalio_dock_light_off");
+    check("a second tap turns it off and keeps the brightness",!test_light_enabled && test_light_brightness==25 && test_light_calls==2);
     tap_text("设置");
     tap_text("显示");
     tap_text("前光");
     shot("metalio_frontlight");
     check("frontlight settings render on a capable board",find_any("开启前光"));
     tos_js_set_frontlight(NULL,NULL);
+    tos_js_stop();
+    launcher();
+    check("no frontlight switch in the dock without a frontlight",!find_any("前光"));
     tos_js_stop();
 }
 
