@@ -17,6 +17,12 @@ static int64_t clock_us;
 static esp_reset_reason_t reset_reason;
 int64_t esp_timer_get_time(void) { return clock_us; }
 esp_reset_reason_t esp_reset_reason(void) { return reset_reason; }
+static const esp_app_desc_t app_desc={.version="9.9.9"};
+const esp_app_desc_t* esp_app_get_description(void) { return &app_desc; }
+bool g_panic_abort;
+char* g_panic_abort_details;
+static int real_calls;
+void __real_esp_panic_handler(panic_info_t* info) { real_calls++; }
 int main(void) {
     char path[]="/tmp/tos-crash-XXXXXX";int fd=mkstemp(path);assert(fd>=0);close(fd);destination=path;
     clock_us=1000000;tos_crash_note_app("test.reader");
@@ -49,5 +55,18 @@ int main(void) {
     tos_crash_note_app("real.reader");tos_crash_note_stage("light sleep");
     reset_reason=ESP_RST_INT_WDT;tos_crash_boot_begin();
     assert(!strcmp(s_crumb.app,"real.reader") && !strcmp(s_crumb.stage,"light sleep"));
+    // The panic wrapper records where it happened, then hands over; the report names it once.
+    FILE* e2=fopen(path,"wb");assert(e2);fclose(e2);
+    tos_crash_note_app("net.app");
+    XtExcFrame fr={.pc=0x42001234,.a0=0x42005678};
+    panic_info_t pi={.core=1,.reason="LoadProhibited",.description="bad|read\n",.addr=(const void*)0x42001234,.frame=&fr};
+    __wrap_esp_panic_handler(&pi);assert(real_calls==1);
+    pi.addr=(const void*)0x1;__wrap_esp_panic_handler(&pi);assert(s_crumb.panic_pc==0x42001234);
+    reset_reason=ESP_RST_PANIC;tos_crash_report(true);
+    f=fopen(path,"rb");assert(f);memset(line,0,sizeof(line));fread(line,1,sizeof(line)-1,f);fclose(f);
+    assert(strstr(line,"· 9.9.9]") && strstr(line,"pc 0x42001234 ra 0x42005678") && strstr(line,"LoadProhibited: bad read"));
+    assert(strchr(line,'\n')==line+strlen(line)-1 && !s_crumb.panic_set);
+    g_panic_abort=true;g_panic_abort_details="assert failed: wifi.c:42 (x)";__wrap_esp_panic_handler(&pi);
+    assert(strstr(s_crumb.panic_why,"wifi.c:42") && !strstr(s_crumb.panic_why,"LoadProhibited"));
     remove(path);puts("Reset reporter preserves bounded sleep phase and uptime without Flash writes");
 }

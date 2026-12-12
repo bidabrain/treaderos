@@ -89,7 +89,7 @@ void IRAM_ATTR __wrap_esp_panic_handler(panic_info_t* info) {
     if (s_crumb.magic == CRUMB_MAGIC && info && !s_crumb.panic_set) {
         s_crumb.panic_set = 1;
         s_crumb.panic_core = (uint32_t)info->core;
-        s_crumb.panic_pc = (uint32_t)info->addr;
+        s_crumb.panic_pc = (uint32_t)(uintptr_t)info->addr;
         s_crumb.panic_ra = 0;
 #if CONFIG_IDF_TARGET_ARCH_RISCV
         if (info->frame) s_crumb.panic_ra = ((const RvExcFrame*)info->frame)->ra;
