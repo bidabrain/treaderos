@@ -15,6 +15,12 @@ const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (
 const N_ = (s) => s;
 
 const VIEW = /\.(txt|epub|cbz|zip|jpe?g|png)$/i;
+// 日志、配置这类纯文本：阅读页不认，这里直接按行显示，最新的（文件末尾）在上面，最多 300 行。比如 TreaderOS/crash.log。
+// Plain text such as logs and settings: the reading page does not take them, so they show here line by line, newest
+// (the end of the file) first, at most 300 lines. For example TreaderOS/crash.log.
+const PLAIN = /\.(log|json|csv|md|ini|cfg|conf)$/i;
+const PLAIN_LINES = 300;
+let viewing = null;    // 正在看的纯文本 {name, lines, total} / The plain text being viewed
 let dir = "";          // 当前目录，相对卡根，"" 是根 / Current folder relative to the card root, "" for the root
 let entries = [];
 let select = false;    // 选择模式 / Selection mode
@@ -69,7 +75,19 @@ function go(d) {
   draw();
 }
 
+function openPlain(e) {
+  const text = fs.readText(card(join(dir, e.name)));
+  if (text == null) {
+    note = t("打不开：{error}", { error: t("读不了这个文件") });
+    return draw();
+  }
+  const all = text.split(/\r?\n/).filter((l) => l.trim());
+  viewing = { name: e.name, total: all.length, lines: all.slice(-PLAIN_LINES).reverse() };
+  draw();
+}
+
 async function open(e) {
+  if (PLAIN.test(e.name)) return openPlain(e);
   if (!VIEW.test(e.name)) {
     note = t("{name}：{size}，这种文件不能直接打开", { name: e.name, size: size(e.size) });
     return draw();
@@ -122,7 +140,15 @@ async function remove(e) {
   draw();
 }
 
+function plainPage() {
+  const body = [{ type: "section", text: t("共 {n} 行，最新的在上面", { n: viewing.total }) }];
+  if (!viewing.lines.length) body.push({ type: "text", text: t("这个文件是空的。") });
+  for (const l of viewing.lines) body.push({ type: "text", text: l });
+  ui.render({ title: viewing.name, back: true, body });
+}
+
 function draw() {
+  if (viewing) return plainPage();
   const body = [];
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
@@ -192,7 +218,8 @@ function draw() {
 
 app.onBack(() => {
   if (busy) return;
-  if (confirm) confirm = false;
+  if (viewing) viewing = null;
+  else if (confirm) confirm = false;
   else if (picked) picked = null;
   else if (select) select = false;
   else if (dir) return go(dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "");

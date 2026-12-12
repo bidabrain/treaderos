@@ -28,5 +28,8 @@
  "已复制“{name}”，到要放的文件夹点“粘贴到这里”": "Copied \"{name}\". Go to the destination folder and tap \"Paste here\"",
  "TF 卡": "TF card",
  "完成": "Done",
- "选择": "Select"
+ "选择": "Select",
+ "共 {n} 行，最新的在上面": "{n} lines, newest first",
+ "这个文件是空的。": "This file is empty.",
+ "读不了这个文件": "can't read this file"
 }
