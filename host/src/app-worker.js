@@ -79,6 +79,34 @@ const WEBVIEW = process.env.TOS_WEBVIEW === "1";
 const PAGE_EVENTS = ["request", "response", "requestfinished", "requestfailed", "console", "dialog", "download", "popup",
   "framenavigated", "frameattached", "framedetached", "load", "domcontentloaded", "websocket", "pageerror", "filechooser"];
 
+// Playwright 连上浏览器时会发 Browser.setDownloadBehavior；新版安卓 WebView 不管浏览器上下文，直接回“Browser context
+// management is not supported”，整个连接就失败了（微读在安卓宿主上下不了书）。应用都不靠浏览器下载文件，这条失败就当成功。
+// 只在安卓宿主的 worker 里打这个补丁。/ On connect Playwright sends Browser.setDownloadBehavior; newer Android WebViews
+// manage no browser contexts and answer "Browser context management is not supported", which fails the whole connect
+// (WeRead could not download on the Android host). No app relies on browser downloads, so that one failure is treated
+// as success. Patched only in the Android host's workers.
+let webviewPatched = false;
+async function tolerateWebViewDownloads() {
+  if (webviewPatched) return;
+  webviewPatched = true;
+  const { createRequire } = await import("node:module");
+  const { dirname } = await import("node:path");
+  const require = createRequire(import.meta.url);
+  // 包的 exports 不开放内部文件，按绝对路径取，和 Playwright 自己用的是同一个模块实例。/ The package exports hide
+  // internal files, so load it by absolute path; it is the same module instance Playwright itself uses.
+  const base = dirname(require.resolve("playwright-core/package.json"));
+  const { CRSession } = require(join(base, "lib", "server", "chromium", "crConnection.js"));
+  const send = CRSession.prototype.send;
+  CRSession.prototype.send = function (method, params) {
+    const sent = send.call(this, method, params);
+    if (method !== "Browser.setDownloadBehavior") return sent;
+    return sent.catch((e) => {
+      if (!/Browser context management is not supported/i.test(String(e?.message || e))) throw e;
+      return {};
+    });
+  };
+}
+
 /* ---- Python ---- */
 
 const PYTHON = process.env.PYTHON || "python3";
@@ -325,6 +353,7 @@ const ctx = {
         // makes folders in the temp directory.
         if (WEBVIEW && process.env.TMPDIR) (await import("node:os")).default.tmpdir = () => process.env.TMPDIR;
         const pw = await import("playwright-core");
+        if (WEBVIEW) await tolerateWebViewDownloads();
         if (!cdp || !cdp.isConnected()) cdp = await pw.chromium.connectOverCDP(endpoint, { timeout: 30000 });
         const context = cdp.contexts()[0] || (await cdp.newContext());
         // 安卓宿主的 WebView 开不了新标签：用它唯一的页面，用完不关。/ The Android host's WebView cannot open tabs: use
