@@ -12,6 +12,7 @@
 // device and the host panel see progress and can pause or cancel. The sign-in stays on the host. Read only: the cloud
 // shelf is never changed.
 
+import { createHash } from "node:crypto";
 import { addToShelf, captureBatch, moveTo } from "./capture.js";
 
 const HOST = "https://weread.qq.com";
@@ -478,15 +479,46 @@ async function similarBooks(ctx, bookId) {
 
 // 书架上的书不带阅读页网址：按书名搜一次，找书号一样的那本。/ Shelf books carry no reader address: search the title
 // once and take the result with the same book id.
+// 网页版阅读页地址里的那串编号，由书号算出（和网页版自己算的一样）：书号的 MD5 打头，纯数字书号每 9 位转十六进制，
+// 带字母的（自己上传的书）逐字符转十六进制，最后补上一段校验。/ The id in the web reader's address, derived from the
+// book id as the web reader does: an MD5 prefix, then a numeric id in hex nine digits at a time, or a lettered id (the
+// user's own uploads) as hex character codes, and a checksum at the end.
+const md5 = (s) => createHash("md5").update(s).digest("hex");
+export function readerId(bookId) {
+  const id = String(bookId);
+  const digest = md5(id);
+  let code, parts;
+  if (/^\d+$/.test(id)) {
+    code = "3";
+    parts = [];
+    for (let i = 0; i < id.length; i += 9) parts.push(parseInt(id.slice(i, i + 9), 10).toString(16));
+  } else {
+    code = "4";
+    parts = [[...id].map((c) => c.charCodeAt(0).toString(16)).join("")];
+  }
+  let r = digest.slice(0, 3) + code + "2" + digest.slice(-2);
+  parts.forEach((p, i) => {
+    r += p.length.toString(16).padStart(2, "0") + p;
+    if (i < parts.length - 1) r += "g";
+  });
+  if (r.length < 20) r += digest.slice(0, 20 - r.length);
+  return r + md5(r).slice(0, 3);
+}
+
 async function linkOf(ctx, bookId) {
   const meta = (await metaAll(ctx))[bookId];
   if (meta?.link) return meta;
-  if (!meta?.title) throw fail("宿主上没有这本书的信息，先搜一下书名", 404);
-  const d = await request(ctx, "GET", "/web/search/global?keyword=" + encodeURIComponent(meta.title), { auth: false });
-  const hit = (d.books || []).map((x) => bookOf(x.bookInfo || {})).find((b) => b.bookId === bookId && b.link);
-  if (!hit) throw fail("网页版搜不到这本书，下载不了", 404);
+  // 自己上传到微信读书的书网页版搜不到，以前因此下载不了；阅读页地址本来就能由书号算出，搜不到就用算的。/ The
+  // user's own uploads never show in the web search, so they could not download; the reader address follows from the
+  // book id anyway, so it is computed when the search has nothing.
+  let hit = null;
+  if (meta?.title) {
+    const d = await request(ctx, "GET", "/web/search/global?keyword=" + encodeURIComponent(meta.title), { auth: false }).catch(() => ({}));
+    hit = (d.books || []).map((x) => bookOf(x.bookInfo || {})).find((b) => b.bookId === bookId && b.link) || null;
+  }
+  if (!hit) hit = { bookId, link: "https://weread.qq.com/web/reader/" + readerId(bookId) };
   await remember(ctx, [hit]);
-  return { ...meta, ...hit };
+  return { ...(meta || {}), ...hit };
 }
 
 // 公开目录：不登录也能拿到；price 大于 0 的是付费章节。/ The public contents, available signed out; price above 0
@@ -501,12 +533,26 @@ function warm(ctx, books) {
 }
 
 // 30 分钟内同一本书的目录直接用上次的。/ The same book's contents within 30 minutes reuse the last answer.
-function publicChapters(ctx, bookId) {
-  return cached(ctx, "pc:" + bookId, 30 * 60e3, () => fetchChapters(ctx, bookId));
+// 空目录不记：自己上传的书没登录时是空的，扫码登录后要马上能重新取（以前空结果也记 30 分钟，登录了还是“没有目录”）。
+// An empty list is not kept: an upload is empty while signed out and must be fetched again right after the QR sign-in
+// (empty answers used to be kept 30 minutes too, so signing in still said "no contents").
+async function publicChapters(ctx, bookId) {
+  const list = await cached(ctx, "pc:" + bookId, 30 * 60e3, () => fetchChapters(ctx, bookId));
+  if (!list.length) caches.get(ctx.kv)?.delete("pc:" + bookId);
+  return list;
 }
 
 async function fetchChapters(ctx, bookId) {
-  const d = await request(ctx, "POST", "/web/book/publicchapterInfos", { body: { bookIds: [bookId] }, auth: false });
+  let d = await request(ctx, "POST", "/web/book/publicchapterInfos", { body: { bookIds: [bookId] }, auth: false });
+  // 自己上传的书不公开：不登录拿不到目录，登录了带上 Cookie 再要一次。/ The user's own uploads are private: signed out
+  // they have no contents, so signed in ask again with the cookies.
+  if (!d.data?.[0]?.updated?.length && (await signedIn(ctx))) {
+    d = await authed(ctx, () => request(ctx, "POST", "/web/book/publicchapterInfos", { body: { bookIds: [bookId] } }));
+    // 还没有就用网页阅读页自己要目录的接口。/ Still nothing: the contents request the web reader itself makes.
+    if (!d.data?.[0]?.updated?.length) {
+      d = await authed(ctx, () => request(ctx, "POST", "/web/book/chapterInfos", { body: { bookIds: [bookId], synckeys: [0] } }));
+    }
+  }
   const first = (d.data && d.data[0]) || {};
   return (first.updated || [])
     .map((c) => ({ uid: Number(c.chapterUid) || 0, title: str(c.title), words: Number(c.wordCount) || 0, paid: Number(c.price) > 0 }))
@@ -991,12 +1037,27 @@ async function dropChapters(ctx, bookId) {
   }
 }
 
+// 已经存下的章里第一个缺的（都在就是 next）。以前抓正文时某章一页没抓到就翻进下一章，这章没存、进度却往后走了，
+// 拼书时读不到文件报 ENOENT；接着下时从缺的那章重来。/ The first chapter below next with no saved file (next when all are
+// there). Capture used to turn past a chapter without a single page, leaving no file while next moved on, and joining
+// the book failed with ENOENT; resuming starts again at the missing one.
+async function firstMissing(ctx, bookId, next) {
+  const pre = dir(bookId) + "/";
+  const have = new Set();
+  for (const f of await ctx.files.list()) {
+    const name = String(f).replace(/\\/g, "/");
+    if (name.startsWith(pre) && name.endsWith(".txt")) have.add(Number(name.slice(pre.length, -4)));
+  }
+  for (let i = 0; i < next; i++) if (!have.has(i)) return i;
+  return next;
+}
+
 // 下一批：开书、从 job.next 章接着记，存好每一章。/ One batch: open the book, carry on from chapter job.next and save
 // each chapter.
 async function runBatch(ctx, job) {
   const meta = await linkOf(ctx, job.bookId);
   const list = await publicChapters(ctx, job.bookId);
-  if (!list.length) throw fail("这本书没有目录");
+  if (!list.length) throw fail((await signedIn(ctx)) ? "这本书没有目录" : (apiKey(ctx) ? "拿不到目录：自己上传的书要在微读“在线书架”里扫码登录后才能下（只填 API Key 不够，网页版读正文要扫码登录）" : "拿不到目录：自己上传的书要在微读“在线书架”里扫码登录后才能下"));
   if (job.total && job.total !== list.length) ctx.log?.(`《${job.title}》目录从 ${job.total} 章变成 ${list.length} 章`);
   job.total = list.length;
   const cookies = await browserCookies(ctx);
@@ -1043,7 +1104,15 @@ async function runBatch(ctx, job) {
     ctx.log?.(`《${job.title}》这一批下完，微信读书进度回到“${list[r.back].title}”`);
     if (chosen?.upload) await markUpload(ctx, job.bookId, { state: "done", t: Date.now() });
   } else if (cookies.length) ctx.log?.(`《${job.title}》这一批下完，没有跳回（${chosen ? "原来那章打不开" : "不知道原来读到哪，或者你在别处读过"}）`);
+  const start = job.next;
+  let gap = false;
   for (const c of r.out) {
+    // 中间有章没抓到：只存到它前面，下一批从它接着下。/ A chapter in between was not captured: save only up to it, and
+    // the next batch carries on from there.
+    if (c.i !== job.next) {
+      gap = true;
+      break;
+    }
     // 付费章节字数远不到目录里的字数：只是试读片段，当成没购买。/ A paid chapter far shorter than its listed word
     // count is only the trial snippet: treat it as unpurchased.
     if (list[c.i].paid && list[c.i].words > 400 && c.text.length < list[c.i].words * 0.5) return { list, stop: "locked", index: c.i };
@@ -1052,6 +1121,10 @@ async function runBatch(ctx, job) {
     await countChapter(ctx);
     job.next = c.i + 1;
     if (!(await update(ctx, job.bookId, { next: job.next, total: job.total, beat: Date.now() }))) return { list, stop: "gone" };
+  }
+  if (gap) {
+    if (job.next === start) throw fail(`“${list[job.next].title}”网页上没读到正文`);
+    return { list, ...r, stop: "time" };
   }
   return { list, ...r };
 }
@@ -1068,6 +1141,12 @@ async function finishJob(ctx, job) {
 
 async function runJob(ctx, job) {
   const started = Date.now();
+  const missing = await firstMissing(ctx, job.bookId, job.next);
+  if (missing < job.next) {
+    ctx.log?.(`《${job.title}》第 ${missing + 1} 章以前没存下，从这章重下`);
+    job.next = missing;
+    await update(ctx, job.bookId, { next: job.next });
+  }
   ctx.log?.(`《${job.title}》开始下载，从第 ${job.next + 1} 章`);
   for (;;) {
     const cur = (await jobs(ctx))[job.bookId];

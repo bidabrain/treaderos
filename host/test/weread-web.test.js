@@ -434,3 +434,75 @@ test("weread.web: picks keep e-books, failed covers are retried, listed books' c
   await srv.book(ctx, { bookId: "42" });
   assert.equal(chapters, 0);
 });
+
+test("weread.web: reader address computed from the book id", () => {
+  // 网页版搜索里真实的书号和阅读页地址。/ Real book ids and reader addresses from the web search.
+  assert.equal(srv.readerId("695233"), "ce032b305a9bc1ce0b0dd2a");
+  assert.equal(srv.readerId("40542611"), "f6b32840726aa193f6b7e91");
+  assert.equal(srv.readerId("44944666"), "5a03220072adcd1a5a0e3a9");
+  // 自己上传的书带字母：逐字符十六进制，地址只用小写字母和数字。/ An upload's lettered id: hex character codes, an
+  // address of lowercase letters and digits only.
+  const up = srv.readerId("CB_3a5Bc");
+  assert.match(up, /^[0-9a-z]+$/);
+  assert.ok(up.includes("43425f336135426"));
+});
+
+test("weread.web: an upload's private contents come with the cookies", async () => {
+  const kv = new Map([["session", { wr_vid: "1", wr_skey: "s" }]]);
+  const seen = [];
+  const ctx = {
+    kv: { get: async (k) => (kv.has(k) ? structuredClone(kv.get(k)) : null), set: async (k, v) => void kv.set(k, structuredClone(v)) },
+    settings: () => ({}),
+    secret: () => "",
+    log: () => {},
+    async fetch(url, opts = {}) {
+      const cookie = !!opts.headers.cookie;
+      seen.push([url.replace("https://weread.qq.com", ""), cookie]);
+      const body = url.includes("chapterInfos")
+        ? { data: [{ updated: cookie ? [{ chapterUid: 1, title: "第一章", wordCount: 10, price: 0 }] : [] }] }
+        : { books: [] };
+      return { headers: { getSetCookie: () => [] }, text: async () => JSON.stringify(body), status: 200 };
+    },
+  };
+  const b = await srv.book(ctx, { bookId: "CB_up1" });
+  assert.equal(b.chapters, 1);
+  assert.deepEqual(seen.slice(0, 2), [["/web/book/publicchapterInfos", false], ["/web/book/publicchapterInfos", true]]);
+});
+
+test("weread.web: a chapter skipped by the capture is fetched again, not an ENOENT", async () => {
+  srv.setRest(0);
+  const ctx = fakeCtx({
+    batches: [
+      // 第 2 章一页没抓到就翻过去了。/ Chapter 2 was turned past without a page.
+      () => ({ out: [ch(0), ch(2), ch(3)], stop: "locked", index: 4 }),
+      () => ({ out: [ch(1), ch(2), ch(3)], stop: "locked", index: 4 }),
+    ],
+  });
+  await srv.search(ctx, { keyword: "测试" });
+  await srv.enqueue(ctx, { bookId: "42" });
+  await ctx.idle();
+  const j = (await srv.jobList(ctx)).jobs[0];
+  assert.equal(j.state, "partial");
+  assert.equal(j.upto, 4);
+  const txt = ctx.blobs.get(j.blob.$blob).toString("utf8");
+  assert.match(txt, /第2章 【002】章2\n\n第2章正文/);
+});
+
+test("weread.web: empty contents are not cached, so signing in fetches them at once", async () => {
+  const kv = new Map();
+  const ctx = {
+    kv: { get: async (k) => (kv.has(k) ? structuredClone(kv.get(k)) : null), set: async (k, v) => void kv.set(k, structuredClone(v)) },
+    settings: () => ({}),
+    secret: () => "",
+    log: () => {},
+    async fetch(url, opts = {}) {
+      const body = url.includes("chapterInfos")
+        ? { data: [{ updated: opts.headers.cookie ? [{ chapterUid: 1, title: "第一章", wordCount: 10, price: 0 }] : [] }] }
+        : { books: [] };
+      return { headers: { getSetCookie: () => [] }, text: async () => JSON.stringify(body), status: 200 };
+    },
+  };
+  assert.equal((await srv.book(ctx, { bookId: "CB_up2" })).chapters, 0);
+  kv.set("session", { wr_vid: "1", wr_skey: "s" });
+  assert.equal((await srv.book(ctx, { bookId: "CB_up2" })).chapters, 1);
+});

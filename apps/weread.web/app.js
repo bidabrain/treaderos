@@ -603,7 +603,7 @@ function onlinePage() {
   }
   body.push({ type: "section", text: "登录（可选）" });
   if (signedIn) body.push({ type: "button", text: "退出扫码登录", onTap() { confirm = "logout"; draw(); } });
-  else body.push({ type: "row", text: "扫码登录微信读书", sub: "不登录只能下免费章节；登录后能下自己已购买的章节", chevron: true, onTap: startLogin });
+  else body.push({ type: "row", text: "扫码登录微信读书", sub: "不登录只能下免费章节；登录后能下已购买的章节和自己上传的书（只填 API Key 不行）", chevron: true, onTap: startLogin });
   const dialog = confirm === "logout" && {
     title: "退出微信读书？",
     text: "宿主上的扫码登录信息会删掉。卡上的书和宿主上的下载都留着，之后只下免费章节。",
