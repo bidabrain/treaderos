@@ -170,7 +170,11 @@ esp_err_t zip_open(const char* path, zip_reader_t** out) {
         uint16_t name_len = u16(h + 28), extra_len = u16(h + 30), comment_len = u16(h + 32);
         uint32_t record_len = 46U + (uint32_t)name_len + extra_len + comment_len;
         err = ESP_ERR_NOT_SUPPORTED;
-        if ((entry->flags & ~UINT16_C(0x080e)) || u16(h + 34) ||
+        // 允许的标志：1-2 压缩档位、3 数据描述符、4 deflate 增强提示（calibre 做的书会置）、11 UTF-8 文件名。加密、
+        // 遮蔽文件头等仍然拒；本地头和 CRC 照样校验。/ Allowed flags: 1-2 compression level, 3 data descriptor, 4 the
+        // enhanced-deflate hint (set by calibre), 11 UTF-8 names. Encryption and masked headers stay rejected; the local
+        // header and CRC are still checked.
+        if ((entry->flags & ~UINT16_C(0x081e)) || u16(h + 34) ||
             (entry->method != 0 && entry->method != 8)) goto fail;
         err = ESP_ERR_INVALID_SIZE;
         // 单张大图不该让整个包打不开；按条目解压时各自再查上限。/ One large image must not make the whole archive

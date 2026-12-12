@@ -7,3 +7,7 @@ set(BOARD_RELEASED 1)
 # the chip has Classic and BLE; it uses the same BLE stack (NimBLE) as Read Pico for now and becomes dual once Classic
 # is checked on the device.
 set(BOARD_BT ble)
+# 文字抗锯齿的伽马：这块屏上 0.6 把字边缘压得太黑，看着像没有抗锯齿；0.8 保留更多边缘灰（同 kiikoread 在 S31 上实机调出的
+# 默认值）。不写就是 0.6（小纸 Pico）。/ Text antialiasing gamma: on this panel 0.6 darkens glyph edges so much that the
+# text looks aliased; 0.8 keeps more edge gray (the default kiikoread tuned on an S31 device). Unset means 0.6 (Read Pico).
+set(BOARD_TTF_COVER_GAMMA 0.8f)

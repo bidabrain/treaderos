@@ -7,6 +7,7 @@
  *
  * 冻结：长篇书籍允许最多 32768 条目、每条输出 4 MiB；不写文件、不支持加密或 ZIP64。
  * Frozen: allow long books up to 32768 entries and 4 MiB output per entry; no writes, encryption or ZIP64.
+ * Accepts the enhanced-deflate hint flag (bit 4); encryption and masked headers stay rejected.
  */
 #pragma once
 #include <stddef.h>

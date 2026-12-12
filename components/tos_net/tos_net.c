@@ -506,11 +506,43 @@ static void wifi_down(void) {
     }
 }
 
+static bool (*s_mem_yield)(void);
+static void (*s_mem_restore)(void);
+static bool s_mem_restore_pending;
+
+// 让过内存的话，等 Wi-Fi 启动（它还要建任务、申请缓冲）之后再把对方请回来，不管启动成没成。/ If memory was yielded,
+// bring the other side back only after Wi-Fi has started (it still creates tasks and buffers), whether or not it did.
+static void mem_restore_if_pending(void) {
+    if (!s_mem_restore_pending) return;
+    s_mem_restore_pending = false;
+    if (s_mem_restore) s_mem_restore();
+}
+
+void tos_net_set_memory_yield(bool (*yield)(void), void (*restore)(void)) {
+    s_mem_yield = yield;
+    s_mem_restore = restore;
+}
+
 static esp_err_t wifi_init_once(void) {
     if (s_wifi_inited) return ESP_OK;
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     esp_err_t err = esp_wifi_init(&init);
-    if (err != ESP_OK) return err;
+    // 内部内存不够（S31 上蓝牙控制器开机就占了一块）：请蓝牙让出来再试一次；Wi-Fi 启动之后再把它请回来。/ Out of
+    // internal memory (on the S31 the Bluetooth controller holds a block from boot): have Bluetooth make room and retry
+    // once; it is brought back after Wi-Fi starts.
+    if (err == ESP_ERR_NO_MEM && s_mem_yield) {
+        ESP_LOGW(TAG, "wifi init: no memory, asking bluetooth to make room");
+        const bool yielded = s_mem_yield();
+        if (yielded) {
+            s_mem_restore_pending = true;
+            err = esp_wifi_init(&init);
+        }
+        ESP_LOGI(TAG, "wifi init retry: %s", yielded ? esp_err_to_name(err) : "nothing to free");
+    }
+    if (err != ESP_OK) {
+        mem_restore_if_pending();
+        return err;
+    }
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_wifi_set_country_code("CN", true);
     esp_wifi_set_mode(WIFI_MODE_STA);
@@ -523,6 +555,7 @@ static esp_err_t radio_on(void) {
     if (err == ESP_OK && !s_wifi_started) {
         if (s_activity) s_activity(true);
         err = esp_wifi_start();
+        mem_restore_if_pending();
         if (err == ESP_OK) s_wifi_started = true;
         else if (s_activity) s_activity(false);
     }
@@ -688,7 +721,9 @@ static esp_err_t ap_up(char* ssid, size_t cap) {
     if ((err = esp_wifi_set_mode(WIFI_MODE_AP)) != ESP_OK) return err;
     if ((err = esp_wifi_set_config(WIFI_IF_AP, &wc)) != ESP_OK) return err;
     if (s_activity) s_activity(true);
-    if ((err = esp_wifi_start()) != ESP_OK) {
+    err = esp_wifi_start();
+    mem_restore_if_pending();
+    if (err != ESP_OK) {
         esp_wifi_set_mode(WIFI_MODE_STA);
         if (s_activity) s_activity(false);
         return err;

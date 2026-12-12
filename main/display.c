@@ -85,10 +85,22 @@ static int s_soft_refreshes;
 // changes, so content is not lost. Full-pixel is so unchanged pixels also run
 // the LUT; otherwise the gray floor will not clear. FOLLOW DU has only a DU
 // table and does not count or promote.
+// 恢复没成功时屏上可能留着半截驱动，back_fb 却已被当成全白；下一次推屏前先再恢复一次，别按错的底稿做差分。
+// When recovery fails the panel may hold a half-driven frame while back_fb already claims all white; recover again
+// before the next update instead of diffing against a wrong baseline.
+static bool s_baseline_dirty;
+static bool recover_baseline(EpdiyHighlevelState* hl);
+
 static enum EpdDrawError hl_update(
     EpdiyHighlevelState* hl, const EpdWaveform* waveform, enum EpdDrawMode mode, bool full,
     const EpdRect* area
 ) {
+    // 上次恢复没成：先恢复（会把当前目标整屏画好），再照常推这次。/ The last recovery failed: recover first (it
+    // draws the current target in full), then push this update as usual.
+    if (s_baseline_dirty) {
+        if (!recover_baseline(hl)) return EPD_DRAW_EMPTY_LINE_QUEUE;
+        use_scan_for(waveform, mode);
+    }
     full = full || (mode & 0xF) == MODE_GL16;
     if (waveform != tos_board_follow_waveform()) {
         if ((mode & 0xF) == MODE_GC16) {
@@ -196,18 +208,34 @@ enum EpdDrawError update_display_area_with(
     return result;
 }
 
+// 清屏再从白底整屏重画，最多 3 次；返回成没成。/ Clear, then redraw the whole frame from white, up to 3 times;
+// returns whether it worked.
+static bool recover_baseline(EpdiyHighlevelState* hl) {
+    use_scan_for(tos_board_waveform(), MODE_GC16);
+    for (int attempt = 0; attempt < 3; attempt++) {
+        epd_poweron();
+        epd_clear();
+        // 清物理屏后仅重置旧帧基准，保留目标页；否则局部刷新会留下整页白屏。/ Reset only the old-frame baseline
+        // after clearing; preserving the target prevents blank pages after partial updates.
+        const enum EpdDrawError err = epd_hl_update_screen_from_white(hl, MODE_GC16, 25);
+        if (err == EPD_DRAW_SUCCESS) {
+            s_baseline_dirty = false;
+            s_soft_refreshes = 0;
+            return true;
+        }
+        ESP_LOGW(TAG, "panel recovery attempt %d failed: 0x%x", attempt + 1, (unsigned)err);
+    }
+    s_baseline_dirty = true;
+    return false;
+}
+
 // 供数不足时的兜底：把频率退回安全值，整屏白一次，让后面的差分刷有干净参考帧。
 // Underrun fallback: drop to the safe clock and wipe the panel white so later differentials have a clean reference.
 void guard_draw_result(EpdiyHighlevelState* hl, enum EpdDrawError result) {
+    if (result == EPD_DRAW_SUCCESS) s_baseline_dirty = false;  // 整屏画成了，底稿可信 / Drawn: baseline trusted
     if (!(result & EPD_DRAW_EMPTY_LINE_QUEUE)) return;
     const int pclk_mhz = tos_board_epd_underrun();
-    use_scan_for(tos_board_waveform(), MODE_GC16);
-    epd_poweron();
-    epd_clear();
-    // 清物理屏后仅重置旧帧基准，保留目标页；否则局部刷新会留下整页白屏。
-    // Reset only the old-frame baseline after clearing; preserving the target prevents blank pages after partial updates.
-    epd_hl_update_screen_from_white(hl, MODE_GC16, 25);
-    s_soft_refreshes = 0;
+    const bool ok = recover_baseline(hl);
     rails_keepalive();
-    ESP_LOGW(TAG, "line queue underrun, pclk back to %d MHz", pclk_mhz);
+    ESP_LOGW(TAG, "line queue underrun, pclk back to %d MHz, recovery %s", pclk_mhz, ok ? "done" : "pending");
 }

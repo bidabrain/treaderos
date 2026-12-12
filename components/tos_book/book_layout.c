@@ -120,7 +120,7 @@ static void draw_frame(uint8_t* fb, EpdRect r) {
     const int px = 26;
     if (r.height > px + 8 && ttf_text_width_px(px, T("图片")) < r.width - 8)
         ttf_draw_text_px(fb, r.x + r.width / 2, r.y + (r.height - px) / 2 + ttf_ascender_px(px), px, T("图片"),
-                         EPD_DRAW_ALIGN_CENTER, 8, 15);
+                         EPD_DRAW_ALIGN_CENTER, 0x88, 0xFF);
 }
 static void draw_placeholder(uint8_t* fb, const blk_t* block, EpdRect rect) {
     for (int x = rect.x; x < rect.x + rect.width; ++x) {
@@ -136,13 +136,13 @@ static void draw_placeholder(uint8_t* fb, const blk_t* block, EpdRect rect) {
     int lines = repeat ? 2 : 1;
     int top = rect.y + (rect.height - lines * (px + 4)) / 2;
     ttf_draw_text_px(fb, rect.x + rect.width / 2, top + ttf_ascender_px(px), px,
-                     label, EPD_DRAW_ALIGN_CENTER, 0, 15);
+                     label, EPD_DRAW_ALIGN_CENTER, 0x00, 0xFF);
     if (repeat) {
         char origin[96]; snprintf(origin, sizeof(origin), T("已读最早：第 %u 节"), (unsigned)block->image_first_chapter + 1);
         int small = px < 24 ? px : 24;
         if (ttf_text_width_px(small, origin) <= rect.width - 16)
             ttf_draw_text_px(fb, rect.x + rect.width / 2, top + px + 4 + ttf_ascender_px(small), small,
-                             origin, EPD_DRAW_ALIGN_CENTER, 0, 15);
+                             origin, EPD_DRAW_ALIGN_CENTER, 0x00, 0xFF);
     }
 }
 // 拒绝截断、过长编码、代理项和嵌入零字节。/ Reject truncation, overlong encodings, surrogates and embedded NUL.
@@ -443,8 +443,11 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
         } else if (block && block->image_src) {
             draw_placeholder(fb, block, placeholder_rect(rect, (int)used, line_height));
         } else if (s_line[0]) {
+            // 颜色是 8 位灰（高 4 位落进屏缓冲）。原来写 0/15，混出来的灰全在低 4 位，边缘像素一律画成纯黑，正文
+            // 等于没有抗锯齿。/ Colors are 8-bit gray (the top nibble lands in the framebuffer). The old 0/15 blended
+            // into the low nibble only, so every edge pixel came out solid black: body text had no antialiasing.
             ttf_draw_text_px(fb, rect.x + indent, rect.y + (int)used + ttf_ascender_px(line_px), line_px,
-                             s_line, EPD_DRAW_ALIGN_LEFT, 0, 15);
+                             s_line, EPD_DRAW_ALIGN_LEFT, 0x00, 0xFF);
             if (s_underline && !heading) {
                 // 行下虚线：落在字下方、行间空白的中间，整行宽。/ Dashed rule under the text, mid-way into the line gap.
                 const int gap = line_height - line_px;

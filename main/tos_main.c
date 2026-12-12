@@ -152,6 +152,42 @@ static tos_status_t read_status(void) {
 // buffers in PSRAM compete with presenting, so give the refresh more margin (as in Treader).
 static void on_net(bool online) { display_set_bulk_io(online); }
 
+#if CONFIG_IDF_TARGET_ESP32S31
+// S31：第一次初始化 Wi-Fi 内部内存不够时，蓝牙先让出开机预留的控制器内存。蓝牙的开关都在主循环里做，联网任务只提
+// 请求、等主循环做完（最多 5 秒）；Wi-Fi 启动后再请主循环按设置把蓝牙开回来（这时现申请，内存不够就报错）。小纸不用：
+// 它的 Wi-Fi 固定缓冲已经收小，开机预留以后两边都放得下。/ S31: when the first Wi-Fi init runs out of internal memory,
+// Bluetooth gives back the controller memory reserved at boot. Bluetooth is switched only in the main loop, so the
+// network task asks and waits for the main loop (at most 5 s); once Wi-Fi has started it asks the main loop to bring
+// Bluetooth back per Settings (allocating on the spot, reporting an error if memory is short). Read Pico does not need
+// this: its smaller fixed Wi-Fi buffers leave room for both after the boot reservation.
+static volatile bool s_bt_yield_ask, s_bt_yield_done, s_bt_yield_ok, s_bt_restore_ask;
+
+static bool bt_yield_for_wifi(void) {
+    s_bt_yield_done = false;
+    s_bt_yield_ask = true;
+    for (int i = 0; i < 250 && !s_bt_yield_done; i++) vTaskDelay(pdMS_TO_TICKS(20));
+    s_bt_yield_ask = false;
+    return s_bt_yield_done && s_bt_yield_ok;
+}
+
+static void bt_restore_after_wifi(void) { s_bt_restore_ask = true; }
+
+// 主循环每轮调。/ Called every main-loop round.
+static void bt_wifi_requests(void) {
+    if (s_bt_yield_ask && !s_bt_yield_done) {
+        s_bt_yield_ok = tos_bt_release_memory();
+        ESP_LOGI(TAG, "bluetooth made room for wifi: %d", (int)s_bt_yield_ok);
+        s_bt_yield_done = true;
+    }
+    if (s_bt_restore_ask) {
+        s_bt_restore_ask = false;
+        tos_bt_resume();
+    }
+}
+#else
+static void bt_wifi_requests(void) {}
+#endif
+
 static bool frontlight_get(bool* enabled, int* brightness, int* warmth) {
     tos_frontlight_t state;
     if (!tos_board_frontlight_get(&state)) return false;
@@ -361,6 +397,7 @@ static void system_face(const char* line1, const char* line2) {
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+    rails_keepalive(); // 撤驱动和 VCOM，空闲后断高压 / Release drive and VCOM; rails drop when idle
 }
 
 // A board returning NOT_FINISHED has left SD mounted and powered because a worker
@@ -388,7 +425,9 @@ static void do_system(tos_sys_t what) {
     tos_crash_note_stage("power off");
     tos_bt_suspend();
     if(tos_board_power_off()==ESP_ERR_NOT_FINISHED) { power_down_busy();return; }
-    // 关不掉（PMU 没回应）：重启回到桌面。/ Could not power off (no PMU answer): restart into the launcher.
+    // 关不掉（PMU 没回应）：重启回到桌面。先断屏幕高压，扩展器的输出复位后还保持着。/ Could not power off (no PMU
+    // answer): restart into the launcher. Drop the panel rails first; the expander outputs survive the reset.
+    epd_poweroff();
     esp_restart();
 }
 
@@ -585,6 +624,7 @@ static void boot_splash(void) {
         return;
     }
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+    rails_keepalive(); // 撤驱动和 VCOM，空闲后断高压 / Release drive and VCOM; rails drop when idle
 }
 
 // 锁屏画面：设置里选了壁纸就铺满整屏画它，没选或解不开显示 TreaderOS；深睡时下面加一行“短按电源键开机”。
@@ -644,6 +684,7 @@ static void deep_sleep(void) {
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+    rails_keepalive(); // 撤驱动和 VCOM，空闲后断高压 / Release drive and VCOM; rails drop when idle
     // 锁屏已经在屏上：这时候画好唤醒用的桌面，看不出多花的时间。/ The lock face is up: draw the wake desktop now,
     // where the extra time goes unseen.
     tos_crash_note_stage("save wake face");
@@ -658,6 +699,7 @@ static void deep_sleep(void) {
     // Other errors may follow SD unmount. Restart without touching that volume;
     // startup rejects the stale marker after a software reset and removes it.
     ESP_LOGW(TAG, "deep sleep failed, restarting");
+    epd_poweroff();
     esp_restart();
 }
 
@@ -671,6 +713,7 @@ static void lock_and_sleep(void) {
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
+    rails_keepalive(); // 撤驱动和 VCOM，空闲后断高压 / Release drive and VCOM; rails drop when idle
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
@@ -766,6 +809,9 @@ static void ui_run(void) {
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
+#if CONFIG_IDF_TARGET_ESP32S31
+    tos_net_set_memory_yield(bt_yield_for_wifi, bt_restore_after_wifi);
+#endif
     tos_mem_internal_log("boot");
     // 有蓝牙的板子：趁还没联网、内存是整的，先把蓝牙要的内部内存拿到（不管设置开没开），之后随时开关都不看碎片的运气。
     // 这份内存由收小的 Wi-Fi 固定缓冲腾出来（boards/read-pico/sdkconfig.defaults）。/ Boards with Bluetooth: take its
@@ -1010,6 +1056,7 @@ static void ui_run(void) {
         pump(-1);
         // 蓝牙遥控器：翻页键和左右滑一样翻页（阅读、看图、列表都认）。/ Bluetooth remotes: page keys turn pages like a
         // left or right swipe (reading, pictures and lists all take it).
+        bt_wifi_requests();
         tos_bt_tick();
         for (tos_bt_event_t bev; tos_bt_poll(&bev);) {
             if (bev.type != TOS_BT_EV_PAGE || down) continue;

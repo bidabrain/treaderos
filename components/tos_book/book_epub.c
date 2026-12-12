@@ -20,6 +20,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <ctype.h>
 
@@ -258,6 +259,13 @@ static void xml_reader(xml_t *xml, const char *text, size_t n) {
 
 /* ---- ZIP 路径及内容 / ZIP paths and content ---- */
 
+static bool is_link_scheme(const char *s, size_t n) {
+    static const char *const SCHEMES[] = {"http", "https", "file", "ftp", "data", "mailto", "javascript"};
+    for (size_t k = 0; k < sizeof(SCHEMES) / sizeof(SCHEMES[0]); ++k)
+        if (strlen(SCHEMES[k]) == n && !strncasecmp(s, SCHEMES[k], n)) return true;
+    return false;
+}
+
 static bool resolve_path(const char *base, const char *href, char out[EPUB_PATH_CAP]) {
     char decoded[EPUB_PATH_CAP]; size_t used = 0;
     for (size_t i = 0; href[i] && href[i] != '#'; ++i) {
@@ -267,7 +275,11 @@ static bool resolve_path(const char *base, const char *href, char out[EPUB_PATH_
             int a = hex(href[i + 1]), b = hex(href[i + 2]); if (a < 0 || b < 0) return false;
             c = (unsigned char)((a << 4) | b); i += 2;
         }
-        if (c < 32 || c == 127 || c == '\\' || c == ':' || c == '?' || used + 1 >= sizeof(decoded)) return false;
+        if (c < 32 || c == 127 || c == '\\' || c == '?' || used + 1 >= sizeof(decoded)) return false;
+        // 文件名里的冒号是合法的（有的书章节叫 chapter:1.xhtml）；只拒外部链接的协议头。原来见冒号就拒，清单里有一项
+        // 这样的名字整本书就打不开。/ A colon is legal inside a name (some books use chapter:1.xhtml); reject only
+        // external-link schemes. Rejecting every colon made a whole book fail when one manifest name had one.
+        if (c == ':' && is_link_scheme(decoded, used)) return false;
         decoded[used++] = (char)c;
     }
     decoded[used] = 0;

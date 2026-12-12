@@ -1688,6 +1688,27 @@ static void hid_prepare(void) {
     if (!s_ctrl_reserved) tos_bt_internal(reserve_call, NULL);
 }
 
+static void release_call(void* p) {
+    bool* freed = p;
+    if (!s_ctrl_reserved || esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_INITED) return;
+    const size_t before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const esp_err_t err = esp_bt_controller_deinit();
+    if (err == ESP_OK) {
+        s_ctrl_reserved = false;
+        *freed = true;
+    }
+    ESP_LOGI(TAG, "controller released: %s, internal %u -> %u", esp_err_to_name(err), (unsigned)before,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
+// 停着时还掉开机预留的控制器内存，下次打开蓝牙再现申请。/ While stopped, give back the controller memory reserved at
+// boot; the next start allocates it on the spot.
+static bool hid_release(void) {
+    bool freed = false;
+    if (!s_running && s_ctrl_reserved) tos_bt_internal(release_call, &freed);
+    return freed;
+}
+
 /* ---- 被遥控的设备 / Controlled devices ---- */
 
 int hid_store_hosts(ble_addr_t* out, int max) {
@@ -1821,6 +1842,7 @@ static const tos_bt_provider_t PROVIDER = {
     .remote_forget = hid_remote_forget,
     .remote_pair_new = hid_remote_pair_new,
     .prepare = hid_prepare,
+    .release = hid_release,
 };
 
 void tos_bt_nimble_register(void) {

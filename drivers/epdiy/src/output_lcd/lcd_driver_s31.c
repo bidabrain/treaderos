@@ -282,7 +282,12 @@ static esp_err_t init_dma_trans_link(void) {
     lcd.dma_nodes[0].next = &lcd.dma_nodes[1];
     lcd.dma_nodes[1].next = &lcd.dma_nodes[0];
 
-    gdma_channel_alloc_config_t dma_chan_config = { .intr_priority = 3 };
+    // 中断要能在写 Flash（缓存停用）时照常跑：否则回填停住、DMA 循环发旧缓冲，按次数选缓冲就永久错开 8 行。回调和它碰
+    // 的数据（行队列、render_context、回弹缓冲）都在 IRAM/内部内存。/ The interrupt must keep running while flash is
+    // written (cache disabled): otherwise refills stall, the DMA keeps cycling stale buffers and count-based buffer
+    // selection is shifted by 8 lines for good. The callback and its data (line queues, render_context, bounce
+    // buffers) are all in IRAM/internal memory.
+    gdma_channel_alloc_config_t dma_chan_config = { .intr_priority = 3, .flags.isr_cache_safe = 1 };
     ESP_RETURN_ON_ERROR(gdma_new_axi_channel(&dma_chan_config, &lcd.dma_chan, NULL), TAG, "alloc DMA channel failed");
     gdma_reset(lcd.dma_chan);
     ESP_RETURN_ON_ERROR(gdma_connect(lcd.dma_chan, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_LCD, 0)), TAG, "dma connect");
@@ -497,6 +502,18 @@ void epd_lcd_set_pixel_clock_MHz(int frequency) {
     ckv_rmt_build_signal();
     ESP_LOGI(TAG, "line width: %d.%dus, %d cycles, ckv high %d.%dus", lcd.line_time_01us / 10,
              lcd.line_time_01us % 10, lcd.line_cycles, lcd.ckv_high_time / 10, lcd.ckv_high_time % 10);
+}
+
+void epd_lcd_abort_frame(void) {
+    taskENTER_CRITICAL(&frame_start_spinlock);
+    lcd.frame_finishing = true;
+    lcd.frame_done_cb = NULL;
+    lcd.line_source_cb = NULL;
+    lcd_ll_enable_interrupt(lcd.hal.dev, LCD_LL_EVENT_VSYNC_END | LCD_LL_EVENT_TRANS_DONE, false);
+    lcd_ll_stop(lcd.hal.dev);
+    taskEXIT_CRITICAL(&frame_start_spinlock);
+    gdma_stop(lcd.dma_chan);
+    lcd_ll_clear_interrupt_status(lcd.hal.dev, lcd_ll_get_interrupt_status(lcd.hal.dev));
 }
 
 void IRAM_ATTR epd_lcd_start_frame(void) {

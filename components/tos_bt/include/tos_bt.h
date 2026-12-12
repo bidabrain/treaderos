@@ -162,6 +162,10 @@ typedef struct {
     esp_err_t (*remote_pair_new)(void);                ///< 让新设备配对一会儿 / Let a new device pair for a while
     void (*prepare)(void);                             ///< 开机、联网之前预留以后要用的内存 / Reserve memory for
                                                        ///< later at boot, before networking
+    bool (*release)(void);                             ///< 已停时还掉 prepare 预留的内存（下次 start 再现申请），
+                                                       ///< 返回真的还了没有 / While stopped, give back what prepare
+                                                       ///< reserved (the next start allocates on the spot); returns
+                                                       ///< whether anything was freed
 } tos_bt_provider_t;
 
 /// 最多几个提供者。/ How many providers at most.
@@ -237,6 +241,12 @@ void tos_bt_suspend(void);
 /// 唤醒后调：睡前开着就重新启动；起不来就当关了。/ Call after waking: restart what was on before sleeping; when it
 /// fails, treat Bluetooth as off.
 void tos_bt_resume(void);
+
+/// 给 Wi-Fi 让内存（主循环里调）：开着就像睡前一样先停，再让提供者还掉开机预留的内存；之后用 tos_bt_resume 恢复，
+/// 恢复时现申请。返回有没有让出东西。/ Make room for Wi-Fi (call from the main loop): stop like before sleeping if on,
+/// then have the providers give back what they reserved at boot; tos_bt_resume brings it back later, allocating on
+/// the spot. Returns whether anything was given up.
+bool tos_bt_release_memory(void);
 
 /// 主循环每轮调：推进提供者（重连、连发、存配对），跑稳了清掉失败计数。/ Call every main-loop round: drives the
 /// providers (reconnects, key repeat, saving pairings) and clears the failure count once running steadily.

@@ -41,6 +41,14 @@ def main():
     rest = [a for a in rest if a != "--heap-diag"] or ["build"]
     if board not in boards():
         sys.exit("unknown board %r; boards: %s" % (board, ", ".join(boards())))
+    # S31 的板子先给 IDF 补上写 Flash 时另一个核的分支预测保护（见 idf_s31_flash_guard.py）。/ S31 boards first get
+    # the parked-core branch predictor guard in IDF (see idf_s31_flash_guard.py).
+    with open(os.path.join(BOARDS, board, "board.cmake"), encoding="utf-8") as f:
+        s31 = "set(BOARD_TARGET esp32s31)" in f.read()
+    if s31 and os.environ.get("IDF_PATH"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import idf_s31_flash_guard
+        print("S31 flash guard:", idf_s31_flash_guard.apply(os.environ["IDF_PATH"]))
     idf = shutil.which("idf.py") or shutil.which("idf.py.exe")
     cmd = ([idf] if idf else [sys.executable, os.path.join(os.environ.get("IDF_PATH", ""), "tools", "idf.py")])
     build_dir = os.path.join(ROOT, "build-" + board + ("-diag" if diag else ""))

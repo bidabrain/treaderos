@@ -36,6 +36,12 @@ extern "C" {
 /// activity is called when Wi-Fi goes up or down (the main program adjusts presenting).
 esp_err_t tos_net_start(void (*activity)(bool online));
 
+/// 第一次初始化 Wi-Fi 内部内存不够时：先调 yield 让别人（蓝牙）腾内存，返回真就再试一次，试完调 restore（不管成没
+/// 成）。两个都在联网任务里调。不设就不让。/ When the first Wi-Fi init runs out of internal memory: call yield to have
+/// others (Bluetooth) make room, retry once when it returns true, then call restore (either way). Both are called on
+/// the network task. Unset means no yielding.
+void tos_net_set_memory_yield(bool (*yield)(void), void (*restore)(void));
+
 /// 重新读配置（宿主地址、保存的 Wi-Fi）。/ Re-read the config (host address, saved Wi-Fi).
 void tos_net_reload(void);
 

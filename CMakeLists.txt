@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-set(PROJECT_VER "0.0.30")
+set(PROJECT_VER "0.0.31")
 
 # 板型：idf.py -DBOARD=<板型>（boards/ 下的目录名），或环境变量 TREADEROS_BOARD；都没给时是 read-pico，
 # 照旧 idf.py build 编出来的还是小纸 Pico。用 tools/build_board.py 每块板各用一个构建目录。
@@ -59,4 +59,9 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # 组件在早期展开依赖时看不到上面的普通变量，蓝牙类型经构建属性交给 tos_bt。/ Components cannot see the plain variables
 # above while their requirements expand early, so the Bluetooth kind reaches tos_bt as a build property.
 idf_build_set_property(TOS_BOARD_BT ${BOARD_BT})
+# 板子自己的文字抗锯齿伽马（board.cmake 的 BOARD_TTF_COVER_GAMMA，见 ttf_font.h）。/ The board's own text antialiasing
+# gamma (BOARD_TTF_COVER_GAMMA in board.cmake; see ttf_font.h).
+if(DEFINED BOARD_TTF_COVER_GAMMA)
+    idf_build_set_property(COMPILE_DEFINITIONS "TTF_COVER_GAMMA=${BOARD_TTF_COVER_GAMMA}" APPEND)
+endif()
 project(TreaderOS)

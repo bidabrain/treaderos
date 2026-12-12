@@ -313,7 +313,11 @@ static bool epd_power_on_once(epd_ctrl_state_t* state) {
     state->ep_mode = false;
     epd_board_set_ctrl(state, &mask);
     if (!exp_write(X_WAKEUP | X_PWRUP | X_VCOM_CTRL, X_WAKEUP)) return false;
-    vTaskDelay(pdMS_TO_TICKS(5));
+    // 唤醒后等 50 ms 再走 I2C，和官方固件（以及 kiikoread、CrossMux）一致；原来只等 5 ms，芯片没就绪时上电顺序可能写不进。
+    // 只在冷上电时花这一次（刷新之间高压保持着）。/ Wait 50 ms after WAKEUP before I2C, as the stock firmware (and
+    // kiikoread, CrossMux) do; 5 ms could write the power-up sequence before the chip is ready. Paid only on a cold
+    // power-up (the rails stay up between refreshes).
+    vTaskDelay(pdMS_TO_TICKS(50));
     if (s_tps == NULL && tps65185_init(s_bus, TPS65185_ADDR_DEFAULT, I2C_HZ, &s_tps) != ESP_OK) {
         ESP_LOGE(TAG, "TPS65185 does not answer");
         return false;
@@ -854,11 +858,13 @@ static esp_err_t prepare_power_down(void) {
     portEXIT_CRITICAL(&s_event_lock);
     gpio_isr_handler_remove(PIN_EXP_INT);
     (void)park_audio(); // Best effort: audio must not veto deep sleep/power-off.
+    // 先断屏幕高压：后面任何一步失败，调用方都会软重启，而扩展器的输出复位后还保持着。/ Drop the panel rails first:
+    // if any later step fails the caller restarts, and the expander outputs survive the reset.
+    epd_poweroff();
+    if (s_panel.fault) return ESP_FAIL;
     if (!wait_power_key_up(3000)) return ESP_FAIL;
     if (s_light.ready && frontlight_pwm_set(&s_light,false,s_light.brightness,s_light.warmth)!=ESP_OK) return ESP_FAIL;
     if (s_acc && (sc7a20h_disable_motion(s_acc)!=ESP_OK || sc7a20h_power_down(s_acc)!=ESP_OK)) return ESP_FAIL;
-    epd_poweroff();
-    if (s_panel.fault) return ESP_FAIL;
     if (s_card) {
         esp_err_t err=esp_vfs_fat_sdcard_unmount("/sdcard",s_card);
         if (err!=ESP_OK) return err;

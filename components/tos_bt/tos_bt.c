@@ -222,6 +222,15 @@ void tos_bt_suspend(void) {
     s_running = false;
 }
 
+bool tos_bt_release_memory(void) {
+    const bool was_running = s_running;
+    tos_bt_suspend();
+    bool any = was_running;
+    for (int i = 0; i < s_nprov; i++)
+        if (s_prov[i]->release && s_prov[i]->release()) any = true;
+    return any;
+}
+
 static const tos_bt_provider_t* remote_provider(void) {
     for (int i = 0; i < s_nprov; i++)
         if (s_prov[i]->remote_start && s_prov[i]->remote_stop && s_prov[i]->remote_key) return s_prov[i];

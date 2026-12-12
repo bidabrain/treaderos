@@ -76,6 +76,22 @@ static void IRAM_ATTR handle_lcd_frame_done(RenderContext_t* ctx) {
     portYIELD_FROM_ISR();
 }
 
+// 一帧（一相）正常几十毫秒；等这么久还没结束就当面板接口卡住了。/ One frame (phase) normally takes tens of ms; this
+// long without an end means the panel interface is stuck.
+#define FRAME_TIMEOUT_MS 2000
+
+// 帧结束信号没来：中止这一帧，标成欠载让上层清屏重画，放出还在空转的生产者，再收掉迟到的信号。返回 false 表示
+// 超时。/ No end-of-frame: abort this frame, flag an underrun so the caller clears and redraws, release producers
+// still spinning, then drain any late signal. Returns false on timeout.
+static bool wait_frame_done(RenderContext_t* ctx) {
+    if (xSemaphoreTake(ctx->frame_done, pdMS_TO_TICKS(FRAME_TIMEOUT_MS)) == pdTRUE) return true;
+    ESP_LOGE("epdiy", "frame did not finish in %d ms; aborting", FRAME_TIMEOUT_MS);
+    ctx->error |= EPD_DRAW_EMPTY_LINE_QUEUE;
+    epd_lcd_abort_frame();
+    xSemaphoreTake(ctx->frame_done, 0);
+    return false;
+}
+
 void lcd_do_update(RenderContext_t* ctx) {
     epd_set_mode(1);
 
@@ -88,10 +104,15 @@ void lcd_do_update(RenderContext_t* ctx) {
         xTaskNotifyGive(ctx->feed_tasks[xPortGetCoreID()]);
 
         // transmission is started in renderer threads, now wait util it's done
-        xSemaphoreTake(ctx->frame_done, portMAX_DELAY);
+        wait_frame_done(ctx);
 
+        // 生产者看到 error 就退出，所以这里一定等得到；超时只是兜底。/ Producers exit once error is set, so this
+        // always returns; the timeout is a last resort.
         for (int i = 0; i < NUM_RENDER_THREADS; i++) {
-            xSemaphoreTake(ctx->feed_done_smphr[i], portMAX_DELAY);
+            if (xSemaphoreTake(ctx->feed_done_smphr[i], pdMS_TO_TICKS(FRAME_TIMEOUT_MS)) != pdTRUE) {
+                ESP_LOGE("epdiy", "feeder %d did not finish", i);
+                ctx->error |= EPD_DRAW_EMPTY_LINE_QUEUE;
+            }
         }
 
         // DMA 回调和生产者均已停止后再清队列，由调用方执行欠载恢复。
@@ -129,6 +150,9 @@ push_pixels_isr(RenderContext_t* ctx, uint8_t* buf) {
     return pdFALSE;
 }
 
+static uint8_t* s_push_dirty;
+static uint8_t* s_push_line;
+
 /**
  * Populate the line mask for use in epd_push_pixels.
  */
@@ -147,8 +171,7 @@ static void push_pixels_populate_line(RenderContext_t* ctx, int color) {
     }
 
     // Compute a line mask based on the drawn area
-    uint8_t* dirtyness = heap_caps_malloc(ctx->display_width / 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    assert(dirtyness != NULL);
+    uint8_t* dirtyness = s_push_dirty;
 
     memset(dirtyness, 0, ctx->display_width / 2);
 
@@ -163,16 +186,24 @@ static void push_pixels_populate_line(RenderContext_t* ctx, int color) {
     memset(ctx->static_line_buffer, fill_byte, ctx->display_width / 4);
     epd_apply_line_mask(ctx->static_line_buffer, ctx->line_mask, ctx->display_width / 4);
 
-    heap_caps_free(dirtyness);
 }
 
 void epd_push_pixels_lcd(RenderContext_t* ctx, short time, int color) {
+    // 两块缓冲第一次用时分配、之后一直留着：清屏一次要调几十次，内部内存紧张时（联网、蓝牙）不能每次现申请、失败就
+    // assert 重启。/ Both buffers are allocated on first use and kept: a clear calls this dozens of times, and under
+    // internal-memory pressure (Wi-Fi, Bluetooth) allocating each time and asserting on failure would reboot.
+    if (s_push_dirty == NULL) s_push_dirty = heap_caps_malloc(ctx->display_width / 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (s_push_line == NULL) s_push_line = heap_caps_malloc(ctx->display_width / 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (s_push_dirty == NULL || s_push_line == NULL) {
+        ESP_LOGE("epdiy", "push_pixels: no internal memory, skipped");
+        ctx->error |= EPD_DRAW_FAILED_ALLOC;
+        return;
+    }
     ctx->current_frame = 0;
     ctx->lines_total = ctx->display_height;
     ctx->lines_consumed = 0;
     // 行中断里读，要在内部内存。/ Read in the line interrupt, so it must be internal.
-    ctx->static_line_buffer = heap_caps_malloc(ctx->display_width / 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    assert(ctx->static_line_buffer != NULL);
+    ctx->static_line_buffer = s_push_line;
 
     push_pixels_populate_line(ctx, color);
     epd_lcd_frame_done_cb((frame_done_func_t)handle_lcd_frame_done, ctx);
@@ -180,10 +211,9 @@ void epd_push_pixels_lcd(RenderContext_t* ctx, short time, int color) {
 
     epd_set_mode(1);
     epd_lcd_start_frame();
-    xSemaphoreTake(ctx->frame_done, portMAX_DELAY);
+    wait_frame_done(ctx);
     epd_set_mode(0);
 
-    heap_caps_free(ctx->static_line_buffer);
     ctx->static_line_buffer = NULL;
 }
 

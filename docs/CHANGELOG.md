@@ -6,6 +6,13 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.31
+
+- 看书时正文终于有抗锯齿了：原来书里的字边缘一律画成纯黑，看着发硬、有锯齿；现在和应用里的字一样有灰阶过渡（字会显得细一点）。
+- 有些 EPUB 打不开的问题修好了：章节文件名里带冒号的书，以及 calibre 转出来的书，现在都能打开。
+- 刷屏更稳：刷屏中途出错后的补救会检查自己有没有成功，不成功就再试，不再留下擦不掉的残影；刷屏万一卡住，2 秒后自动中止并重画，不会整机卡死要重启。
+- Metalio：修复写存储时可能随机死机、重启的问题（打开应用、联网、存设置时最容易碰上）；修复刷屏时同时写存储可能花屏、满屏麻点的问题；屏幕电源上电等待改成和官方一致；字体边缘灰阶调得更明显；Wi-Fi 内存不够时蓝牙先让一下，联网后再自动开回来。Metalio 的这些改动还没在实机上验证，欢迎反馈。
+
 ## 0.0.30
 
 - 桌面翻页再快一些：桌面换用 8 级灰度的刷新方式，每次刷屏约 460 ms → 370 ms，看书不受影响。
