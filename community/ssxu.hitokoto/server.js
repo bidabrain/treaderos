@@ -65,6 +65,7 @@ export async function next(ctx, args = {}) {
   };
   cache = { key, at: now, data };
   await ctx.kv.set("latest", data).catch(() => {});
+  ctx.log("next:", text_head(data.text), type_head(cfg.types));
   return { ...data, cached: false };
 }
 
@@ -124,5 +125,10 @@ export async function wallpaper(ctx, args = {}) {
   }, { timeoutMs: 55000 });
   const buf = Buffer.from(String(b64 || ""), "base64");
   if (!buf.length) throw new Error("锁屏图没画出来");
-  return { blob: await ctx.blob.put(buf, "image/jpeg", { ttl: 3600 }) };
+  const blob = await ctx.blob.put(buf, "image/jpeg", { ttl: 3600 });
+  ctx.log("wallpaper:", text_head(text), (buf.length / 1024).toFixed(1) + "KB");
+  return { blob };
 }
+
+const text_head = (s) => String(s || "").slice(0, 24);
+const type_head = (ts) => (ts.length ? ts.join(",") : "随机");

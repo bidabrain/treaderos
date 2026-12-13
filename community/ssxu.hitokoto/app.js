@@ -62,7 +62,7 @@ function draw() {
     value: autoWall,
     onChange(v) { autoWall = v; storage.set("autoWall", v); },
   });
-  body.push({ type: "text", text: t("打开应用就会把当前句子画到 pictures/一言/。第一次在看图页按住图片选“设为壁纸”，以后换句子会自动覆盖它。") });
+  body.push({ type: "text", text: t("打开应用就会把当前句子画到 pictures/一言/。第一次在看图页按住图片选“设为壁纸”，以后换句子会自动覆盖它，锁屏在下次重启后换上新图。") });
   if (busy === "next") body.push({ type: "progress", text: t("正在取句子"), value: 20 });
   if (busy === "wall") body.push({ type: "progress", text: t("正在画锁屏图"), value: 60 });
   ui.render({
@@ -100,7 +100,9 @@ async function refresh(force) {
     draw();
   }, 75000);
   try {
-    const r = await remote.call("next", { force: !!force });
+    // 每次都真取一句新的：命中缓存拿到同一句就不会重画，看起来像“图不更新”。/ Always fetch for real: a cached,
+    // identical quote would skip the redraw and look like "the picture never updates".
+    const r = await remote.call("next", { force: true });
     const offline = !!r.$cachedAt;
     delete r.$cachedAt;
     item = { ...r, offline };
@@ -111,6 +113,7 @@ async function refresh(force) {
     // deleted): draw one first so pictures/ has it as soon as the app opens; after that the toggle drives updates.
     if (!fs.stat(PIC_PATH)) await updateWallQuiet(r);
     else if (r.text !== drawn && autoWall && guided) await updateWallQuiet(r);
+    else if (r.text === drawn) note = t("这次抽到的还是图上那句");
   } catch (e) {
     console.log("hitokoto:", e.message);
     if (item) item = { ...item, offline: true };
