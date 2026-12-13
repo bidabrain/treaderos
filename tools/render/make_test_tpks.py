@@ -70,6 +70,14 @@ bad_js = b'throw new Error("v2 is broken");'
 write("crashy-1.tpk", {"manifest.json": manifest("demo.crashy", "1.0.0"), "app.js": ok_js})
 write("crashy-2.tpk", {"manifest.json": manifest("demo.crashy", "2.0.0"), "app.js": bad_js})
 
+# 锁屏壁纸刷新：同一段代码，一个带 pictures 权限、一个不带。/ Lock wallpaper refresh: the same code with and without
+# the pictures permission.
+wall_js = (b'var r;\ntry { r = "refresh " + os.wallpaper.refresh(); } catch (e) { r = "refused"; }\n'
+           b'ui.render({title: "Wall", back: true, body: [{type: "text", text: r}]});')
+for wall_id, wall_perms in (("demo.wallrefresh", ["pictures"]), ("demo.wallnoperm", [])):
+    write(f"{wall_id}.tpk", {"manifest.json": json.dumps({"id": wall_id, "name": "Wall", "version": "1.0.0", "runtime": 1,
+                                                          "permissions": wall_perms}).encode(), "app.js": wall_js})
+
 write("bad-noapp.tpk", {"manifest.json": manifest("demo.noapp", "1.0.0")})
 write("bad-id.tpk", {"manifest.json": manifest("Bad ID", "1.0.0"), "app.js": ok_js})
 write("bad-path.tpk", {"manifest.json": manifest("demo.path", "1.0.0"), "app.js": ok_js, "../escape.js": ok_js})

@@ -602,6 +602,22 @@ pages like a swipe, with no app code. Apps can only read the state through `os.b
 
 `os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。例外：`os.display.scale()`、`os.display.textSize()`（0.0.36 起）只读，哪个应用都能调，返回显示大小 `100`、`115` 或 `130`；画布不跟显示大小缩放，应用可以按它挑画布尺寸，好和按钮排在一页里（见 `apps/tools.tvremote`）。
 
+另一个例外是 `os.wallpaper.refresh()`（0.0.36 起，要 `pictures` 权限）：锁屏画的是设壁纸时做好的整屏缓存，应用覆盖了用户设成壁纸的那张图以后，调一次它，系统按 `config.json` 里已经设好的那张重做缓存，下次锁屏就是新图（不调要到下次开机才换）。不收路径，换不了用户选的是哪张；没设壁纸、没卡或图解不开返回 `false`。重做要解一次整图，内容变了再调，别每秒都调。做法：应用先往自己的 `pictures:<应用名>/` 里写一张固定名字的 JPEG，让用户在看图时长按设成壁纸一次，以后每次换内容都覆盖这同一张再调 `refresh()`；`os.wallpaper.get()` 返回的路径和自己那张一样，才说明用户设的是它。老固件没有这个函数，先判断 `os.wallpaper.refresh`。
+
+> **注意：壁纸图要控制大小，不然内存不够，`refresh()` 会失败。** 调用时应用还开着，PSRAM 里很少有大块连续空闲。
+> - 存成**普通（基线）JPEG**：边解边写进缓存，只多要几十 KB。**不要用 PNG 或渐进 JPEG**：解码器要整张解，得要一块整屏大小（约 830 KB）的连续内存，应用开着时常常要不到。
+> - 宽高**不要超过屏幕**（小纸 Pico / Read Pico 是 684×1216），竖图最好就是屏幕大小，不用裁也不用缩。
+> - 文件**尽量小**（一两百 KB 以内）：整个文件要先读进内存再解，几 MB 的图光读进来就要一大块；超过 8 MB 直接不解。
+> - 失败时 `refresh()` 返回 `false`。图已经被覆盖、缓存又没重做成的话，锁屏会退回默认画面（大小和修改时间碰巧没变时是旧图），直到下次重做成功。可以在返回 `false` 时提示用户，或者换一张更小的图再调。
+
+Another exception is `os.wallpaper.refresh()` (from 0.0.36, needs the `pictures` permission). The lock screen draws a full-screen cache made when the wallpaper was set; after an app overwrites the picture the user chose as wallpaper, one call rebuilds the cache from the wallpaper already set in `config.json`, so the next lock shows the new picture (without it, only the next boot does). It takes no path and cannot change which picture is chosen; it returns `false` with no wallpaper set, no card or a picture that cannot be decoded. A rebuild decodes the whole picture, so call it when the content changes, not every second. Pattern: write a fixed-name JPEG under the app's own `pictures:<app name>/`, have the user hold it in the viewer and set it as wallpaper once, then overwrite that same file and call `refresh()` for each new content; only when `os.wallpaper.get()` returns that path is it the user's wallpaper. Older firmware lacks the function, so check `os.wallpaper.refresh` first.
+
+> **Note: keep the wallpaper picture small, or memory runs short and `refresh()` fails.** The app is still open during the call, and PSRAM rarely has a large free block then.
+> - Save a **baseline JPEG**: it is written into the cache while decoding with only a few dozen KB on top. **Avoid PNG and progressive JPEG**: their decoders need the whole picture, one full-screen block (about 830 KB) that is often unavailable while an app runs.
+> - Keep width and height **within the screen** (684×1216 on Read Pico); a portrait picture of exactly the screen size needs no crop or scaling.
+> - Keep the file **small** (a couple of hundred KB at most): the whole file is read into memory before decoding, so a picture of several MB needs a large block just to load; over 8 MB is not decoded at all.
+> - On failure `refresh()` returns `false`. If the picture was already overwritten and the cache could not be rebuilt, the lock screen falls back to the default face (or the old picture when size and mtime happen to match) until a later rebuild succeeds. Tell the user when it returns `false`, or retry with a smaller picture.
+
 前光为可选新增能力：`os.frontlight.get()` 返回 `{available, enabled, brightness, warmth}`，亮度和暖色比例均为 0..100。
 只有桌面能调用 `os.frontlight.set({enabled?, brightness?, warmth?})`；省略字段保留原值，成功返回 true，
 不支持或硬件/配置写入失败返回 false，非法类型/范围抛错。旧固件可能没有 `os.frontlight`，先判断接口是否存在；
@@ -671,7 +687,7 @@ Key points: wrap your own UI text in `t()` (Chinese stays the key) and ship `i18
 | `remote` | `remote.*`（调自己的 `server.js`） |
 | `library` | `books:` |
 | `comics` | `comics:` |
-| `pictures` | `pictures:`（存图、壁纸用） |
+| `pictures` | `pictures:`（存图、壁纸用）、`os.wallpaper.refresh()`（0.0.36 起） |
 | `files` | `card:`（整张卡；只给文件管理器这类应用） |
 | `bluetooth` | `os.bt.remote`（当蓝牙遥控器，0.0.26 之后的固件） |
 

@@ -415,6 +415,8 @@ void xfer_stub_received(const char* name);
 #define ROOT "build/render/Apps"   // 编译时可用 -DROOT 换（单独跑预览时）/ Overridable with -DROOT (for standalone previews)
 #endif
 #define PKGS "build/tpk-test"
+// tos_wall.c 的主机测试开关。/ Host test switches in tos_wall.c.
+extern bool tos_wall_last_streamed, tos_wall_skip_stream;
 
 uint8_t* host_fb(void);
 void host_png(const char* path);
@@ -3908,6 +3910,105 @@ int main(int argc, char** argv) {
         check("deleting the current wallpaper clears it", !st.wallpaper[0]);
         shot("wallpaper_deleted");
         rmdir("/sdcard/pictures/测试");
+    }
+
+    // 应用覆盖了设成壁纸的那张图：缓存对不上了，锁屏画不出；带 pictures 权限的应用调 os.wallpaper.refresh() 按已经设好的
+    // 那张重做，不带权限的被拒。/ An app overwrote the picture set as wallpaper: the cache no longer matches and locking
+    // cannot draw it; an app with the pictures permission calls os.wallpaper.refresh() to rebuild from the wallpaper
+    // already set, and one without it is refused.
+    {
+        mkdir("/sdcard/pictures", 0755);
+        mkdir("/sdcard/pictures/锁屏", 0755);
+        const char* wp = "/sdcard/pictures/锁屏/一句话.png";
+        const char* srcs[] = {PKGS "/pics/pic-1.png", PKGS "/pics/pic-3.png"};
+        for (int k = 0; k < 2; k++) {
+            FILE* in = fopen(srcs[k], "rb");
+            FILE* out = fopen(wp, "wb");
+            char buf[4096];
+            size_t n;
+            while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+            if (in) fclose(in);
+            if (out) fclose(out);
+            if (k) break;
+            const tos_net_config_t c = {.wallpaper = "锁屏/一句话.png", .lock_idle = -1, .lock_mode = -1};
+            tos_net_configure(&c);
+            check("the app's picture becomes the wallpaper", tos_ui_wallpaper_build(wp) && tos_ui_draw_wallpaper(wp));
+        }
+        check("overwriting the picture leaves the cache stale", !tos_ui_draw_wallpaper(wp));
+        put_inbox("demo.wallnoperm.tpk");
+        put_inbox("demo.wallrefresh.tpk");
+        launcher();
+        if (tos_ui_has_text("知道了")) tap_text("知道了");
+        open_app("demo.wallnoperm");
+        check("refresh without the pictures permission is refused", tos_ui_has_text("refused"));
+        check("a refused refresh leaves the cache alone", !tos_ui_draw_wallpaper(wp));
+        open_app("demo.wallrefresh");
+        check("refresh with the pictures permission rebuilds the cache", tos_ui_has_text("refresh true"));
+        check("the lock draws the new picture after refresh", tos_ui_draw_wallpaper(wp));
+        {
+            // 铺满时左右各裁掉原图约 37 列：旧图（条纹宽 12）左边一开始是黑条，新图（条纹宽 60）一开始是白的。/ Filling
+            // crops about 37 source columns off each side: the old picture (12-wide stripes) starts with a black stripe
+            // at the left, the new one (60-wide) with white.
+            int dark = 0;
+            for (int x = 0; x < W / 20; x++) dark += fb_px(x, 1) < 0x80;
+            check("the redrawn wallpaper is the new picture", dark < W / 80);
+        }
+        const tos_net_config_t none = {.wallpaper = "", .lock_idle = -1, .lock_mode = -1};
+        tos_net_configure(&none);
+        open_app("demo.wallrefresh");
+        check("refresh with no wallpaper set returns false", tos_ui_has_text("refresh false"));
+        // 普通 JPEG 边解边写（只留几十行滚动缓冲）：大竖图（解码时缩小）、横图（左右裁得多、4:4:4）、小图（放大），
+        // 写出的缓存和整屏缓冲那条路逐字节一样。/ Baseline JPEG written while decoding (only a few dozen rolling rows):
+        // a large portrait (scaled down while decoding), a landscape (heavy side crop, 4:4:4) and a small one
+        // (enlarged) each write a cache byte-identical to the full-screen buffer path.
+        {
+            const char* jpgs[] = {"wall-tall.jpg", "wall-wide.jpg", "wall-small.jpg"};
+            const char* jp = "/sdcard/pictures/锁屏/stream.jpg";
+            for (int k = 0; k < 3; k++) {
+                char from[160];
+                snprintf(from, sizeof(from), "tools/render/fixtures/%s", jpgs[k]);
+                FILE* in = fopen(from, "rb");
+                FILE* out = fopen(jp, "wb");
+                char buf[4096];
+                size_t n;
+                while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+                if (in) fclose(in);
+                if (out) fclose(out);
+                static uint8_t a[700 * 1300], b[700 * 1300];
+                size_t na = 0, nb = 0;
+                tos_wall_skip_stream = true;
+                const bool whole = tos_ui_wallpaper_rebuild(jp);
+                FILE* f = fopen("/sdcard/TreaderOS/wallpaper.tws", "rb");
+                if (f) {
+                    na = fread(a, 1, sizeof(a), f);
+                    fclose(f);
+                }
+                tos_wall_skip_stream = false;
+                tos_wall_last_streamed = false;
+                const bool streamed = tos_ui_wallpaper_rebuild(jp);
+                f = fopen("/sdcard/TreaderOS/wallpaper.tws", "rb");
+                if (f) {
+                    nb = fread(b, 1, sizeof(b), f);
+                    fclose(f);
+                }
+                char what[160];
+                snprintf(what, sizeof(what), "%s is written while decoding", jpgs[k]);
+                check(what, whole && streamed && tos_wall_last_streamed);
+                snprintf(what, sizeof(what), "%s: the streamed cache matches the buffered one", jpgs[k]);
+                check(what, na > 1000 && na == nb && !memcmp(a, b, na));
+            }
+            check("a PNG is not streamed and still builds", tos_ui_wallpaper_rebuild(wp) && !tos_wall_last_streamed);
+            remove(jp);
+        }
+        launcher();
+        // 卸掉两个测试应用，免得把后面桌面测试要找的图标挤到第二页。/ Remove both test apps so they do not push the
+        // icons the launcher test looks for onto page 2.
+        tos_pkg_uninstall("demo.wallrefresh", false);
+        tos_pkg_uninstall("demo.wallnoperm", false);
+        tos_js_refresh_apps();
+        launcher();
+        remove(wp);
+        rmdir("/sdcard/pictures/锁屏");
     }
 
     // 桌面：大图标网格和底栏；设置 › 桌面排列把一个应用往前挪，桌面跟着变。/ Launcher: the icon grid and the dock;

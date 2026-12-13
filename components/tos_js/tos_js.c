@@ -3218,10 +3218,36 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
     if (ok) {
         const tos_net_config_t cfg = {.wallpaper = name, .lock_idle = -1, .lock_mode = -1};
         ok = tos_net_configure(&cfg) == ESP_OK;
-        // 设的时候就做好整屏缓存，锁屏直接画。/ Build the full-screen cache now so locking just draws it.
-        if (ok && name[0]) tos_ui_wallpaper_build(path);
+        // 设的时候就做好整屏缓存，锁屏直接画；解大图可能要几秒，不算进应用的执行时间。/ Build the full-screen cache
+        // now so locking just draws it; decoding a large picture may take seconds and does not count against the app.
+        if (ok && name[0]) {
+            const io_pause_t p = io_pause();
+            tos_ui_wallpaper_build(path);
+            io_resume(p);
+        }
     }
     JS_FreeCString(c, name);
+    return JS_NewBool(c, ok);
+}
+
+// os.wallpaper.refresh() → bool：按 config.json 里已经设好的那张壁纸重做锁屏缓存，给覆盖了这张图的应用用（不然要到
+// 下次开机才换）。不收路径、改不了选的是哪张；要 pictures 权限（桌面也能用）。没设壁纸、没卡或图解不开返回 false。
+// os.wallpaper.refresh() → bool: rebuild the lock cache from the wallpaper already set in config.json, for an app
+// that overwrote that picture (otherwise it changes only at the next boot). Takes no path and cannot change which
+// picture is chosen; needs the pictures permission (the launcher may too). false with no wallpaper set, no card or a
+// picture that cannot be decoded.
+static JSValue js_wallpaper_refresh(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!has_perm("pictures") && !is_launcher()) return JS_ThrowTypeError(c, "os.wallpaper.refresh needs the pictures permission");
+    tos_net_status_t st;
+    tos_net_status(&st);
+    if (!st.wallpaper[0]) return JS_FALSE;
+    char path[260];
+    snprintf(path, sizeof(path), "/sdcard/pictures/%s", st.wallpaper);
+    // 解大图可能要几秒，不算进应用的执行时间。/ Decoding a large picture may take seconds; it does not count against
+    // the app.
+    const io_pause_t p = io_pause();
+    const bool ok = tos_ui_wallpaper_rebuild(path);
+    io_resume(p);
     return JS_NewBool(c, ok);
 }
 
@@ -4399,6 +4425,7 @@ static void install_api(void) {
     JSValue wallpaper = JS_NewObject(s_ctx);
     put_fn(wallpaper, "get", js_wallpaper_get, 0);
     put_fn(wallpaper, "set", js_wallpaper_set, 1);
+    put_fn(wallpaper, "refresh", js_wallpaper_refresh, 0);
     JS_SetPropertyStr(s_ctx, os, "wallpaper", wallpaper);
     put_fn(host, "request", js_host_request, 2);
     put_fn(host, "download", js_host_download, 2);

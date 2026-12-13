@@ -431,6 +431,10 @@ bool tos_ui_draw_picture(const char* path);
 /// 没变就直接用。/ Lock wallpaper: build a full-screen cache as Treader does (fill keeping proportions, cropped from the
 /// middle, dithered to 16 grays, stored as TreaderOS/wallpaper.tws on the TF card), reused while the source is unchanged.
 bool tos_ui_wallpaper_build(const char* path);
+/// 同上，但不管原图看起来变没变都重做（应用覆盖了壁纸图之后用）；图解不开时旧缓存不动。/ The same, but rebuilt whether or
+/// not the picture looks changed (after an app overwrites the wallpaper picture); a picture that cannot be decoded
+/// leaves the old cache alone.
+bool tos_ui_wallpaper_rebuild(const char* path);
 /// 画锁屏壁纸，只读缓存、不解码；缓存没有或过时返回 false。/ Draw the lock wallpaper from the cache only, never
 /// decoding; false when the cache is missing or stale.
 bool tos_ui_draw_wallpaper(const char* path);
