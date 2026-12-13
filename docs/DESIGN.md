@@ -549,7 +549,7 @@ decides the starting page.
 
 ### 7.10 书架和漫画 / Books and Comics
 
-`apps/library.books` 和 `apps/library.comics` 看书看漫画只在设备上，不用宿主，卡模板 `sdcard/Apps/.inbox/` 里自带。漫画另带一个可选的 `server.js`，只给“传漫画”用。
+`apps/library.books` 和 `apps/library.comics` 看书看漫画只在设备上，不用宿主，在应用商店里装。漫画另带一个可选的 `server.js`，只给“传漫画”用。
 
 - 书架：列出卡上 `books/` 里所有 TXT 和 EPUB（番茄、微信读书下载的和用电脑拷进去的都算）。最上面“继续阅读”是最近读的那本；列表可按最近读的或书名排，能搜书名（系统键盘），每本显示读到的百分比、“读完”或“未读”；“删书”点一本先弹确认，确认才删文件。阅读位置按文件名存在 `data:` 里，书从卡上没了就把它的位置一起丢掉。
 - 漫画：列出卡上 `comics/` 里的系列（一个文件夹一个系列，里面每话一个 CBZ）和直接放在根上的单本 CBZ。话按自然顺序排（数字按大小比，第 2 话在第 10 话前面）。每话记看到第几页和有没有看完；系列页最上面“接着看”打开最近看的那一话，那一话看完了就接下一话。只读，不删文件。
@@ -562,8 +562,7 @@ decides the starting page.
 Comics 1.1.0 adds an optional `server.js` for its upload page: a phone scans a one-time link, the host grays, trims,
 splits spreads (left to right by default) and fits each page, and the device downloads the result on a tap, telling
 the host to delete its copy; uploads are removed once converted and uncollected books after 24 hours or over a 2 GB cap.
-Reading needs no host. Books and Comics ship in the card template's
-`sdcard/Apps/.inbox/`. Books lists every TXT and EPUB in `books/` with a Continue row, recent or title order, title
+Reading needs no host. Books and Comics install from the app store. Books lists every TXT and EPUB in `books/` with a Continue row, recent or title order, title
 search, the percentage reached and deletion after a confirmation; positions are kept per file name and dropped when a
 book leaves the card. Comics lists the series folders and loose CBZ files in `comics/`, episodes in natural order,
 each with its page and finished flag, and Continue in a series opens the last episode (or the next one once it is

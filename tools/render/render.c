@@ -216,8 +216,10 @@ static void scenes(void) {
     demo_init();
     expect("enter home", commit(TOS_COMMIT_ENTER), TOS_REFRESH_GC16);
     shot("home");
-    expect("toggle switch", tap(H_FAST, 0), TOS_REFRESH_DU);
-    expect("pick tab", tap(H_TABS, 2), TOS_REFRESH_DU);
+    // Material 3 的开关关着是灰框灰点，要灰阶刷。/ A Material 3 switch is gray when off, so it needs a gray refresh.
+    expect("toggle switch", tap(H_FAST, 0), TOS_REFRESH_GL16);
+    // 分段选择的轨道是浅灰，换选中要灰阶刷。/ The segmented track is light gray, so a new pick needs a gray refresh.
+    expect("pick tab", tap(H_TABS, 2), TOS_REFRESH_GL16);
     shot("home_changed");
     expect("progress +20", tap(H_SYNC, 0), TOS_REFRESH_GL16);
     expect("open list", tap(H_LIST, 0), TOS_REFRESH_GL16);

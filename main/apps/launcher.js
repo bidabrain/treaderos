@@ -506,11 +506,11 @@ function btPage() {
   btSig = btSignature();
   const body = [];
   body.push({
-    type: "row",
+    type: "toggle",
     text: t("使用蓝牙"),
     sub: t("连蓝牙翻页器、遥控器、键盘或鼠标，用它翻页"),
-    check: st.on,
-    onTap() {
+    value: st.on,
+    onChange() {
       busy = st.on ? "" : t("正在打开蓝牙…");
       draw();
       os.bt.setEnabled(!st.on);
@@ -707,7 +707,7 @@ function displayPage() {
     const fl = os.frontlight.get();
     body.push({ type: "row", text: t("前光"), value: fl.enabled ? fl.brightness + "%" : t("关闭"), chevron: true, onTap() { go("frontlight"); } });
   }
-  body.push({ type: "row", text: t("显示大小") });
+  body.push({ type: "section", text: t("显示大小") });
   body.push({
     type: "tabs",
     items: SCALE_NAMES.map((s) => t(s)),
@@ -716,33 +716,47 @@ function displayPage() {
   });
   // 文字深浅（照 Treader）：越深次要文字越黑、正文越粗。/ Text darkness (as Treader): darker makes secondary text
   // blacker and the body bolder.
-  body.push({ type: "row", text: t("文字深浅") });
+  body.push({ type: "section", text: t("文字深浅") });
   body.push({
     type: "tabs",
     items: DEPTH_NAMES.map((s) => t(s)),
     value: os.display.textDepth(),
     onChange(i) { os.display.setTextDepth(i); draw(); },
   });
+  // 文字平滑（抗锯齿）：关掉后字只有黑白，翻页不留灰边残影，字边有锯齿。/ Text smoothing (antialiasing): off leaves
+  // text black and white, so page turns leave no gray-edge ghosting, with jagged edges.
+  const smooth = os.display.smooth();
+  body.push({
+    type: "toggle",
+    text: t("文字平滑"),
+    sub: t("字边有灰阶过渡；关掉后只有黑白，翻页残影更少"),
+    value: smooth,
+    onChange() { os.display.setSmooth(!smooth); draw(); },
+  });
+  if (os.display.fonts) {
+    const f = fontChoice();
+    body.push({ type: "row", text: t("字体"), value: f.want === "builtin" ? t("内置") : fontName(f.want), chevron: true, onTap() { go("font"); } });
+  }
   body.push({ type: "row", text: t("锁屏壁纸"), value: wp ? wp.split("/").pop() : t("不用"), chevron: true, onTap() { go("wallpaper"); } });
   // 今日塔罗（照 Treader）：锁屏上显示今天的牌，按日期每天一张。/ Daily tarot (after Treader): the lock screen shows
   // today's card, one a day by date.
   const tarot = os.display.tarot();
   body.push({
-    type: "row",
+    type: "toggle",
     text: t("今日塔罗"),
     sub: t("锁屏上显示今天的塔罗牌，每天一张"),
-    check: tarot,
-    onTap() { os.display.setTarot(!tarot); draw(); },
+    value: tarot,
+    onChange() { os.display.setTarot(!tarot); draw(); },
   });
   // 桌面顶上的今日塔罗横条，和锁屏同一张牌，开关存在桌面自己的数据里。/ The daily tarot strip at the top of the
   // launcher, the same card as the lock screen; the switch lives in the launcher's own data.
   const homeTarot = storage.get("homeTarot", true);
   body.push({
-    type: "row",
+    type: "toggle",
     text: t("桌面今日塔罗"),
     sub: t("桌面顶上显示今天的牌，和锁屏同一张"),
-    check: homeTarot,
-    onTap() { storage.set("homeTarot", !homeTarot); draw(); },
+    value: homeTarot,
+    onChange() { storage.set("homeTarot", !homeTarot); draw(); },
   });
   body.push({ type: "row", text: t("桌面排列"), value: t("{n} 个应用", { n: orderedApps().length }), chevron: true, onTap() { go("order"); } });
   ui.render({ title: t("显示"), back: true, body });
@@ -756,24 +770,24 @@ function soundPage() {
   const touch = os.sound.touch();
   const body = [];
   body.push({
-    type: "row",
+    type: "toggle",
     text: t("应用提示音"),
     sub: t("闹钟、计时、游戏等应用发出的声音"),
-    check: apps,
-    onTap() {
+    value: apps,
+    onChange() {
       os.sound.setEnabled(!apps);
       if (!apps) os.sound.beep(2000, 80);
       draw();
     },
   });
   body.push({
-    type: "row",
+    type: "toggle",
     text: t("触摸音"),
     sub: t("每次点屏幕或屏下按键都轻响一声，在应用里也响"),
-    check: touch,
-    onTap() { os.sound.setTouch(!touch); draw(); },
+    value: touch,
+    onChange() { os.sound.setTouch(!touch); draw(); },
   });
-  body.push({ type: "row", text: t("音量") });
+  body.push({ type: "section", text: t("音量") });
   body.push({
     type: "tabs",
     items: VOLUME_NAMES.map((s) => t(s)),
@@ -805,7 +819,7 @@ function frontlightPage() {
     draw();
   }
   ui.render({ title: t("前光"), back: true, body: [
-    { type: "row", text: t("开启前光"), check: fl.enabled, onTap() { change({ enabled: !fl.enabled }); } },
+    { type: "toggle", text: t("开启前光"), value: fl.enabled, onChange() { change({ enabled: !fl.enabled }); } },
     { type: "row", text: t("亮度"), value: fl.brightness + "%" },
     { type: "tabs", items: levels.map(v => v + "%"), value: nearest(levels, fl.brightness), onChange(i) { change({ brightness: levels[i] }); } },
     { type: "row", text: t("冷暖"), value: fl.warmth === 0 ? t("冷光") : fl.warmth === 100 ? t("暖光") : t("{n}% 暖光", { n: fl.warmth }) },
@@ -817,14 +831,14 @@ function frontlightPage() {
 function sleepPage() {
   const pw = os.power.get();
   const body = [];
-  body.push({ type: "row", text: t("多久不碰自动锁屏") });
+  body.push({ type: "section", text: t("多久不碰自动锁屏") });
   body.push({
     type: "tabs",
     items: IDLE_NAMES.map((s) => t(s)),
     value: Math.max(0, IDLE_MIN.indexOf(pw.idle)),
     onChange(i) { os.power.set({ idle: IDLE_MIN[i] }); draw(); },
   });
-  body.push({ type: "row", text: t("锁屏时") });
+  body.push({ type: "section", text: t("锁屏时") });
   body.push({
     type: "tabs",
     items: LOCK_NAMES.map((s) => t(s)),
@@ -835,11 +849,11 @@ function sleepPage() {
   // 抬起唤醒（照 Treader，默认关）：只在浅睡锁屏时有效，深睡和关机时设备断电，拿起没反应。/ Lift to wake (after
   // Treader, off by default): only for the light-sleep lock; in deep sleep and power-off the device has no power.
   body.push({
-    type: "row",
+    type: "toggle",
     text: t("抬起唤醒"),
     sub: pw.mode === "sleep" ? t("锁屏后拿起设备就亮屏，放着不动不会醒") : t("只在“锁屏时”选浅睡时有效"),
-    check: !!pw.pickup,
-    onTap() { os.power.set({ pickup: !pw.pickup }); draw(); },
+    value: !!pw.pickup,
+    onChange() { os.power.set({ pickup: !pw.pickup }); draw(); },
   });
   ui.render({ title: t("睡眠与锁屏"), back: true, body });
 }
@@ -862,11 +876,11 @@ function timePage() {
   const d = new Date(tm.now);
   const body = [];
   body.push({
-    type: "row",
+    type: "toggle",
     text: t("自动校时"),
     sub: t("联网时顺便对时"),
-    check: tm.auto,
-    onTap() { os.time.set({ auto: !tm.auto }); draw(); },
+    value: tm.auto,
+    onChange() { os.time.set({ auto: !tm.auto }); draw(); },
   });
   body.push({ type: "row", text: t("时区"), value: z.name + " " + z.offset, chevron: true, onTap() { go("set_tz"); } });
   body.push({
@@ -1157,6 +1171,39 @@ function wifiPage() {
   ui.render({ title: "Wi-Fi", back: true, body, dialog, actions });
 }
 
+/* ---- 字体 / Font ---- */
+
+// 设置里选的字体（没选过就当是现在用的）和现在用的；换了要重启才生效。/ The font picked in Settings (the one in use
+// when none was ever picked) and the one in use; a change applies after a restart.
+function fontChoice() {
+  const f = os.display.font();
+  return { want: f.picked || f.current, current: f.current };
+}
+
+function fontName(path) {
+  return String(path).split("/").pop().replace(/\.ttf$/i, "");
+}
+
+function fontPage() {
+  const f = fontChoice();
+  const body = [{ type: "row", text: t("内置（源样圆体）"), check: f.want === "builtin", onTap() { pickFont("builtin"); } }];
+  const list = os.display.fonts();
+  list.forEach((x) => body.push({ type: "row", text: x.name, check: f.want === x.path, onTap() { pickFont(x.path); } }));
+  if (!list.length) body.push({ type: "text", text: t("TF 卡的 fonts 文件夹里还没有字体。") });
+  if (note) body.push({ type: "text", text: note });
+  body.push({ type: "text", text: t("想用自己的字体：把 .ttf 文件放进 TF 卡的 fonts 文件夹，再回到这里选。") });
+  if (f.want !== f.current) {
+    body.push({ type: "text", text: t("重启后换成新字体。") });
+    body.push({ type: "button", text: t("现在重启"), primary: true, onTap() { os.restart(); } });
+  }
+  ui.render({ title: t("字体"), back: true, body });
+}
+
+function pickFont(path) {
+  note = os.display.setFont(path) ? "" : t("没存上（字体不在了，或者卡写不进）");
+  draw();
+}
+
 /* ---- 锁屏壁纸 / Lock wallpaper ---- */
 
 const PIC = /\.(jpe?g|png)$/i;
@@ -1273,6 +1320,7 @@ function draw() {
   else if (page === "wifi") wifiPage();
   else if (page === "update") updatePage();
   else if (page === "wallpaper") wallpaperPage();
+  else if (page === "font") fontPage();
   else if (page === "order") orderPage();
   else if (page === "recents") recentsPage();
   else homePage();
@@ -1290,7 +1338,7 @@ app.onBack(() => {
   else if (btHostForget) btHostForget = null;
   else if ((page === "set_bt" || page === "bt_dev") && os.bt.state().learning) { btLearning = 0; os.bt.learn(0); }
   else if (page === "bt_scan" || page === "bt_dev") { page = "set_bt"; btPick = null; }
-  else if (page === "wallpaper" || page === "order" || page === "frontlight") page = "set_display";
+  else if (page === "wallpaper" || page === "font" || page === "order" || page === "frontlight") page = "set_display";
   else if (page === "update") page = "set_about";
   else if (page === "set_tz" || page === "set_tset") page = "set_time";
   else if (page.startsWith("set_")) page = "settings";

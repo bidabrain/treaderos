@@ -39,6 +39,7 @@
 #include "quickjs.h"
 #include "tos_json.h"
 #include "tos_net.h"
+#include "ttf_font.h"
 #include "tos_time.h"
 #include "tos_pack.h"
 #include "tos_pkg.h"
@@ -561,7 +562,7 @@ static const char* prop_card_path(build_t* b, JSValueConst o, const char* name) 
 
 static int clamp_int(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-// 一条指令：{tile, x, y | px, py}、{rect: [x, y, w, h], gray | stroke, width | pattern}、{text, px, py, size, gray}。
+// 一条指令：{tile, x, y | px, py}、{rect: [x, y, w, h], gray | stroke, width | pattern, radius}、{text, px, py, size, gray}。
 // 认不出的跳过。/ One op: {tile, x, y | px, py}, {rect: [x, y, w, h], gray | stroke, width | pattern}, {text, px, py,
 // size, gray}. Unrecognised ones are skipped.
 static bool canvas_op(build_t* b, const tos_canvas_t* cv, JSValueConst o, tos_canvas_op_t* op) {
@@ -594,6 +595,7 @@ static bool canvas_op(build_t* b, const tos_canvas_t* cv, JSValueConst o, tos_ca
         op->y = (int16_t)r[1];
         op->w = (int16_t)(r[2] < 0 ? 0 : r[2]);
         op->h = (int16_t)(r[3] < 0 ? 0 : r[3]);
+        op->radius = (uint8_t)clamp_int(prop_int(o, "radius", 0), 0, 255);
         JSValue st = JS_GetPropertyStr(s_ctx, o, "stroke"), pat = JS_GetPropertyStr(s_ctx, o, "pattern");
         if (JS_IsNumber(st)) {
             op->kind = TOS_OP_STROKE;
@@ -2896,6 +2898,67 @@ static JSValue js_display_set_depth(JSContext* c, JSValueConst t, int argc, JSVa
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
 }
 
+// os.display.smooth() 读文字平滑（抗锯齿）开没开；os.display.setSmooth(bool) 改、马上生效并存进 config.json，只有
+// 桌面能改。（固件 0.0.35 起）/ os.display.smooth() reads whether text smoothing (antialiasing) is on;
+// os.display.setSmooth(bool) changes it at once and saves it to config.json, launcher only. (Firmware 0.0.35+)
+static JSValue js_display_smooth(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewBool(c, ttf_smooth());
+}
+static JSValue js_display_set_smooth(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const bool on = argc > 0 && JS_ToBool(c, argv[0]);
+    ttf_set_smooth(on);
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .smooth = on ? 2 : 1};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
+// os.display.fonts() → [{name, path}]：卡上 fonts/ 里的字体；os.display.font() → {picked, current}：设置里选的
+// （"" 没选过，"builtin" 内置，否则路径）和现在用的（"builtin" 或路径）；os.display.setFont("builtin" | 路径) 存进
+// config.json，重启生效，只有桌面能改。（固件 0.0.35 起）/ os.display.fonts() → [{name, path}]: the fonts in fonts/
+// on the card; os.display.font() → {picked, current}: the one picked in Settings ("" never, "builtin", or a path) and
+// the one in use ("builtin" or a path); os.display.setFont("builtin" | path) saves to config.json and applies on
+// restart, launcher only. (Firmware 0.0.35+)
+static JSValue js_display_fonts(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const int n = ttf_font_scan();
+    JSValue arr = JS_NewArray(c);
+    for (int i = 0; i < n; i++) {
+        const ttf_font_item_t* it = ttf_font_item(i);
+        if (!it) continue;
+        JSValue o = JS_NewObject(c);
+        JS_SetPropertyStr(c, o, "name", JS_NewString(c, it->name));
+        JS_SetPropertyStr(c, o, "path", JS_NewString(c, it->path));
+        JS_SetPropertyUint32(c, arr, (uint32_t)i, o);
+    }
+    return arr;
+}
+static JSValue js_display_font(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "picked", JS_NewString(c, st.font));
+    const char* cur = ttf_font_path();
+    JS_SetPropertyStr(c, o, "current",
+                      JS_NewString(c, ttf_font_is_builtin() || ttf_font_path_is_builtin(cur) ? TTF_FONT_BUILTIN : cur));
+    return o;
+}
+static JSValue js_display_set_font(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const char* v = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!v) return JS_EXCEPTION;
+    // 只认内置或 fonts/ 里扫得到的字体。/ Only the built-in one or a font the fonts/ scan finds.
+    bool ok = !strcmp(v, TTF_FONT_BUILTIN);
+    for (int i = 0, n = ok ? 0 : ttf_font_scan(); i < n && !ok; i++) {
+        const ttf_font_item_t* it = ttf_font_item(i);
+        ok = it && !strcmp(it->path, v);
+    }
+    if (ok) {
+        const tos_net_config_t cfg = {.font = v, .lock_idle = -1, .lock_mode = -1};
+        ok = tos_net_configure(&cfg) == ESP_OK;
+    }
+    JS_FreeCString(c, v);
+    return JS_NewBool(c, ok);
+}
+
 // os.display.tarot() 读锁屏的今日塔罗开没开；os.display.setTarot(bool) 改并存进 config.json，只有桌面能改。
 // os.display.tarot() reads whether the lock screen shows the daily tarot; os.display.setTarot(bool) changes it and
 // saves it to config.json, launcher only.
@@ -4223,6 +4286,11 @@ static void install_api(void) {
     put_fn(display, "setTextDepth", js_display_set_depth, 1);
     put_fn(display, "tarot", js_display_tarot, 0);
     put_fn(display, "setTarot", js_display_set_tarot, 1);
+    put_fn(display, "smooth", js_display_smooth, 0);
+    put_fn(display, "setSmooth", js_display_set_smooth, 1);
+    put_fn(display, "fonts", js_display_fonts, 0);
+    put_fn(display, "font", js_display_font, 0);
+    put_fn(display, "setFont", js_display_set_font, 1);
     JS_SetPropertyStr(s_ctx, os, "display", display);
     JSValue sound = JS_NewObject(s_ctx);
     put_fn(sound, "supported", js_sound_supported, 0);

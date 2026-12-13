@@ -6,6 +6,15 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.35
+
+- 界面换成 Material 3 风格：分段选择带对勾、开关是滑块、按钮去掉描边改成实心胶囊，设置里的开关项点整行都能切换；所有应用自动跟着变。画布应用可以画圆角矩形（`radius`）。
+- 内置字体换成源样圆体（Resource Han Rounded，中日韩常用字），比原来的思源宋体小 1 MB。
+- 设置 › 显示 › 字体：可以在内置字体和 TF 卡 `fonts/` 里的字体之间选，重启后生效；没选过的照旧用 `fonts/` 里排第一的。
+- 设置 › 显示 › 文字平滑：关掉后字只有黑白，翻页灰边残影更少。Metalio 字边灰阶改成和小纸一样（伽马 0.6），不再偏淡。
+- 不用再准备 TF 卡文件：插一张空卡就能用，`fonts/`、`pictures/` 开机自动建，应用在应用商店里装。
+- Metalio：修锁屏唤醒后开 Wi-Fi 时崩溃重启（0.0.34 的 crash.log 里的 esp_phy_enable）：浅睡时射频保持通电，Wi-Fi 没关完不进浅睡；crash.log 多记这次开机浅睡醒来了几次。Metalio 的改动还没在实机上验证。
+
 ## 0.0.34
 
 - Metalio：针对锁屏唤醒后过一阵随机重启，对照官方固件补上 ESP32-S31 浅睡醒来的时钟修复（睡前 PSRAM 时钟切到晶振，醒来重新校准主时钟），锁屏前先关 Wi-Fi，TF 卡读写一律经片内缓冲中转，屏幕中断挪到另一个核，刷屏数据错位时停下重画，崩溃重启后清掉残留的中断设置。

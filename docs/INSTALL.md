@@ -25,7 +25,6 @@ online apps: Tomato, WeRead, Xiaohongshu, Weibo, X and WEBTOON).
 | `treaderos-<版本>-upgrade.bin` | 小纸 Pico 的升级包 / Read Pico upgrade |
 | `treaderos-metalio-e-ink4-plus-<版本>-full.bin` | Metalio 的全量包，第一次装用，从 0x0 写 / Metalio full image for a first install, written from 0x0 |
 | `treaderos-metalio-e-ink4-plus-<版本>-upgrade.bin` | Metalio 的升级包 / Metalio upgrade |
-| `treaderos-<版本>-sdcard.zip` | TF 卡文件，两种设备通用 / TF card files, for both devices |
 | `treaderos-<版本>-apps.zip` | 官方应用包（宿主和设备用同一个 `.tpk`），两种设备通用 / Official app packages (one `.tpk` serves host and device), for both devices |
 
 ## 2. 刷固件 / Flash the firmware
@@ -116,14 +115,21 @@ the settings. Never mix the two devices' files.
 
 ## 3. TF 卡 / TF card
 
-把 `-sdcard.zip` 解压，把**里面的全部内容**复制到 FAT32 格式 TF 卡的根目录，插进设备开机。里面有中文字体、拼音词库和
-书架、漫画、图库、待办、文件管理五个自带应用（开机后自动安装）。固件 0.0.15 起拼音词库内置在固件里，卡上的 `ime/`
-不再需要（留着给旧版本用）。详细说明见 [sdcard/README.md](../sdcard/README.md)。
+插一张 FAT32 格式的 TF 卡就行，不用先拷文件：中文字体、拼音词库都内置在固件里，卡上要的文件夹（`fonts/`、
+`pictures/`、`Apps/` 等）开机自动建。书架、漫画、图库、待办、文件管理这些应用在[应用商店](https://bidabrain.github.io/treaderos/store.html)
+或宿主面板里装。
 
-Unzip `-sdcard.zip` and copy **everything inside** to the root of a FAT32 TF card, then power on. It holds the font,
-the pinyin lexicon and the five bundled apps (Books, Comics, Gallery, To-do, Files), installed at boot. From firmware
-0.0.15 the pinyin lexicon is built into the firmware and `ime/` on the card is no longer needed (it stays for older
-versions). See [sdcard/README.md](../sdcard/README.md).
+想用自己的字体：把 `.ttf` 放进卡上的 `fonts/` 文件夹，在“设置 › 显示 › 字体”里选，重启后生效（固件 0.0.35 起；更早
+的固件开机用 `fonts/` 里按名字排第一个）。卡上各个文件夹的说明见 [sdcard/README.md](../sdcard/README.md)。
+
+Any FAT32 TF card will do, with nothing to copy first: the font and pinyin lexicon are built into the firmware, and
+the folders the card needs (`fonts/`, `pictures/`, `Apps/` and so on) are created at boot. Install Books, Comics,
+Gallery, To-do, Files and the rest from the [app store](https://bidabrain.github.io/treaderos/store.html) or the host
+panel.
+
+To use your own font, put a `.ttf` in `fonts/` on the card and pick it in Settings › Display › Font; it applies after
+a restart (firmware 0.0.35+; earlier firmware uses the first one in `fonts/` by name). The card folders are described in
+[sdcard/README.md](../sdcard/README.md).
 
 ## 4. 宿主（可选）/ Host (optional)
 

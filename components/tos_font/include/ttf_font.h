@@ -98,6 +98,12 @@ int ttf_get_weight(void);
 /// restored by pages after bold text (Settings › Text darkness).
 void ttf_set_base_weight(int wght);
 int ttf_base_weight(void);
+/// 文字平滑（设置 › 显示，默认开）。关掉时字的每个像素按墨量取整成全黑或全白（和黑白画字同一个阈值），屏上只剩黑白，
+/// 翻页不留灰边残影；字形缓存不变，换了马上生效。/ Text smoothing (Settings › Display, on by default). Off rounds every
+/// glyph pixel to full ink or none (the same threshold as black-and-white text), leaving only black and white on the
+/// panel so page turns leave no gray-edge ghosting; the glyph cache is unchanged and the switch applies at once.
+void ttf_set_smooth(bool on);
+bool ttf_smooth(void);
 
 void ttf_font_cache_clear(void);
 void ttf_bench_begin(void);

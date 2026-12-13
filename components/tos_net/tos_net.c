@@ -68,12 +68,13 @@ static void lan_reset(void);
 static bool s_has_wifi, s_from_treader, s_online;
 static int s_scale;
 static char s_wallpaper[200];
+static char s_font[160];
 static int s_lock_idle = 2, s_lock_mode, s_text_depth;
 static bool s_pickup;
 static tos_frontlight_config_t s_frontlight={false,50,50};
 // 时间与时区、今日塔罗（照 Treader）：自动校时默认开，时区默认第 0 个（北京、上海），塔罗默认关。/ Time and zone and the
 // daily tarot (after Treader): auto time on by default, zone 0 (Beijing, Shanghai) by default, tarot off by default.
-static bool s_time_auto = true, s_tarot;
+static bool s_time_auto = true, s_tarot, s_smooth = true;
 // 蓝牙默认关。/ Bluetooth off by default.
 static bool s_bluetooth;
 // 声音默认开（应用要发声才会响）。/ Sound on by default (only sounds when an app asks).
@@ -139,9 +140,10 @@ void tos_net_reload(void) {
     char ssid[33] = "", host[160] = "", token[96] = "";
     bool has_wifi = false, from_treader = false;
     int scale = 0;
-    char wallpaper[200] = "";
+    char wallpaper[200] = "", font[160] = "";
     int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0;
     bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false, bluetooth = false;
+    bool smooth = true;
     int volume = 2;
     char* cfg = NULL;
     bool clean = true;
@@ -158,6 +160,8 @@ void tos_net_reload(void) {
         if (zn) tz = atoi(zn) >= 0 && atoi(zn) < tos_time_zone_count() ? atoi(zn) : 0;
         const char* tr = tos_json_find(cfg, "tarot");
         tarot = tr && atoi(tr) == 1;
+        const char* sm = tos_json_find(cfg, "text_smooth");
+        smooth = !sm || atoi(sm) != 0;
         const char* bt = tos_json_find(cfg, "bluetooth");
         bluetooth = bt && atoi(bt) == 1;
         const char* sd = tos_json_find(cfg, "sound");
@@ -168,6 +172,7 @@ void tos_net_reload(void) {
         if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
+        tos_json_get_str(cfg, "font", font, sizeof(font));
         const char* sc = tos_json_find(cfg, "scale");
         scale = sc ? atoi(sc) : 0;
         const char* pk = tos_json_find(cfg, "pickup_wake");
@@ -211,6 +216,7 @@ void tos_net_reload(void) {
     s_from_treader = from_treader;
     s_scale = scale;
     memcpy(s_wallpaper, wallpaper, sizeof(s_wallpaper));
+    memcpy(s_font, font, sizeof(s_font));
     s_lock_idle = lock_idle < 0 ? 0 : lock_idle;
     s_lock_mode = lock_mode;
     s_text_depth = text_depth;
@@ -219,6 +225,7 @@ void tos_net_reload(void) {
     s_time_auto = time_auto;
     s_tz = tz;
     s_tarot = tarot;
+    s_smooth = smooth;
     s_bluetooth = bluetooth;
     s_sound = sound;
     s_touch_sound = touch_sound;
@@ -249,8 +256,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     char host[160] = "", ssid[33] = "", pass[65] = "";
     bool wifi = false;
     int scale = 0;
-    char wallpaper[200] = "", lang[8] = "";
-    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0, bluetooth = -1;
+    char wallpaper[200] = "", lang[8] = "", font[160] = "";
+    int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0, bluetooth = -1, smooth = -1;
     char* cfg = NULL;
     // 文件内容不合规（手改坏了、带 BOM、超长）照样宽松读、照样能改，写回前把原文件备份成 config.json.bak；只有读卡
     // 出错才拒绝修改，免得覆盖一个只是暂时读不出的文件。/ A file that is not clean (hand-edited badly, a BOM, too long)
@@ -269,6 +276,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (zn) tz = atoi(zn);
         const char* tr = tos_json_find(cfg, "tarot");
         if (tr) tarot = atoi(tr) == 1;
+        const char* sm = tos_json_find(cfg, "text_smooth");
+        if (sm) smooth = atoi(sm) != 0;
         const char* bt = tos_json_find(cfg, "bluetooth");
         if (bt) bluetooth = atoi(bt) == 1;
         const char* sd = tos_json_find(cfg, "sound");
@@ -279,6 +288,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
+        tos_json_get_str(cfg, "font", font, sizeof(font));
         const char* td = tos_json_find(cfg, "text_depth");
         if (td) text_depth = atoi(td);
         const char* pk = tos_json_find(cfg, "pickup_wake");
@@ -312,6 +322,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     }
     if (c->scale) scale = c->scale;
     if (c->wallpaper) snprintf(wallpaper, sizeof(wallpaper), "%s", c->wallpaper);
+    if (c->font) snprintf(font, sizeof(font), "%s", c->font);
     if (c->lock_idle >= 0) lock_idle = c->lock_idle;
     if (c->lock_mode >= 0) lock_mode = c->lock_mode;
     if (c->text_depth > 0) text_depth = c->text_depth - 1;
@@ -319,6 +330,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->time_auto > 0) time_auto = c->time_auto == 2;
     if (c->tz > 0 && c->tz <= tos_time_zone_count()) tz = c->tz - 1;
     if (c->tarot > 0) tarot = c->tarot == 2;
+    if (c->smooth > 0) smooth = c->smooth == 2;
     if (c->bluetooth > 0) bluetooth = c->bluetooth == 2;
     if (c->sound > 0) sound = c->sound == 2;
     if (c->touch_sound > 0) touch_sound = c->touch_sound == 2;
@@ -356,6 +368,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (time_auto >= 0) fprintf(f, ",\n  \"time_auto\": %d", time_auto);
         if (tz >= 0) fprintf(f, ",\n  \"tz\": %d", tz);
         if (tarot >= 0) fprintf(f, ",\n  \"tarot\": %d", tarot);
+        if (smooth >= 0) fprintf(f, ",\n  \"text_smooth\": %d", smooth);
         if (bluetooth >= 0) fprintf(f, ",\n  \"bluetooth\": %d", bluetooth);
         if (sound >= 0) fprintf(f, ",\n  \"sound\": %d", sound);
         if (touch_sound >= 0) fprintf(f, ",\n  \"touch_sound\": %d", touch_sound);
@@ -365,6 +378,10 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (wallpaper[0]) {
             fputs(",\n  \"wallpaper\": ", f);
             put_json_str(f, wallpaper);
+        }
+        if (font[0]) {
+            fputs(",\n  \"font\": ", f);
+            put_json_str(f, font);
         }
         if (wifi) {
             fputs(",\n  \"wifi\": {\"ssid\": ", f);
@@ -421,6 +438,7 @@ void tos_net_status(tos_net_status_t* out) {
     memcpy(out->last_error, s_error, sizeof(out->last_error));
     out->scale = s_scale;
     memcpy(out->wallpaper, s_wallpaper, sizeof(out->wallpaper));
+    memcpy(out->font, s_font, sizeof(out->font));
     out->lock_idle = s_lock_idle;
     out->lock_mode = s_lock_mode;
     out->pickup_wake = s_pickup;
@@ -431,6 +449,7 @@ void tos_net_status(tos_net_status_t* out) {
     out->time_auto = s_time_auto;
     out->tz = s_tz;
     out->tarot = s_tarot;
+    out->smooth = s_smooth;
     out->bluetooth = s_bluetooth;
     out->sound = s_sound;
     out->touch_sound = s_touch_sound;

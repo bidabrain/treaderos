@@ -56,6 +56,9 @@ typedef struct {
     char last_error[160];   ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
     int scale;              ///< config.json 里的显示大小，0 没设 / Display size in config.json, 0 when unset
     char wallpaper[200];    ///< 锁屏壁纸，pictures/ 下的相对路径，空是不用 / Lock wallpaper under pictures/, empty for none
+    char font[160];         ///< 设置里选的字体：空是没选过（用 fonts/ 里排第一的），"builtin" 内置，否则卡上路径 /
+                            ///< The font picked in Settings: empty when never picked (the first in fonts/), "builtin",
+                            ///< or a card path
     int lock_idle;          ///< 不碰几分钟自动锁屏，0 从不（没设是 2）/ Minutes idle before an automatic lock, 0 never (2 when unset)
     int lock_mode;          ///< 锁屏：0 浅睡、1 关机、2 深睡 / Locking: 0 light sleep, 1 power off, 2 deep sleep
     int text_depth;         ///< 文字深浅：0 标准、1 深、2 更深 / Text darkness: 0 standard, 1 dark, 2 darker
@@ -63,6 +66,7 @@ typedef struct {
     bool time_auto;         ///< 联网时自动校时（默认开）/ Sync the clock when online (on by default)
     int tz;                 ///< 时区序号，见 tos_time.h（默认 0）/ Zone index, see tos_time.h (0 by default)
     bool tarot;             ///< 锁屏显示今日塔罗（默认关）/ Show the daily tarot on the lock screen (off by default)
+    bool smooth;            ///< 文字平滑（抗锯齿，默认开）/ Text smoothing (antialiasing, on by default)
     bool bluetooth;         ///< 设置里打开了蓝牙（默认关）/ Bluetooth is on in Settings (off by default)
     bool sound;             ///< 应用可以发声（默认开）/ Apps may make sounds (on by default)
     bool touch_sound;       ///< 触摸音（默认关）/ Touch click sound (off by default)
@@ -84,6 +88,7 @@ typedef struct {
     bool clear_wifi;
     int scale;   ///< 显示大小百分比，0 不改 / Display size percent, 0 to keep
     const char* wallpaper;   ///< 锁屏壁纸（pictures/ 下的相对路径），NULL 不改，"" 不用 / Lock wallpaper under pictures/; NULL keeps, "" clears
+    const char* font;        ///< 字体："builtin" 或卡上路径，NULL 不改，重启生效 / Font: "builtin" or a card path; NULL keeps; applies on restart
     int lock_idle;           ///< 自动锁屏分钟数：-1 不改，0 从不 / Auto-lock minutes: -1 keeps, 0 never
     int lock_mode;           ///< 锁屏：-1 不改，0 浅睡，1 关机，2 深睡 / Locking: -1 keeps, 0 light, 1 off, 2 deep
     int text_depth;          ///< 文字深浅：0 不改，1 标准，2 深，3 更深（存成 0～2）/ Text darkness: 0 keeps, 1 standard,
@@ -92,6 +97,7 @@ typedef struct {
     int time_auto;           ///< 自动校时：0 不改，1 关，2 开 / Auto time: 0 keeps, 1 off, 2 on
     int tz;                  ///< 时区：0 不改，n 是第 n-1 个 / Zone: 0 keeps, n is zone n-1
     int tarot;               ///< 今日塔罗：0 不改，1 关，2 开 / Daily tarot: 0 keeps, 1 off, 2 on
+    int smooth;              ///< 文字平滑：0 不改，1 关，2 开 / Text smoothing: 0 keeps, 1 off, 2 on
     int bluetooth;           ///< 蓝牙：0 不改，1 关，2 开 / Bluetooth: 0 keeps, 1 off, 2 on
     int sound;               ///< 声音：0 不改，1 关，2 开 / Sound: 0 keeps, 1 off, 2 on
     int touch_sound;         ///< 触摸音：0 不改，1 关，2 开 / Touch sound: 0 keeps, 1 off, 2 on

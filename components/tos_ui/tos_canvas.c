@@ -130,6 +130,38 @@ static void draw_tile(const tos_canvas_t* cv, const tos_canvas_op_t* op, EpdRect
     }
 }
 
+// 圆角矩形这一行从两边各缩进多少（dy 是行号，h 是总高）。/ How far a rounded rectangle's row is inset at each end
+// (dy is the row, h the height).
+static int round_inset(int dy, int h, int rad) {
+    int d = -1;
+    if (dy < rad) d = rad - dy;
+    else if (dy >= h - rad) d = dy - (h - rad) + 1;
+    if (d < 0) return 0;
+    int in = 0;
+    while (in < rad && (rad - in) * (rad - in) + d * d > rad * rad) in++;
+    return in;
+}
+
+// 圆角矩形：t 为 0 时填满，否则只画 t 粗的边。/ Rounded rectangle: filled when t is 0, otherwise a t-wide outline.
+static void round_rect(EpdRect at, int rad, int t, uint8_t c, EpdRect clip) {
+    if (at.width <= 0 || at.height <= 0) return;
+    if (rad * 2 > at.height) rad = at.height / 2;
+    if (rad * 2 > at.width) rad = at.width / 2;
+    const int irad = rad > t ? rad - t : 0, ih = at.height - 2 * t;
+    for (int dy = 0; dy < at.height; dy++) {
+        const int in = round_inset(dy, at.height, rad), y = at.y + dy;
+        const int iy = dy - t;
+        if (!t || iy < 0 || iy >= ih || at.width - 2 * t <= 0) {
+            tui_fill(clip_rect((EpdRect){at.x + in, y, at.width - 2 * in, 1}, clip), c);
+            continue;
+        }
+        // 边框这一行：外沿到内沿两段。/ An outline row: outer edge to inner edge, both ends.
+        const int iin = t + round_inset(iy, ih, irad);
+        tui_fill(clip_rect((EpdRect){at.x + in, y, iin - in, 1}, clip), c);
+        tui_fill(clip_rect((EpdRect){at.x + at.width - iin, y, iin - in, 1}, clip), c);
+    }
+}
+
 void tcanvas_draw(const tos_canvas_t* cv, const char* sheet, EpdRect r) {
     if (!cv) return;
     uint8_t* fb = tui_fb();
@@ -140,9 +172,16 @@ void tcanvas_draw(const tos_canvas_t* cv, const char* sheet, EpdRect r) {
         const EpdRect at = {r.x + op->x, r.y + op->y, op->w, op->h};
         switch (op->kind) {
         case TOS_OP_TILE: draw_tile(cv, op, r, fb); break;
-        case TOS_OP_FILL: tui_fill(clip_rect(at, r), ink(op->gray)); break;
+        case TOS_OP_FILL:
+            if (op->radius) round_rect(at, op->radius, 0, ink(op->gray), r);
+            else tui_fill(clip_rect(at, r), ink(op->gray));
+            break;
         case TOS_OP_STROKE: {
             const int t = op->width > 0 ? op->width : 1;
+            if (op->radius) {
+                round_rect(at, op->radius, t, ink(op->gray), r);
+                break;
+            }
             tui_fill(clip_rect((EpdRect){at.x, at.y, at.width, t}, r), ink(op->gray));
             tui_fill(clip_rect((EpdRect){at.x, at.y + at.height - t, at.width, t}, r), ink(op->gray));
             tui_fill(clip_rect((EpdRect){at.x, at.y, t, at.height}, r), ink(op->gray));
@@ -189,6 +228,7 @@ static uint32_t op_hash(const tos_canvas_op_t* op) {
     h = mix(h, &op->kind, 4);
     h = mix(h, &op->x, 2 * 4);
     h = mix(h, &op->tile, 4);
+    h = mix(h, &op->radius, 1);
     if (op->text) h = mix(h, op->text, strlen(op->text));
     return h;
 }

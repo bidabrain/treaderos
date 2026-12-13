@@ -54,7 +54,10 @@ int main(void) {
     bool split = false, lead_space = false;
     for (int i = 0; i + 1 < n; i++) {
         const size_t cut = L[i].to;
-        if (cut > 0 && alpha(en[cut - 1]) && alpha(en[L[i].next])) split = true;
+        // 折行处没跳过任何字（空格）、两边又都是字母，才是把词断开了；行刚好排满时折行的空格被吞掉，不算。/ A word
+        // is split only when the break skips nothing (no space) and letters sit on both sides; a line filled exactly
+        // swallows the space at the break, which is fine.
+        if (cut > 0 && L[i].next == cut && alpha(en[cut - 1]) && alpha(en[cut])) split = true;
         if (en[L[i].next] == ' ') lead_space = true;
     }
     check("English words are never split across lines", !split);

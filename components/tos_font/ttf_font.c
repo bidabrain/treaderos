@@ -3,15 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * 可变 TTF：卡上按需读扇区，glyf/gvar 能装下就整表进 PSRAM；字形按
- * codepoint/字号/字重缓存。内置字体是思源宋体（Noto Serif CJK SC 可变字体）的中日韩常用字子集
+ * codepoint/字号/字重缓存。内置字体是源样圆体（Resource Han Rounded SC Medium）的中日韩常用字子集
  * （tools/make_builtin_font.py），在 flash 里直接读，不要读卡缓冲、不复制大表。卡上的字体和内置的是同一个家族
- * （比如完整版思源宋体）时用内置的。
+ * （比如完整版源样圆体）时用内置的。
  *
  * Variable TTF: sector I/O from the card; glyf/gvar map into PSRAM when
  * they fit. Glyphs are cached by codepoint, size and weight. The built-in
- * font is a CJK common-character subset of Noto Serif CJK SC (variable; tools/make_builtin_font.py), read straight from
- * flash with no card buffers and no table copies. A card font of the same family as the built-in one (the full Noto
- * Serif CJK SC, say) uses the built-in one.
+ * font is a CJK common-character subset of Resource Han Rounded SC Medium (tools/make_builtin_font.py), read straight from
+ * flash with no card buffers and no table copies. A card font of the same family as the built-in one (the full
+ * Resource Han Rounded, say) uses the built-in one.
  */
 
 #include "esp_attr.h"
@@ -2318,6 +2318,10 @@ int ttf_get_weight(void) {
     return current_weight;
 }
 
+static bool s_smooth = true;
+void ttf_set_smooth(bool on) { s_smooth = on; }
+bool ttf_smooth(void) { return s_smooth; }
+
 void ttf_set_base_weight(int wght) {
     base_weight = wght;
     current_weight = clamp_weight(wght);
@@ -2677,6 +2681,9 @@ static void ttf_cover_lut_init(void) {
     ready = true;
 }
 
+// 黑白画字时墨量到这一级算黑。/ The ink level from which black-and-white text counts a pixel as black.
+#define BW_LEVEL 10
+
 static uint8_t mix_ink(uint8_t level, uint8_t fg, uint8_t bg) {
     return (uint8_t)(bg + level * ((int)fg - (int)bg) / 15);
 }
@@ -2713,7 +2720,8 @@ void ttf_draw_text_px(
             for (int gy = 0; gy < glyph->height; gy++) {
                 int yy = y - glyph->top + gy;
                 for (int gx = 0; gx < glyph->width; gx++) {
-                    const uint8_t level = glyph_level(glyph, gx, gy);
+                    uint8_t level = glyph_level(glyph, gx, gy);
+                    if (!s_smooth) level = level >= BW_LEVEL ? 15 : 0;
                     if (level == 0) continue;
                     epd_draw_pixel(
                         cursor_x + glyph->left + gx, yy, mix_ink(level, fg, bg), framebuffer
@@ -2752,7 +2760,7 @@ void ttf_draw_text_px_bw(
                 for (int gx = 0; gx < glyph->width; gx++) {
                     // 原来是 8 位覆盖率过半；换成墨量是 10 级以上（只差覆盖率 128、129 两档）。/ Was 8-bit
                     // coverage at half or more; as ink that is level 10 and up (only coverage 128 and 129 differ).
-                    uint8_t ink = glyph_level(glyph, gx, gy) >= 10 ? fg : bg;
+                    uint8_t ink = glyph_level(glyph, gx, gy) >= BW_LEVEL ? fg : bg;
                     if (ink == bg) continue;
                     epd_draw_pixel(cursor_x + glyph->left + gx, yy, ink, framebuffer);
                 }

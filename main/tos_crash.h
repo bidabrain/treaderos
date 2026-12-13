@@ -19,6 +19,10 @@ void tos_crash_note_app(const char* id);
 /// Diagnostic only; no allocation, filesystem or NVS I/O. Call from the UI task.
 void tos_crash_note_stage(const char* stage);
 
+/// 浅睡醒来时调：记下这次开机醒来过几次、最后一次的时间，崩溃时写进 crash.log。/ Call on each light-sleep wake: the
+/// count and time of the last wake in this boot go into crash.log on a crash.
+void tos_crash_note_wake(void);
+
 /// First action in app_main, before board bring-up. Clear stale normal-boot
 /// evidence without touching storage; preserve abnormal evidence for report.
 void tos_crash_boot_begin(void);

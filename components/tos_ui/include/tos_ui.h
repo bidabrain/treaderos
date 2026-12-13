@@ -99,6 +99,7 @@ typedef struct {
     int16_t w, h;      ///< 矩形大小；图块和文字由渲染层算 / Rectangle size; worked out for tiles and text
     uint16_t tile;     ///< 图块号 / Tile number
     uint16_t size;     ///< 字号（像素）/ Font size (px)
+    uint8_t radius;    ///< 矩形圆角半径（像素，0 直角；固件 0.0.35 起）/ Rectangle corner radius (px, 0 square; firmware 0.0.35+)
     const char* text;  ///< 文字（树里的字符串）/ Text (a string in the tree)
 } tos_canvas_op_t;
 

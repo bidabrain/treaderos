@@ -136,21 +136,9 @@ jobs:
           cp TreaderOS.bin "../out/treaderos-${ver}-upgrade.bin"
           cp TreaderOS.elf "../out/treaderos-${ver}-symbols.elf"
           cd ..
-          # TF 卡文件包：仓库 sdcard/ 里的全部内容（字体、拼音词库、自带应用、空文件夹），第一次装解压到 TF 卡根目录。
-          # The TF card pack: everything in sdcard/ (font, pinyin lexicon, bundled apps, empty folders), unzipped to the
-          # card root on a first install.
-          python3 - sdcard "out/treaderos-${ver}-sdcard.zip" <<'PY'
-          import os, sys, zipfile
-          src, dest = sys.argv[1], sys.argv[2]
-          with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
-              for root, dirs, files in os.walk(src):
-                  rel = os.path.relpath(root, src)
-                  if rel != ".":
-                      z.write(root, rel + "/")
-                  for f in files:
-                      if f not in (".gitkeep", ".keep", "README.md"):
-                          z.write(os.path.join(root, f), os.path.normpath(os.path.join(rel, f)))
-          PY
+          # 不再发 TF 卡文件包：字体、拼音词库都在固件里，卡上要的文件夹开机自动建，应用从商店装。/ No TF card pack
+          # any more: the font and pinyin lexicon are in the firmware, the card folders are created at boot, and apps
+          # come from the store.
           # 官方应用：每个应用最新版的 .tpk，在宿主面板上传或拷进 TF 卡 Apps/.inbox/。/ Official apps: the latest .tpk
           # of each, uploaded in the host panel or copied into Apps/.inbox/ on the card.
           mkdir -p build/apps

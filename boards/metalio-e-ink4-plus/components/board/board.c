@@ -611,6 +611,13 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     if (!s_io_lock || !s_key_gate) return ESP_ERR_NO_MEM;
     s31_bias_init();
     release_holds();
+    // 浅睡时射频电源域保持通电（Wi-Fi 照样关着，只是不断电）：没开自动省电时 IDF 不保存射频寄存器，断电后射频时钟开关
+    // 全清零，可驱动记的时钟引用还在，醒来开 Wi-Fi 不再重开这几路时钟，esp_phy_enable 断言崩溃（0.0.34 crash.log）。
+    // 代价是浅睡多一点静态漏电。/ Keep the modem power domain up in light sleep (Wi-Fi still off, just not unpowered):
+    // without power management IDF saves no modem registers, so a power-down clears the modem clock gates while the
+    // driver's clock references remain; on waking, starting Wi-Fi does not re-enable those clocks and esp_phy_enable
+    // asserts (0.0.34 crash.log). The cost is a little static leakage in light sleep.
+    if (esp_sleep_pd_config(ESP_PD_DOMAIN_MODEM,ESP_PD_OPTION_ON)!=ESP_OK) ESP_LOGW(TAG,"modem domain pin failed");
     clear_retained_irqs();
     const i2c_master_bus_config_t bus_cfg = {
         .i2c_port = -1,
@@ -910,7 +917,11 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     // 源。醒来后下一个请求会自己重新连。/ Turn Wi-Fi off before light sleep (after the Metalio vendor firmware): sleeping
     // with the radio up and restoring the PHY together with the clocks on wake is one source of post-wake faults on the
     // S31. The next request reconnects by itself.
-    if (network_parked && !tos_net_radio_off(3000)) ESP_LOGW(TAG,"wifi did not stop before sleep");
+    // Wi-Fi 没关完（网络任务还在半路）就不睡：睡下去它停在半截，醒来接着做，射频状态对不上。/ If Wi-Fi did not
+    // finish stopping (the network task is midway), do not sleep: it would freeze half done and carry on after waking
+    // with the radio state out of step.
+    const bool radio_off=network_parked && tos_net_radio_off(3000);
+    if (network_parked && !radio_off) ESP_LOGW(TAG,"wifi did not stop before sleep; staying awake");
     // Taking the gate is the acknowledgement that no key read is still in flight.
     xSemaphoreTake(s_key_gate,portMAX_DELAY);
     portENTER_CRITICAL(&s_event_lock);
@@ -923,7 +934,7 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     const bool audio_parked=park_audio();
     // Light sleep keeps SD powered; writers own their stream flush/close.
     // S31 picolibc fflush(NULL) dereferences NULL instead of flushing all streams.
-    bool ready=network_parked && audio_parked && internal_call && wait_power_key_up(3000);
+    bool ready=radio_off && audio_parked && internal_call && wait_power_key_up(3000);
     if (s_light.ready && frontlight_pwm_set(&s_light,false,saved.brightness,saved.warmth)!=ESP_OK) ready=false;
     epd_poweroff();
     if (s_panel.fault) ready=false;

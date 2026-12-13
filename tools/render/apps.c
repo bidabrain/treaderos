@@ -927,6 +927,23 @@ static int showcase(void) {
     launcher();
     tap_text("设置");
     shot("showcase_settings");
+    // 设置的几个二级页：看分段选择、胶囊按钮的样式。/ A few settings subpages: the segmented choices and capsule
+    // buttons.
+    tap_text("显示");
+    shot("showcase_set_display");
+    tap_text("字体");
+    shot("showcase_set_font");
+    tap_xy(40, 50);
+    tap_xy(40, 50);
+    tap_text("睡眠与锁屏");
+    shot("showcase_set_sleep");
+    tap_xy(40, 50);
+    tap_text("宿主");
+    shot("showcase_set_host");
+    tap_xy(40, 50);
+    tap_text("关于 TreaderOS");
+    shot("showcase_set_about");
+    tap_xy(40, 50);
 
     open_app("library.todo");
     tap(1);
@@ -1188,6 +1205,13 @@ static void lang_checks(void) {
     tap_text("設定");
     shot("lang_ja_settings");
     check("Japanese: the settings page is in Japanese", find_any("言語") && !find_any("语言"));
+    // 韩文也要画得出来：内置字体换过一次只有简体中文的版本，韩文全缺。/ Korean must draw too: the built-in font was
+    // once swapped for a Simplified-Chinese-only version that lacked Hangul entirely.
+    tos_lang_set(TOS_LANG_KO);
+    launcher();
+    tap_text("설정");
+    shot("lang_ko_settings");
+    check("Korean: the settings page is in Korean", find_any("언어") && !find_any("语言"));
     tos_lang_set(TOS_LANG_ZH);
     tos_js_refresh_apps();
     launcher();

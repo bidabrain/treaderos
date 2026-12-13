@@ -730,6 +730,7 @@ static void lock_and_sleep(void) {
         // 蓝牙睡前停、醒后按设置恢复。/ Bluetooth stops before sleeping and comes back per Settings on waking.
         tos_bt_suspend();
         tos_board_light_sleep(ns.pickup_wake, tos_internal_call);
+        tos_crash_note_wake();
         tos_bt_resume();
     }
     tos_crash_note_stage("wake redraw");
@@ -864,6 +865,8 @@ static void ui_run(void) {
         if (ns.scale == 100 || ns.scale == 115 || ns.scale == 130) tos_ui_set_scale(ns.scale);
         // 设置里存的文字深浅（照 Treader）。/ The text darkness saved in settings (as Treader).
         tos_ui_set_text_depth(ns.text_depth);
+        // 设置里的文字平滑。/ The text smoothing saved in settings.
+        ttf_set_smooth(ns.smooth);
         tos_js_set_info(esp_app_get_description()->version, ttf_font_display_name());
     }
     {

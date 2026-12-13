@@ -1,4 +1,5 @@
-"""做内置字体：把思源宋体可变字体（Noto Serif CJK SC VF）裁成中日韩常用字子集，写到
+"""做内置字体：把一套中文字体（现在是源样圆体 Resource Han Rounded SC 的 Medium，以前是思源宋体可变字体
+Noto Serif CJK SC VF）裁成中日韩常用字子集，写到
 components/tos_font/assets/builtin.ttf，授权说明写到 components/tos_font/assets/OFL.txt。
 
 保留的字：GB2312、JIS X 0208、KS X 1001 三套标准的全部字符（常用汉字、假名、韩文、汉字），拉丁字母、常用标点和
@@ -6,7 +7,8 @@ components/tos_font/assets/builtin.ttf，授权说明写到 components/tos_font/
 省下约 4.5 MB flash；粗体和“文字深浅”后两档由固件按像素加粗。去掉排版表和 hinting（stb_truetype 不用）。
 已有可变的 builtin.ttf 时，也可以只固定字重：python tools/make_builtin_font.py --pin <builtin.ttf>
 
-Build the built-in font: cut the variable Noto Serif CJK SC down to a CJK common-character subset written to
+Build the built-in font: cut a CJK font (now Resource Han Rounded SC Medium; Noto Serif CJK SC VF before) down to a
+CJK common-character subset written to
 components/tos_font/assets/builtin.ttf, with the licence in components/tos_font/assets/OFL.txt.
 
 Kept: every character of GB2312, JIS X 0208 and KS X 1001 (common hanzi, kana, Hangul, hanja), Latin, common
@@ -15,10 +17,14 @@ left out). The weight is pinned at 500 (the default body weight) and the wght ax
 flash; bold and the darker text depth levels are emboldened by the firmware. Layout tables and hinting go
 (stb_truetype does not use them). An existing variable builtin.ttf can be pinned alone with --pin <builtin.ttf>.
 
-  python tools/make_builtin_font.py <NotoSerifCJKsc-VF.ttf>
+  python tools/make_builtin_font.py <ResourceHanRoundedSC-Medium.ttf>
 
-官方下载：https://github.com/notofonts/noto-cjk/tree/main/Serif/Variable/TTF
-Official download: https://github.com/notofonts/noto-cjk/tree/main/Serif/Variable/TTF
+可变字体按 WEIGHT 固定字重，固定字重的 TTF（比如圆体的 Medium，就是 500）原样裁。/ A variable font is pinned at
+WEIGHT; a static TTF (such as the rounded Medium, which is 500) is subset as it is.
+
+圆体下载（OFL）：https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990 的 RHR-TTF-0.990.7z（要 SC 版：CN 版是只含简体中文的地区子集，没有韩文）
+Rounded download (OFL): RHR-TTF-0.990.7z (the SC font: the CN one is a Simplified-Chinese-only regional subset without Hangul) at https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990
+思源宋体：https://github.com/notofonts/noto-cjk/tree/main/Serif/Variable/TTF
 """
 import os
 import re
@@ -86,7 +92,8 @@ def licence(font):
         return rec.toUnicode() if rec else ""
 
     return (get(0) + "\n\n" + get(13) + "\n\n" + get(14) + "\n\n"
-            "This subset of Noto Serif CJK SC (variable, pinned at weight %d) is TreaderOS's built-in font, made with tools/make_builtin_font.py.\n" % WEIGHT)
+            "This subset of %s (weight %d) is TreaderOS's built-in font, made with tools/make_builtin_font.py.\n"
+            % (get(4), font["OS/2"].usWeightClass))
 
 
 def pin(font):

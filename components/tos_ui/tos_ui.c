@@ -46,6 +46,9 @@ static uint8_t s_ink_sub = 0x33;
 #define INK_SUB s_ink_sub
 #define INK_LINE 0xAA
 #define INK_LIGHT 0xDD
+// 分段选择的轨道：比 INK_LIGHT 再浅一点，黑字在上面也清楚。/ The segmented track: a shade lighter than INK_LIGHT so
+// black text on it stays clear.
+#define SEG_TRACK 0xEE
 #define INK_WHITE 0xFF
 
 // 左右页边距和细线不随显示大小放大（同 Treader 规则）。/ Side margins and hairlines do not scale (Treader rule).
@@ -388,6 +391,21 @@ static void stroke_round(EpdRect r, int rad, int t, uint8_t c, uint8_t inside) {
 
 static void hline(int x, int y, int w, uint8_t c) { fill((EpdRect){x, y, w, HAIRLINE}, c); }
 
+// 粗线段：沿线按步铺 t×t 的方块。/ A thick segment: t-by-t squares stepped along the line.
+static void thick_line(int x0, int y0, int x1, int y1, int t, uint8_t c) {
+    const int dx = x1 - x0, dy = y1 - y0, n = (abs(dx) > abs(dy) ? abs(dx) : abs(dy)) + 1;
+    for (int i = 0; i < n; i++)
+        fill((EpdRect){x0 + dx * i / n - t / 2, y0 + dy * i / n - t / 2, t, t}, c);
+}
+
+// 对勾（Material 3 的勾选、选中的分段）：画在 size 见方的格子里。/ A check mark (Material 3 checkboxes and selected
+// segments), drawn in a size-square cell.
+static void check_mark(int x, int y, int size, int t, uint8_t c) {
+    const int ax = x + size * 12 / 100, ay = y + size * 52 / 100, bx = x + size * 40 / 100, by = y + size * 80 / 100;
+    thick_line(ax, ay, bx, by, t, c);
+    thick_line(bx, by, x + size * 88 / 100, y + size * 22 / 100, t, c);
+}
+
 // “‹ ›”直接画成两段粗线，比字体里的符号清楚。dir -1 朝左、+1 朝右。/ Draw a chevron as two thick strokes, crisper
 // than the font glyph; dir -1 points left, +1 right.
 static void chevron(int cx, int cy, int size, int dir, int t, uint8_t c) {
@@ -430,7 +448,7 @@ static int block_h(const tos_node_t* n) {
     case TOS_TABS: return S(72);
     case TOS_ROW: return n->meta ? S(136) : n->sub ? S(104) : S(80);
     case TOS_BUTTON: return S(80);
-    case TOS_TOGGLE: return S(88);
+    case TOS_TOGGLE: return n->sub ? S(104) : S(88);
     case TOS_PROGRESS: return S(84);
     case TOS_INPUT: return S(84);
     case TOS_QR: return S(n->num > 0 ? n->num : 320) + S(24);
@@ -818,7 +836,8 @@ static int chips_flow(cursor_t* c, const tos_node_t* n, int pg, bool place_boxes
                                                         chip_h()});
                 if (b) {
                     b->index = i;
-                    b->bw = true;
+                    b->line0 = -1;
+                    b->bw = false;
                 }
             }
         }
@@ -830,14 +849,48 @@ static int chips_flow(cursor_t* c, const tos_node_t* n, int pg, bool place_boxes
         box_t* b = place(c, n, BX_TAB, (EpdRect){right - more_w, c->y + (CHIP_ROWS - 1) * chip_step(), more_w, chip_h()});
         if (b) {
             b->index = CHIP_MORE;
-            b->bw = true;
+            b->line0 = -1;
+            b->bw = false;
         }
     }
     *rows = used;
     return pages;
 }
 
+// 一行放得下、每段不太挤的分段选择排成一条浅灰轨道，平分宽度，选中的是轨道里的黑胶囊（照新版设置页）；放不下的
+// 还是按文字宽度的胶囊。line0 记这段在轨道的哪头：1 最左、2 最右。/ Tabs that fit one row with room per segment
+// become a light gray track split evenly, the selection a black capsule inside it (as the new settings design); the
+// rest stay text-wide chips. line0 marks the segment's end of the track: 1 leftmost, 2 rightmost.
+#define SEG_MAX 6
+static bool segmented(const tos_node_t* n) {
+    if (n->item_n < 2 || n->item_n > SEG_MAX) return false;
+    const int w = content_w() / n->item_n;
+    for (int i = 0; i < n->item_n; i++)
+        if (ttf_text_width_px(S(28), n->items[i] ? n->items[i] : "") + S(32) > w) return false;
+    return true;
+}
+
+static void layout_segments(cursor_t* c, const tos_node_t* n) {
+    need(c, chip_step());
+    const int w = content_w() / n->item_n;
+    for (int i = 0; i < n->item_n; i++) {
+        const int x = MARGIN + i * w, wi = i == n->item_n - 1 ? content_w() - i * w : w;
+        box_t* b = place(c, n, BX_TAB, (EpdRect){x, c->y, wi, chip_h()});
+        if (b) {
+            b->index = i;
+            b->line0 = (i == 0 ? 1 : 0) | (i == n->item_n - 1 ? 2 : 0);
+            b->line1 = 0;
+            b->bw = false;
+        }
+    }
+    c->y += chip_step() + S(4);
+}
+
 static void layout_chips(cursor_t* c, const tos_node_t* n) {
+    if (segmented(n)) {
+        layout_segments(c, n);
+        return;
+    }
     bool fresh = false;
     chip_state_t* st = chip_state(n, &fresh);
     int rows = 1, sel = 0;
@@ -922,10 +975,12 @@ static void layout_block(cursor_t* c, const tos_node_t* n) {
     if (n->kind == TOS_TOGGLE) {
         place(c, n, BX_BLOCK, (EpdRect){r.x, r.y, r.width - S(120), h});
         box_t* b = place(c, n, BX_SWITCH, (EpdRect){r.x + r.width - S(96), r.y + (h - S(52)) / 2, S(96), S(52)});
-        if (b) b->bw = true;
+        if (b) b->bw = false;
     } else {
         box_t* b = place(c, n, BX_BLOCK, r);
-        if (b) b->bw = n->kind == TOS_BUTTON || n->kind == TOS_SPACER;
+        // 按钮有浅灰底（Material 3 的次要按钮），不能 DU。/ Buttons may have a light gray fill (Material 3 secondary
+        // buttons), so no DU.
+        if (b) b->bw = n->kind == TOS_SPACER;
     }
     c->y += h;
 }
@@ -1146,10 +1201,10 @@ static void draw_icon_row(const box_t* b) {
         // black text (like "移出" and "显示" on Treader's settings).
         const int ph = S(52), pw = ttf_text_width_px(S(24), n->foot) + S(40);
         const EpdRect pill = {right - pw, r.y + (r.height - ph) / 2, pw, ph};
-        stroke_round(pill, ph / 2, S(2), INK_DARK, INK_WHITE);
+        fill_round(pill, ph / 2, INK_LIGHT);
         bold(true);
-        text_at(pill.x + pw / 2, pill.y + (ph - S(26)) / 2, S(24), n->foot, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE,
-                true);
+        text_at(pill.x + pw / 2, pill.y + (ph - S(26)) / 2, S(24), n->foot, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT,
+                false);
         bold(false);
         right -= pw + S(20);
     }
@@ -1175,13 +1230,15 @@ static void draw_row(const box_t* b) {
     }
     int x = r.x;
     if (n->flags & TOS_F_CHECK) {
+        // Material 3 勾选框：圆角小方框；勾上是黑底白勾。/ A Material 3 checkbox: a small rounded square; checked is
+        // black with a white check.
         const int s = S(36), rad = S(6);
         const EpdRect box = {x, r.y + (r.height - s) / 2, s, s};
         if (n->num) {
             fill_round(box, rad, INK_BLACK);
-            text_at(box.x + s / 2, box.y + S(2), S(28), "✓", EPD_DRAW_ALIGN_CENTER, INK_WHITE, INK_BLACK, true);
+            check_mark(box.x + S(4), box.y + S(4), s - S(8), S(4), INK_WHITE);
         } else {
-            stroke_round(box, rad, S(3), INK_BLACK, INK_WHITE);
+            stroke_round(box, rad, S(3), INK_DARK, INK_WHITE);
         }
         x += s + S(20);
     }
@@ -1337,11 +1394,48 @@ static void draw_box(const frame_t* f, const box_t* b) {
         // The selection is solid black, the rest white with a thin black outline and black text: small type on light
         // gray was hard to read on the panel (tried on the device), and black and white alone allows a DU refresh.
         const int rad = r.height / 2;
-        if (on) fill_round(r, rad, INK_BLACK);
-        else stroke_round(r, rad, S(2), INK_BLACK, INK_WHITE);
+        if (b->line0 >= 0) {
+            // Material 3 分段按钮：整条灰细框，段间竖线隔开；选中的段浅灰底、前面一个对勾、字加粗。每段只画自己那截
+            // （两头的段带半圆）。/ A Material 3 segmented button: one thin gray outline with vertical dividers; the
+            // selected segment has a light gray fill, a leading check and bold text. Each segment draws only its own
+            // piece (the end ones with a half circle).
+            const int t = S(2);
+            const uint8_t bg = on ? INK_LIGHT : INK_WHITE;
+            EpdRect body = r;
+            if (b->line0 & 1) {
+                stroke_round((EpdRect){r.x, r.y, 2 * rad, r.height}, rad, t, INK_GRAY, bg);
+                body.x += rad;
+                body.width -= rad;
+            }
+            if (b->line0 & 2) {
+                stroke_round((EpdRect){r.x + r.width - 2 * rad, r.y, 2 * rad, r.height}, rad, t, INK_GRAY, bg);
+                body.width -= rad;
+            }
+            fill(body, bg);
+            fill((EpdRect){body.x, r.y, body.width, t}, INK_GRAY);
+            fill((EpdRect){body.x, r.y + r.height - t, body.width, t}, INK_GRAY);
+            if (!(b->line0 & 1)) fill((EpdRect){r.x, r.y, t, r.height}, INK_GRAY);
+            const int px = S(28), ck = S(26), gap = S(8);
+            const char* text = fit(label, px, r.width - S(24) - (on ? ck + gap : 0), buf, sizeof(buf));
+            if (on) bold(true);
+            const int tw = ttf_text_width_px(px, text), total = tw + (on ? ck + gap : 0);
+            const int x0 = r.x + (r.width - total) / 2;
+            if (on) check_mark(x0, r.y + (r.height - ck) / 2, ck, S(3), INK_BLACK);
+            text_at(x0 + (on ? ck + gap : 0), r.y + (r.height - S(30)) / 2, px, text, EPD_DRAW_ALIGN_LEFT, INK_BLACK, bg,
+                    false);
+            if (on) bold(false);
+            return;
+        }
+        // Material 3 筛选标签：小圆角、灰细框；选中的浅灰底、不要框、字加粗。/ A Material 3 filter chip: small corners
+        // and a thin gray outline; the selected one has a light gray fill, no outline and bold text.
+        const int crad = S(16);
+        if (on) fill_round(r, crad, INK_LIGHT);
+        else stroke_round(r, crad, S(2), INK_GRAY, INK_WHITE);
+        if (on) bold(true);
         text_at(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28),
-                fit(label, S(28), r.width - S(24), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER,
-                on ? INK_WHITE : INK_BLACK, on ? INK_BLACK : INK_WHITE, true);
+                fit(label, S(28), r.width - S(24), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, INK_BLACK,
+                on ? INK_LIGHT : INK_WHITE, false);
+        if (on) bold(false);
         return;
     }
     case BX_DIALOG: {
@@ -1369,13 +1463,18 @@ static void draw_box(const frame_t* f, const box_t* b) {
         return;
     }
     case BX_SWITCH: {
-        const int rad = r.height / 2, k = r.height - S(12);
+        // Material 3 开关：开是黑轨道、右边大白圆点；关是灰细框轨道、左边小灰圆点。/ A Material 3 switch: on is a
+        // black track with a large white thumb on the right; off is a gray outlined track with a small gray thumb on
+        // the left.
+        const int rad = r.height / 2;
         if (n->num) {
+            const int k = r.height - S(12);
             fill_round(r, rad, INK_BLACK);
             fill_round((EpdRect){r.x + r.width - S(6) - k, r.y + S(6), k, k}, k / 2, INK_WHITE);
         } else {
-            stroke_round(r, rad, S(3), INK_BLACK, INK_WHITE);
-            fill_round((EpdRect){r.x + S(6), r.y + S(6), k, k}, k / 2, INK_BLACK);
+            const int k = r.height - S(24);
+            stroke_round(r, rad, S(3), INK_GRAY, INK_WHITE);
+            fill_round((EpdRect){r.x + S(12), r.y + S(12), k, k}, k / 2, INK_GRAY);
         }
         return;
     }
@@ -1473,18 +1572,30 @@ static void draw_box(const frame_t* f, const box_t* b) {
     case TOS_POST: draw_post(b); return;
     case TOS_TAROT: tos_ui_draw_tarot_strip(r); return;
     case TOS_TOGGLE:
-        text_at(r.x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)),
-                EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+        if (n->sub) {
+            text_at(r.x, r.y + S(16), S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+                    INK_BLACK, INK_WHITE, false);
+            text_at(r.x, r.y + S(60), S(24), fit(n->sub, S(24), r.width, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+                    INK_SUB, INK_WHITE, false);
+        } else {
+            text_at(r.x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)),
+                    EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+        }
         return;
     case TOS_BUTTON: {
+        // Material 3 按钮：主按钮实心黑（filled），其余浅灰底（tonal），都不要框；变灰的是更浅的底、灰字。
+        // Material 3 buttons: the primary solid black (filled), the rest light gray (tonal), no outlines; disabled
+        // ones get a paler fill and gray text.
         const EpdRect in = {r.x, r.y + S(6), r.width, r.height - S(12)};
         const bool primary = n->flags & TOS_F_PRIMARY, dis = n->flags & TOS_F_DISABLED;
         const int rad = in.height / 2;
-        if (primary && !dis) fill_round(in, rad, INK_BLACK);
-        else stroke_round(in, rad, S(3), dis ? INK_LINE : INK_BLACK, INK_WHITE);
+        const uint8_t bg = dis ? SEG_TRACK : primary ? INK_BLACK : INK_LIGHT;
+        const uint8_t fg = dis ? INK_GRAY : primary ? INK_WHITE : INK_BLACK;
+        fill_round(in, rad, bg);
+        bold(true);
         text_at(in.x + in.width / 2, in.y + (in.height - S(32)) / 2, S(30),
-                fit(n->text, S(30), in.width - S(32), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER,
-                primary && !dis ? INK_WHITE : dis ? INK_LINE : INK_BLACK, primary && !dis ? INK_BLACK : INK_WHITE, true);
+                fit(n->text, S(30), in.width - S(32), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, fg, bg, false);
+        bold(false);
         return;
     }
     case TOS_PROGRESS: {
@@ -2371,7 +2482,12 @@ boxes:
     for (int i = 0; !s_pressed_kind && i < s_cur.boxes.n; i++) {
         const box_t* b = &s_cur.boxes.v[i];
         if (!tappable(b, modal) || !b->node->on_tap || (b->node->flags & TOS_F_DISABLED) || !hit(b->r, x, y)) continue;
-        if (b->node->kind == TOS_TOGGLE && b->role == BX_BLOCK) continue;   // 只认开关本身 / Only the switch itself
+        // 点开关行的文字也算点开关（照安卓设置），按下的反馈画在开关上。/ Tapping a switch row's text counts as
+        // tapping the switch (as Android settings), with the press feedback on the switch.
+        if (b->node->kind == TOS_TOGGLE && b->role == BX_BLOCK) {
+            if (i + 1 >= s_cur.boxes.n || s_cur.boxes.v[i + 1].node != b->node) continue;
+            b = &s_cur.boxes.v[i + 1];
+        }
         s_pressed = b;
         s_pressed_kind = 1;
         target = b->r;

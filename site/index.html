@@ -406,8 +406,8 @@ Please work like this:
           <option value="metalio">Metalio E-Ink4-Plus（ESP32-S31）</option>
         </select>
       </label>
-      <p lang="zh">下面的链接是所选设备的固件，从最新构建下载。第一次装用全量包，之后用升级包；TF 卡文件和官方应用包两种设备通用，第一次要把 TF 卡文件解压到卡的根目录。刷写前页面会核对文件和连上的芯片是不是这台设备的。</p>
-      <p lang="en">The links below are for the chosen device, from the latest build. Use the full image the first time and the upgrade afterwards; the card files and official apps are the same for both devices, and the card files go to the card root on a first install. Before flashing, the page checks that the file and the connected chip match this device.</p>
+      <p lang="zh">下面的链接是所选设备的固件，从最新构建下载。第一次装用全量包，之后用升级包；官方应用包两种设备通用。TF 卡不用先拷文件，插上就行。刷写前页面会核对文件和连上的芯片是不是这台设备的。</p>
+      <p lang="en">The links below are for the chosen device, from the latest build. Use the full image the first time and the upgrade afterwards; the official apps are the same for both devices. The TF card needs nothing copied onto it first. Before flashing, the page checks that the file and the connected chip match this device.</p>
       <p class="first only-pico" lang="zh"><b>第一次刷 TreaderOS：</b>必须用全量包，选“完整安装”并勾选“擦除设备”。TreaderOS 有自己的分区表，和 Treader 等其他固件不一样，不擦除直接刷可能起不来。以后升级只用升级包。</p>
       <p class="first only-pico" lang="en"><b>First time flashing TreaderOS:</b> use the full image, choose Full install and tick Erase the device. TreaderOS has its own partition table, different from Treader and other firmware, and may not boot without erasing. Later upgrades use the upgrade file only.</p>
       <p class="first only-metalio" lang="zh"><b>第一次刷 TreaderOS：</b>先点第 4 步的“先备份整片”留一份原厂固件（只有它能恢复原厂）。然后用全量包，选“完整安装”并勾选“擦除设备”：会从 0x0 写入整个全量包，清掉原厂留下的设置，但不会整片擦除。以后升级只用升级包。</p>
@@ -415,11 +415,10 @@ Please work like this:
       <div class="dl" id="dl">
         <a class="main" data-kind="full" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">全量包</span><span lang="en">Full image</span><small>-full.bin</small></a>
         <a data-kind="upgrade" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">升级包</span><span lang="en">Upgrade</span><small>-upgrade.bin</small></a>
-        <a data-kind="sdcard" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">TF 卡文件</span><span lang="en">Card files</span><small>-sdcard.zip</small></a>
         <a data-kind="apps" href="https://github.com/bidabrain/treaderos/releases/tag/treaderos-latest"><span lang="zh">官方应用包</span><span lang="en">Official apps</span><small>-apps.zip</small></a>
       </div>
-      <p class="note" lang="zh">固件 0.0.15 起拼音词库已内置，TF 卡上的 ime 文件夹不再需要，删掉也不影响；更早的版本仍然需要它。</p>
-      <p class="note" lang="en">From firmware 0.0.15 the pinyin lexicon is built in, so the ime folder on the TF card is no longer needed and can be deleted; earlier versions still need it.</p>
+      <p class="note" lang="zh">字体和拼音词库都内置在固件里，卡上要的文件夹开机自动建。想用自己的字体：把 .ttf 放进 TF 卡的 fonts 文件夹，在“设置 › 显示 › 字体”里选。</p>
+      <p class="note" lang="en">The font and pinyin lexicon are built into the firmware, and the card folders are created at boot. To use your own font, put a .ttf in the fonts folder on the TF card and pick it in Settings › Display › Font.</p>
       <p class="note" lang="zh">只要某一个应用？到<a class="guide-link" href="store.html">应用商店</a>单独下载。</p>
       <p class="note" lang="en">Need just one app? Get it on its own in the <a class="guide-link" href="store.html">app store</a>.</p>
     </div>
@@ -542,8 +541,8 @@ const dev = () => DEVICES[$("device").value] || DEVICES.pico;
 const devName = (d = dev()) => T(d.label[0], d.label[1]);
 let release = null;
 
-// 下载链接换成所选设备的文件；TF 卡文件和应用包两种设备通用。/ Point the download links at the chosen device's files;
-// the card files and app packages are shared by both devices.
+// 下载链接换成所选设备的文件；应用包两种设备通用。/ Point the download links at the chosen device's files;
+// the app packages are shared by both devices.
 function showLinks() {
   document.querySelectorAll("#dl a").forEach((a) => {
     const kind = a.dataset.kind;

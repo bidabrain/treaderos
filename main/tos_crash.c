@@ -61,6 +61,10 @@ typedef struct {
     uint32_t panic_ra;
     uint32_t panic_core;
     char panic_why[120];
+    // 这次开机浅睡醒来过几次、最后一次在开机后第几秒：看崩溃是不是醒来后的事。/ Light-sleep wakes in this boot and
+    // the uptime of the last one: tells whether a crash followed a wake.
+    uint32_t wakes;
+    uint32_t wake_s;
 } crumb_t;
 
 static RTC_NOINIT_ATTR crumb_t s_crumb;
@@ -113,6 +117,12 @@ void tos_crash_note_stage(const char* stage) {
     crumb_init();
     snprintf(s_crumb.stage,sizeof(s_crumb.stage),"%s",stage ? stage : "");
     s_crumb.stage_s=(uint32_t)(esp_timer_get_time()/1000000);
+}
+
+void tos_crash_note_wake(void) {
+    crumb_init();
+    s_crumb.wakes++;
+    s_crumb.wake_s = (uint32_t)(esp_timer_get_time() / 1000000);
 }
 
 void tos_crash_note_app(const char* id) {
@@ -199,13 +209,20 @@ void tos_crash_report(bool card) {
     if (have && s_crumb.panic_set)
         snprintf(where, sizeof(where), " | 位置 pc 0x%08lx ra 0x%08lx 核 %lu | %s", (unsigned long)s_crumb.panic_pc,
                  (unsigned long)s_crumb.panic_ra, (unsigned long)s_crumb.panic_core, s_crumb.panic_why);
-    char line[640];
-    snprintf(line, sizeof(line), "[%s · %s] %s | 应用 %s | 打开于开机后 %lu 秒 | 当时 PSRAM 剩 %lu KB，最大块 %lu KB | 片内剩 %lu KB，最大块 %lu KB | 连续第 %lu 次 | 阶段 %s @%lu s%s\n", when, esp_app_get_description()->version, why,
+    char slept[80] = " | 这次开机没浅睡过";
+    if (have && s_crumb.wakes)
+        snprintf(slept, sizeof(slept), " | 浅睡醒来 %lu 次，最后一次在开机后 %lu 秒", (unsigned long)s_crumb.wakes,
+                 (unsigned long)s_crumb.wake_s);
+    char line[720];
+    snprintf(line, sizeof(line), "[%s · %s] %s | 应用 %s | 打开于开机后 %lu 秒 | 当时 PSRAM 剩 %lu KB，最大块 %lu KB | 片内剩 %lu KB，最大块 %lu KB | 连续第 %lu 次 | 阶段 %s @%lu s%s%s\n", when, esp_app_get_description()->version, why,
              have && s_crumb.app[0] ? s_crumb.app : "?", (unsigned long)(have ? s_crumb.opened_s : 0),
              (unsigned long)(have ? s_crumb.psram_kb : 0), (unsigned long)(have ? s_crumb.largest_kb : 0),
              (unsigned long)(have ? s_crumb.internal_kb : 0), (unsigned long)(have ? s_crumb.internal_largest_kb : 0),
              (unsigned long)(have ? s_crumb.boots : 1), have && s_crumb.stage[0] ? s_crumb.stage : "?",
-             (unsigned long)(have ? s_crumb.stage_s : 0), where);
+             (unsigned long)(have ? s_crumb.stage_s : 0), slept, where);
+    // 新的一次开机重新数。/ The new boot counts afresh.
+    s_crumb.wakes = 0;
+    s_crumb.wake_s = 0;
     // 这次的位置写过了，下一次崩溃重新记。/ This location is written; the next crash records its own.
     s_crumb.panic_set = 0;
     ESP_LOGW(TAG, "last restart: %s", line);
