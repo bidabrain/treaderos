@@ -65,7 +65,10 @@ def look(d, pressed):
     img = np.full((n, n), 255, np.uint8)
     for k in range(1, 5):
         img[petal & (which == k)] = 0 if pressed == k else FILL
-    img[rim] = 0
+    # Material 3：瓣是浅灰实心，不描黑边；只有中间的“确定”是黑的（主按钮）。按下时才描边。/ Material 3: petals are
+    # plain light gray with no black rim; only OK in the middle is black (the primary key). The rim shows only when pressed.
+    if pressed:
+        img[rim] = 0
     ok = r <= g["ok_r"] * SS
     img[ok] = 0
     if pressed == 5:
@@ -104,11 +107,10 @@ def round_key(d, cell):
     c = size - (r + KEY_MARGIN) * SS - 0.5
     y, x = np.mgrid[0:size, 0:size].astype(np.float32)
     dist = np.hypot(x - c, y - c)
-    line = geometry(d)["line"]
     # 圆外先画成白底再缩小，边缘就是平滑过渡到白；透明只从圆外两像素起，挨不到圆盘。/ Outside the circle is white
     # before shrinking, so the edge blends smoothly into white; transparency starts two pixels out, clear of the disc.
+    # 和瓣一样浅灰实心，不描边（Material 3）。/ Plain light gray like the petals, no rim (Material 3).
     gray = np.full((size, size), FILL, np.uint8)
-    gray[dist > (r - line) * SS] = 0
     gray[dist > r * SS] = 255
     alpha = np.where(dist <= (r + 2) * SS, 255, 0).astype(np.uint8)
     im = Image.merge("LA", [Image.fromarray(gray, "L"), Image.fromarray(alpha, "L")])

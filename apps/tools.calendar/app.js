@@ -189,10 +189,11 @@ function monthOps(span, map) {
     const x = (i % 7) * CW;
     const y = HEAD + Math.floor(i / 7) * RH;
     const inMonth = +s.slice(5, 7) === cur.m;
-    ops.push({ rect: [x, y, CW, RH], stroke: 11, width: 1 });
+    // Material 3：格子不画框，每行上面一条浅灰分隔线。/ Material 3: no cell boxes, a light gray divider above each row.
+    ops.push({ rect: [x, y, CW, 1], gray: 10 });
     const num = String(+s.slice(8, 10));
     if (s === today) {
-      ops.push({ rect: [x + 4, y + 4, 38, 30], gray: 0 });
+      ops.push({ rect: [x + 4, y + 4, 38, 30], gray: 0, radius: 15 });
       ops.push({ text: num, px: x + 10, py: y + 6, size: 22, gray: 15 });
     } else {
       ops.push({ text: num, px: x + 10, py: y + 6, size: 22, gray: inMonth ? 0 : 9 });
@@ -202,7 +203,7 @@ function monthOps(span, map) {
     for (let k = 0; k < shown; k++) {
       const e = evs[k];
       const ty = y + 42 + k * 29;
-      if (e.allday) ops.push({ rect: [x + 3, ty - 2, CW - 6, 26], gray: 12 });
+      if (e.allday) ops.push({ rect: [x + 3, ty - 2, CW - 6, 26], gray: 13, radius: 6 });
       ops.push({ text: fit((e.c ? "" : MARK) + e.title, 18, CW - 8), px: x + 5, py: ty, size: 18, gray: inMonth ? 0 : 7 });
     }
     if (evs.length > 3) ops.push({ text: t("还有 {n} 条", { n: evs.length - 2 }), px: x + 5, py: y + 42 + 2 * 29, size: 18, gray: 5 });

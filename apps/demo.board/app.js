@@ -32,7 +32,7 @@ function draw() {
   for (const m of stones) ops.push({ tile: m.c, x: m.x, y: m.y });
   // 最后一手画个框，好找。/ Box the last move so it is easy to spot.
   const last = stones[stones.length - 1];
-  if (last) ops.push({ rect: [last.x * SIDE + 4, last.y * SIDE + 4, SIDE - 8, SIDE - 8], stroke: 0, width: 3 });
+  if (last) ops.push({ rect: [last.x * SIDE + 4, last.y * SIDE + 4, SIDE - 8, SIDE - 8], stroke: 0, width: 3, radius: 12 });
   const text = stones.length % 2 ? t("第 {n} 手 · 白方走", { n: stones.length + 1 }) : t("第 {n} 手 · 黑方走", { n: stones.length + 1 });
   ops.push({ text, px: 0, py: BOARD + 14, size: 28, gray: 0 });
   ui.render({

@@ -122,19 +122,21 @@ function pass(f) {
     if (s) ops.push({ text: fit(s, size, max), px, py, size, gray });
   };
   const centre = (s, cx, py, size, gray = 0) => text(s, Math.max(0, Math.round(cx - textW(s, size) / 2)), py, size, gray);
-  ops.push({ rect: [0, 0, W, H], stroke: 0, width: 3 });
+  // Material 3 的描边卡片：灰色细边、大圆角（老固件不认 radius，画直角）。/ A Material 3 outlined card: thin gray
+  // edge, large corners (older firmware ignores radius and draws square ones).
+  ops.push({ rect: [0, 0, W, H], stroke: 7, width: 2, radius: 28 });
 
   // 头：航空公司、航班号和日期，右边状态框。/ Header: airline, number and date, the status box on the right.
   const badge = 160;
   text(v.airline || t("航班"), 28, 22, 26, 0, W - badge - 70);
   text([v.number, dayText(d.date)].filter(Boolean).join(" · ") + (v.codeshare ? " · " + t("代码共享") : ""), 28, 60, 22, 5, W - badge - 70);
   const bx = W - badge - 26;
-  if (v.status === "Canceled" || v.status === "Diverted" || v.status === "Delayed") {
-    ops.push({ rect: [bx, 24, badge, 56], pattern: "lines", gray: 8 });
-  }
-  ops.push({ rect: [bx, 24, badge, 56], stroke: 0, width: 3 });
-  centre(statusOf(v), bx + badge / 2, 36, 28);
-  ops.push({ rect: [24, 104, W - 48, 2], gray: 0 });
+  // 状态是胶囊：平时浅灰底，出了问题（取消、备降、延误）黑底白字。/ The status is a pill: light gray normally,
+  // black with white text when something is wrong (canceled, diverted, delayed).
+  const alert = v.status === "Canceled" || v.status === "Diverted" || v.status === "Delayed";
+  ops.push({ rect: [bx, 24, badge, 56], gray: alert ? 0 : 13, radius: 28 });
+  centre(statusOf(v), bx + badge / 2, 36, 28, alert ? 15 : 0);
+  ops.push({ rect: [24, 104, W - 48, 2], gray: 10 });
 
   // 两头机场：三字码、城市、机场全名，中间一架“箭头”。/ Both airports: code, city, full name, with an arrow between.
   const half = W / 2;
