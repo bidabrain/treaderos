@@ -351,6 +351,9 @@ async function syncApps() {
 /* ---- 设置 / Settings ---- */
 
 const DEPTH_NAMES = [N_("标准"), N_("深"), N_("更深")];
+// 正文字号：所有应用的正文段落跟着变，按钮、标题不变（固件 0.0.36 起）。/ Body text size: body paragraphs in every
+// app follow, buttons and titles stay (firmware 0.0.36+).
+const TEXT_SIZE_NAMES = [N_("小"), N_("中"), N_("大"), N_("特大")];
 const VOLUME_NAMES = [N_("低"), N_("中"), N_("高")];
 
 // 设置首页：照 Treader 分成几大类，每类一行（左边图标，名字下面一行灰字是现在的状态），点进去才是具体设置。
@@ -699,7 +702,8 @@ function hostPage() {
   ui.render({ title: t("宿主"), back: true, body, dialog });
 }
 
-// 显示：显示大小、文字深浅、锁屏壁纸、桌面排列。/ Display: size, text darkness, lock wallpaper and launcher order.
+// 显示：显示大小、正文字号、文字深浅、锁屏壁纸、桌面排列。/ Display: size, body text size, text darkness, lock
+// wallpaper and launcher order.
 function displayPage() {
   const wp = os.wallpaper.get();
   const body = [];
@@ -714,6 +718,16 @@ function displayPage() {
     value: Math.max(0, SCALES.indexOf(os.display.scale())),
     onChange(i) { os.display.setScale(SCALES[i]); draw(); },
   });
+  if (os.display.textSize) {
+    body.push({ type: "section", text: t("正文字号") });
+    body.push({
+      type: "tabs",
+      items: TEXT_SIZE_NAMES.map((s) => t(s)),
+      value: os.display.textSize(),
+      onChange(i) { os.display.setTextSize(i); draw(); },
+    });
+    body.push({ type: "text", text: t("所有应用里的正文段落跟着变，按钮和标题不变（那些跟着显示大小）。") });
+  }
   // 文字深浅（照 Treader）：越深次要文字越黑、正文越粗。/ Text darkness (as Treader): darker makes secondary text
   // blacker and the body bolder.
   body.push({ type: "section", text: t("文字深浅") });

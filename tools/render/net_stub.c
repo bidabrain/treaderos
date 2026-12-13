@@ -15,7 +15,7 @@
 
 #include "tos_net.h"
 
-static tos_net_status_t s_st = {.lock_idle = 2, .time_auto = true, .sound = true, .volume = 2,
+static tos_net_status_t s_st = {.lock_idle = 2, .text_size = 1, .time_auto = true, .sound = true, .volume = 2,
                               .frontlight_brightness=50, .frontlight_warmth=50};
 
 static int s_seq, s_ready[16], s_n, s_scan_job, s_link_job[16], s_link_mode[16], s_link_n;
@@ -108,6 +108,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->lock_idle >= 0) s_st.lock_idle = c->lock_idle;
     if (c->lock_mode >= 0) s_st.lock_mode = c->lock_mode;
     if (c->text_depth > 0) s_st.text_depth = c->text_depth - 1;
+    if (c->text_size > 0) s_st.text_size = c->text_size - 1;
     if (c->pickup > 0) s_st.pickup_wake = c->pickup == 2;
     if (c->time_auto > 0) s_st.time_auto = c->time_auto == 2;
     if (c->tz > 0) s_st.tz = c->tz - 1;

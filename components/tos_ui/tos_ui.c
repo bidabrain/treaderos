@@ -69,6 +69,12 @@ struct tos_tree {
     chunk_t* chunks;
     tos_node_t* root;
     char keep[64];   // 记住页码用的名字，空是不记 / Name its page is remembered under; empty is not remembered
+    // 页面自己的正文设置（固件 0.0.36 起）：比系统正文字号大几档、行距档位（0 默认）、点左右两边翻页。/ The page's
+    // own body text settings (firmware 0.0.36+): steps above the system body size, the line spacing level (0 the
+    // default) and turning pages by tapping the left or right side.
+    int text_step, text_lead;
+    bool tap_turn;
+    int open_at;     // 第一次显示时翻到正文第几块所在的页，-1 不翻 / Body block whose page shows first, -1 for none
 };
 
 static void* arena_alloc(tos_tree_t* t, size_t n) {
@@ -91,11 +97,23 @@ static void* arena_alloc(tos_tree_t* t, size_t n) {
 
 tos_tree_t* tos_tree_new(void) {
     tos_tree_t* t = heap_caps_calloc(1, sizeof(*t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (t) t->open_at = -1;
     return t;
 }
 
 void tos_tree_keep_page(tos_tree_t* t, const char* key) {
     if (t) snprintf(t->keep, sizeof(t->keep), "%s", key ? key : "");
+}
+
+void tos_tree_page_opts(tos_tree_t* t, bool tap_turn, int text_step, int text_lead) {
+    if (!t) return;
+    t->tap_turn = tap_turn;
+    t->text_step = text_step < TOS_TEXT_STEP_MIN ? TOS_TEXT_STEP_MIN : text_step > TOS_TEXT_STEP_MAX ? TOS_TEXT_STEP_MAX : text_step;
+    t->text_lead = text_lead < 0 || text_lead > TOS_TEXT_LEAD_MAX ? 0 : text_lead;
+}
+
+void tos_tree_open_at(tos_tree_t* t, int block) {
+    if (t) t->open_at = block;
 }
 
 void tos_tree_free(tos_tree_t* t) {
@@ -215,7 +233,7 @@ typedef struct {
     int n;
 } lines_t;
 
-#define MAX_TEXTS 16
+#define MAX_TEXTS 32
 
 typedef struct {
     tos_tree_t* tree;
@@ -293,9 +311,27 @@ static bool closing_punct(const char* p) {
     return false;
 }
 
-// 正文段落和 Treader 正文一样大。/ Body paragraphs match Treader's body text.
-static int text_px(void) { return S(32); }
-static int text_lh(void) { return text_px() * 3 / 2; }
+// 正文段落：标准和 Treader 正文一样大（32），系统设置的正文字号一档 4 像素，页面自己可以再加减几档；行距按页面的
+// 档位（默认 1.5 倍）。排版时按当前页面定下来，画的时候照用。/ Body paragraphs: standard matches Treader's body
+// text (32), each step of the system body size is 4 pixels and a page may add or remove steps of its own; the line
+// spacing follows the page's level (1.5 times by default). Set from the current page at layout and used when drawing.
+static int s_body_size = TOS_BODY_SIZE_DEFAULT;
+static int s_page_step, s_page_lead;
+void tos_ui_set_body_size(int level) {
+    s_body_size = level < 0 || level >= TOS_BODY_SIZE_N ? TOS_BODY_SIZE_DEFAULT : level;
+}
+int tos_ui_body_size(void) { return s_body_size; }
+static int text_px(void) {
+    int step = s_body_size - TOS_BODY_SIZE_DEFAULT + s_page_step;
+    if (step < -2) step = -2;
+    if (step > 14) step = 14;
+    return S(32 + 4 * step);
+}
+static int text_lh(void) {
+    // 紧凑 1.3、标准 1.5、宽松 1.75、很宽 2 倍。/ Tight 1.3, standard 1.5, loose 1.75, very loose 2 times.
+    static const int TENTHS[TOS_TEXT_LEAD_MAX + 1] = {30, 26, 30, 35, 40};
+    return text_px() * TENTHS[s_page_lead] / 20;
+}
 
 // 按宽度折行：中日文任意处可断，英文尽量在空格处断。/ Wrap to the width: CJK breaks anywhere, Latin at spaces
 // when possible.
@@ -577,12 +613,22 @@ static void layout_apps(cursor_t* c, const tos_node_t* n) {
     if (col) c->y += cell_h + S(12);
 }
 
+// 正文段落的字号、行高：章名（TOS_F_HEADING）是正文的 1.3 倍、行距紧一些。/ A text block's size and line height: a
+// heading (TOS_F_HEADING) is 1.3 times the body with tighter spacing.
+static int node_px(const tos_node_t* n) { return n->flags & TOS_F_HEADING ? text_px() * 13 / 10 : text_px(); }
+static int node_lh(const tos_node_t* n) { return n->flags & TOS_F_HEADING ? node_px(n) * 14 / 10 : text_lh(); }
+
 static void layout_text(cursor_t* c, const tos_node_t* n) {
     frame_t* f = c->f;
     if (f->text_n >= MAX_TEXTS) return;
     lines_t* L = &f->texts[f->text_n++];
-    *L = wrap(n, n->text, text_px(), content_w());
-    const int lh = text_lh();
+    const bool heading = n->flags & TOS_F_HEADING;
+    if (heading && c->y > body_top()) c->y += S(24);
+    *L = wrap(n, n->text, node_px(n), content_w());
+    const int lh = node_lh(n);
+    // 章名不留在页底：后面至少还放得下两行正文才放这一页。/ No heading alone at a page's foot: it stays on this page
+    // only with room for two body lines after it.
+    if (heading) need(c, lh * L->n + 2 * text_lh());
     int i = 0;
     while (i < L->n) {
         need(c, lh);
@@ -1075,6 +1121,8 @@ static void layout(frame_t* f) {
         }
         s_bare = s_dock && !(page->text && page->text[0]) && !(page->flags & TOS_F_BACK) && !actions;
     }
+    s_page_step = f->tree ? f->tree->text_step : 0;
+    s_page_lead = f->tree ? f->tree->text_lead : 0;
     cursor_t c = {.f = f, .page = 0, .y = body_top()};
     if (!page) {
         f->pages = 1;
@@ -1151,6 +1199,8 @@ static uint32_t box_hash(const box_t* b) {
         } else if (n->kind == TOS_TEXT) {
             h = mix_int(h, b->line0);
             h = mix_int(h, b->line1);
+            // 字号、行距换了，同样的行也要重画。/ A new size or spacing redraws the same lines too.
+            h = mix_int(h, text_px() * 64 + text_lh());
             h = mix_str(h, n->text);
         } else {
             h = mix_str(h, n->text);
@@ -1647,8 +1697,10 @@ static void draw_box(const frame_t* f, const box_t* b) {
             if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
             memcpy(line, n->text + L->starts[i], len);
             line[len] = 0;
-            text_at(r.x, r.y + (i - b->line0) * text_lh() + (text_lh() - text_px()) / 2, text_px(), line,
-                    EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+            const int px = node_px(n), lh = node_lh(n);
+            if (n->flags & TOS_F_HEADING) bold(true);
+            text_at(r.x, r.y + (i - b->line0) * lh + (lh - px) / 2, px, line, EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
+            if (n->flags & TOS_F_HEADING) bold(false);
         }
         return;
     }
@@ -2120,7 +2172,35 @@ static void keep_save(const char* key, int page) {
 static int keep_find(const char* key) {
     for (int i = 0; i < KEEP_N; i++)
         if (s_keep[i].key[0] && !strcmp(s_keep[i].key, key)) return s_keep[i].page;
-    return 0;
+    return -1;
+}
+
+// 正文第几块（页面的子节点里除去标题栏按钮、底栏、确认框，从 0 数），和应用传的 body 下标对得上。/ The nth body block
+// (the page's children other than header actions, the dock and the dialog, from 0), matching the app's body index.
+static bool is_body(const tos_node_t* n) { return n->kind != TOS_ACTION && n->kind != TOS_DOCK && n->kind != TOS_DIALOG; }
+static const tos_node_t* body_node(const tos_tree_t* t, int index) {
+    if (!t || !t->root || index < 0) return NULL;
+    for (const tos_node_t* k = t->root->child; k; k = k->next)
+        if (is_body(k) && index-- == 0) return k;
+    return NULL;
+}
+static int body_index(const tos_tree_t* t, const tos_node_t* n) {
+    int i = 0;
+    if (!t || !t->root) return -1;
+    for (const tos_node_t* k = t->root->child; k; k = k->next) {
+        if (k == n) return is_body(k) ? i : -1;
+        i += is_body(k);
+    }
+    return -1;
+}
+
+// 页面要求先翻到的那一页（opts.openAt），没有是 0。/ The page the page asks to open on (opts.openAt), else 0.
+static int open_page(const frame_t* f) {
+    const tos_node_t* n = f->tree ? body_node(f->tree, f->tree->open_at) : NULL;
+    int page = -1;
+    for (int i = 0; n && i < f->boxes.n; i++)
+        if (f->boxes.v[i].node == n && f->boxes.v[i].page >= 0 && (page < 0 || f->boxes.v[i].page < page)) page = f->boxes.v[i].page;
+    return page < 0 ? 0 : page;
 }
 
 // 毫秒时钟，只给日志里的排版、绘制耗时用。/ A millisecond clock, only for the layout and drawing times in the log.
@@ -2149,9 +2229,12 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     if (in_key[0]) {
         // 同一个带名字的页面接着画（刷新、看完阅读页回来）停在原处；换回来的翻到记下的那页。/ The same named page
         // drawn again (a refresh, back from the reader) stays put; one returned to goes to its remembered page.
-        if (strcmp(in_key, out_key)) s_page = keep_find(in_key);
+        if (strcmp(in_key, out_key)) {
+            s_page = keep_find(in_key);
+            if (s_page < 0) s_page = open_page(&s_cur);
+        }
     } else if (how != TOS_COMMIT_UPDATE) {
-        s_page = 0;
+        s_page = open_page(&s_cur);
     }
     if (s_page < 0) s_page = 0;
     if (s_page >= s_cur.pages) s_page = s_cur.pages - 1;
@@ -2208,6 +2291,36 @@ tos_present_t tos_ui_redraw(tos_refresh_t mode) {
 }
 
 int tos_ui_page(void) { return s_page; }
+
+bool tos_ui_page_top(int* block, int* offset) {
+    const box_t* top = NULL;
+    int idx = -1;
+    for (int i = 0; i < s_cur.boxes.n; i++) {
+        const box_t* b = &s_cur.boxes.v[i];
+        if (b->page != s_page || !b->node) continue;
+        const int k = body_index(s_cur.tree, b->node);
+        if (k < 0) continue;
+        if (!top || b->r.y < top->r.y) {
+            top = b;
+            idx = k;
+        }
+    }
+    if (!top) return false;
+    *block = idx;
+    *offset = 0;
+    if (top->node->kind == TOS_TEXT && top->node->text) {
+        const lines_t* L = text_lines(&s_cur, top->node);
+        if (L && top->line0 > 0 && top->line0 < L->n) {
+            // UTF-8 字节换成 JS 字符串的下标（UTF-16）。/ UTF-8 bytes to a JS string index (UTF-16).
+            const unsigned char* p = (const unsigned char*)top->node->text;
+            int units = 0;
+            for (int j = 0; j < L->starts[top->line0]; j++)
+                if ((p[j] & 0xC0) != 0x80) units += p[j] >= 0xF0 ? 2 : 1;
+            *offset = units;
+        }
+    }
+    return true;
+}
 int tos_ui_pages(void) { return s_cur.pages; }
 int tos_ui_box_count(void) { return s_cur.boxes.n; }
 
@@ -2496,6 +2609,13 @@ boxes:
             s_read_x = x - b->r.x;
             s_read_y = y - b->r.y;
         }
+    }
+    // 页面开了点左右翻页：正文区里没点到能点的东西时，左边三分之一上一页、右边三分之一下一页（中间不翻）。/ A page
+    // with tap turning: a tap in the body that hits nothing tappable turns back in the left third and on in the right
+    // third (the middle does nothing).
+    if (!s_pressed_kind && !modal && s_cur.tree && s_cur.tree->tap_turn && s_cur.pages > 1 && y >= body_top() && y < body_bottom()) {
+        if (x < s_w / 3 && s_page > 0) s_pressed_kind = 3;
+        else if (x >= s_w - s_w / 3 && s_page + 1 < s_cur.pages) s_pressed_kind = 4;
     }
     if (!s_pressed_kind) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_mark_gray = false;

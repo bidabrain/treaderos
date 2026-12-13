@@ -111,6 +111,31 @@ const take = (page) => page.evaluate(() => {
   return d;
 });
 
+// 一页的文字，核对“接着读到哪页”用。/ A page's text, to check where reading resumes.
+export const pageKey = (lines) => lines.map((l) => l.text).join("\n");
+
+// 接着上一批读到一半的章（resume：已经读过的页、最后一页的文字）：已经在章首，不停顿地翻过读过的页，核对最后读过的那页
+// 对得上，再翻一页。返回翻页前这一章的地址和标题（翻这一页可能正好进了下一章，读的那边据此把这章收尾）；对不上返回 null。
+// Resume a chapter the last batch left half read (resume: the pages read and the last page's text): from the chapter
+// start, turn past the pages already read without resting, check the last one read matches, then turn once more.
+// Returns the chapter's address and title from before that turn (it may land in the next chapter, and the reader then
+// closes this one off); null when it does not match.
+export async function fastForward(page, resume) {
+  const url = page.url();
+  const title = await page.title();
+  let lines = toLines(await take(page));
+  for (let k = 1; k < resume.pages.length; k++) {
+    await page.keyboard.press("ArrowRight");
+    await settle(page, 300, 8000);
+    if (page.url() !== url || (await page.title()) !== title) return null;
+    lines = toLines(await take(page));
+  }
+  if (pageKey(lines) !== resume.last) return null;
+  await page.keyboard.press("ArrowRight");
+  await settle(page, 300, 8000);
+  return { url, title };
+}
+
 // 网页目录（已经在 DOM 里，不用打开）：每项的文字和有没有锁。/ The page's contents (already in the DOM, no need to
 // open it): each item's text and whether it carries a lock.
 const readCatalog = (page) => page.evaluate(() => [...document.querySelectorAll(".readerCatalog_list_item")].map((e) => ({
@@ -234,12 +259,32 @@ export function nextChapter(map, chapters, i, title) {
 async function jumpTo(page, book, chapters, index) {
   const k = book.map[index];
   if (k < 0) throw new Error(`网页目录里找不到“${chapters[index].title}”`);
-  await page.locator(".readerControls_item.catalog").click();
-  await sleep(1200);
-  const item = page.locator(".readerCatalog_list_item").nth(k);
-  await item.scrollIntoViewIfNeeded();
-  await take(page);
-  await item.click();
+  // 打不开、找不到时关掉目录等一会儿重开再试，最多三次。/ When the contents will not open or the item cannot be found,
+  // close the contents, wait and reopen, up to three tries.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (!(await page.locator(".readerCatalog_list_item").first().isVisible().catch(() => false))) {
+        await page.locator(".readerControls_item.catalog").click();
+      }
+      await sleep(1200 + attempt * 1500);
+      // 不用 Playwright 的滚动和点击：它们要等元素“停稳”，长书目录后面的项一直等不到。用网页自己的 scrollIntoView
+      // 滚到中间，再按它的位置用真的鼠标点。/ Not Playwright's scroll and click: they wait for the element to be
+      // "stable", which items far down a long book's contents never are. Scroll it to the middle with the page's own
+      // scrollIntoView, then click its position with the real mouse.
+      const item = page.locator(".readerCatalog_list_item").nth(k);
+      await item.evaluate((el) => el.scrollIntoView({ block: "center" }), null, { timeout: 15000 });
+      await sleep(800);
+      const box = await item.boundingBox({ timeout: 15000 });
+      if (!box) throw new Error("目录里这一项看不见");
+      await take(page);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      break;
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      await page.keyboard.press("Escape").catch(() => {});
+      await sleep(2000);
+    }
+  }
   await sleep(1500);
   await settle(page, 400, 15000);
 }
@@ -284,7 +329,7 @@ async function stayThere(page, book, chapters, spot) {
 // to return ({index, frac}, or null for nowhere), and resting there makes the page report the progress back to it.
 // Returns the whole chapters captured [{i, text}], why it stopped (end, locked or time), the chapter the page opened on
 // (origin) and where it went back to (back).
-export async function captureBatch(page, { link, chapters, from, maxMs = 60000, maxChapters = Infinity, pace = () => 0, cookies = [], back = null }) {
+export async function captureBatch(page, { link, chapters, from, maxMs = 60000, hardMs = Infinity, maxChapters = Infinity, pace = () => 0, cookies = [], back = null, resume = null, onPage = null }) {
   const t0 = Date.now();
   const book = await openBook(page, { link, chapters, cookies });
   const skip = skipMissing(book.map, from);
@@ -293,7 +338,20 @@ export async function captureBatch(page, { link, chapters, from, maxMs = 60000, 
   else if (lockedIn(book, skip.from)) r = { out: [], stop: "locked", index: skip.from };
   else {
     await jumpTo(page, book, chapters, skip.from);
-    r = await readPages(page, book, { chapters, from: skip.from, maxMs, maxChapters, pace, t0 });
+    // 上一批这章读到一半：翻过读过的页接着读；对不上（排版变了）就从章首重读。/ The last batch left this chapter half
+    // read: turn past the pages read and go on; if they do not match (the layout changed), read it again from the start.
+    let start = null;
+    let lost = false;
+    if (resume && resume.i === skip.from && resume.pages?.length) {
+      const at = await fastForward(page, resume);
+      if (at) start = { pages: resume.pages, ...at };
+      else {
+        lost = true;
+        await jumpTo(page, book, chapters, skip.from);
+      }
+    }
+    r = await readPages(page, book, { chapters, from: skip.from, maxMs, hardMs, maxChapters, pace, t0, tRead: Date.now(), start, onPage });
+    if (lost) r.lost = true;
   }
   r.out = [...skip.out, ...r.out];
   r.origin = book.at;
@@ -331,12 +389,20 @@ export async function addToShelf(page, { link, cookies = [] }) {
   return "added";
 }
 
-async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace, t0 }) {
+// hardMs：从开始读算起，一章读到一半也要停下（把读过的页交回去，下一批接着读），免得一章太长、整批超过浏览器的时限。
+// start：接着读的章已经读过的页，和这章的地址、标题。/ hardMs: counted from when reading starts, stop even mid-chapter
+// (handing back the pages read for the next batch to go on from), so one long chapter cannot push the batch past the
+// browser's limit. start: the pages already read in the chapter being resumed, with its address and title.
+// onPage(i, pages)：每读好一页告诉一声（这章到现在读过的所有页），宿主边读边把正文一段段交给设备；返回 false 就像时间到了
+// 一样停下（读过的页交回去）。/ onPage(i, pages): told after each page (all the chapter's pages so far), so the host can
+// hand the text to the device piece by piece while reading; returning false stops as if out of time (handing back the
+// pages read).
+async function readPages(page, book, { chapters, from, maxMs, hardMs = Infinity, maxChapters, pace, t0, tRead = t0, start = null, onPage = null }) {
   const out = [];
   let i = from;
-  let pages = [];
-  let url = page.url();
-  let title = await page.title();
+  let pages = start ? [...start.pages] : [];
+  let url = start ? start.url : page.url();
+  let title = start ? start.title : await page.title();
   const finish = () => {
     if (pages.length) out.push({ i, text: toParas(pages).join("\n") });
     pages = [];
@@ -373,6 +439,10 @@ async function readPages(page, book, { chapters, from, maxMs, maxChapters, pace,
       throw new Error(`第 ${i + 1} 章没有画出文字`);
     }
     pages.push(toLines(recs));
+    // 读到一半时间到了：这章读过的页交回去，下一批接着读。/ Out of time mid-chapter: hand back this chapter's pages
+    // read so far for the next batch to go on from.
+    const go = onPage ? (await onPage(i, pages)) !== false : true;
+    if (!go || Date.now() - tRead > hardMs) return { out, stop: "time", part: { i, pages, last: pageKey(pages[pages.length - 1]) } };
     const rest = pace();
     if (rest > 0) await sleep(rest);
     await page.keyboard.press("ArrowRight");

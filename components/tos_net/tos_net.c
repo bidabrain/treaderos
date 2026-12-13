@@ -69,7 +69,7 @@ static bool s_has_wifi, s_from_treader, s_online;
 static int s_scale;
 static char s_wallpaper[200];
 static char s_font[160];
-static int s_lock_idle = 2, s_lock_mode, s_text_depth;
+static int s_lock_idle = 2, s_lock_mode, s_text_depth, s_text_size = 1;
 static bool s_pickup;
 static tos_frontlight_config_t s_frontlight={false,50,50};
 // 时间与时区、今日塔罗（照 Treader）：自动校时默认开，时区默认第 0 个（北京、上海），塔罗默认关。/ Time and zone and the
@@ -141,7 +141,7 @@ void tos_net_reload(void) {
     bool has_wifi = false, from_treader = false;
     int scale = 0;
     char wallpaper[200] = "", font[160] = "";
-    int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0;
+    int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0, text_size = 1;
     bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false, bluetooth = false;
     bool smooth = true;
     int volume = 2;
@@ -179,6 +179,8 @@ void tos_net_reload(void) {
         pickup = pk && atoi(pk) == 1;
         const char* td = tos_json_find(cfg, "text_depth");
         if (td) text_depth = atoi(td) >= 0 && atoi(td) <= 2 ? atoi(td) : 0;
+        const char* tsz = tos_json_find(cfg, "text_size");
+        if (tsz) text_size = atoi(tsz) >= 0 && atoi(tsz) <= 3 ? atoi(tsz) : 1;
         const char* li = tos_json_find(cfg, "lock_idle");
         if (li) lock_idle = atoi(li);
         const char* lm = tos_json_find(cfg, "lock_mode");
@@ -220,6 +222,7 @@ void tos_net_reload(void) {
     s_lock_idle = lock_idle < 0 ? 0 : lock_idle;
     s_lock_mode = lock_mode;
     s_text_depth = text_depth;
+    s_text_size = text_size;
     s_pickup = pickup;
     s_frontlight=frontlight;
     s_time_auto = time_auto;
@@ -257,6 +260,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     bool wifi = false;
     int scale = 0;
     char wallpaper[200] = "", lang[8] = "", font[160] = "";
+    int text_size = -1;
     int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0, bluetooth = -1, smooth = -1;
     char* cfg = NULL;
     // 文件内容不合规（手改坏了、带 BOM、超长）照样宽松读、照样能改，写回前把原文件备份成 config.json.bak；只有读卡
@@ -291,6 +295,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         tos_json_get_str(cfg, "font", font, sizeof(font));
         const char* td = tos_json_find(cfg, "text_depth");
         if (td) text_depth = atoi(td);
+        const char* tsz = tos_json_find(cfg, "text_size");
+        if (tsz) text_size = atoi(tsz);
         const char* pk = tos_json_find(cfg, "pickup_wake");
         if (pk) pickup = atoi(pk) == 1;
         const char* li = tos_json_find(cfg, "lock_idle");
@@ -326,6 +332,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->lock_idle >= 0) lock_idle = c->lock_idle;
     if (c->lock_mode >= 0) lock_mode = c->lock_mode;
     if (c->text_depth > 0) text_depth = c->text_depth - 1;
+    if (c->text_size > 0 && c->text_size <= 4) text_size = c->text_size - 1;
     if (c->pickup > 0) pickup = c->pickup == 2;
     if (c->time_auto > 0) time_auto = c->time_auto == 2;
     if (c->tz > 0 && c->tz <= tos_time_zone_count()) tz = c->tz - 1;
@@ -364,6 +371,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (lock_idle >= 0) fprintf(f, ",\n  \"lock_idle\": %d", lock_idle);
         if (lock_mode >= 0) fprintf(f, ",\n  \"lock_mode\": %d", lock_mode);
         if (text_depth >= 0) fprintf(f, ",\n  \"text_depth\": %d", text_depth);
+        if (text_size >= 0) fprintf(f, ",\n  \"text_size\": %d", text_size);
         if (pickup >= 0) fprintf(f, ",\n  \"pickup_wake\": %d", pickup);
         if (time_auto >= 0) fprintf(f, ",\n  \"time_auto\": %d", time_auto);
         if (tz >= 0) fprintf(f, ",\n  \"tz\": %d", tz);
@@ -446,6 +454,7 @@ void tos_net_status(tos_net_status_t* out) {
     out->frontlight_brightness=s_frontlight.brightness;
     out->frontlight_warmth=s_frontlight.warmth;
     out->text_depth = s_text_depth;
+    out->text_size = s_text_size;
     out->time_auto = s_time_auto;
     out->tz = s_tz;
     out->tarot = s_tarot;

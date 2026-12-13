@@ -164,6 +164,10 @@ static const char* ax_host(const char* path) {
 // 微读用的宿主回答：一本下好的（停在没购买处）、一本在下；搜索结果、书的信息、加进队列。/ Host answers for WeRead
 // Web: one finished book (stopped at an unpurchased chapter) and one downloading; search results, book info, enqueue.
 static int s_wr_taken;
+// 在线看的假宿主：0 时什么章都还在下，1 时给第 12 章两段（请求体这里看不到，由测试切换）。/ The fake host for reading
+// online: 0 has every chapter still downloading, 1 gives chapter 12 in two pieces (the request body is not visible
+// here, so the test switches it).
+static int s_wr_seg_ready;
 static const char* wr_host(const char* path) {
     static char buf[1024];
     if (strstr(path, "/call/jobList")) {
@@ -198,10 +202,44 @@ static const char* wr_host(const char* path) {
     if (strstr(path, "/call/bookExtra"))
         return "{\"result\":{\"owned\":{\"upto\":12,\"total\":36},\"progress\":{\"index\":7,\"title\":\"第八章 叶文洁\",\"pct\":22,\"within\":0.3,"
                "\"offset\":900,\"t\":1765000000000},\"similar\":[{\"bookId\":\"5005\",\"title\":\"球状闪电\",\"author\":\"刘慈欣\",\"paid\":true}]}}";
+    // 在线看：第 12 章宿主给两段（第二段是这章最后一段），后面的还在下；别的章都还在下。/ Reading online: the host
+    // gives chapter 12 in two pieces (the second its last), the rest still downloading; every other chapter too.
+    if (strstr(path, "/call/segments")) {
+        static char seg[16384];
+        const char* job = "\"job\":{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"state\":\"running\",\"done\":6,"
+                          "\"total\":36,\"upto\":36,\"stopAt\":\"\",\"error\":\"\",\"full\":false,\"at\":10,\"blob\":null}";
+        if (!s_wr_seg_ready) {
+            snprintf(seg, sizeof(seg), "{\"result\":{\"items\":[],\"pending\":true,\"locked\":-1,\"end\":false,\"total\":36,%s}}", job);
+            return seg;
+        }
+        static const char* PARA = "汪淼觉得，来找他的这四个人是一个奇怪的组合：两名警察和两名军人，如果那两个军人是武警还算正常，但这是两名陆军军官。";
+        int n = snprintf(seg, sizeof(seg), "{\"result\":{\"items\":[");
+        for (int k = 0; k < 2; k++) {
+            n += snprintf(seg + n, sizeof(seg) - n, "%s{\"ch\":11,\"k\":%d,\"last\":%s,%s\"text\":\"", k ? "," : "", k, k ? "true" : "false",
+                          k ? "" : "\"title\":\"第12章 宇宙闪烁\",\"words\":9000,");
+            for (int i = 0; i < 12; i++) n += snprintf(seg + n, sizeof(seg) - n, "%s第%d段。%s", i ? "\\n" : "", k * 12 + i + 1, PARA);
+            n += snprintf(seg + n, sizeof(seg) - n, "\"}");
+        }
+        snprintf(seg + n, sizeof(seg) - n, "],\"pending\":true,\"locked\":-1,\"end\":false,\"total\":36,%s}}", job);
+        return seg;
+    }
+    // 选章节看：36 章，第 1–3、8–10 章宿主上下好了，第 13 章起没有购买；宿主正在下第 12 章。/ Picking a chapter: 36
+    // chapters, 1-3 and 8-10 done on the host, unpurchased from 13; the host is fetching chapter 12.
+    if (strstr(path, "/call/chapters") || strstr(path, "/call/want")) {
+        static const char* NAMES[] = {"科学边界", "台球", "射手和农场主", "三体", "叶文洁", "宇宙闪烁"};
+        static char big[4096];
+        int n = snprintf(big, sizeof(big), "{\"result\":{\"total\":36,\"have\":\"111000011100xxxxxxxxxxxxxxxxxxxxxxxx\",\"rev\":6,"
+                         "\"job\":{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"state\":\"running\",\"done\":6,"
+                         "\"total\":36,\"upto\":36,\"stopAt\":\"\",\"error\":\"\",\"full\":false,\"at\":11,\"blob\":null},\"titles\":[");
+        for (int i = 0; i < 36; i++) n += snprintf(big + n, sizeof(big) - n, "%s\"第%d章 %s\"", i ? "," : "", i + 1, NAMES[i % 6]);
+        snprintf(big + n, sizeof(big) - n, "]}}");
+        return big;
+    }
     if (strstr(path, "/call/book"))
         return "{\"result\":{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"intro\":\"文化大革命如火如荼进行的同时，军方探寻外星文明的绝秘计划取得了突破性进展。\","
                "\"chapters\":36,\"free\":3,\"words\":210000,\"signedIn\":false,\"api\":true,\"owned\":{\"upto\":12,\"total\":36},"
-               "\"progress\":{\"index\":7,\"title\":\"第八章 叶文洁\",\"pct\":22,\"within\":0.3,\"offset\":900,\"t\":1765000000000},\"job\":null}}";
+               "\"progress\":{\"index\":7,\"title\":\"第八章 叶文洁\",\"pct\":22,\"within\":0.3,\"offset\":900,\"t\":1765000000000},\"job\":null,"
+               "\"online\":true}}";
     if (strstr(path, "/call/enqueue"))
         return "{\"result\":{\"job\":{\"bookId\":\"3003\",\"title\":\"三体\",\"author\":\"刘慈欣\",\"state\":\"queued\",\"done\":0,\"total\":0,"
                "\"upto\":0,\"stopAt\":\"\",\"error\":\"\",\"blob\":null}}}";
@@ -1675,6 +1713,16 @@ int main(int argc, char** argv) {
     }
     tap_text("标准");
     check("text depth back to standard", tos_ui_text_depth() == 0 && ttf_base_weight() == 500);
+    // 正文字号：点“小”马上生效、存进设置，再点“中”回来。/ Body text size: "小" applies at once and is saved; "中"
+    // goes back.
+    tap_text("小");
+    {
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        check("body text size applies and is saved", tos_ui_body_size() == 0 && ns.text_size == 0);
+    }
+    tap_text("中");
+    check("body text size back to medium", tos_ui_body_size() == TOS_BODY_SIZE_DEFAULT);
     // 字体页：选内置存成 "builtin"，再点“自动”清回没选过。/ The font page: picking built-in saves "builtin";
     // Automatic clears it back to never picked.
     tap_find("字体");
@@ -2286,6 +2334,7 @@ int main(int argc, char** argv) {
         put_inbox("weread.web-current.tpk");
         launcher();
         g_net_answer = wr_host;
+        tos_js_set_info("0.0.36", "");   // 在线看的字号、行距按钮要 0.0.36 / The reader's size and spacing need 0.0.36
         open_app("weread.web");
         settle_net();
         check("weread.web opens", on("weread.web"));
@@ -2379,7 +2428,77 @@ int main(int argc, char** argv) {
         check("with an API Key it shows purchases and WeRead's progress", tos_ui_has_text("到第 12 章") && tos_ui_has_text("读到：第八章 叶文洁"));
         check("similar books show under the details", tos_ui_has_text("相似的书") && find_any("球状闪电"));
         check("adding to the WeRead shelf needs the QR sign-in", find_any("加入微信读书书架") && tos_ui_has_text("加入书架要先扫码登录（在线书架底下）。"));
-        tap_text("下载（宿主下好后取回）");
+        // 在线看：目录翻到上次读的地方附近，标出宿主上下好的、没购买的；点一章在微读自己的页面里读，还没下的显示正在下。
+        // Reading online: the contents open near the last read spot and mark the chapters done on the host and the
+        // unpurchased ones; a chapter is read in the app's own page, one not fetched yet says it is downloading.
+        check("the book offers reading online and the whole book", find_any("选章节在线看") && find_any("全本下载"));
+        tap_text("选章节在线看");
+        settle_net();
+        shot("wrweb_toc");
+        check("the contents say how much is done", tos_ui_has_text("宿主上已下好 6/36 章。点一章在线看：没下的章宿主边下边给，开头一段好了就能读，一直往后翻。"));
+        check("the contents open near the last read chapter", !find_any("第1章 科学边界") && find_any("第5章 叶文洁") && find_any("前面的章"));
+        check("the contents mark the last read, done and unpurchased chapters", tos_ui_has_text("上次读到 · 已下好") && tos_ui_has_text("没有购买"));
+        tap_text("第11章 叶文洁");
+        for (int k = 0; k < 3; k++) settle_net();
+        shot("wrweb_wait");
+        check("a chapter not fetched yet says it is downloading", tos_ui_has_text("正在下第 11 章…") && tos_ui_has_text("在线看：正在下第 11 章"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from reading returns to the book", find_any("选章节在线看"));
+        tap_text("选章节在线看");
+        settle_net();
+        s_wr_seg_ready = 1;
+        tap_text("第12章 宇宙闪烁");
+        for (int k = 0; k < 3; k++) settle_net();
+        shot("wrweb_read");
+        check("reading online shows the chapter title and its text in the app's page", tos_ui_has_text("第12章 宇宙闪烁") && tos_ui_has_text("第1段。") && find_any("目录"));
+        {
+            // 新固件：底栏调字号、行距，只改这一页；点右边翻页。/ New firmware: the dock sets size and spacing for this
+            // page only; a tap on the right turns the page.
+            const int pages0 = tos_ui_pages(), sys0 = tos_ui_body_size();
+            check("the online reader offers size and spacing", find_any("A+") && find_any("A-") && find_any("行距适中"));
+            tap_text("A+");
+            tap_text("A+");
+            pump();
+            shot("wrweb_read_big");
+            check("a bigger size lays the text out on more pages, without touching the system size",
+                  tos_ui_pages() > pages0 && tos_ui_body_size() == sys0 && tos_ui_has_text("第1段。"));
+            tap_text("行距适中");
+            pump();
+            check("the spacing goes to the next level", find_any("行距宽松"));
+            if (tos_ui_pages() > 1) {
+                tos_present_t out;
+                tos_ui_press(W - 40, H / 2);
+                tos_ui_release(true, &out);
+                check("a tap on the right turns the page", tos_ui_page() == 1);
+            }
+            tap_text("A-");
+            tap_text("A-");
+            tap_text("行距宽松");
+            tap_text("行距很宽");
+            tap_text("行距紧凑");   // 档位转一圈：很宽之后是紧凑 / The levels cycle: tight comes after very loose
+            pump();
+            check("size and spacing go back", find_any("行距适中"));
+            // 换字号后从读到的段落开头重开，前面的照样能往回翻到章首。/ After a size change it reopens at the paragraph
+            // being read, and what is before can still be turned back to, up to the chapter's start.
+            // 翻到后面一页再调大字号：从读到的段落重开（不在第一页），前面的照样能翻回去。/ On a later page, a bigger
+            // size reopens at the paragraph being read (not page one), and what is before can still be turned back to.
+            {
+                tos_present_t out;
+                tos_ui_press(W - 40, H / 2);
+                tos_ui_release(true, &out);
+            }
+            tap_text("A+");
+            const int at = tos_ui_page();
+            while (tos_ui_page() > 0) tos_ui_turn(-1);
+            check("reopened at the reading spot with the start of the chapter still reachable", at >= 1 && tos_ui_has_text("第1段。"));
+            tap_text("A-");
+        }
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("the book now offers going on with online reading", find_any("接着在线看（第 12 章）"));
+        find_any("全本下载");
+        tap_text("全本下载");
         settle_net();
         check("downloading shows the host's queue", tos_ui_has_text("宿主排队中") && find_any("暂停") && find_any("取消下载"));
         tos_js_event((tos_event_t){TOS_H_BACK, 0});

@@ -311,6 +311,77 @@ static void scenes(void) {
     expect("no change", commit(TOS_COMMIT_UPDATE), TOS_REFRESH_NONE);
 }
 
+// 页面自己的正文设置（固件 0.0.36 起）：正文字号、行距档位、系统正文字号都改变排版；点正文左右两边翻页，中间和
+// 没开的页面不翻。/ The page's own body text settings (firmware 0.0.36+): the text size, the line spacing level and the
+// system body size all change the layout; tapping the body's left or right side turns pages, the middle and pages
+// without it do not.
+static tos_tree_t* reading_page(bool tap, int step, int lead) {
+    tos_tree_t* t = tos_tree_new();
+    tos_node_t* page = tos_add(t, NULL, TOS_PAGE, "在线看");
+    page->flags |= TOS_F_BACK;
+    static char text[48000];
+    if (!text[0]) {
+        for (int i = 0; i < 120; i++) {
+            char para[400];
+            snprintf(para, sizeof(para), "%s　　第%d段。汪淼觉得，来找他的这四个人是一个奇怪的组合：两名警察和两名军人，如果那两个军人是武警还算正常，但这是两名陆军军官。",
+                     i ? "\n" : "", i + 1);
+            strcat(text, para);
+        }
+    }
+    tos_add(t, page, TOS_TEXT, text);
+    tos_tree_page_opts(t, tap, step, lead);
+    return t;
+}
+
+static void page_text_opts(void) {
+    tos_ui_commit(reading_page(false, 0, 0), TOS_COMMIT_NAV);
+    const int base = tos_ui_pages();
+    if (tos_ui_scale() == 100) shot("text_size_default");
+    tos_ui_commit(reading_page(false, 2, 0), TOS_COMMIT_UPDATE);
+    const int bigger = tos_ui_pages();
+    if (tos_ui_scale() == 100) shot("text_size_plus2");
+    tos_ui_commit(reading_page(false, 0, 4), TOS_COMMIT_UPDATE);
+    const int looser = tos_ui_pages();
+    if (tos_ui_scale() == 100) shot("text_lead_loose");
+    tos_ui_commit(reading_page(false, 0, 1), TOS_COMMIT_UPDATE);
+    const int tighter = tos_ui_pages();
+    tos_ui_set_body_size(3);
+    tos_ui_commit(reading_page(false, 0, 0), TOS_COMMIT_UPDATE);
+    const int system_big = tos_ui_pages();
+    tos_ui_set_body_size(TOS_BODY_SIZE_DEFAULT);
+    if (!(bigger > base && looser > base && tighter < base && system_big > base)) {
+        printf("CHECK %3d%% text options: pages %d, +2 %d, loose %d, tight %d, system large %d\n", tos_ui_scale(), base, bigger,
+               looser, tighter, system_big);
+        s_bad++;
+    }
+    // 点左右翻页。/ Tap turning.
+    tos_ui_commit(reading_page(true, 0, 0), TOS_COMMIT_NAV);
+    tos_present_t out;
+    const int y = H / 2;
+    tos_ui_press(W - 40, y);
+    tos_event_t ev = tos_ui_release(true, &out);
+    const bool right = tos_ui_page() == 1 && ev.handler == TOS_H_PAGE && out.mode != TOS_REFRESH_NONE;
+    tos_ui_press(W / 2, y);
+    ev = tos_ui_release(true, &out);
+    const bool middle = tos_ui_page() == 1 && ev.handler == TOS_H_NONE;
+    tos_ui_press(40, y);
+    ev = tos_ui_release(true, &out);
+    const bool left = tos_ui_page() == 0 && ev.handler == TOS_H_PAGE;
+    // 第一页再点左边：翻不动，什么也不发生。/ Left again on page one: nothing to turn to, nothing happens.
+    tos_ui_press(40, y);
+    ev = tos_ui_release(true, &out);
+    const bool first = tos_ui_page() == 0 && ev.handler == TOS_H_NONE;
+    // 没开的页面点右边不翻。/ A page without it does not turn on a right tap.
+    tos_ui_commit(reading_page(false, 0, 0), TOS_COMMIT_NAV);
+    tos_ui_press(W - 40, y);
+    ev = tos_ui_release(true, &out);
+    const bool off = tos_ui_page() == 0 && ev.handler == TOS_H_NONE;
+    if (!(right && middle && left && first && off)) {
+        printf("CHECK %3d%% tap turning: right %d middle %d left %d first %d off %d\n", tos_ui_scale(), right, middle, left, first, off);
+        s_bad++;
+    }
+}
+
 // 内置图标画成网页用的 PNG（应用商店页用）：每个图形一张 size×size，灰度加透明，图块外面透明。
 // TOS_ICONS=<目录> build/render-obj/render 只做这件事（先跑一遍 run.sh 编好）。
 // Built-in icons as PNGs for the web (the app store page): one size x size picture per pictogram, gray plus alpha,
@@ -388,6 +459,7 @@ int main(int argc, char** argv) {
         tos_ui_set_scale(scales[i]);
         dock_labels();
         scenes();
+        page_text_opts();
     }
     printf("%d shots, %d need a look\n", s_shots, s_bad);
     return s_bad ? 1 : 0;

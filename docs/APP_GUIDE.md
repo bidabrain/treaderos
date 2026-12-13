@@ -257,12 +257,34 @@ ui.render({
 
 `opts.keepPage` 让系统记住这个页面停在第几页：离开（点进详情、打开阅读页）再回来时翻回那一页，不跳回第一页。写 `true` 按标题记，写字符串按这个名字记（同一个标题下有几个分段时用，比如 `"list-" + seg`）。记下的页码在应用重新打开时清空。
 
+页面自己的阅读设置（固件 0.0.36 起，每次 `ui.render` 各管各的，不写就是系统默认，不影响别的页面和别的应用）：
+
+```js
+ui.render(page, {
+  keepPage: "read",
+  tapTurn: true,                  // 点正文左边三分之一上一页、右边三分之一下一页（中间不翻）；按钮、行这些能点的照常是点它们
+  text: { size: 1, lead: 3 },     // 这一页的 text 积木：size 比系统“正文字号”大几档（-3～12，一档 4 像素，0 跟系统）；
+                                  // lead 行距档位：0 默认（1.5 倍），1 紧凑、2 适中（1.5 倍）、3 宽松、4 很宽
+  openAt: 5,                      // 第一次显示时（这个 keepPage 名字还没记过页码）翻到 body[5] 所在的页，前面的照样能往回翻
+});
+ui.page();   // → {page, pages, at: {block, offset}}：at 是这一页最上面是 body 第几块、从这一块文字的第几个字开始
+```
+
+- `openAt`：body 的下标（从 0 数，和你传的 `body` 数组对得上；类型写错、固件不认的积木会被跳过，下标就错开了）。只在这个页面**第一次显示**时起作用：`keepPage` 换了个新名字、或者没写 `keepPage` 的整页换新时；同一个名字接着重画（往后面接内容、刷新）照旧停在原来那页，不会被拉回去。
+- `ui.page().at`：`block` 是这一页最上面那块的 body 下标；`offset` 是这一页从那块文字的第几个字开始（JS 字符串下标，只有 `text` 积木会大于 0，其他积木是 0）。页面没有正文时没有 `at`。
+
+`openAt` 和 `ui.page().at` 配着用，就能做“从上次读到的地方打开、前面还能往回翻”的阅读页，做法见 7.1。
+
+`text` 只管 `text` 积木（正文段落），按钮、标题、行这些不变（它们跟着系统的显示大小）。系统设置 › 显示 › 正文字号（小、中、大、特大）对所有应用的 `text` 积木都生效，页面的 `size` 在它上面再加减；`os.display.textSize()` 读系统这一档（0～3，1 是标准，哪个应用都能调）。换了字号、行距后分页跟着变，原来的页码对不上：用 `at` 记下读到的字，换个 `keepPage` 名字、`openAt` 指到那个段落重开（见 7.1）。
+
+老固件不认 `tapTurn`、`text`、`openAt`，照常显示（从第一页开始），`ui.page()` 也没有 `at`；要放调字号的按钮、或者靠 `openAt` 才能往回翻的写法，先用 `os.info().version` 判断是不是 0.0.36 起。
+
 ### 3.2 积木
 
 | 积木 | 属性 | 说明 |
 | --- | --- | --- |
 | `section` | `text` | 灰色小标题 |
-| `text` | `text` | 正文段落，自动折行、跨页 |
+| `text` | `text`、`style` | 正文段落，自动折行、跨页。`style: "heading"`（固件 0.0.36 起）当章名、小节名：粗体、正文的 1.3 倍、跟着正文字号和页面的 `text.size` 走，不会单独落在页底；老固件当普通正文画。一个页面最多 32 块 `text`（0.0.36 以前是 16 块），多了的不画 |
 | `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边黑色图形（照官方配色的图标画成它的小图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
 | `button` | `text`、`primary`、`disabled`、`onTap` | 按钮，`primary` 是实心 |
 | `toggle` | `text`、`value`、`onChange(v)` | 开关行 |
@@ -578,7 +600,7 @@ Bluetooth (firmware after 0.0.26): remotes and page turners belong to the system
 pages like a swipe, with no app code. Apps can only read the state through `os.bt.supported()`, `os.bt.state()` and
 `os.bt.bonds()`; the rest is for Settings and launcher only. Older firmware has no `os.bt`, so check `os.bt &&`.
 
-`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。例外：`os.display.scale()` 只读，哪个应用都能调，返回显示大小 `100`、`115` 或 `130`；画布不跟显示大小缩放，应用可以按它挑画布尺寸，好和按钮排在一页里（见 `apps/tools.tvremote`）。
+`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。例外：`os.display.scale()`、`os.display.textSize()`（0.0.36 起）只读，哪个应用都能调，返回显示大小 `100`、`115` 或 `130`；画布不跟显示大小缩放，应用可以按它挑画布尺寸，好和按钮排在一页里（见 `apps/tools.tvremote`）。
 
 前光为可选新增能力：`os.frontlight.get()` 返回 `{available, enabled, brightness, warmth}`，亮度和暖色比例均为 0..100。
 只有桌面能调用 `os.frontlight.set({enabled?, brightness?, warmth?})`；省略字段保留原值，成功返回 true，
@@ -972,7 +994,61 @@ data/                        ← compose 里挂进容器的 /data
 - **按时拉内容**：放进 `schedule`，间隔、开关、睡眠时段做成设置项让用户改；设备上的“刷新”只是立刻多拉一次。
 - **内容流列表**：用 `post` 卡片。缩略图让宿主裁好转灰度（`ctx.image.gray`，`fit: "cover"`；左边封面 300×400，正文下面的图 480×310），设备后台取、存进打包缓存 `data:thumbs.pack#<id>`（见 3.6，不要一张一个文件），每取到一批重画一次。固件有 `remote.unpack` 时一批 8 张：`server.js` 的 `thumbs({items})` 三路同时取图、打成一个 zip 存成十分钟的短期 blob（`ctx.blob.put(zip, type, {ttl: 600})`，宿主到期自己删，设备不用再来说一声），设备 `remote.unpack` 一次存完，先取眼前这一页附近的（`ui.page()`）；老固件退回一张张 `thumb` / `thumbDone`。**缩略图在定时拉取时就做好**（这时图片地址还新鲜，有的网站的图片地址几天后就失效），存成 `ctx.files` 里的 `thumbs/<id>.jpg`，跟着条目一起删；设备要时直接打包给它，不用现去下载，没做到的再现做并存下。完整写法见 `apps/xhs.notes`。点开一条照样用 `tabs` 分“图片 N | 正文 | 评论 N”，评论用 `post` 加 `avatar: false`。
 - **多端同步**（设备、手机、面板都能改同一批数据时）：宿主是正本，每条改动发一个递增的序号；各端存着自己同步到哪个序号，调 `list({since})` 只取之后的。删除不能直接没了，要留一条删除记录（id 加序号），留一段时间（收据夹 180 天），各端先应用删除再应用新数据；某一端太久没同步、删除记录已经清掉了，就回 `reset` 让它整个重取。收藏这类标记也存在宿主上，各端读同一份；离线时点的先排队，联网再交。缓存各端自己管（设备卡小、手机大，上限不一样），但都按“最久没看的先删、收藏的不删”。完整写法见 `apps/tools.receipts`。
+- **边读边拉的长内容**：见 7.1。
 - **关注列表、登录**：放在宿主面板页（5.2），列表存在 `ctx.kv`；用 WebDAV 备份的写法见 `apps/xhs.notes/dav.js`（小红书、微博的备份文件和 Treader 同名同格式，能互相恢复）。
+
+### 7.1 边读边拉的长内容（自己的阅读页）/ Long content fetched while reading
+
+内容是**一个完整的文件**（书、整篇文章、漫画）就用系统阅读器 `ui.read`：翻页、进度、字号它都管好了。内容要**一段段从宿主拉、边读边往后接**（宿主的浏览器正在一页页抓、总长不知道、一次给不完）时，系统阅读器接不了，就用 `ui.render` 自己画阅读页。固件 0.0.36 起有一套积木专门给这种页面用：
+
+| 要做的 | 用什么 |
+| --- | --- |
+| 点左右翻页 | `opts.tapTurn: true` |
+| 这一页的字号、行距（只管这一页，不改系统） | `opts.text: {size, lead}` |
+| 从读到的地方打开，前面还能往回翻 | `opts.openAt` + 新的 `keepPage` 名字 |
+| 准确知道读到哪个字（记进度、换字号后回到原处） | `ui.page().at` |
+| 章名（大一号的粗体，跟着字号走） | `{type: "text", style: "heading"}` |
+| 往后接内容时停在原来那页 | 同一个 `keepPage` 名字接着 `ui.render` |
+
+做法：
+
+1. **窗口**：页面里放的是一个“窗口”——读到的地方前面一点（往回翻用，几千字就够）加后面一些（往后读用，多些）。整页正文控制在三四万字以内，排版快。内容按段（几千字一段）存在打包缓存里（`data:<名字>.pack#<键>`，见 3.6），窗口从缓存里拼。
+2. **打开**：把读到的那段在**段落开头**处切成两块 `text`，前一块放前面的文字，`openAt` 指后一块；`keepPage` 用一个新名字（比如 `"rd-" + win`，每开一次新窗口 `win` 加一）。这一页就从读到的段落开始，往回翻能看到前面那块。
+3. **往后接**：每秒看一次 `ui.page()`，快到最后几页时把下一段接在后面，用**同一个** `keepPage` 名字重画，停在原处；缓存里没有就向宿主要（一次一个请求，宿主还没下好就过几秒再问）。
+4. **记进度**：`ui.page().at` 的 `block` 对回你记下的“这块是哪一段从第几个字起”，加上 `offset` 就是读到的字。自己给段落加了缩进之类的，换算时减掉。进度随时存，不要只在离开时存。
+5. **窗口太长了、换了字号行距**：按第 2 步在读到的地方重开一个窗口（新 `keepPage` 名字），前面的段只留一点。
+
+```js
+// 窗口：segs 是拼进来的段，head 是读到的那段，cut 是读到的段落在那段里的开头。/ The window: segs are the pieces
+// in it, head the piece being read, cut the start of the paragraph being read within it.
+let blocks = [];   // body 下标 → 哪一段、从第几个字起 / Body index → which piece, from which character
+function readPage() {
+  const body = [];
+  blocks = [];
+  let openAt = -1;
+  const block = (j, from, to) => {
+    blocks[body.length] = { j, from };
+    body.push({ type: "text", text: segs[j].text.slice(from, to) });
+  };
+  segs.forEach((seg, j) => {
+    if (j === head && cut > 0) {
+      block(j, 0, cut - 1);        // 读到的段落前面 / Before the paragraph being read
+      openAt = body.length;
+      block(j, cut);               // 从读到的段落起 / From the paragraph being read
+    } else {
+      if (j === head) openAt = body.length;
+      block(j, 0);
+    }
+  });
+  ui.render({ title, back: true, body }, { keepPage: "rd-" + win, openAt, tapTurn: true, text: { size, lead } });
+}
+// 读到哪：/ Where the reader is:
+const at = ui.page().at;
+const m = at && blocks[at.block];
+const spot = m && { seg: segs[m.j], off: m.from + at.offset };
+```
+
+完整写法（向宿主一段段要、前后各备多少、换字号、老固件退回只从读到的段落显示）见 `apps/weread.web` 的在线看（`app.js` 里的 `placeAt`、`where`、`tick`、`readPage`，宿主那边是 `server.js` 的 `segments`）。
 
 ---
 
