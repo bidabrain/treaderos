@@ -729,8 +729,9 @@ static void lock_and_sleep(void) {
         tos_crash_note_stage("light sleep");
         // 蓝牙睡前停、醒后按设置恢复。/ Bluetooth stops before sleeping and comes back per Settings on waking.
         tos_bt_suspend();
-        tos_board_light_sleep(ns.pickup_wake, tos_internal_call);
-        tos_crash_note_wake();
+        // 没睡成（睡前准备失败、醒着等的按键）不算一次浅睡醒来。/ A sleep that never happened (preparation failed,
+        // the key was awaited awake) is not counted as a light-sleep wake.
+        if (tos_board_light_sleep(ns.pickup_wake, tos_internal_call) != TOS_WAKE_NONE) tos_crash_note_wake();
         tos_bt_resume();
     }
     tos_crash_note_stage("wake redraw");

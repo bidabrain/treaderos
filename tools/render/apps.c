@@ -1675,6 +1675,24 @@ int main(int argc, char** argv) {
     }
     tap_text("标准");
     check("text depth back to standard", tos_ui_text_depth() == 0 && ttf_base_weight() == 500);
+    // 字体页：选内置存成 "builtin"，再点“自动”清回没选过。/ The font page: picking built-in saves "builtin";
+    // Automatic clears it back to never picked.
+    tap_find("字体");
+    {
+        int fx, fy;
+        check("font page opens", tos_ui_find_text("自动（fonts 里排第一的）", &fx, &fy));
+    }
+    shot("launcher_settings_font");
+    {
+        tos_net_status_t ns;
+        tap_text("内置（源样圆体）");
+        tos_net_status(&ns);
+        check("picking the built-in font saves builtin", !strcmp(ns.font, "builtin"));
+        tap_text("自动（fonts 里排第一的）");
+        tos_net_status(&ns);
+        check("Automatic goes back to never picked", ns.font[0] == 0);
+    }
+    tap_xy(40, 50);   // 返回 / Back
     tap_text("大");
     check("display size changes to 115%", tos_ui_scale() == 115);
     shot("launcher_settings_large");

@@ -2913,11 +2913,11 @@ static JSValue js_display_set_smooth(JSContext* c, JSValueConst t, int argc, JSV
 }
 
 // os.display.fonts() → [{name, path}]：卡上 fonts/ 里的字体；os.display.font() → {picked, current}：设置里选的
-// （"" 没选过，"builtin" 内置，否则路径）和现在用的（"builtin" 或路径）；os.display.setFont("builtin" | 路径) 存进
-// config.json，重启生效，只有桌面能改。（固件 0.0.35 起）/ os.display.fonts() → [{name, path}]: the fonts in fonts/
+// （"" 没选过，"builtin" 内置，否则路径）和现在用的（"builtin" 或路径）；os.display.setFont("builtin" | 路径 | "") 存进
+// config.json（"" 回到没选过），重启生效，只有桌面能改。（固件 0.0.35 起）/ os.display.fonts() → [{name, path}]: the fonts in fonts/
 // on the card; os.display.font() → {picked, current}: the one picked in Settings ("" never, "builtin", or a path) and
-// the one in use ("builtin" or a path); os.display.setFont("builtin" | path) saves to config.json and applies on
-// restart, launcher only. (Firmware 0.0.35+)
+// the one in use ("builtin" or a path); os.display.setFont("builtin" | path | "") saves to config.json ("" goes back
+// to never picked) and applies on restart, launcher only. (Firmware 0.0.35+)
 static JSValue js_display_fonts(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     const int n = ttf_font_scan();
     JSValue arr = JS_NewArray(c);
@@ -2945,8 +2945,9 @@ static JSValue js_display_set_font(JSContext* c, JSValueConst t, int argc, JSVal
     if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
     const char* v = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
     if (!v) return JS_EXCEPTION;
-    // 只认内置或 fonts/ 里扫得到的字体。/ Only the built-in one or a font the fonts/ scan finds.
-    bool ok = !strcmp(v, TTF_FONT_BUILTIN);
+    // 只认空（自动，回到没选过）、内置或 fonts/ 里扫得到的字体。/ Only empty (automatic: back to never picked), the
+    // built-in one or a font the fonts/ scan finds.
+    bool ok = !v[0] || !strcmp(v, TTF_FONT_BUILTIN);
     for (int i = 0, n = ok ? 0 : ttf_font_scan(); i < n && !ok; i++) {
         const ttf_font_item_t* it = ttf_font_item(i);
         ok = it && !strcmp(it->path, v);

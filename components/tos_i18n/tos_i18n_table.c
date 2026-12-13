@@ -747,6 +747,7 @@ const tos_i18n_entry_t TOS_I18N_TABLE[] = {
     {"自信让你闪闪发光。", {"Confidence makes you shine.", "自信があなたを輝かせます。", "자신감이 당신을 빛나게 해요."}},
     {"自动校时", {"Set time automatically", "時刻を自動設定", "자동 시간 설정"}},
     {"自动校时开着时，设备每次联网都会顺便对一次时，按上面的时区显示。关掉后只用手动设置的时间。时间存在板上的时钟里，断电也继续走。", {"With automatic time on, the device syncs the clock each time it goes online and shows it in the time zone above. When off, only the manually set time is used. The time is kept in the onboard clock and keeps running without power.", "自動設定がオンのとき、ネットに接続するたびに時刻を合わせ、上のタイムゾーンで表示します。オフにすると手動で設定した時刻だけを使います。時刻は本体の時計に保存され、電源が切れても進み続けます。", "자동 시간 설정이 켜져 있으면 인터넷에 연결될 때마다 시간을 맞추고 위의 시간대로 표시해요. 끄면 직접 설정한 시간만 써요. 시간은 기기 내장 시계에 저장되어 전원이 꺼져도 계속 흘러가요."}},
+    {"自动（fonts 里排第一的）", {"Automatic (first in fonts)", "自動（fonts の先頭）", "자동 (fonts의 첫 번째)"}},
     {"节制", {"Temperance", "節制", "절제"}},
     {"节奏太乱，需要找回平衡。", {"Your pace is off. Find your balance again.", "リズムが乱れています。バランスを取り戻しましょう。", "리듬이 흐트러졌어요. 균형을 되찾아요."}},
     {"芝加哥", {"Chicago", "シカゴ", "시카고"}},
@@ -883,4 +884,4 @@ const tos_i18n_entry_t TOS_I18N_TABLE[] = {
     {"，渐进式 JPEG", {", progressive JPEG", "、プログレッシブJPEG", ", 프로그레시브 JPEG"}},
     {"；{names} 要先更新固件才能装", {"; {names} need a firmware update first", "。{names} はファームウェアの更新が必要です", "; {names}은(는) 펌웨어를 먼저 업데이트해야 해요"}},
 };
-const int TOS_I18N_COUNT = 872;
+const int TOS_I18N_COUNT = 873;

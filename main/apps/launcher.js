@@ -1184,15 +1184,25 @@ function fontName(path) {
   return String(path).split("/").pop().replace(/\.ttf$/i, "");
 }
 
+// 选了“自动”、重启后会换字体时为真（“自动”存成空，fontChoice 看不出来）。/ True after picking Automatic when a
+// restart will change the font (Automatic is saved as empty, which fontChoice cannot tell apart).
+let fontAutoRestart = false;
+
 function fontPage() {
   const f = fontChoice();
-  const body = [{ type: "row", text: t("内置（源样圆体）"), check: f.want === "builtin", onTap() { pickFont("builtin"); } }];
+  const picked = os.display.font().picked;
   const list = os.display.fonts();
-  list.forEach((x) => body.push({ type: "row", text: x.name, check: f.want === x.path, onTap() { pickFont(x.path); } }));
+  // 自动：回到没选过，用 fonts 里排第一的，没有就用内置。/ Automatic: back to never picked, the first font in
+  // fonts/, or the built-in one when there is none.
+  const body = [
+    { type: "row", text: t("自动（fonts 里排第一的）"), check: !picked, onTap() { pickFont(""); } },
+    { type: "row", text: t("内置（源样圆体）"), check: picked === "builtin", onTap() { pickFont("builtin"); } },
+  ];
+  list.forEach((x) => body.push({ type: "row", text: x.name, check: picked === x.path, onTap() { pickFont(x.path); } }));
   if (!list.length) body.push({ type: "text", text: t("TF 卡的 fonts 文件夹里还没有字体。") });
   if (note) body.push({ type: "text", text: note });
   body.push({ type: "text", text: t("想用自己的字体：把 .ttf 文件放进 TF 卡的 fonts 文件夹，再回到这里选。") });
-  if (f.want !== f.current) {
+  if (f.want !== f.current || (!picked && fontAutoRestart)) {
     body.push({ type: "text", text: t("重启后换成新字体。") });
     body.push({ type: "button", text: t("现在重启"), primary: true, onTap() { os.restart(); } });
   }
@@ -1200,7 +1210,12 @@ function fontPage() {
 }
 
 function pickFont(path) {
-  note = os.display.setFont(path) ? "" : t("没存上（字体不在了，或者卡写不进）");
+  const ok = os.display.setFont(path);
+  note = ok ? "" : t("没存上（字体不在了，或者卡写不进）");
+  if (ok) {
+    const first = os.display.fonts()[0];
+    fontAutoRestart = !path && (first ? first.path : "builtin") !== os.display.font().current;
+  }
   draw();
 }
 

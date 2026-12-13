@@ -162,9 +162,13 @@ static const prim_t G_FOLDER[] = {
 static const prim_t G_SEARCH[] = {
     ARC(-0.16f, -0.16f, 0.46f, 0.18f, 0, 360), SEG(0.20f, 0.20f, 0.70f, 0.70f, 0.26f),
 };
+// 刷新：上下两段顺时针的圆弧，各带一个实心三角箭头（同步样式）。/ Refresh: two clockwise arcs, top and bottom,
+// each ending in a solid triangular arrowhead (the sync style).
 static const prim_t G_REFRESH[] = {
-    ARC(0.00f, 0.04f, 0.60f, 0.18f, 30, 320), SEG(0.46f, -0.35f, 0.50f, -0.82f, 0.20f),
-    SEG(0.46f, -0.35f, 0.02f, -0.42f, 0.20f),
+    ARC(0.00f, 0.00f, 0.60f, 0.17f, 200, 325),
+    QUAD(1, 0.73f, -0.51f, 0.66f, -0.10f, 0.66f, -0.10f, 0.25f, -0.18f),
+    ARC(0.00f, 0.00f, 0.60f, 0.17f, 20, 145),
+    QUAD(1, -0.73f, 0.51f, -0.66f, 0.10f, -0.66f, 0.10f, -0.25f, 0.18f),
 };
 static const prim_t G_TRASH[] = {
     RECT(-0.50f, -0.40f, 0.50f, 0.82f, 0.10f), CUT(-0.18f, -0.16f, -0.18f, 0.58f, 0.10f),

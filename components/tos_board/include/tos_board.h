@@ -128,9 +128,16 @@ typedef void (*tos_board_internal_call_t)(void (*fn)(void* arg), void* arg);
 void tos_board_set_internal_call(tos_board_internal_call_t internal_call);
 
 /// 浅睡：关屏轨、停外设、睡到按电源键（pickup_wake 为真且板子能拿起唤醒时，拿起也行）才返回。调用前锁屏画面要画好。
-/// 返回是不是拿起唤醒的。/ Light sleep: drop the panel rails, park peripherals and sleep until the power key (or a
-/// lift, when pickup_wake is set and the board can sense it). Draw the lock face first. Returns whether a lift woke it.
-bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call);
+/// 返回怎么醒的；睡前准备失败时不睡，醒着等下一次按电源键，返回 TOS_WAKE_NONE。/ Light sleep: drop the panel rails,
+/// park peripherals and sleep until the power key (or a lift, when pickup_wake is set and the board can sense it).
+/// Draw the lock face first. Returns how it woke; when preparing for sleep fails it stays awake until the next power
+/// press and returns TOS_WAKE_NONE.
+typedef enum {
+    TOS_WAKE_NONE,     ///< 没睡成，醒着等到按键 / Never slept; waited awake for the key
+    TOS_WAKE_KEY,      ///< 按电源键醒 / Woken by the power key
+    TOS_WAKE_PICKUP,   ///< 拿起醒 / Woken by a lift
+} tos_board_wake_t;
+tos_board_wake_t tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call);
 
 /// 深睡：断电，短按电源键重新开机。只在失败时返回。调用前锁屏画面要画好。/ Deep sleep: power is cut and a short
 /// press of the power key boots again. Returns only on failure. Draw the lock face first.

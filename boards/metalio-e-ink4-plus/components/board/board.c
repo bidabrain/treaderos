@@ -848,7 +848,8 @@ bool tos_board_battery(int* percent, bool* charging) {
     return true;
 }
 
-typedef struct { tos_board_internal_call_t call; bool motion; esp_err_t result; } sleep_context_t;
+// slept：至少真睡下去过一次。/ slept: it really went to sleep at least once.
+typedef struct { tos_board_internal_call_t call; bool motion; bool slept; esp_err_t result; } sleep_context_t;
 static void light_sleep_call(void* arg) {
     sleep_context_t* ctx=arg;
     ctx->result=esp_light_sleep_start();
@@ -895,6 +896,7 @@ static bool sleep_once(void* arg) {
     sleep_context_t* ctx=arg;
     ctx->result=ESP_FAIL;
     ctx->call(light_sleep_call,ctx);
+    if (ctx->result==ESP_OK) ctx->slept=true;
     return ctx->result==ESP_OK;
 }
 static void sleep_delay(void* arg, unsigned ms) { (void)arg; vTaskDelay(pdMS_TO_TICKS(ms)); }
@@ -911,7 +913,7 @@ static bool park_audio(void) {
     return muted;
 }
 
-bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
+tos_board_wake_t tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
     const bool network_parked=tos_net_suspend(2000);
     // 进浅睡前关掉 Wi-Fi（照 Metalio 官方固件）：射频开着睡下去、醒来时 PHY 和时钟一起恢复，是 S31 上醒后出错的一个来
     // 源。醒来后下一个请求会自己重新连。/ Turn Wi-Fi off before light sleep (after the Metalio vendor firmware): sleeping
@@ -970,7 +972,9 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     metalio_sound_resume();
     tos_net_resume();
     if (s_light.ready && tos_board_frontlight_set(&saved)!=ESP_OK) ESP_LOGW(TAG,"frontlight wake restore failed");
-    return reason==METALIO_WAKE_PICKUP;
+    // 睡前就按了电源键（没真睡）也算没睡成。/ A power press before it ever slept also counts as never slept.
+    if (!ctx.slept) return TOS_WAKE_NONE;
+    return reason==METALIO_WAKE_PICKUP ? TOS_WAKE_PICKUP : TOS_WAKE_KEY;
 }
 
 static esp_err_t prepare_power_down(void) {

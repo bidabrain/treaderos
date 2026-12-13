@@ -228,7 +228,7 @@ static bool pickup_arm(sc7a20h_handle_t acc) {
     return true;
 }
 
-bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
+tos_board_wake_t tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
     wait_key_idle(800);
     epd_poweroff();
     ensure_panel_off();
@@ -327,7 +327,8 @@ bool tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_
     periph_resume();
     read_pico_pmu_drain_events();
     ESP_LOGI(TAG, "woke%s", lifted ? " (pickup)" : "");
-    return lifted;
+    // 这里的循环至少睡一次才会退出。/ The loop above sleeps at least once before it exits.
+    return lifted ? TOS_WAKE_PICKUP : TOS_WAKE_KEY;
 }
 
 // PMU 收到关机后会拉低 EN，主机在这之前停住；等这么久还没断电就算失败。/ After the power-off command the PMU drops EN
