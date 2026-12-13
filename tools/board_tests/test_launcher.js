@@ -5,7 +5,7 @@ const info={scale:100};
 const context = vm.createContext({
   // os.t / os.lang: the firmware's translation (here Chinese, placeholders filled in).
   os:{t:(s,a)=>a?s.replace(/\{(\w+)\}/g,(m,k)=>a[k]===undefined?m:String(a[k])):s,lang:()=>'zh',install:()=>[],startPage:()=>'',apps:()=>[],info:()=>info,
-    wallpaper:{get:()=>''}, display:{scale:()=>100,textDepth:()=>0,tarot:()=>false},
+    wallpaper:{get:()=>''}, display:{scale:()=>100,textDepth:()=>0,tarot:()=>false,smooth:()=>true},
     host:{status:()=>({})},frontlight:{get:()=>({...state}),set:v=>{Object.assign(state,v);return true;}},
     recents:()=>[],power:{get:()=>({})}},
   storage:{get:(key,fallback)=>fallback},app:{onBack:()=>{},onKey:()=>{}},
