@@ -269,6 +269,54 @@ Uninstalling with "keep data" removes only `code/` and `python/`; otherwise the 
 whole `data` folder; `host/keys/`, each app's `settings.json` and `browser/` hold secrets and sign-ins, so keep them
 private.
 
+## 备份和搬到新机器 / Backup and moving to a new machine
+
+宿主的全部状态都在宿主文件夹里：`.env`、`docker-compose.yml` 和 `data/`（签名私钥、已配对设备、外网隧道设置和
+Tailscale 登录、各应用的代码、数据、设置和浏览器登录、番茄下载器）。整个文件夹搬过去，设备不用重新配对，外网地址也不变。
+
+1. 旧机器上，在宿主文件夹里先停再打包（运行中打包可能拷到写了一半的文件；`data/` 属于 PUID 用户、有些文件只有它能读，所以用 `sudo`）：
+
+   ```bash
+   sudo docker compose down
+   sudo tar czpf ~/treaderos-host-backup.tgz .
+   ```
+
+2. 把备份拷到新机器，解进一个空文件夹（选法同部署第 1 步）：
+
+   ```bash
+   mkdir -p ~/treaderos-host && cd ~/treaderos-host
+   sudo tar xzpf ~/treaderos-host-backup.tgz
+   ```
+
+3. 按新机器改 `.env`：`PUID` / `PGID` 换成新机器的用户（启动时 `data/` 的属主会自动改过去）；填了 `LAN_ADDRESS` 的改成新机器的局域网 IP。新旧机器 CPU 架构不同（x86_64 和 arm64）时删掉 `data/Apps/*/python/`，宿主会重建。
+
+4. `sudo docker compose up -d`，打开面板确认应用、设备和外网都在。
+
+- 新旧两台不要同时运行：同一个隧道令牌或 Tailscale 登录会同时在两处上线，设备的请求时好时坏。确认新机器正常后再删掉旧机器上的文件夹。
+- 外网用的是 Cloudflare 临时地址（quick）时，地址本来每次启动都会变，和搬家无关；固定地址的令牌隧道和 Tailscale Funnel 搬过去地址不变。
+- 平时的备份就是定期备份整个宿主文件夹（最好先停宿主，或在没人用的时候），恢复方法同上面第 2–4 步。备份里有私钥、令牌和登录，不要放到公开的地方。
+
+The host's whole state is in the host folder: `.env`, `docker-compose.yml` and `data/` (signing key, paired devices,
+tunnel settings and the Tailscale sign-in, each app's code, data, settings and browser sign-ins, the Tomato downloader).
+Move the whole folder and devices keep their pairing and the outside address stays the same.
+
+1. On the old machine, inside the host folder, stop and then pack (packing while running can catch half-written files;
+   `data/` belongs to the PUID user and some files only it can read, hence `sudo`): `sudo docker compose down`, then
+   `sudo tar czpf ~/treaderos-host-backup.tgz .`.
+2. Copy the archive to the new machine and unpack it into an empty folder (chosen as in step 1 of the deployment):
+   `sudo tar xzpf ~/treaderos-host-backup.tgz`.
+3. Edit `.env` for the new machine: `PUID` / `PGID` for its user (`data/` is handed over on start) and `LAN_ADDRESS`, if
+   set, for its LAN IP. When the CPU architecture changes (x86_64 and arm64), delete `data/Apps/*/python/`; the host
+   rebuilds it.
+4. `sudo docker compose up -d`, then check apps, devices and outside access in the panel.
+
+- Never run both machines at once: the same tunnel token or Tailscale sign-in would be online in two places and device
+  requests would fail at random. Remove the old folder once the new machine works.
+- A Cloudflare quick tunnel changes address on every start anyway; a token tunnel and Tailscale Funnel keep their address
+  after the move.
+- Routine backup is a periodic copy of the whole host folder (preferably stopped, or when idle), restored with steps
+  2–4. It holds keys, tokens and sign-ins; keep it private.
+
 ## 写应用的服务器部分 / Writing an app's server part
 
 包里放 `server.js`，导出的函数就是设备能调的远程函数（还要在 manifest 的 `remote.functions` 里列出）。每个函数拿到 `(ctx, args)`：
