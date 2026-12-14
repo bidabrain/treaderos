@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // 一言锁屏：从一言接口取一句（类型在宿主后台多选），宿主把它排成竖屏灰度图存到 pictures/一言/；用户在系统看图页
-// 长按设成锁屏壁纸，之后每次换新句子都覆盖这一张，锁屏跟着变。断网时先显示上次的缓存。设备端不碰系统设置。
+// 长按设成锁屏壁纸，之后每次换新句子都覆盖这一张并让系统立即重建锁屏缓存（os.wallpaper.refresh），下一次锁屏就是
+// 新句子。断网时先显示上次的缓存。
 // Hitokoto Lock: pulls a sentence from the hitokoto API (categories are multi-selected in the host panel) and the host
 // typesets it into a portrait grayscale picture under pictures/一言/; the user long-presses it once in the system viewer
-// to make it the lock wallpaper, and every new sentence overwrites that same file so the lock screen keeps up. Offline
-// shows the last cached sentence. No system settings are touched.
+// to make it the lock wallpaper, and every new sentence overwrites that same file and rebuilds the lock cache right away
+// (os.wallpaper.refresh), so the next lock shows the new quote. Offline shows the last cached sentence.
 
 // 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
 // Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from firmware
@@ -45,6 +46,25 @@ function quoteLine(it) {
   return "";
 }
 
+// 让系统按 config.json 里已设好的那张壁纸重做锁屏缓存（新固件）；老固件没这个接口，返回 "old"。/ Ask the system to
+// rebuild the lock cache for the wallpaper already set (newer firmware); older ones lack it and answer "old".
+function refreshLock() {
+  if (!os.wallpaper || typeof os.wallpaper.refresh !== "function") return "old";
+  try {
+    return os.wallpaper.refresh() ? "yes" : "no";
+  } catch (e) {
+    return "no";
+  }
+}
+
+// 画完图后按固件的能力给一句提示。/ Say what the firmware did with the fresh picture.
+function wallNote() {
+  const r = refreshLock();
+  if (r === "yes") return t("锁屏图已更新，下次锁屏就是新句子");
+  if (r === "old") return t("锁屏图已更新（这个固件要重启后才换锁屏）");
+  return storage.get("guided", false) ? t("锁屏图已更新") : t("锁屏图已画好：在看图页按住它，选“设为壁纸”");
+}
+
 function draw() {
   const body = [];
   if (note) body.push({ type: "text", text: note });
@@ -62,7 +82,7 @@ function draw() {
     value: autoWall,
     onChange(v) { autoWall = v; storage.set("autoWall", v); },
   });
-  body.push({ type: "text", text: t("打开应用就会把当前句子画到 pictures/一言/。第一次在看图页按住图片选“设为壁纸”，以后换句子会自动覆盖它，锁屏在下次重启后换上新图。") });
+  body.push({ type: "text", text: t("打开应用就会把当前句子画到 pictures/一言/。第一次在看图页按住图片选“设为壁纸”，以后换句子自动覆盖，下一次锁屏就是新句子。") });
   if (busy === "next") body.push({ type: "progress", text: t("正在取句子"), value: 20 });
   if (busy === "wall") body.push({ type: "progress", text: t("正在画锁屏图"), value: 60 });
   ui.render({
@@ -81,7 +101,7 @@ async function updateWallQuiet(s) {
     const r = await remote.call("wallpaper", { text: s.text, from: s.from, who: s.who });
     await remote.save(r.blob, PIC_PATH);
     storage.set("wallFor", s.text);
-    note = storage.get("guided", false) ? t("锁屏图已更新") : t("锁屏图已画好：在看图页按住它，选“设为壁纸”");
+    note = wallNote();
   } catch (e) {
     console.log("hitokoto wall:", e.message);
     note = t("锁屏图没更新：{error}", { error: e.message || "" });
@@ -133,6 +153,7 @@ async function setWall() {
     guided = true; storage.set("guided", true);
     busy = ""; note = t("已存进 pictures/一言/，按提示按住图片设成锁屏壁纸"); draw();
     await ui.read({ src: PIC_PATH });   // 打开看图页：按住图片会弹出系统的“设为壁纸”菜单 / the viewer's hold menu sets it
+    refreshLock();                      // 用户长按设好后立刻重建锁屏缓存（新固件）/ rebuild the cache at once once set
     note = ""; draw();
   } catch (e) {
     console.log("hitokoto setWall:", e.message);

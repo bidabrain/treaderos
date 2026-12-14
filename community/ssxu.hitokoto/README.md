@@ -1,6 +1,6 @@
 # 一言锁屏 / Hitokoto Lock
 
-从[一言](https://hitokoto.cn)接口取一句话，由宿主排成一张竖屏灰度图（684×1216，正好屏幕大小）存到卡上 `pictures/一言/hitokoto.jpg`；在系统看图页按住这张图选“设为壁纸”，锁屏就换成这句一言。以后每次换句子都会覆盖这同一张张图，锁屏跟着自动更新。断网时先显示上次缓存的那句。
+从[一言](https://hitokoto.cn)接口取一句话，由宿主排成一张竖屏灰度图（684×1216，正好屏幕大小）存到卡上 `pictures/一言/hitokoto.jpg`；在系统看图页按住这张图选“设为壁纸”，锁屏就换成这句一言。以后每次换句子都会覆盖这同一张图，并调用 `os.wallpaper.refresh()` 让系统立即重建锁屏缓存——下一次锁屏就是新句子（需要 0.0.36 及以后的固件；更老的固件会在下次重启后生效）。断网时先显示上次缓存的那句。
 
 A quote from [hitokoto](https://hitokoto.cn), typeset by the host into a portrait grayscale picture (684×1216, exactly the screen size) under `pictures/一言/hitokoto.jpg`. Long-press it in the system viewer and pick “Set as wallpaper”: the lock screen shows the quote. Every later quote overwrites that same file, so the lock screen keeps up; offline shows the last cached one.
 
@@ -14,7 +14,7 @@ Yes. The device has no network of its own and cannot turn text into a picture: f
 
 1. 打开应用，等它取来第一句（没连过网会显示缓存）。
 2. 点底栏“设为壁纸”：宿主画好图、设备存进 `pictures/一言/`，并打开系统看图页——**按住图片**，在弹出菜单里选“设为壁纸”。
-3. 以后打开应用或点“换一句”拿到新句子时，会自动重画并覆盖那张图，锁屏不用管也跟着换。
+3. 以后打开应用或点“换一句”拿到新句子时，会自动重画、覆盖那张图并刷新锁屏缓存，下一次锁屏就是新句子。
 
 ## 设置（宿主面板 › 应用 › 设置）/ Settings
 
