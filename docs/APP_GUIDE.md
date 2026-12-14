@@ -762,7 +762,7 @@ export async function search(ctx, { q }) {
 | `ctx.image.comicPages(data, {width, height, split, trim})` | 一张漫画图变成设备页：灰度、切白边（`trim`）、横的双页图拆成两页（`split`：`ltr` 先左后右、`rtl` 先右后左、`none` 不拆）、缩进屏幕；返回 JPEG 数组 |
 | `ctx.zip(files)` | 打一个不压缩的 zip（比如 CBZ） |
 | `ctx.unzipFile(name)` | 按需读 `files/` 下的大 zip：`{entries: [{name, size}], read(条目), close()}`，不整个读进内存 |
-| `ctx.upload.create({fn, minutes, maxMB, exts, title})` | 手机上传链接：一次性口令（默认 30 分钟、1 GB、`.cbz`），返回 `{token, path, expires}`；设备把 `ctx.device.base + path` 做成二维码。手机传完文件在 `files/uploads/<口令><扩展名>`，宿主调 `fn(ctx, {file, name, size})`（`ctx.via` 是 `"upload"`），`fn` 要列在 `manifest.upload.functions`。从 Cloudflare 隧道传一次最多 100 MB |
+| `ctx.upload.create({fn, minutes, maxMB, exts, title, text, check})` | 手机上传链接：一次性口令（默认 30 分钟、1 GB、`.cbz`），返回 `{token, path, expires}`；设备把 `ctx.device.base + path` 做成二维码。手机传完文件在 `files/uploads/<口令><扩展名>`，宿主调 `fn(ctx, {file, name, size})`（`ctx.via` 是 `"upload"`），`fn` 要列在 `manifest.upload.functions`。从 Cloudflare 隧道传一次最多 100 MB。可选 `text: {label, placeholder}`（宿主 0.4.15 起）：上传页上面多一个文本框，手机提交的文字存成 `uploads/<口令>.txt`（最多 1 MB），`fn` 多收到 `text: true`；可选 `check: {label, value}`：多一个勾选框，`fn` 收到 `check: true/false`。两项都不写的页面照旧（只有选文件） |
 | `ctx.background(key, fn)` / `ctx.isRunning(key)` | 后台任务（同一个 key 只跑一个），配合“开始 / 查进度 / 取结果”三步 |
 | `ctx.browser.use(async (page, context) => …)` | 用宿主共享的 Chromium（Playwright 的 page），登录状态一直留着；排队使用，队里按宿主面板上给应用设的优先级（低 / 中 / 高，默认低）先后，同级先来先用，正在用的不打断 |
 | `ctx.browser.needHuman(reason, {loginUrl})` / `done()` | 要人登录、过验证码时在面板“远程画面”上提示 |
