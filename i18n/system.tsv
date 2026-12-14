@@ -435,6 +435,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 慢一点再出发。	Slow down before you set out.	少しゆっくり出発して。	조금 천천히 출발해요.
 慢慢调和，一切会刚刚好。	Blend things slowly and all will be just right.	ゆっくり調和させれば、すべてがちょうどよくなります。	천천히 조화를 이루면 모든 게 딱 좋아질 거예요.
 战车	The Chariot	戦車	전차
+所有应用里的正文段落跟着变，按钮和标题不变（那些跟着显示大小）。	Body paragraphs in every app follow; buttons and titles stay (they follow the display size).	すべてのアプリの本文の段落が変わります。ボタンとタイトルは変わりません（表示サイズに従います）。	모든 앱의 본문 문단이 바뀝니다. 버튼과 제목은 그대로입니다(표시 크기를 따릅니다).
 手动设置时间	Set time manually	時刻を手動設定	시간 직접 설정
 手机上传	Upload from phone	スマホからアップロード	휴대폰으로 올리기
 手机上传壁纸	Upload wallpaper from phone	スマホから壁紙をアップロード	휴대폰으로 배경 올리기
@@ -608,6 +609,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 正在连接宿主…	Connecting to host…	ホストに接続しています…	호스트에 연결하는 중…
 正在重启…	Restarting…	再起動中…	다시 시작하는 중…
 正常	Normal	標準	보통
+正文字号	Body text size	本文の文字サイズ	본문 글자 크기
 此设备目前使用测试固件，尚未提供正式更新。请使用对应板型的测试安装包。	This device runs test firmware; no official updates are available yet. Use the test package for your board.	この機器はテスト版ファームウェアを使用中で、正式な更新はまだありません。対応するボード用のテストパッケージをお使いください。	이 기기는 테스트 펌웨어를 쓰고 있어 아직 정식 업데이트가 없어요. 해당 보드용 테스트 패키지를 사용하세요.
 死神	Death	死神	죽음
 段距	Paragraph spacing	段落間隔	문단 간격

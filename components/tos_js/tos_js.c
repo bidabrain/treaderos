@@ -964,6 +964,12 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
     }
     n->text = prop_str(b, o, "text");
     n->sub = prop_str(b, o, "sub");
+    // text 的 style: "heading"：章名、小节名，粗体、比正文大（固件 0.0.36 起）。/ A text block's style: "heading": a
+    // chapter or section heading, bold and larger than the body (firmware 0.0.36+).
+    if (kind == TOS_TEXT) {
+        const char* st = prop_str(b, o, "style");
+        if (st && !strcmp(st, "heading")) n->flags |= TOS_F_HEADING;
+    }
     switch (kind) {
     // 画布（runtime 2）：{type:"canvas", width, height, sheet, cell, scale, bg, ops, onTap(x, y)}。/ Canvas.
     case TOS_CANVAS: build_canvas(b, n, o); break;
@@ -1219,6 +1225,25 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
             tos_tree_keep_page(b.t, title && title[0] ? title : "-");
         }
         JS_FreeValue(c, kp);
+        // opts.tapTurn：点正文左右两边翻页；opts.text {size, lead}：正文比系统正文字号大几档、行距档位（固件 0.0.36
+        // 起）。/ opts.tapTurn: tap the body's left or right side to turn pages; opts.text {size, lead}: body text steps
+        // above the system body size and the line spacing level (firmware 0.0.36+).
+        const bool tap = prop_bool(argv[1], "tapTurn");
+        int step = 0, lead = 0;
+        JSValue tx = JS_GetPropertyStr(c, argv[1], "text");
+        if (JS_IsObject(tx)) {
+            step = prop_int(tx, "size", 0);
+            lead = prop_int(tx, "lead", 0);
+        }
+        JS_FreeValue(c, tx);
+        tos_tree_page_opts(b.t, tap, step, lead);
+        // opts.openAt：第一次显示时翻到正文第几块所在的页（固件 0.0.36 起）。/ opts.openAt: open on the page holding
+        // this body block when first shown (firmware 0.0.36+).
+        JSValue oa = JS_GetPropertyStr(c, argv[1], "openAt");
+        int32_t at = -1;
+        if (JS_IsNumber(oa)) JS_ToInt32(c, &at, oa);
+        JS_FreeValue(c, oa);
+        tos_tree_open_at(b.t, at);
     }
     snprintf(s_last_title, sizeof(s_last_title), "%s", title ? title : "");
     s_first_render = false;
@@ -2313,6 +2338,15 @@ static JSValue js_page(JSContext* c, JSValueConst t, int argc, JSValueConst* arg
     JSValue o = JS_NewObject(c);
     JS_SetPropertyStr(c, o, "page", JS_NewInt32(c, tos_ui_page()));
     JS_SetPropertyStr(c, o, "pages", JS_NewInt32(c, tos_ui_pages()));
+    // at {block, offset}：这一页从正文第几块、这一块的第几个字开始（固件 0.0.36 起）。/ at {block, offset}: the body
+    // block and character this page starts at (firmware 0.0.36+).
+    int block, offset;
+    if (tos_ui_page_top(&block, &offset)) {
+        JSValue at = JS_NewObject(c);
+        JS_SetPropertyStr(c, at, "block", JS_NewInt32(c, block));
+        JS_SetPropertyStr(c, at, "offset", JS_NewInt32(c, offset));
+        JS_SetPropertyStr(c, o, "at", at);
+    }
     return o;
 }
 
@@ -2898,6 +2932,23 @@ static JSValue js_display_set_depth(JSContext* c, JSValueConst t, int argc, JSVa
     return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
 }
 
+// os.display.textSize() 读系统正文字号（0 小、1 标准、2 大、3 特大）；os.display.setTextSize(0..3) 改、马上生效
+// 并存进 config.json，只有桌面能改（固件 0.0.36 起）。/ os.display.textSize() reads the system body text size (0
+// small, 1 standard, 2 large, 3 extra large); os.display.setTextSize(0..3) changes it at once and saves it to
+// config.json, launcher only (firmware 0.0.36+).
+static JSValue js_display_text_size(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewInt32(c, tos_ui_body_size());
+}
+static JSValue js_display_set_text_size(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t level = TOS_BODY_SIZE_DEFAULT;
+    if (argc < 1 || JS_ToInt32(c, &level, argv[0])) return JS_EXCEPTION;
+    if (level < 0 || level >= TOS_BODY_SIZE_N) return JS_ThrowRangeError(c, "text size is 0, 1, 2 or 3");
+    tos_ui_set_body_size(level);
+    const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .text_size = level + 1};
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
+
 // os.display.smooth() 读文字平滑（抗锯齿）开没开；os.display.setSmooth(bool) 改、马上生效并存进 config.json，只有
 // 桌面能改。（固件 0.0.35 起）/ os.display.smooth() reads whether text smoothing (antialiasing) is on;
 // os.display.setSmooth(bool) changes it at once and saves it to config.json, launcher only. (Firmware 0.0.35+)
@@ -3167,10 +3218,36 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
     if (ok) {
         const tos_net_config_t cfg = {.wallpaper = name, .lock_idle = -1, .lock_mode = -1};
         ok = tos_net_configure(&cfg) == ESP_OK;
-        // 设的时候就做好整屏缓存，锁屏直接画。/ Build the full-screen cache now so locking just draws it.
-        if (ok && name[0]) tos_ui_wallpaper_build(path);
+        // 设的时候就做好整屏缓存，锁屏直接画；解大图可能要几秒，不算进应用的执行时间。/ Build the full-screen cache
+        // now so locking just draws it; decoding a large picture may take seconds and does not count against the app.
+        if (ok && name[0]) {
+            const io_pause_t p = io_pause();
+            tos_ui_wallpaper_build(path);
+            io_resume(p);
+        }
     }
     JS_FreeCString(c, name);
+    return JS_NewBool(c, ok);
+}
+
+// os.wallpaper.refresh() → bool：按 config.json 里已经设好的那张壁纸重做锁屏缓存，给覆盖了这张图的应用用（不然要到
+// 下次开机才换）。不收路径、改不了选的是哪张；要 pictures 权限（桌面也能用）。没设壁纸、没卡或图解不开返回 false。
+// os.wallpaper.refresh() → bool: rebuild the lock cache from the wallpaper already set in config.json, for an app
+// that overwrote that picture (otherwise it changes only at the next boot). Takes no path and cannot change which
+// picture is chosen; needs the pictures permission (the launcher may too). false with no wallpaper set, no card or a
+// picture that cannot be decoded.
+static JSValue js_wallpaper_refresh(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!has_perm("pictures") && !is_launcher()) return JS_ThrowTypeError(c, "os.wallpaper.refresh needs the pictures permission");
+    tos_net_status_t st;
+    tos_net_status(&st);
+    if (!st.wallpaper[0]) return JS_FALSE;
+    char path[260];
+    snprintf(path, sizeof(path), "/sdcard/pictures/%s", st.wallpaper);
+    // 解大图可能要几秒，不算进应用的执行时间。/ Decoding a large picture may take seconds; it does not count against
+    // the app.
+    const io_pause_t p = io_pause();
+    const bool ok = tos_ui_wallpaper_rebuild(path);
+    io_resume(p);
     return JS_NewBool(c, ok);
 }
 
@@ -4285,6 +4362,8 @@ static void install_api(void) {
     put_fn(display, "setScale", js_display_set_scale, 1);
     put_fn(display, "textDepth", js_display_depth, 0);
     put_fn(display, "setTextDepth", js_display_set_depth, 1);
+    put_fn(display, "textSize", js_display_text_size, 0);
+    put_fn(display, "setTextSize", js_display_set_text_size, 1);
     put_fn(display, "tarot", js_display_tarot, 0);
     put_fn(display, "setTarot", js_display_set_tarot, 1);
     put_fn(display, "smooth", js_display_smooth, 0);
@@ -4346,6 +4425,7 @@ static void install_api(void) {
     JSValue wallpaper = JS_NewObject(s_ctx);
     put_fn(wallpaper, "get", js_wallpaper_get, 0);
     put_fn(wallpaper, "set", js_wallpaper_set, 1);
+    put_fn(wallpaper, "refresh", js_wallpaper_refresh, 0);
     JS_SetPropertyStr(s_ctx, os, "wallpaper", wallpaper);
     put_fn(host, "request", js_host_request, 2);
     put_fn(host, "download", js_host_download, 2);

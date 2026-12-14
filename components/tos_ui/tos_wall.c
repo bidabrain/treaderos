@@ -29,6 +29,16 @@
 static const char* TAG = "tos_wall";
 
 #define WALL_FILE "/sdcard/TreaderOS/wallpaper.tws"
+
+#ifndef ESP_PLATFORM
+// 只给主机测试：上次是不是边解边写成的；设了 skip 就直接走整屏缓冲（用来对比两条路写出的文件一样）。/ Host tests
+// only: whether the last build was written while decoding; skip goes straight to the full-screen buffer (to compare
+// that both paths write the same file).
+bool tos_wall_last_streamed, tos_wall_skip_stream;
+#define SKIP_STREAM tos_wall_skip_stream
+#else
+#define SKIP_STREAM false
+#endif
 #define PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 
 typedef struct {
@@ -39,9 +49,45 @@ typedef struct {
     char src[240];          // 原图路径 / Source path
 } wall_head_t;
 
+// 取原图第 y 行：整张缓冲区里直接算，边解边写时从滚动缓冲里拿。/ Fetch source row y: computed in a whole-image
+// buffer, taken from the rolling buffer when writing while decoding.
+typedef const uint8_t* (*row_fn)(const void* ctx, int y);
+
+typedef struct {
+    const uint8_t* px;
+    int w;
+} whole_t;
+
+static const uint8_t* whole_row(const void* ctx, int y) {
+    const whole_t* g = ctx;
+    return g->px + (size_t)y * g->w;
+}
+
+// 铺满 dw×dh 时第 y 行要原图的哪几行（含两端）：和 fill_row 同一套算法。/ The source rows (inclusive) that row y needs
+// when filling dw x dh: the same arithmetic as fill_row.
+static void src_span(int sw, int sh, int dw, int dh, int y, int* lo, int* hi) {
+    const float sx = (float)dw / sw, sy = (float)dh / sh;
+    const float s = sx > sy ? sx : sy;
+    const float oy = (sh - dh / s) / 2;
+    if (s > 1.0f) {
+        float fy = oy + (y + 0.5f) / s - 0.5f;
+        if (fy < 0) fy = 0;
+        const int y0 = (int)fy;
+        *lo = y0;
+        *hi = y0 + 1 < sh ? y0 + 1 : y0;
+        return;
+    }
+    int y0 = (int)(oy + y / s), y1 = (int)(oy + (y + 1) / s);
+    if (y1 <= y0) y1 = y0 + 1;
+    if (y1 > sh) y1 = sh;
+    if (y0 >= sh) y0 = sh - 1;
+    *lo = y0;
+    *hi = y1 - 1 > y0 ? y1 - 1 : y0;
+}
+
 // 铺满 dw×dh 时第 y 行（从中间裁；放大双线性，缩小取平均）。/ Row y when filling dw x dh (cropped from the middle;
 // bilinear when enlarging, averaged when shrinking).
-static void fill_row(const uint8_t* src, int sw, int sh, int dw, int dh, int y, uint8_t* out) {
+static void fill_row(row_fn get, const void* ctx, int sw, int sh, int dw, int dh, int y, uint8_t* out) {
     const float sx = (float)dw / sw, sy = (float)dh / sh;
     const float s = sx > sy ? sx : sy;
     const float ox = (sw - dw / s) / 2, oy = (sh - dh / s) / 2;
@@ -50,13 +96,15 @@ static void fill_row(const uint8_t* src, int sw, int sh, int dw, int dh, int y, 
         if (fy < 0) fy = 0;
         const int y0 = (int)fy, y1 = y0 + 1 < sh ? y0 + 1 : y0;
         const float wy = fy - y0;
+        const uint8_t* r0 = get(ctx, y0);
+        const uint8_t* r1 = get(ctx, y1);
         for (int x = 0; x < dw; x++) {
             float fx = ox + (x + 0.5f) / s - 0.5f;
             if (fx < 0) fx = 0;
             const int x0 = (int)fx, x1 = x0 + 1 < sw ? x0 + 1 : x0;
             const float wx = fx - x0;
-            const float top = src[(size_t)y0 * sw + x0] * (1 - wx) + src[(size_t)y0 * sw + x1] * wx;
-            const float bot = src[(size_t)y1 * sw + x0] * (1 - wx) + src[(size_t)y1 * sw + x1] * wx;
+            const float top = r0[x0] * (1 - wx) + r0[x1] * wx;
+            const float bot = r1[x0] * (1 - wx) + r1[x1] * wx;
             out[x] = (uint8_t)(top * (1 - wy) + bot * wy + 0.5f);
         }
         return;
@@ -71,11 +119,13 @@ static void fill_row(const uint8_t* src, int sw, int sh, int dw, int dh, int y, 
         if (x1 > sw) x1 = sw;
         if (x0 >= sw) x0 = sw - 1;
         uint32_t sum = 0, cnt = 0;
-        for (int yy = y0; yy < y1; yy++)
+        for (int yy = y0; yy < y1; yy++) {
+            const uint8_t* r = get(ctx, yy);
             for (int xx = x0; xx < x1; xx++) {
-                sum += src[(size_t)yy * sw + xx];
+                sum += r[xx];
                 cnt++;
             }
+        }
         out[x] = (uint8_t)(cnt ? sum / cnt : 255);
     }
 }
@@ -159,9 +209,198 @@ static FILE* open_cache(const char* path, int w, int h) {
     return f;
 }
 
-bool tos_ui_wallpaper_build(const char* path) {
+/* ---- 写缓存文件 / Writing the cache file ---- */
+
+// 一行一行铺满、抖动、写文件：只多要一行灰度、两行误差和一行输出。/ Fill, dither and write row by row: only one
+// gray row, two error rows and one output row on top.
+typedef struct {
+    FILE* out;
+    uint8_t* row;
+    uint8_t* packed;
+    int16_t* err;
+    int16_t *cur, *next;
+    int W, H, y;   // y：下一行要写的屏幕行 / y: the next screen row to write
+    bool ok;
+} writer_t;
+
+static bool writer_open(writer_t* wr, const char* path, const struct stat* st, int W, int H) {
+    *wr = (writer_t){.W = W, .H = H};
+    wr->row = heap_caps_malloc((size_t)W, PSRAM);
+    wr->packed = wr->row ? heap_caps_malloc((size_t)W / 2, PSRAM) : NULL;
+    wr->err = wr->packed ? heap_caps_calloc(2 * ((size_t)W + 2), sizeof(int16_t), PSRAM) : NULL;
+    if (wr->err) {
+        mkdir("/sdcard/TreaderOS", 0755);
+        wall_head_t head = {.magic = {'T', 'W', 'S', '1'}, .src_size = (uint32_t)st->st_size,
+                            .src_mtime = (uint32_t)st->st_mtime, .w = (uint16_t)W, .h = (uint16_t)H};
+        snprintf(head.src, sizeof(head.src), "%s", path);
+        wr->out = fopen(WALL_FILE ".tmp", "wb");
+        wr->ok = wr->out && fwrite(&head, sizeof(head), 1, wr->out) == 1;
+    }
+    wr->cur = wr->err ? wr->err + 1 : NULL;
+    wr->next = wr->err ? wr->err + W + 3 : NULL;
+    return wr->ok;
+}
+
+static void writer_row(writer_t* wr, row_fn get, const void* ctx, int sw, int sh) {
+    if (!wr->ok || wr->y >= wr->H) return;
+    fill_row(get, ctx, sw, sh, wr->W, wr->H, wr->y, wr->row);
+    dither_row(wr->row, wr->W, wr->cur, wr->next, wr->packed);
+    wr->ok = fwrite(wr->packed, 1, (size_t)wr->W / 2, wr->out) == (size_t)wr->W / 2;
+    int16_t* t = wr->cur;
+    wr->cur = wr->next;
+    wr->next = t;
+    wr->y++;
+}
+
+// 收尾：keep 为真且整屏都写好才换上新缓存，否则删掉临时文件、旧缓存不动。/ Finish: the new cache replaces the old
+// one only when keep is set and every row was written; otherwise the temporary file goes and the old cache stays.
+static bool writer_close(writer_t* wr, bool keep) {
+    bool ok = keep && wr->ok && wr->y == wr->H;
+    if (wr->out) ok = fclose(wr->out) == 0 && ok;
+    heap_caps_free(wr->row);
+    heap_caps_free(wr->packed);
+    heap_caps_free(wr->err);
+    if (wr->out) {
+        if (ok) {
+            remove(WALL_FILE);
+            ok = rename(WALL_FILE ".tmp", WALL_FILE) == 0;
+        }
+        if (!ok) remove(WALL_FILE ".tmp");
+    }
+    *wr = (writer_t){0};
+    return ok;
+}
+
+/* ---- 边解边写 / Writing while decoding ---- */
+
+// 普通 JPEG 按 MCU 一块块吐像素：一排块写完，往下那几行原图就齐了，够铺满的屏幕行马上抖动写进文件。只留最近
+// RING_ROWS 行原图（一排块放大后最多 32 行，加上铺满要的上下两行），不要整屏缓冲：应用开着时 PSRAM 很少有一大块连续
+// 空闲。/ Baseline JPEG hands out pixels one MCU block at a time: once a block row is done, the source rows it covers
+// are complete and every screen row they are enough for is dithered and written at once. Only the latest RING_ROWS
+// source rows are kept (one block row is at most 32 rows after enlarging, plus the two the fill needs), with no
+// full-screen buffer: while an app runs, PSRAM rarely has one large free block.
+#define RING_ROWS 96
+
+typedef struct {
+    writer_t* wr;
+    uint8_t* ring;      // RING_ROWS 行原图，第 y 行在 y % RING_ROWS / RING_ROWS source rows, row y at y % RING_ROWS
+    uint16_t* count;    // 每行原图已经收到几个点 / Pixels received per source row
+    int sw, sh;
+    int done;           // 从 0 起已经齐了的原图行数 / Source rows complete from 0
+    bool bad;           // 内存不够、超出滚动范围或写失败 / Out of memory, outside the rolling window or a write failed
+    const char* path;   // 收到第一个点才开文件（PNG 这类不碰卡）/ The file opens on the first pixel (PNG and the like
+    const struct stat* st;  // never touch the card)
+    int W, H;
+} stream_t;
+
+static const uint8_t* ring_row(const void* ctx, int y) {
+    const stream_t* s = ctx;
+    return s->ring + (size_t)(y % RING_ROWS) * s->sw;
+}
+
+// 还要用到的最上面一行原图；屏幕行都写完了就是 sh。/ The topmost source row still needed; sh once every screen row
+// is written.
+static int stream_base(const stream_t* s) {
+    if (s->wr->y >= s->wr->H) return s->sh;
+    int lo, hi;
+    src_span(s->sw, s->sh, s->wr->W, s->wr->H, s->wr->y, &lo, &hi);
+    return lo;
+}
+
+// 把原图已经够用的屏幕行都写出去。/ Write every screen row the complete source rows are enough for.
+static void stream_drain(stream_t* s) {
+    while (s->wr->ok && s->wr->y < s->wr->H) {
+        int lo, hi;
+        src_span(s->sw, s->sh, s->wr->W, s->wr->H, s->wr->y, &lo, &hi);
+        if (hi >= s->done) break;
+        writer_row(s->wr, ring_row, s, s->sw, s->sh);
+    }
+    if (!s->wr->ok) s->bad = true;
+}
+
+static void stream_put(void* user, unsigned x, unsigned y, uint8_t v, unsigned w, unsigned h) {
+    stream_t* s = user;
+    if (s->bad) return;
+    if (!s->ring) {
+        s->sw = (int)w;
+        s->sh = (int)h;
+        s->ring = heap_caps_malloc((size_t)w * RING_ROWS, PSRAM);
+        s->count = s->ring ? heap_caps_calloc(h, sizeof(uint16_t), PSRAM) : NULL;
+        if (!s->count || w > 65535 || !writer_open(s->wr, s->path, s->st, s->W, s->H)) {
+            s->bad = true;
+            return;
+        }
+    }
+    if ((int)w != s->sw || (int)h != s->sh || x >= w || y >= h) {
+        s->bad = true;
+        return;
+    }
+    // 上面裁掉的、已经用完的行只记数不存；太靠下的放不进滚动范围就算失败。/ Rows cropped off the top or already used
+    // are counted but not stored; a row too far down for the rolling window fails.
+    const int base = stream_base(s);
+    if ((int)y >= base + RING_ROWS) {
+        s->bad = true;
+        return;
+    }
+    if ((int)y >= base) {
+        uint8_t* r = s->ring + (size_t)(y % RING_ROWS) * w;
+        if (!s->count[y]) memset(r, 255, w);
+        r[x] = v;
+    }
+    if (++s->count[y] != w) return;
+    while (s->done < s->sh && s->count[s->done] >= s->sw) s->done++;
+    stream_drain(s);
+}
+
+// 边解边写整张；成功时缓存已经写好。PNG、渐进 JPEG 和超出滚动范围的返回 false，什么也没换。/ Decode and write the
+// whole picture in one pass; on success the cache is written. PNG, progressive JPEG and anything outside the rolling
+// window return false with nothing replaced.
+static bool build_streamed(const uint8_t* data, size_t len, const char* path, const struct stat* st, int W, int H) {
+    writer_t wr = {0};
+    stream_t s = {.wr = &wr, .path = path, .st = st, .W = W, .H = H};
+    uint16_t w = 0, h = 0;
+    bool ok = book_image_draw_cover(data, len, (unsigned)W, (unsigned)H, stream_put, &s, &w, &h) && w && h && s.ring &&
+              !s.bad && w == s.sw && h == s.sh;
+    if (ok) {
+        // 解码器没碰到的行（不该有）当白的：还在滚动范围里才补，不然算失败。/ Rows the decoder never touched (there
+        // should be none) count as white, filled only while still inside the rolling window, otherwise it fails.
+        const int base = stream_base(&s);
+        for (int r = s.done > base ? s.done : base; ok && r < s.sh; r++) {
+            if (s.count[r]) continue;
+            if (r >= base + RING_ROWS) ok = false;
+            else memset(s.ring + (size_t)(r % RING_ROWS) * s.sw, 255, (size_t)s.sw);
+        }
+        if (ok) {
+            s.done = s.sh;
+            stream_drain(&s);
+            ok = !s.bad;
+        }
+    }
+    if (!ok && data) ESP_LOGI(TAG, "wallpaper %s: not streamed (%s)", path,
+                              s.bad ? (wr.out ? "outside the rolling rows or a write failed" : "no memory or card")
+                                    : s.ring ? book_image_last_error() : "not a baseline JPEG");
+    heap_caps_free(s.ring);
+    heap_caps_free(s.count);
+#ifndef ESP_PLATFORM
+    tos_wall_last_streamed = ok;
+#endif
+    return writer_close(&wr, ok);
+}
+
+// 整张图在内存里时一次写完。/ Write it all at once when the whole picture is in memory.
+static bool build_whole(const uint8_t* gray, int w, int h, const char* path, const struct stat* st, int W, int H) {
+    writer_t wr;
+    const whole_t g = {gray, w};
+    if (writer_open(&wr, path, st, W, H))
+        for (int y = 0; y < H; y++) writer_row(&wr, whole_row, &g, w, h);
+    return writer_close(&wr, true);
+}
+
+// force：不看缓存头对不对得上，照样重做（应用覆盖了同一张图，大小和修改时间可能都没变）。/ force: rebuild even when the
+// cache header still matches (an app overwrote the same picture, possibly with the same size and mtime).
+static bool wallpaper_build(const char* path, bool force) {
     const int W = tui_w(), H = tui_h();
-    FILE* hit = open_cache(path, W, H);
+    FILE* hit = force ? NULL : open_cache(path, W, H);
     if (hit) {
         fclose(hit);
         return true;
@@ -170,77 +409,46 @@ bool tos_ui_wallpaper_build(const char* path) {
     if (!path || !path[0] || stat(path, &st) != 0) return false;
     size_t len = 0;
     uint8_t* data = read_all(path, &len);
-    uint8_t* gray = NULL;
-    uint16_t w = 0, h = 0;
-    // 设壁纸多半是在看图时（缩略图缓存、下一页预画都还占着 PSRAM），整屏灰度要的一大块连续内存常常要不到
-    // （684×1140 要 780 KB，最大空块只有 768 KB）。普通 JPEG 先边解边写进自己要的缓冲区：公共 PSRAM 不够就借应用区。
-    // PNG、渐进 JPEG 再走整张解码，失败就放掉缩略图缓存再试一次。/ Setting a wallpaper usually happens while viewing
-    // (thumbnail cache and the pre-drawn next page still hold PSRAM), so the one large block for the full-screen gray
-    // is often unavailable (684x1140 needs 780 KB with the largest free block at 768 KB). Baseline JPEG first decodes
-    // into a buffer of our own, borrowed from the app area when common PSRAM falls short; PNG and progressive JPEG
-    // then decode whole, retrying once after freeing the thumbnail cache.
-    bool borrowed = false;
-    sink_t sk = {0};
-    bool ok = data && book_image_draw_cover(data, len, (unsigned)W, (unsigned)H, sink_put, &sk, &w, &h) && w && h &&
-              sk.px && sk.w == w && sk.h == h;
-    if (ok) {
-        gray = sk.px;
-        borrowed = true;
-    } else {
-        book_image_big_free(sk.px);
-        if (data) ESP_LOGI(TAG, "wallpaper %s: no streamed decode (%s), decoding whole", path,
-                           sk.oom ? "no memory" : book_image_last_error());
-        ok = data && book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
-        if (!ok && data) {
-            free(gray);
-            gray = NULL;
-            ticon_flush_thumbs();
-            ok = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
+    // 普通 JPEG 边解边写，只要几十行的滚动缓冲（应用开着、在看图时都很少有一大块连续 PSRAM）。不行再收进整屏大小的
+    // 缓冲区（公共 PSRAM 不够就借应用区）；PNG、渐进 JPEG 只能整张解码，失败就放掉缩略图缓存再试一次。/ Baseline JPEG
+    // is written while decoding with only a few dozen rolling rows (one large free PSRAM block is rare while an app
+    // runs or a picture is open). Failing that it is collected into a full-screen buffer (borrowed from the app area
+    // when common PSRAM falls short); PNG and progressive JPEG can only decode whole, retrying once after freeing the
+    // thumbnail cache.
+    bool ok = data && !SKIP_STREAM && build_streamed(data, len, path, &st, W, H);
+    if (!ok && data) {
+        uint8_t* gray = NULL;
+        uint16_t w = 0, h = 0;
+        bool borrowed = false;
+        sink_t sk = {0};
+        bool got = book_image_draw_cover(data, len, (unsigned)W, (unsigned)H, sink_put, &sk, &w, &h) && w && h &&
+                   sk.px && sk.w == w && sk.h == h;
+        if (got) {
+            gray = sk.px;
+            borrowed = true;
+        } else {
+            book_image_big_free(sk.px);
+            got = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
+            if (!got) {
+                free(gray);
+                gray = NULL;
+                ticon_flush_thumbs();
+                got = book_image_decode_fit(data, len, (unsigned)W, (unsigned)H, true, &gray, &w, &h) && w && h;
+            }
         }
+        if (!got) ESP_LOGW(TAG, "wallpaper %s: cannot decode (%s)", path, book_image_last_error());
+        ok = got && build_whole(gray, w, h, path, &st, W, H);
+        if (borrowed) book_image_big_free(gray);
+        else free(gray);
     }
     heap_caps_free(data);
-    if (!ok) ESP_LOGW(TAG, "wallpaper %s: cannot decode (%s)", path, book_image_last_error());
-    // 一行一行铺满、抖动、写文件：只多要一行灰度、两行误差和一行输出。/ Fill, dither and write row by row: only one
-    // gray row, two error rows and one output row on top.
-    uint8_t* row = ok ? heap_caps_malloc((size_t)W, PSRAM) : NULL;
-    uint8_t* packed = row ? heap_caps_malloc((size_t)W / 2, PSRAM) : NULL;
-    int16_t* err = packed ? heap_caps_calloc(2 * ((size_t)W + 2), sizeof(int16_t), PSRAM) : NULL;
-    ok = err != NULL;
-    FILE* out = NULL;
-    if (ok) {
-        mkdir("/sdcard/TreaderOS", 0755);
-        wall_head_t head = {.magic = {'T', 'W', 'S', '1'}, .src_size = (uint32_t)st.st_size,
-                            .src_mtime = (uint32_t)st.st_mtime, .w = (uint16_t)W, .h = (uint16_t)H};
-        snprintf(head.src, sizeof(head.src), "%s", path);
-        out = fopen(WALL_FILE ".tmp", "wb");
-        ok = out && fwrite(&head, sizeof(head), 1, out) == 1;
-    }
-    int16_t* cur = err ? err + 1 : NULL;
-    int16_t* next = err ? err + W + 3 : NULL;
-    for (int y = 0; ok && y < H; y++) {
-        fill_row(gray, w, h, W, H, y, row);
-        dither_row(row, W, cur, next, packed);
-        ok = fwrite(packed, 1, (size_t)W / 2, out) == (size_t)W / 2;
-        int16_t* t = cur;
-        cur = next;
-        next = t;
-    }
-    if (out) ok = fclose(out) == 0 && ok;
-    if (borrowed) book_image_big_free(gray);
-    else free(gray);
-    heap_caps_free(row);
-    heap_caps_free(packed);
-    heap_caps_free(err);
-    if (out) {
-        remove(WALL_FILE);
-        if (!ok || rename(WALL_FILE ".tmp", WALL_FILE) != 0) {
-            remove(WALL_FILE ".tmp");
-            ok = false;
-        }
-    }
-    ESP_LOGI(TAG, "wallpaper %s: %s", path ? path : "", ok ? "cached" : "failed");
+    ESP_LOGI(TAG, "wallpaper %s: %s", path, ok ? "cached" : "failed");
     return ok;
 }
+
+bool tos_ui_wallpaper_build(const char* path) { return wallpaper_build(path, false); }
+
+bool tos_ui_wallpaper_rebuild(const char* path) { return wallpaper_build(path, true); }
 
 // 画壁纸时顺手记下每 32×32 格的平均亮度，锁屏文字按底下的亮度选黑字白边或白字黑边（照 Treader 的锁屏）。
 // While drawing, the average brightness of each 32x32 cell is noted, so lock text picks black on a white outline or

@@ -866,6 +866,8 @@ static void ui_run(void) {
         if (ns.scale == 100 || ns.scale == 115 || ns.scale == 130) tos_ui_set_scale(ns.scale);
         // 设置里存的文字深浅（照 Treader）。/ The text darkness saved in settings (as Treader).
         tos_ui_set_text_depth(ns.text_depth);
+        // 设置里的正文字号。/ The body text size saved in settings.
+        tos_ui_set_body_size(ns.text_size);
         // 设置里的文字平滑。/ The text smoothing saved in settings.
         ttf_set_smooth(ns.smooth);
         tos_js_set_info(esp_app_get_description()->version, ttf_font_display_name());

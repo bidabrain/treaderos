@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.36
+
+- 设置 › 显示 › 正文字号（小、中、大、特大）：所有应用里的正文段落跟着变大变小，按钮和标题不变（那些跟着显示大小）。
+- 应用的页面可以自己声明“点左边上一页、点右边下一页”，以及这一页正文的字号（最多比系统大 12 档）、行距（只管这一页，不改系统设置）；微读的在线看用上了。
+- 应用自己画的阅读页能从上次读到的地方打开、前面照样能往回翻，并准确记下读到哪个字（`openAt`、`ui.page().at`）；正文段落可以当章名用（`style: "heading"`，粗体、比正文大一号、跟着字号变）；一页能放的正文段落从 16 块加到 32 块。写法见应用开发指南“边读边拉的长内容”。
+
 ## 0.0.35
 
 - 界面换成 Material 3 风格：分段选择带对勾、开关是滑块、按钮去掉描边改成实心胶囊，设置里的开关项点整行都能切换；所有应用自动跟着变。画布应用可以画圆角矩形（`radius`）。

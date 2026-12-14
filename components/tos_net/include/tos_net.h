@@ -62,6 +62,8 @@ typedef struct {
     int lock_idle;          ///< 不碰几分钟自动锁屏，0 从不（没设是 2）/ Minutes idle before an automatic lock, 0 never (2 when unset)
     int lock_mode;          ///< 锁屏：0 浅睡、1 关机、2 深睡 / Locking: 0 light sleep, 1 power off, 2 deep sleep
     int text_depth;         ///< 文字深浅：0 标准、1 深、2 更深 / Text darkness: 0 standard, 1 dark, 2 darker
+    int text_size;          ///< 正文字号：0 小、1 标准、2 大、3 特大（默认 1）/ Body text size: 0 small, 1 standard,
+                            ///< 2 large, 3 extra large (1 by default)
     bool pickup_wake;       ///< 浅睡锁屏时拿起就唤醒（默认关）/ Lift to wake from the light-sleep lock (off by default)
     bool time_auto;         ///< 联网时自动校时（默认开）/ Sync the clock when online (on by default)
     int tz;                 ///< 时区序号，见 tos_time.h（默认 0）/ Zone index, see tos_time.h (0 by default)
@@ -93,6 +95,7 @@ typedef struct {
     int lock_mode;           ///< 锁屏：-1 不改，0 浅睡，1 关机，2 深睡 / Locking: -1 keeps, 0 light, 1 off, 2 deep
     int text_depth;          ///< 文字深浅：0 不改，1 标准，2 深，3 更深（存成 0～2）/ Text darkness: 0 keeps, 1 standard,
                              ///< 2 dark, 3 darker (stored as 0-2)
+    int text_size;           ///< 正文字号：0 不改，n 存成 n-1（0～3）/ Body text size: 0 keeps, n stores n-1 (0-3)
     int pickup;              ///< 抬起唤醒：0 不改，1 关，2 开 / Lift to wake: 0 keeps, 1 off, 2 on
     int time_auto;           ///< 自动校时：0 不改，1 关，2 开 / Auto time: 0 keeps, 1 off, 2 on
     int tz;                  ///< 时区：0 不改，n 是第 n-1 个 / Zone: 0 keeps, n is zone n-1

@@ -78,6 +78,8 @@ typedef enum {
 #define TOS_F_SIDE 0x80      ///< 帖子：图片在左边（小红书），不写在正文下面 / Post: picture on the left (Xiaohongshu),
                              ///< else below the text
 #define TOS_F_NOAVATAR 0x100 ///< 帖子：不画头像（评论）/ Post: no avatar (comments)
+#define TOS_F_HEADING 0x400 ///< 正文段落：当章名、小节名用，粗体、比正文大（固件 0.0.36 起）/ Text: a chapter or
+                             ///< section heading, bold and larger than the body (firmware 0.0.36+)
 #define TOS_F_FULL 0x200     ///< 页面：全屏，不画标题栏和状态栏，不留翻页条 / Page: full screen, no header, status bar or
                              ///< pager space
 
@@ -182,6 +184,23 @@ void tos_tree_free(tos_tree_t* tree);
 /// 这个页面离开时记下停在第几页，下次画同名页面翻回去（key 空或 NULL 不记）。/ Remember which page this one is left
 /// on and return to it the next time a page with the same key is drawn (empty or NULL key: not remembered).
 void tos_tree_keep_page(tos_tree_t* tree, const char* key);
+/// 页面自己的选项（固件 0.0.36 起）：tap_turn 点正文左边三分之一上一页、右边三分之一下一页；text_step 正文比系统
+/// 正文字号大几档（TOS_TEXT_STEP_MIN..MAX，一档 4 像素）；text_lead 行距档位（0 默认 1.5 倍，1 紧凑、2 适中、3 宽松、
+/// 4 很宽）。/ The page's own options (firmware 0.0.36+): tap_turn turns back on a tap in the left third of the body
+/// and on in the right third; text_step is how many steps the body text sits above the system body size
+/// (TOS_TEXT_STEP_MIN..MAX, 4 pixels a step); text_lead the line spacing level (0 the default 1.5 times, 1 tight,
+/// 2 standard, 3 loose, 4 very loose).
+#define TOS_TEXT_STEP_MIN (-3)
+#define TOS_TEXT_STEP_MAX 12
+#define TOS_TEXT_LEAD_MAX 4
+void tos_tree_page_opts(tos_tree_t* tree, bool tap_turn, int text_step, int text_lead);
+/// 页面第一次显示时（没有记下的页码）翻到正文第 block 块所在的页，前面的照样能往回翻（固件 0.0.36 起）。/ When the
+/// page first shows (no remembered page), open on the page holding body block `block`; what is before stays reachable
+/// by turning back (firmware 0.0.36+).
+void tos_tree_open_at(tos_tree_t* tree, int block);
+/// 当前页最上面是正文第几块、从这一块的第几个字（JS 字符串下标）开始；没有正文时返回 false。/ The body block at the
+/// top of the current page and the character (JS string index) of it the page starts at; false with no body.
+bool tos_ui_page_top(int* block, int* offset);
 /// 清掉记下的页码（打开应用时）。/ Forget the remembered pages (when an app opens).
 void tos_ui_forget_pages(void);
 /// 新建节点；parent 为 NULL 时是根（页面）。text 会被复制。/ New node; NULL parent makes the root page. text is copied.
@@ -229,6 +248,13 @@ int tos_ui_scale(void);
 /// weight 500 / 600 / 700, bold 750 / 800 / 800.
 void tos_ui_set_text_depth(int level);
 int tos_ui_text_depth(void);
+/// 系统的正文字号（所有应用的正文段落，固件 0.0.36 起）：0 小、1 中（标准）、2 大、3 特大，一档 4 像素；按钮、标题不变
+/// （那是显示大小管的）。/ The system body text size (body paragraphs in every app, firmware 0.0.36+): 0 small,
+/// 1 standard, 2 large, 3 extra large, 4 pixels a step; buttons and titles stay (the display size handles those).
+#define TOS_BODY_SIZE_N 4
+#define TOS_BODY_SIZE_DEFAULT 1
+void tos_ui_set_body_size(int level);
+int tos_ui_body_size(void);
 
 /// 交出新的一棵树（之后归渲染层管，旧树释放），排版、画进帧缓冲，返回要刷的区域。
 /// / Hand over a new tree (owned from now on; the old one is freed), lay out, draw into the framebuffer and return
@@ -405,6 +431,10 @@ bool tos_ui_draw_picture(const char* path);
 /// 没变就直接用。/ Lock wallpaper: build a full-screen cache as Treader does (fill keeping proportions, cropped from the
 /// middle, dithered to 16 grays, stored as TreaderOS/wallpaper.tws on the TF card), reused while the source is unchanged.
 bool tos_ui_wallpaper_build(const char* path);
+/// 同上，但不管原图看起来变没变都重做（应用覆盖了壁纸图之后用）；图解不开时旧缓存不动。/ The same, but rebuilt whether or
+/// not the picture looks changed (after an app overwrites the wallpaper picture); a picture that cannot be decoded
+/// leaves the old cache alone.
+bool tos_ui_wallpaper_rebuild(const char* path);
 /// 画锁屏壁纸，只读缓存、不解码；缓存没有或过时返回 false。/ Draw the lock wallpaper from the cache only, never
 /// decoding; false when the cache is missing or stale.
 bool tos_ui_draw_wallpaper(const char* path);
