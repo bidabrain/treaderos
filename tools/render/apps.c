@@ -291,6 +291,28 @@ static const char* dqd_host(const char* path) {
     if (strstr(path, "/call/thumb")) return "{\"result\":{\"blob\":null}}";
     return NULL;
 }
+// 少数派用的宿主回答：几个分类、一页文章（一篇 Matrix）、一篇纯文字正文和热门评论。/ Host answers for sspai: a few
+// tabs, one page of articles (one from Matrix), a text-only body and hot comments.
+static const char* sspai_host(const char* path) {
+    if (strstr(path, "/call/tabs"))
+        return "{\"result\":{\"tabs\":[{\"id\":\"index\",\"name\":\"推荐\"},{\"id\":\"matrix\",\"name\":\"Matrix\"},"
+               "{\"id\":\"tag:派早报\",\"name\":\"派早报\"},{\"id\":\"tag:应用推荐\",\"name\":\"应用推荐\"},"
+               "{\"id\":\"tag:效率工具\",\"name\":\"效率工具\"}]}}";
+    if (strstr(path, "/call/list"))
+        return "{\"result\":{\"items\":[{\"id\":\"120643\",\"title\":\"派早报：民航局将充电宝 3C 要求扩大到境内始发国际航班\","
+               "\"author\":\"少数派编辑部\",\"time\":\"2026-12-14 07:31\",\"comments\":58,\"likes\":18,\"matrix\":false,\"img\":\"\"},"
+               "{\"id\":\"118271\",\"title\":\"我们购买的设备，真的属于我们吗？\",\"author\":\"纳兰音韵\",\"time\":\"2026-12-13 10:48\","
+               "\"comments\":13,\"likes\":39,\"matrix\":true,\"img\":\"\"}],\"next\":20}}";
+    if (strstr(path, "/call/article"))
+        return "{\"result\":{\"state\":\"done\",\"text\":true,\"title\":\"派早报：民航局将充电宝 3C 要求扩大到境内始发国际航班\",\"body\":["
+               "\"【民航局将充电宝 3C 要求扩大到境内始发国际航班】\","
+               "\"新规拟将 3C 认证管控从境内航班扩至境内始发的国际（地区）航班。\","
+               "\"【一款新手机发布】\",\"测试用的第二条正文。\"]}}";
+    if (strstr(path, "/call/comments"))
+        return "{\"result\":{\"total\":1,\"hot\":true,\"list\":[{\"u\":\"BlueFish\",\"n\":3,\"t\":\"12-14 10:02\",\"c\":\"测试用的一条热门评论\"}]}}";
+    if (strstr(path, "/call/thumb")) return "{\"result\":{\"blob\":null}}";
+    return NULL;
+}
 // 天气用的宿主回答：一个搜索结果、一份预报。/ Host answers for the weather app: one search result and a forecast.
 static const char* weather_host(const char* path) {
     if (strstr(path, "/call/search"))
@@ -2372,6 +2394,39 @@ int main(int argc, char** argv) {
         pump();
         g_net_answer = NULL;
         check("back from the sources keeps legado", on("legado.books"));
+    }
+
+    // 少数派：分类、文章卡片（Matrix 标出来）、加载更多、点开一篇纯文字（派早报的小标题）、热门评论的说明、返回。
+    // sspai: tabs, article cards (Matrix marked), load more, a text-only article (the morning brief's subheadings),
+    // the hot-comments note, and back.
+    {
+        int x, y;
+        put_inbox("sspai.posts-current.tpk");
+        launcher();
+        g_net_answer = sspai_host;
+        open_app("sspai.posts");
+        settle_net();
+        settle_net();
+        check("sspai opens", on("sspai.posts"));
+        shot("sspai_list");
+        check("the tabs and article cards show", tos_ui_find_text("Matrix", &x, &y) && tos_ui_has_text("我们购买的设备"));
+        check("a Matrix article is marked and counts show", tos_ui_has_text("2026-12-13 10:48 · Matrix") && tos_ui_has_text("评论 58 · 赞 18"));
+        check("more can be loaded", find_any("加载更多"));
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        tap_text("少数派编辑部");
+        settle_net();
+        settle_net();
+        shot("sspai_article");
+        check("a text-only article shows its body with subheadings", tos_ui_has_text("【一款新手机发布】") && tos_ui_find_text("评论 58", &x, &y));
+        tap_text("评论 58");
+        shot("sspai_comments");
+        check("hot comments are listed with a note", tos_ui_has_text("测试用的一条热门评论") && tos_ui_has_text("不登录只看得到热门评论。"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back returns to the sspai list", tos_ui_has_text("我们购买的设备"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
     }
 
     // 懂球帝：分类、新闻卡片（视频标出来）、加载更多、点开一篇进等待页、返回。/ Dongqiudi: tabs, news cards (videos

@@ -395,6 +395,15 @@ from the site's own tab interface (only its next-page addresses accepted), artic
 `articleContent` (pictures make an EPUB, text-only bodies go to the device as paragraphs), comments as text without IP
 location. The host cache is a short stopover.
 
+**少数派**（`apps/sspai.posts`）照懂球帝做：顶上固定几栏（首页推荐、Matrix 社区、派早报、应用推荐、效率工具、生活方式、游戏、硬件），文章卡片（灰度题图、作者、时间、评论和赞数，Matrix 标出来）和“加载更多”。全用少数派网页自己用的 JSON 接口（`sspai.com/api/v1/…`），普通请求，不登录、不用浏览器：列表按 offset 翻页，会员文章不列；正文取 `article/info/get` 的 `body`，派早报这类分条文章的 `body` 是空的、每条在 `body_extends` 里，读成小标题加正文；带图的做成 EPUB（图片在七牛上，加 `imageView2` 先缩到 640 宽再取），纯文字的直接给段落；不登录只拿得到热门评论，评论页说明。缓存同懂球帝。
+
+sspai (`apps/sspai.posts`) follows Dongqiudi: fixed tabs (home picks, Matrix, the morning brief and a few tags),
+article cards and "load more", all from the JSON interfaces the site uses itself, with plain requests and no sign-in
+or browser. Lists page by offset and leave out member-only articles; bodies come from `article/info/get`, itemised
+articles such as the morning brief from `body_extends` as subheadings plus text; pictures (on Qiniu, fetched shrunk
+to 640 wide with `imageView2`) make an EPUB, text-only bodies go as paragraphs; signed out only hot comments are
+available, which the comments page says. Caching as Dongqiudi.
+
 ### 7.8.4 天气 / Weather
 
 `apps/weather.now`，独立的 tpk。宿主用 Open-Meteo（免费、不用密钥）查地名（中文，最多 10 个，带省份和国家）和天气（当前、接下来 12 小时、未来 7 天），只在设备要时查，同一地点 10 分钟内不重复请求；WMO 天气代码换成图名和中文（夜里的晴和少云用月亮版），风速换成风向和风力等级。设备上保存最多 12 个地点，每个地点的天气存在 `storage` 里，没联网也能看上次的，打开时超过一小时就顺手更新；底栏“搜索 | 更新 | 切换”。13 种天气图（3:4 灰度 PNG）放在应用包 `assets/` 里，用 `app:` 路径直接显示（固件 0.0.11 起），不用联网；老固件不认 `app:`，按 `os.info().version` 换成纯文字的写法。
