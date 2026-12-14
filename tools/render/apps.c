@@ -110,6 +110,30 @@ static const char* qidian_host(const char* path) {
     if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
     return NULL;
 }
+// 阅读（书源应用）用的宿主回答：搜索（两本，一本三个书源，一个书源出错）、书的详情、书源概况、上传链接。/ Host answers
+// for Legado (the book-source app): a search (two books, one in three sources, one source failing), book details, the
+// source overview and an upload link.
+static const char* legado_host(const char* path) {
+    if (strstr(path, "/call/searchStart")) return "{\"result\":{\"job\":\"j1\",\"total\":5}}";
+    if (strstr(path, "/call/searchPoll"))
+        return "{\"result\":{\"done\":true,\"finished\":5,\"total\":5,\"items\":["
+               "{\"name\":\"山海行记\",\"author\":\"作者甲\",\"n\":3,\"lastChapter\":\"第一千七百章 归来\",\"kind\":\"仙侠\",\"srcs\":["
+               "{\"sid\":\"https://a.test\",\"sname\":\"甲站\",\"bookUrl\":\"https://a.test/b/1\",\"lastChapter\":\"第一千七百章 归来\"},"
+               "{\"sid\":\"https://b.test\",\"sname\":\"乙站\",\"bookUrl\":\"https://b.test/b/1\",\"lastChapter\":\"第一千六百九十九章\"},"
+               "{\"sid\":\"https://c.test\",\"sname\":\"丙接口\",\"bookUrl\":\"https://c.test/b/1\",\"lastChapter\":\"第一千七百章 归来\"}]},"
+               "{\"name\":\"夜行人\",\"author\":\"作者丙\",\"n\":1,\"lastChapter\":\"完本感言\",\"srcs\":["
+               "{\"sid\":\"https://a.test\",\"sname\":\"甲站\",\"bookUrl\":\"https://a.test/b/2\"}]}],"
+               "\"errors\":[{\"name\":\"丁站\",\"sid\":\"https://d.test\",\"why\":\"网站 d.test 超过 15 秒没回应\"}]}}";
+    if (strstr(path, "/call/detail"))
+        return "{\"result\":{\"state\":\"done\",\"info\":{\"chapters\":1700,\"vip\":0,\"first\":\"第一章 出山\",\"lastChapter\":\"第一千七百章 归来\","
+               "\"kind\":\"仙侠\",\"wordCount\":\"512万字\",\"updateTime\":\"2026-12-01\",\"intro\":\"少年离开山村，沿着一张旧地图走遍山海。\"}}}";
+    if (strstr(path, "/call/sources"))
+        return "{\"result\":{\"total\":42,\"enabled\":38,\"ok\":30,\"partial\":8,\"bad\":4,\"groups\":["
+               "{\"name\":\"网页\",\"n\":25,\"on\":24},{\"name\":\"接口\",\"n\":12,\"on\":12},{\"name\":\"未分组\",\"n\":5,\"on\":2}]}}";
+    if (strstr(path, "/call/uploadLink")) return "{\"result\":{\"url\":\"http://192.168.1.20:8090/v1/apps/legado.books/up/abc\"}}";
+    if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
+    return NULL;
+}
 // 查最新固件的回答：0.0.12，发布说明里带 0.0.12、0.0.11、0.0.10 三段更新记录。/ The latest-firmware answer: 0.0.12,
 // with changelog sections 0.0.12, 0.0.11 and 0.0.10 in its notes.
 static const char* release_newer(const char* path) {
@@ -592,6 +616,18 @@ static void settle_net(void) {
         tos_js_tick();
         pump();
     }
+}
+
+// 等到屏幕上出现这段文字（应用用 setTimeout 隔几秒问一次宿主）。/ Wait until this text shows (apps ask the host every few
+// seconds with setTimeout).
+static bool wait_text(const char* text, int ms) {
+    int x, y;
+    for (int t = 0; t < ms; t += 50) {
+        settle_net();
+        if (tos_ui_find_text(text, &x, &y)) return true;
+        usleep(50 * 1000);
+    }
+    return false;
 }
 
 // 在屏幕上某一点点一下（阅读页用）。/ Tap one point on the screen (for the reading page).
@@ -2279,6 +2315,63 @@ int main(int argc, char** argv) {
         pump();
         g_net_answer = NULL;
         check("cancelling the search keeps the shelf", on("qidian.books") && !tos_ui_kbd_active());
+    }
+
+    // 阅读（书源应用）：空书架、搜索（键盘）、合并后的结果和出错的书源、详情（书源、章节、简介）、选书源、书源概况、
+    // 手机上传的二维码。/ Legado (the book-source app): the empty shelf, search (keyboard), merged results and failed
+    // sources, details (source, chapters, intro), picking a source, the source overview and the phone-upload QR code.
+    {
+        int x, y;
+        put_inbox("legado.books-current.tpk");
+        launcher();
+        open_app("legado.books");
+        settle_net();
+        check("legado opens", on("legado.books"));
+        shot("legado_shelf");
+        {
+            static const char* const want[] = {"搜索", "检查更新", "书源", "列表", "管理书架"};
+            at_scales("legado_shelf", want, 5);
+        }
+        g_net_answer = legado_host;
+        tap_text("搜索");
+        check("legado search asks with the keyboard", tos_ui_kbd_active());
+        type_keys("shanhai\n");
+        pump();
+        check("search results arrive", wait_text("山海行记", 4000));
+        shot("legado_search");
+        check("merged results say how many sources", tos_ui_has_text("3 个书源") && tos_ui_has_text("1 个书源出错"));
+        tap_text("1 个书源出错");
+        shot("legado_errors");
+        check("the failed source says why", tos_ui_has_text("超过 15 秒没回应"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tap_text("山海行记");
+        check("the detail shows the chapters", wait_text("加入书架并下载", 4000));
+        shot("legado_detail");
+        tap_text("书源");
+        pump();
+        shot("legado_pick_source");
+        check("all three sources can be picked", tos_ui_has_text("乙站") && tos_ui_has_text("丙接口"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back returns to the shelf", tos_ui_find_text("管理书架", &x, &y));
+        tap_text("书源");
+        check("the source overview shows groups", wait_text("网页", 2000));
+        shot("legado_sources");
+        tap_text("手机上传书源");
+        settle_net();
+        shot("legado_upload");
+        check("the upload page shows how long the code lasts", tos_ui_has_text("30 分钟内有效，只能传一次。"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
+        check("back from the sources keeps legado", on("legado.books"));
     }
 
     // 懂球帝：分类、新闻卡片（视频标出来）、加载更多、点开一篇进等待页、返回。/ Dongqiudi: tabs, news cards (videos
