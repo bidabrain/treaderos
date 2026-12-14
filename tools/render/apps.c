@@ -3969,6 +3969,106 @@ int main(int argc, char** argv) {
             check("the wallpaper reaches the top and bottom rows (no white bars)", top > W / 4 && bottom > W / 4);
         }
         check("a missing wallpaper falls back", !tos_ui_draw_wallpaper("/sdcard/pictures/none.png"));
+        // 桌面背景（0.0.37 起）：设置 › 显示 › 桌面背景点一张就设上；桌面首页铺满背景，状态栏、底栏留白，图标名字垫白底；
+        // “不用背景”改回白底。/ Desktop background (firmware 0.0.37+): a tap in Settings › Display › 桌面背景 sets it; the
+        // launcher home fills with it, the status and bottom bars stay white and icon names sit on white; "不用背景"
+        // goes back to white.
+        {
+            tap_xy(40, 50);
+            // 桌面今日塔罗新装默认关；先打开它，再设背景：塔罗自动关掉并弹窗说明。/ The launcher tarot is off on a
+            // fresh install; turn it on, then set a background: the tarot turns off with a note.
+            int fx, fy;
+            tap_find("桌面今日塔罗");
+            check("turning the tarot on alone raises no note", !tos_ui_has_dialog());
+            tap_find("桌面背景");
+            shot("desk_list");
+            tap_text("comic-test-1");
+            check("setting a background with the tarot on says the tarot was turned off",
+                  tos_ui_has_dialog() && tos_ui_find_text("知道了", &fx, &fy));
+            shot("desk_clash_set");
+            tap_text("知道了");
+            tos_net_status(&st);
+            check("the desktop background is saved", !strcmp(st.desktop, "测试/comic-test-1.png") && st.desktop_fade == 1);
+            // 有背景时塔罗开关锁住，点了弹窗说不能同时打开。/ With a background the tarot switch is locked and a tap
+            // explains that both cannot be on.
+            tap_xy(40, 50);
+            check("the display page opens without a note", !tos_ui_has_dialog());
+            tap_find("桌面今日塔罗");
+            check("trying to turn the tarot on explains the clash", tos_ui_has_dialog() && tos_ui_find_text("知道了", &fx, &fy));
+            shot("desk_clash_tarot");
+            tap_text("知道了");
+            tap_find("桌面背景");
+            check("setting it builds the desktop cache", access("/sdcard/TreaderOS/desktop.tws", F_OK) == 0);
+            shot("desk_set");
+            launcher();
+            shot("desk_home");
+            int body = 0, status = 0, bar = 0;
+            for (int x = 0; x < W; x++) {
+                body += fb_px(x, H / 2) < 0xE0;
+                status += fb_px(x, 2) < 0xF0;
+                bar += fb_px(x, H - 4) < 0xF0;
+            }
+            check("the launcher home shows the background", body > W / 4);
+            check("the status bar and bottom bar stay white", status == 0 && bar == 0);
+            check("the background sits in memory while the launcher runs", tos_ui_desktop_fb(NULL) != NULL);
+            tos_js_stop();
+            check("stopping the launcher drops the background from memory", tos_ui_desktop_fb(NULL) == NULL);
+            launcher();
+            body = 0;
+            for (int x = 0; x < W; x++) body += fb_px(x, H / 2) < 0xE0;
+            check("the launcher reads the background back when it starts again", body > W / 4);
+            tap_text("设置");
+            tap_text("显示");
+            tap_find("桌面背景");
+            tap_text("当前背景");   // 这一行的“不用背景”胶囊 / The row's "不用背景" pill
+            tos_net_status(&st);
+            check("no background clears it", !st.desktop[0]);
+            launcher();
+            body = 0;
+            for (int x = 0; x < W; x++) body += fb_px(x, H / 2) < 0xE0;
+            check("the launcher home is white again", body < W / 8);
+            // 图多（超过 120 张）时先列文件夹，点进去才是网格；返回回到文件夹列表。/ With many pictures (over 120)
+            // the folders come first and a tap opens that folder's grid; back returns to the folder list.
+            {
+                size_t n = 0;
+                FILE* in = fopen("/sdcard/pictures/测试/comic-test-1.png", "rb");
+                static uint8_t png[1 << 20];
+                if (in) {
+                    n = fread(png, 1, sizeof(png), in);
+                    fclose(in);
+                }
+                mkdir("/sdcard/pictures/多图", 0755);
+                for (int i = 0; i < 125; i++) {
+                    char p[96];
+                    snprintf(p, sizeof(p), "/sdcard/pictures/多图/p-%03d.png", i);
+                    FILE* o = fopen(p, "wb");
+                    if (o) {
+                        fwrite(png, 1, n, o);
+                        fclose(o);
+                    }
+                }
+                tap_text("设置");
+                tap_text("显示");
+                tap_find("桌面背景");
+                shot("desk_folders");
+                check("many pictures list the folders first", tos_ui_find_text("多图", &fx, &fy) && !tos_ui_find_text("comic-test-1", &fx, &fy));
+                tap_text("多图");
+                check("a folder opens its own grid", tos_ui_find_text("p-000", &fx, &fy) && !tos_ui_find_text("comic-test-1", &fx, &fy));
+                shot("desk_folder_grid");
+                tap_xy(40, 50);
+                check("back returns to the folder list", tos_ui_find_text("多图", &fx, &fy));
+                for (int i = 0; i < 125; i++) {
+                    char p[96];
+                    snprintf(p, sizeof(p), "/sdcard/pictures/多图/p-%03d.png", i);
+                    remove(p);
+                }
+                rmdir("/sdcard/pictures/多图");
+                launcher();
+            }
+            tap_text("设置");
+            tap_text("显示");
+            tap_find("锁屏壁纸");
+        }
         // 显示页上壁纸名再长，“锁屏壁纸”几个字也看得见。/ However long the wallpaper name, the display page still
         // shows "锁屏壁纸".
         {
@@ -4270,17 +4370,27 @@ int main(int argc, char** argv) {
         tos_present_t o;
         tos_ui_release(true, &o);
         check("the held press turns no page", tos_ui_read_position().offset == 2);
-        tap_xy(531, 1108);   // 设为壁纸 / Set as wallpaper
+        tap_xy(413, 1108);   // 设为锁屏 / Set as lock wallpaper
         tos_net_status_t st;
         tos_net_status(&st);
         check("set as wallpaper saves it", !strcmp(st.wallpaper, "图库测试/pic-3.png"));
         shot("gallery_wallpaper_set");
+        // 设为桌面（0.0.37 起）：系统存进设置、做好桌面背景缓存。/ Set as desktop (firmware 0.0.37+): the system saves it and
+        // builds the desktop cache.
+        tos_ui_press(W / 2, H / 3);
+        tos_ui_read_hold();
+        tos_ui_release(true, &o);
+        tap_xy(556, 1108);   // 设为桌面 / Set as desktop
+        tos_net_status(&st);
+        check("set as desktop saves it", !strcmp(st.desktop, "图库测试/pic-3.png"));
+        check("set as desktop builds the desktop cache", exists("/sdcard/TreaderOS/desktop.tws"));
+        shot("gallery_desktop_set");
         // 删除：菜单 → 确认 → 删掉第三张、停在第二张；它是壁纸，壁纸跟着清掉。/ Delete: menu, confirm, the third
         // picture goes and the second shows; it was the wallpaper, so the wallpaper clears too.
         tos_ui_press(W / 2, H / 3);
         tos_ui_read_hold();
         tos_ui_release(true, &o);
-        tap_xy(341, 1108);   // 删除 / Delete
+        tap_xy(270, 1108);   // 删除 / Delete
         shot("gallery_delete_confirm");
         check("delete asks first", exists("/sdcard/pictures/图库测试/pic-3.png"));
         tap_xy(485, 1108);   // 确认删除 / Confirm
@@ -4288,12 +4398,13 @@ int main(int argc, char** argv) {
         check("the viewer moves to the remaining picture", tos_ui_read_active() && tos_ui_read_position().offset == 1);
         tos_net_status(&st);
         check("deleting the wallpaper picture clears the wallpaper", !st.wallpaper[0]);
+        check("deleting the desktop picture clears the desktop background", !st.desktop[0]);
         shot("gallery_deleted");
         // 取消删除不删。/ Cancelling a delete keeps the picture.
         tos_ui_press(W / 2, H / 3);
         tos_ui_read_hold();
         tos_ui_release(true, &o);
-        tap_xy(341, 1108);
+        tap_xy(270, 1108);
         tap_xy(199, 1108);   // 取消 / Cancel
         check("cancel keeps the picture", exists("/sdcard/pictures/图库测试/pic-2.png") && tos_ui_read_active());
         tap_xy(W / 2, H / 2);

@@ -6,6 +6,13 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.37
+
+- 桌面背景：设置 › 显示 › 桌面背景，从 `pictures/` 里点一张就铺在桌面放图标的那一屏（每一页都有），可以选不淡化、淡一些（默认）、很淡；状态栏和底栏留白，问候语和图标名字垫白底。设置页、其他应用照旧白底。背景只在桌面运行时放在内存里，不多占看图、解码的内存。
+- 图库里按住一张图，菜单多了“设为桌面”（原来的“设为壁纸”改叫“设为锁屏”）。删掉的图正好是锁屏壁纸或桌面背景时，跟着改回不用。
+- 桌面背景和桌面今日塔罗不能同时开（塔罗横条会让翻页时图标错位、残影很重）：设背景时塔罗自动关掉并提示；用着背景时塔罗开关是灰的，点了说明原因。新装系统桌面今日塔罗默认关。
+- 锁屏壁纸、桌面背景选图页：进页面只扫一次图片；超过 120 张时先列文件夹（带张数），点进去再看图。
+
 ## 0.0.36
 
 - 设置 › 显示 › 正文字号（小、中、大、特大）：所有应用里的正文段落跟着变大变小，按钮和标题不变（那些跟着显示大小）。

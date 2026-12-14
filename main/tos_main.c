@@ -546,15 +546,19 @@ static bool wake_face_take(uint8_t* dst) {
 #define HOME_FACE_MAX (256 * 1024)
 static uint8_t* s_home_face;
 static size_t s_home_face_len;
+// 铺了桌面背景的首页和背景按位异或后再压：只剩图标、文字那些点，和白底的页面一样小。/ A home page over the desktop
+// background is XORed with the background before packing: only the icons and text remain, as small as a white page.
+static bool s_home_face_xor;
+static int s_home_face_gen;
 
 // 游程：每段两个字节，长度（1–255）和值；dst 为空时只算长度。/ Runs of two bytes each, length (1–255) and value;
 // with dst NULL only the length is counted.
-static size_t rle_pack(const uint8_t* src, size_t n, uint8_t* dst) {
+static size_t rle_pack(const uint8_t* src, const uint8_t* base, size_t n, uint8_t* dst) {
     size_t o = 0;
     for (size_t i = 0; i < n;) {
-        const uint8_t v = src[i];
+        const uint8_t v = base ? (uint8_t)(src[i] ^ base[i]) : src[i];
         size_t run = 1;
-        while (i + run < n && run < 255 && src[i + run] == v) run++;
+        while (i + run < n && run < 255 && (base ? (uint8_t)(src[i + run] ^ base[i + run]) : src[i + run]) == v) run++;
         if (dst) {
             dst[o] = (uint8_t)run;
             dst[o + 1] = v;
@@ -565,11 +569,18 @@ static size_t rle_pack(const uint8_t* src, size_t n, uint8_t* dst) {
     return o;
 }
 
-static bool rle_unpack(const uint8_t* src, size_t len, uint8_t* dst, size_t n) {
+// on_bg 为真时 dst 里已经是背景，解出来的和它按位异或。/ With on_bg, dst already holds the background and the unpacked
+// bytes are XORed onto it.
+static bool rle_unpack(const uint8_t* src, size_t len, bool on_bg, uint8_t* dst, size_t n) {
     size_t o = 0;
     for (size_t i = 0; i + 1 < len; i += 2) {
         if (o + src[i] > n) return false;
-        memset(dst + o, src[i + 1], src[i]);
+        if (on_bg) {
+            if (src[i + 1])
+                for (size_t k = 0; k < src[i]; k++) dst[o + k] ^= src[i + 1];
+        } else {
+            memset(dst + o, src[i + 1], src[i]);
+        }
         o += src[i];
     }
     return o == n;
@@ -583,7 +594,9 @@ static void home_face_drop(void) {
 
 static void home_face_save(void) {
     if (tos_ui_has_dialog()) return;
-    const size_t len = rle_pack(s_hl.back_fb, fb_bytes(), NULL);
+    int gen = 0;
+    const uint8_t* base = tos_ui_desktop_shown() ? tos_ui_desktop_fb(&gen) : NULL;
+    const size_t len = rle_pack(s_hl.back_fb, base, fb_bytes(), NULL);
     home_face_drop();
     if (len > HOME_FACE_MAX) {
         ESP_LOGI(TAG, "home face not kept: %u KB packed", (unsigned)(len / 1024));
@@ -591,13 +604,26 @@ static void home_face_save(void) {
     }
     s_home_face = heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_home_face) return;
-    s_home_face_len = rle_pack(s_hl.back_fb, fb_bytes(), s_home_face);
+    s_home_face_len = rle_pack(s_hl.back_fb, base, fb_bytes(), s_home_face);
+    s_home_face_xor = base != NULL;
+    s_home_face_gen = gen;
     ESP_LOGI(TAG, "home face kept: %u KB", (unsigned)(len / 1024));
 }
 
 static void home_face_show(void) {
     if (!s_home_face) return;
-    if (!rle_unpack(s_home_face, s_home_face_len, s_hl.front_fb, fb_bytes())) {
+    // 按背景压的：背景跟着桌面的原生区已经放掉了，先从卡上读回来铺好再异或上去；背景换过了这份就不能用。
+    // Packed against the background: that went with the launcher's native area, so read it back from the card first
+    // and XOR onto it; a background changed since makes this one unusable.
+    if (s_home_face_xor) {
+        int gen = 0;
+        tos_ui_desktop_fb(&gen);
+        if (gen != s_home_face_gen || !tos_ui_desktop_load_into(s_hl.front_fb)) {
+            home_face_drop();
+            return;
+        }
+    }
+    if (!rle_unpack(s_home_face, s_home_face_len, s_home_face_xor, s_hl.front_fb, fb_bytes())) {
         home_face_drop();
         return;
     }
@@ -904,6 +930,9 @@ static void ui_run(void) {
     // 整张解的大图（渐进式 JPEG 等）公共 PSRAM 不够时，借应用区里空着的那段，解完就还。/ Whole-image decodes
     // (progressive JPEG and the like) borrow the app area's idle part when common PSRAM runs short, and give it back.
     book_image_set_borrow(tos_js_native_calloc, tos_js_native_free, tos_js_native_free_bytes);
+    // 桌面背景（0.0.37 起）只在桌面运行时用，放进桌面的原生区，不占公共 PSRAM。/ The desktop background (firmware 0.0.37+) is
+    // only used while the launcher runs, so it lives in the launcher's native area, not common PSRAM.
+    tos_ui_set_desktop_alloc(tos_js_native_calloc, tos_js_native_free);
     // 应用的 os.sound 经板级接口发声。/ Apps' os.sound goes through the board interface.
     tos_js_set_sound(tos_board_sound_ready, js_sound_play, tos_board_sound_stop, tos_board_sound_set_volume);
     {
@@ -934,6 +963,19 @@ static void ui_run(void) {
             draw_lock_face(true);
             memcpy(s_hl.back_fb, s_hl.front_fb, fb_bytes());
         }
+    }
+    {
+        // 桌面背景（0.0.37 起）：缓存不在就现在补做，再交给界面；桌面首页画的时候才读进内存。/ Desktop background
+        // (firmware 0.0.37+): build a missing cache now and hand it to the UI; it is read into memory when the launcher home
+        // is drawn.
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        char dp[260] = "";
+        if (ns.desktop[0] && card_ready()) {
+            snprintf(dp, sizeof(dp), "/sdcard/pictures/%s", ns.desktop);
+            tos_ui_desktop_build(dp);
+        }
+        tos_ui_set_desktop(dp, ns.desktop_fade);
     }
     launch(&APPS[0], true);
     mark("launcher shown");

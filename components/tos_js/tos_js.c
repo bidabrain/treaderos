@@ -140,6 +140,8 @@ static bool heap_open(size_t bytes) {
     return true;
 }
 static void heap_close(void) {
+    // 桌面背景放在原生区里，原生区要作废了。/ The desktop background lives in the native area, which is about to go.
+    tos_ui_desktop_release();
     s_native = NULL;
     if (s_block != s_arena) heap_caps_free(s_block);
     s_block = NULL;
@@ -200,7 +202,10 @@ static bool heap_open(size_t bytes) {
     s_used = s_peak = 0;
     return true;
 }
-static void heap_close(void) { s_heap_size = 0; }
+static void heap_close(void) {
+    tos_ui_desktop_release();
+    s_heap_size = 0;
+}
 // 电脑上系统组件直接用 calloc。/ On the host, system components use calloc directly.
 void* tos_js_native_calloc(size_t n) { return calloc(n ? n : 1, 1); }
 void tos_js_native_free(void* p) { free(p); }
@@ -1041,6 +1046,7 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
         break;
     case TOS_TOGGLE:
         n->num = prop_bool(o, "value");
+        if (prop_bool(o, "locked")) n->flags |= TOS_F_LOCKED;
         n->on_tap = prop_fn(o, "onChange", HK_TOGGLE, n->num);
         break;
     case TOS_PROGRESS: n->num = prop_int(o, "value", 0); break;
@@ -1131,6 +1137,8 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
     // fullscreen：不要标题栏和状态栏（frame 这类整屏内容），底栏照留。/ fullscreen: no header or status bar (for
     // full-screen content such as a frame); the dock stays.
     if (prop_bool(page, "fullscreen")) root->flags |= TOS_F_FULL;
+    // backdrop：铺桌面背景（只有桌面能用，0.0.37 起）。/ backdrop: draw the desktop background (launcher only, firmware 0.0.37+).
+    if (prop_bool(page, "backdrop") && is_launcher()) root->flags |= TOS_F_BACKDROP;
     JSValue actions = JS_GetPropertyStr(c, page, "actions");
     if (JS_IsArray(actions)) {
         int64_t n = 0;
@@ -3230,6 +3238,62 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
     return JS_NewBool(c, ok);
 }
 
+// os.wallpaper.desktop() → {name, fade}：桌面背景（0.0.37 起；pictures/ 下的相对路径，"" 是不用；fade 0 不淡、1 淡一些、
+// 2 很淡）；os.wallpaper.setDesktop(name, fade) 改并存进 config.json，name 给 undefined 不改图。只有桌面能用。
+// os.wallpaper.desktop() → {name, fade}: the desktop background (firmware 0.0.37+; relative to pictures/, "" for none; fade
+// 0 none, 1 lighter, 2 much lighter); os.wallpaper.setDesktop(name, fade) changes and saves them, an undefined name
+// keeps the picture. Launcher only.
+static void desktop_apply(void) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    char path[260] = "";
+    if (st.desktop[0]) snprintf(path, sizeof(path), "/sdcard/pictures/%s", st.desktop);
+    tos_ui_set_desktop(path, st.desktop_fade);
+}
+static JSValue js_desktop_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "name", JS_NewString(c, st.desktop));
+    JS_SetPropertyStr(c, o, "fade", JS_NewInt32(c, st.desktop_fade));
+    return o;
+}
+static JSValue js_desktop_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t fade = -1;
+    if (argc > 1 && !JS_IsUndefined(argv[1]) && JS_ToInt32(c, &fade, argv[1])) return JS_EXCEPTION;
+    const char* name = argc > 0 && !JS_IsUndefined(argv[0]) ? JS_ToCString(c, argv[0]) : NULL;
+    if (argc > 0 && !JS_IsUndefined(argv[0]) && !name) return JS_EXCEPTION;
+    char in[220], path[400] = "";
+    bool ok = !name || !name[0];
+    if (!ok) {
+        snprintf(in, sizeof(in), "pictures:%s", name);
+        const char* dot = strrchr(name, '.');
+        struct stat st;
+        ok = strlen(name) < 200 && dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"))
+             && card_path(c, in, path, sizeof(path)) && stat(path, &st) == 0 && !S_ISDIR(st.st_mode);
+        if (JS_HasException(c)) {
+            JS_FreeCString(c, name);
+            return JS_EXCEPTION;
+        }
+    }
+    if (ok) {
+        const tos_net_config_t cfg = {.desktop = name, .desktop_fade = fade >= 0 && fade <= 2 ? fade + 1 : 0,
+                                      .lock_idle = -1, .lock_mode = -1};
+        ok = tos_net_configure(&cfg) == ESP_OK;
+        // 设的时候就做好整屏缓存（解大图可能要几秒，不算进应用的执行时间）。/ Build the full-screen cache now
+        // (decoding a large picture may take seconds and does not count against the app).
+        if (ok && name && name[0]) {
+            const io_pause_t p = io_pause();
+            ok = tos_ui_desktop_build(path);
+            io_resume(p);
+        }
+        desktop_apply();
+    }
+    if (name) JS_FreeCString(c, name);
+    return JS_NewBool(c, ok);
+}
+
 // os.wallpaper.refresh() → bool：按 config.json 里已经设好的那张壁纸重做锁屏缓存，给覆盖了这张图的应用用（不然要到
 // 下次开机才换）。不收路径、改不了选的是哪张；要 pictures 权限（桌面也能用）。没设壁纸、没卡或图解不开返回 false。
 // os.wallpaper.refresh() → bool: rebuild the lock cache from the wallpaper already set in config.json, for an app
@@ -4426,6 +4490,8 @@ static void install_api(void) {
     put_fn(wallpaper, "get", js_wallpaper_get, 0);
     put_fn(wallpaper, "set", js_wallpaper_set, 1);
     put_fn(wallpaper, "refresh", js_wallpaper_refresh, 0);
+    put_fn(wallpaper, "desktop", js_desktop_get, 0);
+    put_fn(wallpaper, "setDesktop", js_desktop_set, 2);
     JS_SetPropertyStr(s_ctx, os, "wallpaper", wallpaper);
     put_fn(host, "request", js_host_request, 2);
     put_fn(host, "download", js_host_download, 2);
@@ -4801,6 +4867,18 @@ void tos_js_stop(void) {
 static void wallpaper_check(void) {
     tos_net_status_t st;
     tos_net_status(&st);
+    if (st.desktop[0]) {
+        // 桌面背景那张也删了：改回白底。/ The desktop background was deleted too: back to white.
+        char d[260];
+        struct stat db;
+        snprintf(d, sizeof(d), "/sdcard/pictures/%s", st.desktop);
+        if (stat(d, &db) != 0) {
+            const tos_net_config_t cfg = {.desktop = "", .lock_idle = -1, .lock_mode = -1};
+            ESP_LOGI(TAG, "desktop background %s is gone, cleared", st.desktop);
+            tos_net_configure(&cfg);
+            desktop_apply();
+        }
+    }
     if (!st.wallpaper[0]) return;
     char p[260];
     struct stat sb;
@@ -4836,6 +4914,19 @@ void tos_js_event(tos_event_t ev) {
             const bool saved = tos_net_configure(&cfg) == ESP_OK;
             ESP_LOGI(TAG, "wallpaper %s: %s", p + 17, saved ? "saved" : "not saved");
             if (saved) tos_ui_wallpaper_build(p);
+        }
+        return;
+    }
+    // 看图时长按设桌面背景（0.0.37 起）：同样由系统存、做好缓存。/ Long-press desktop background while viewing (firmware
+    // 0.0.37+): saved and cached by the system as well.
+    if (ev.handler == TOS_H_READ_DESKTOP) {
+        char p[400];
+        if (tos_ui_read_picture(p, sizeof(p)) && !strncmp(p, "/sdcard/pictures/", 17)) {
+            const tos_net_config_t cfg = {.desktop = p + 17, .lock_idle = -1, .lock_mode = -1};
+            const bool saved = tos_net_configure(&cfg) == ESP_OK;
+            ESP_LOGI(TAG, "desktop background %s: %s", p + 17, saved ? "saved" : "not saved");
+            if (saved) tos_ui_desktop_build(p);
+            desktop_apply();
         }
         return;
     }

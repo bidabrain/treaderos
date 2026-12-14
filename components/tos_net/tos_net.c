@@ -67,7 +67,8 @@ static char s_ssid[33], s_host[160], s_token[96];
 static void lan_reset(void);
 static bool s_has_wifi, s_from_treader, s_online;
 static int s_scale;
-static char s_wallpaper[200];
+static char s_wallpaper[200], s_desktop[200];
+static int s_desktop_fade = 1;
 static char s_font[160];
 static int s_lock_idle = 2, s_lock_mode, s_text_depth, s_text_size = 1;
 static bool s_pickup;
@@ -140,7 +141,8 @@ void tos_net_reload(void) {
     char ssid[33] = "", host[160] = "", token[96] = "";
     bool has_wifi = false, from_treader = false;
     int scale = 0;
-    char wallpaper[200] = "", font[160] = "";
+    char wallpaper[200] = "", font[160] = "", desktop[200] = "";
+    int desktop_fade = 1;
     int lock_idle = 2, lock_mode = 0, text_depth = 0, tz = 0, text_size = 1;
     bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false, bluetooth = false;
     bool smooth = true;
@@ -172,6 +174,9 @@ void tos_net_reload(void) {
         if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
+        tos_json_get_str(cfg, "desktop", desktop, sizeof(desktop));
+        const char* df = tos_json_find(cfg, "desktop_fade");
+        if (df && atoi(df) >= 0 && atoi(df) <= 2) desktop_fade = atoi(df);
         tos_json_get_str(cfg, "font", font, sizeof(font));
         const char* sc = tos_json_find(cfg, "scale");
         scale = sc ? atoi(sc) : 0;
@@ -218,6 +223,8 @@ void tos_net_reload(void) {
     s_from_treader = from_treader;
     s_scale = scale;
     memcpy(s_wallpaper, wallpaper, sizeof(s_wallpaper));
+    memcpy(s_desktop, desktop, sizeof(s_desktop));
+    s_desktop_fade = desktop_fade;
     memcpy(s_font, font, sizeof(s_font));
     s_lock_idle = lock_idle < 0 ? 0 : lock_idle;
     s_lock_mode = lock_mode;
@@ -259,7 +266,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     char host[160] = "", ssid[33] = "", pass[65] = "";
     bool wifi = false;
     int scale = 0;
-    char wallpaper[200] = "", lang[8] = "", font[160] = "";
+    char wallpaper[200] = "", lang[8] = "", font[160] = "", desktop[200] = "";
+    int desktop_fade = -1;
     int text_size = -1;
     int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0, bluetooth = -1, smooth = -1;
     char* cfg = NULL;
@@ -292,6 +300,9 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
+        tos_json_get_str(cfg, "desktop", desktop, sizeof(desktop));
+        const char* df = tos_json_find(cfg, "desktop_fade");
+        if (df) desktop_fade = atoi(df);
         tos_json_get_str(cfg, "font", font, sizeof(font));
         const char* td = tos_json_find(cfg, "text_depth");
         if (td) text_depth = atoi(td);
@@ -328,6 +339,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     }
     if (c->scale) scale = c->scale;
     if (c->wallpaper) snprintf(wallpaper, sizeof(wallpaper), "%s", c->wallpaper);
+    if (c->desktop) snprintf(desktop, sizeof(desktop), "%s", c->desktop);
+    if (c->desktop_fade > 0 && c->desktop_fade <= 3) desktop_fade = c->desktop_fade - 1;
     if (c->font) snprintf(font, sizeof(font), "%s", c->font);
     if (c->lock_idle >= 0) lock_idle = c->lock_idle;
     if (c->lock_mode >= 0) lock_mode = c->lock_mode;
@@ -387,6 +400,11 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
             fputs(",\n  \"wallpaper\": ", f);
             put_json_str(f, wallpaper);
         }
+        if (desktop[0]) {
+            fputs(",\n  \"desktop\": ", f);
+            put_json_str(f, desktop);
+        }
+        if (desktop_fade >= 0) fprintf(f, ",\n  \"desktop_fade\": %d", desktop_fade);
         if (font[0]) {
             fputs(",\n  \"font\": ", f);
             put_json_str(f, font);
@@ -446,6 +464,8 @@ void tos_net_status(tos_net_status_t* out) {
     memcpy(out->last_error, s_error, sizeof(out->last_error));
     out->scale = s_scale;
     memcpy(out->wallpaper, s_wallpaper, sizeof(out->wallpaper));
+    memcpy(out->desktop, s_desktop, sizeof(out->desktop));
+    out->desktop_fade = s_desktop_fade;
     memcpy(out->font, s_font, sizeof(out->font));
     out->lock_idle = s_lock_idle;
     out->lock_mode = s_lock_mode;

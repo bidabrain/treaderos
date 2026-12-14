@@ -31,6 +31,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 {idle}后自动锁屏	Lock after {idle}	{idle}後に自動ロック	{idle} 후 자동 잠금
 {id} {version} 装好了	{id} {version} installed	{id} {version} をインストールしました	{id} {version} 설치 완료
 {n} 个应用	{n} apps	{n} 個のアプリ	앱 {n}개
+{n} 张	{n}	{n} 枚	{n}장
 {n}% 暖光	{n}% warm	暖色 {n}%	따뜻한 빛 {n}%
 {version} 试用中	Trying {version}	{version} 試用中	{version} 체험 중
 “{key}”键设好了	“{key}” key set	「{key}」キーを設定しました	“{key}” 키를 설정했어요
@@ -44,6 +45,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 一个实际的机会出现了。	A practical opportunity appears.	現実的なチャンスが現れました。	현실적인 기회가 나타났어요.
 一个小惊喜在等你。	A little surprise awaits you.	小さなサプライズが待っています。	작은 깜짝 선물이 기다리고 있어요.
 一份邀请或心意正在路上。	An invitation or kind gesture is on its way.	招待や好意が届こうとしています。	초대나 마음이 담긴 선물이 오고 있어요.
+一共 {n} 张图，先选文件夹。	{n} pictures in all. Pick a folder first.	全部で {n} 枚あります。先にフォルダを選んでください。	모두 {n}장이에요. 먼저 폴더를 고르세요.
 一次只做一件。	Do one thing at a time.	一度にひとつずつ。	한 번에 하나씩 해요.
 一步一步来。	One step at a time.	一歩ずつ進みましょう。	한 걸음씩 가요.
 一段旅程圆满完成。	A journey comes to a happy end.	ひとつの旅が見事に完結します。	한 여정이 원만하게 마무리돼요.
@@ -58,10 +60,14 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 下午好	Good afternoon	こんにちは	좋은 오후예요
 下载失败	Download failed	ダウンロードに失敗しました	다운로드에 실패했어요
 不是有效的应用包（zip 打不开）	Not a valid app package (can't open zip)	有効なアプリパッケージではありません（zipを開けません）	올바른 앱 패키지가 아니에요 (zip을 열 수 없음)
+不淡化	None	なし	없음
 不用	None	なし	없음
 不用壁纸	No wallpaper	壁紙なし	배경 없음
 不用壁纸（锁屏显示 TreaderOS）	No wallpaper (lock screen shows TreaderOS)	壁紙なし（ロック画面に TreaderOS を表示）	배경 없음 (잠금 화면에 TreaderOS 표시)
+不用背景	No background	背景なし	배경 없음
+不用背景（白底）	No background (white)	背景なし（白）	배경 없음 (흰색)
 不肯放手，让你停在原地。	Refusing to let go keeps you stuck.	手放せないことが、あなたを足止めしています。	놓지 못해서 제자리에 머물러 있어요.
+不能同时打开	Can't turn both on	同時にはオンにできません	동시에 켤 수 없어요
 不自动锁屏	No auto-lock	自動ロックしない	자동 잠금 안 함
 专注一个目标。	Focus on one goal.	目標をひとつに絞りましょう。	목표 하나에 집중해요.
 专注做好一件事。	Focus on doing one thing well.	一つのことに集中して。	한 가지에 집중해요.
@@ -159,6 +165,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 关系有点失衡，沟通一下。	The relationship feels off. Talk it over.	関係のバランスが崩れ気味。話し合いましょう。	관계가 조금 기울었어요. 대화해 봐요.
 关闭	Close	閉じる	닫기
 其他设备	Other devices	その他の機器	기타 기기
+其它	Other	その他	기타
 内存不够	Not enough memory	メモリが足りません	메모리가 부족해요
 内存不够：要 %u KB 连续，PSRAM 空闲 %u KB、最大一块 %u KB	Not enough memory: needs %u KB contiguous; PSRAM free %u KB, largest block %u KB	メモリ不足：連続%u KBが必要。PSRAM空き%u KB、最大ブロック%u KB	메모리 부족: 연속 %u KB 필요, PSRAM 여유 %u KB, 최대 블록 %u KB
 内存不足	Out of memory	メモリ不足です	메모리가 부족해요
@@ -191,6 +198,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 删掉这张图？	Delete this image?	この画像を削除しますか？	이 이미지를 삭제할까요?
 删除	Delete	削除	삭제
 删除数据	Delete data	データを削除	데이터 삭제
+删除，或者设成锁屏壁纸、桌面背景。	Delete it, or set it as the lock screen or home background.	削除するか、ロック画面またはホーム画面の背景に設定します。	삭제하거나 잠금 화면 또는 홈 화면 배경으로 설정하세요.
 删除，或者设成锁屏壁纸。	Delete it, or set it as the lock screen wallpaper.	削除するか、ロック画面の壁紙に設定します。	삭제하거나 잠금 화면 배경으로 설정하세요.
 别勉强自己。	Don't push yourself too hard.	無理をしないで。	무리하지 마요.
 别只凭感觉做决定。	Don't decide on feelings alone.	感情だけで決めないで。	느낌만으로 결정하지 마요.
@@ -363,6 +371,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 就事论事。	Stick to the facts.	事実だけで話しましょう。	사실에 집중해요.
 已保存	Saved	保存済み	저장됨
 已保存“{ssid}”，下次联网先试它	Saved “{ssid}”; it will be tried first next time	「{ssid}」を保存しました。次回はこれを最初に試します	“{ssid}”을(를) 저장했어요. 다음 연결 때 먼저 시도해요
+已关掉桌面今日塔罗	Home tarot turned off	ホームのタロットをオフにしました	홈 타로를 껐어요
 已关机	Powered off	電源オフ	전원 꺼짐
 已删除	Deleted	削除しました	삭제됨
 已删除，锁屏改回 TreaderOS	Deleted; lock screen back to TreaderOS	削除しました。ロック画面は TreaderOS に戻りました	삭제했어요. 잠금 화면이 TreaderOS로 돌아갔어요
@@ -378,6 +387,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 已装的应用	Installed apps	インストール済みアプリ	설치된 앱
 已装的应用 · {n} 个	Installed apps · {n}	インストール済みアプリ · {n} 個	설치된 앱 · {n}개
 已解除配对	Unpaired	ペア設定を解除しました	페어링을 해제했어요
+已设为桌面背景	Set as home background	ホーム画面の背景に設定しました	홈 화면 배경으로 설정했어요
 已设为锁屏壁纸	Set as lock screen wallpaper	ロック画面の壁紙に設定しました	잠금 화면 배경으로 설정했어요
 已读最早：第 %u 节	First seen: section %u	初出：第%u節	처음 나온 곳: %u절
 已连接	Connected	接続済み	연결됨
@@ -405,8 +415,10 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 当前	Current	現在	현재
 当前壁纸	Current wallpaper	現在の壁紙	현재 배경
 当前版本	Current version	現在のバージョン	현재 버전
+当前背景	Current background	現在の背景	현재 배경
 往前	Earlier	前へ	앞으로
 往后	Later	後ろへ	뒤로
+很淡	Much lighter	かなり淡く	많이 흐리게
 心意不一，先和自己对话。	Torn inside? Talk with yourself first.	心が揺れるなら、まず自分と向き合って。	마음이 갈팡질팡하면 먼저 나와 대화해요.
 心里涌出新的温暖。	A new warmth wells up inside.	心に新しいぬくもりがあふれます。	마음속에 새로운 따스함이 차올라요.
 忘记	Forget	登録解除	삭제
@@ -586,6 +598,11 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 桌面上按这个顺序排，一页 20 个。点一个应用往前或往后挪。	Apps appear on the home screen in this order, 20 per page. Tap an app to move it earlier or later.	ホーム画面ではこの順に並びます(1ページ20個)。アプリをタップすると前後に移動できます。	홈 화면에 이 순서로 놓여요(한 페이지 20개). 앱을 누르면 앞이나 뒤로 옮길 수 있어요.
 桌面今日塔罗	Today’s tarot on home	ホームに今日のタロット	홈에 오늘의 타로
 桌面排列	Home layout	ホームの並び順	홈 화면 배치
+桌面改回白底了	Home screen is white again	ホーム画面を白に戻しました	홈 화면을 흰색으로 되돌렸어요
+桌面背景	Home background	ホーム画面の背景	홈 화면 배경
+桌面背景和桌面今日塔罗不能同时打开，设了背景就把塔罗关了。要用塔罗，先在“桌面背景”里选“不用背景”。	The home background and the home tarot can't both be on, so setting a background turned the tarot off. To use the tarot, choose "No background" under Home background first.	ホーム画面の背景とホームのタロットは同時にオンにできないため、背景を設定したのでタロットをオフにしました。タロットを使うには、先に「ホーム画面の背景」で「背景なし」を選んでください。	홈 화면 배경과 홈 타로는 동시에 켤 수 없어서, 배경을 설정하면서 타로를 껐어요. 타로를 쓰려면 먼저 '홈 화면 배경'에서 '배경 없음'을 고르세요.
+桌面背景和桌面今日塔罗不能同时打开：塔罗横条会让翻页时图标错位、残影很重。要打开塔罗，先在“桌面背景”里选“不用背景”。	The home background and the home tarot can't both be on: the tarot strip shifts the icons between pages and leaves heavy ghosting. To turn the tarot on, choose "No background" under Home background first.	ホーム画面の背景とホームのタロットは同時にオンにできません。タロットの帯があるとページをめくったときにアイコンがずれ、残像がひどくなります。タロットをオンにするには、先に「ホーム画面の背景」で「背景なし」を選んでください。	홈 화면 배경과 홈 타로는 동시에 켤 수 없어요. 타로 띠가 있으면 페이지를 넘길 때 아이콘이 어긋나고 잔상이 심해져요. 타로를 켜려면 먼저 '홈 화면 배경'에서 '배경 없음'을 고르세요.
+桌面背景已换好	Home background set	ホーム画面の背景を変更しました	홈 화면 배경을 바꿨어요
 桌面顶上显示今天的牌，和锁屏同一张	Show today’s card at the top of home, same as the lock screen	ホーム上部に今日のカードを表示（ロック画面と同じ）	홈 위쪽에 오늘의 카드 표시 (잠금 화면과 같은 카드)
 检查收件箱	Check inbox	受信箱を確認	받은 편지함 확인
 检查更新	Check for updates	アップデートを確認	업데이트 확인
@@ -635,6 +652,8 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 洛杉矶	Los Angeles	ロサンゼルス	로스앤젤레스
 浅睡	Light sleep	浅いスリープ	얕은 절전
 消息很快到来，事情加速。	News is coming soon; things speed up.	知らせはすぐ届き、物事が加速します。	곧 소식이 오고 일이 빨라져요.
+淡一些	Lighter	少し淡く	조금 흐리게
+淡化	Fade	淡く	흐리게
 深	Dark	濃い	진하게
 深呼吸三次。	Take three deep breaths.	深呼吸を3回。	심호흡을 세 번 해요.
 深睡	Deep sleep	ディープスリープ	깊은 절전
@@ -671,6 +690,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 现在重启	Restart now	今すぐ再起動	지금 다시 시작
 理性判断会帮你解决问题。	Sound reasoning will solve the problem.	理性的な判断が問題を解決します。	이성적인 판단이 문제를 풀어 줘요.
 用“Wi-Fi 传图”重新传一次，会自动缩小转好	Send it again with “Wi-Fi photo transfer”; it will be resized automatically	「Wi-Fi画像転送」で送り直すと、自動で縮小・変換されます	‘Wi-Fi 사진 전송’으로 다시 보내면 자동으로 줄이고 변환해요
+用了桌面背景时不能打开	Unavailable while a home background is set	ホーム画面の背景を使っている間はオンにできません	홈 화면 배경을 쓰는 동안은 켤 수 없어요
 用事实说话。	Let the facts speak.	事実で語りましょう。	사실로 말해요.
 用心做出选择，关系会更近。	Choose with your heart and grow closer.	心を込めて選べば、関係はより近づきます。	진심으로 선택하면 관계가 더 가까워져요.
 用遥控功能配对过的设备，只有它们能连上来。	Devices paired via the remote feature. Only these can connect.	リモコン機能でペア設定した機器です。これらだけが接続できます。	리모컨 기능으로 페어링한 기기예요. 이 기기들만 연결할 수 있어요.
@@ -735,6 +755,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 联系一位好友。	Get in touch with a good friend.	親しい友人に連絡を。	친한 친구에게 연락해요.
 联系一位老朋友。	Reach out to an old friend.	古い友人に連絡してみましょう。	오랜 친구에게 연락해 봐요.
 联网时顺便对时	Syncs whenever online	ネット接続時に時刻を合わせます	인터넷 연결 시 시간 동기화
+背景只铺在桌面首页，状态栏和底栏留白；淡一些图标和名字更清楚。	The background shows on the home screen only, with the status bar and bottom bar kept white. A lighter background keeps icons and names clearer.	背景はホーム画面だけに表示され、ステータスバーと下のバーは白のままです。淡くするとアイコンと名前が見やすくなります。	배경은 홈 화면에만 표시되고 상태 표시줄과 아래 막대는 흰색으로 남아요. 흐리게 하면 아이콘과 이름이 더 잘 보여요.
 自信让你闪闪发光。	Confidence makes you shine.	自信があなたを輝かせます。	자신감이 당신을 빛나게 해요.
 自动校时	Set time automatically	時刻を自動設定	자동 시간 설정
 自动校时开着时，设备每次联网都会顺便对一次时，按上面的时区显示。关掉后只用手动设置的时间。时间存在板上的时钟里，断电也继续走。	With automatic time on, the device syncs the clock each time it goes online and shows it in the time zone above. When off, only the manually set time is used. The time is kept in the onboard clock and keeps running without power.	自動設定がオンのとき、ネットに接続するたびに時刻を合わせ、上のタイムゾーンで表示します。オフにすると手動で設定した時刻だけを使います。時刻は本体の時計に保存され、電源が切れても進み続けます。	자동 시간 설정이 켜져 있으면 인터넷에 연결될 때마다 시간을 맞추고 위의 시간대로 표시해요. 끄면 직접 설정한 시간만 써요. 시간은 기기 내장 시계에 저장되어 전원이 꺼져도 계속 흘러가요.
@@ -764,6 +785,8 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 设上一页键	Set previous-page key	前ページキーを設定	이전 페이지 키 설정
 设下一页键	Set next-page key	次ページキーを設定	다음 페이지 키 설정
 设为壁纸	Set as wallpaper	壁紙に設定	배경으로 설정
+设为桌面	Home	ホーム	홈 화면
+设为锁屏	Lock	ロック	잠금
 设备	Device	デバイス	기기
 设备热点开着，先停掉传文件	Device hotspot is on. Stop the file transfer first	デバイスのホットスポットがオンです。先にファイル転送を停止してください	기기 핫스팟이 켜져 있어요. 먼저 파일 전송을 중지하세요
 设备还没有配对	Device not paired yet	デバイスはまだペアリングされていません	기기가 아직 페어링되지 않았어요

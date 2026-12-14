@@ -56,6 +56,8 @@ typedef struct {
     char last_error[160];   ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
     int scale;              ///< config.json 里的显示大小，0 没设 / Display size in config.json, 0 when unset
     char wallpaper[200];    ///< 锁屏壁纸，pictures/ 下的相对路径，空是不用 / Lock wallpaper under pictures/, empty for none
+    char desktop[200];      ///< 桌面背景（0.0.37 起），pictures/ 下的相对路径，空是不用 / Desktop background (firmware 0.0.37+)
+    int desktop_fade;       ///< 桌面背景淡化：0 不淡、1 淡一些、2 很淡（默认 1）/ Background fade: 0 none, 1 lighter, 2 much lighter
     char font[160];         ///< 设置里选的字体：空是没选过（用 fonts/ 里排第一的），"builtin" 内置，否则卡上路径 /
                             ///< The font picked in Settings: empty when never picked (the first in fonts/), "builtin",
                             ///< or a card path
@@ -90,6 +92,8 @@ typedef struct {
     bool clear_wifi;
     int scale;   ///< 显示大小百分比，0 不改 / Display size percent, 0 to keep
     const char* wallpaper;   ///< 锁屏壁纸（pictures/ 下的相对路径），NULL 不改，"" 不用 / Lock wallpaper under pictures/; NULL keeps, "" clears
+    const char* desktop;     ///< 桌面背景，NULL 不改，"" 不用 / Desktop background; NULL keeps, "" clears
+    int desktop_fade;        ///< 桌面背景淡化：0 不改，n 存成 n-1（0～2）/ Background fade: 0 keeps, n stores n-1 (0-2)
     const char* font;        ///< 字体："builtin" 或卡上路径，NULL 不改，重启生效 / Font: "builtin" or a card path; NULL keeps; applies on restart
     int lock_idle;           ///< 自动锁屏分钟数：-1 不改，0 从不 / Auto-lock minutes: -1 keeps, 0 never
     int lock_mode;           ///< 锁屏：-1 不改，0 浅睡，1 关机，2 深睡 / Locking: -1 keeps, 0 light, 1 off, 2 deep
