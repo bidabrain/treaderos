@@ -244,6 +244,40 @@ test("a hanging server function times out and the worker restarts", async () => 
   assert.equal(ok.status, 200, "next call works on a fresh worker");
 });
 
+test("ctx.fetch: undeclared hosts are blocked, \"*\" in server.hosts allows any site", async () => {
+  const { createServer } = await import("node:http");
+  // 不留长连接，免得宿主那边的连接池拖住测试进程。/ No keep-alive, so the host's pool keeps nothing open.
+  const site = createServer((req, res) => res.writeHead(200, { connection: "close" }).end("hi from " + req.url));
+  await new Promise((r) => site.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${site.address().port}/page`;
+  const install = (version, hosts) =>
+    panel("POST", "/panel/api/apps", helloPkg((f) => {
+      const m = JSON.parse(f.get("manifest.json"));
+      m.version = version;
+      m.remote.functions.push("grab");
+      m.server.hosts = hosts;
+      f.set("manifest.json", Buffer.from(JSON.stringify(m)));
+      f.set("server.js", Buffer.concat([f.get("server.js"),
+        Buffer.from("\nexport async function grab(ctx, { url }) { try { return { text: await (await ctx.fetch(url)).text() }; } catch (e) { return { error: e.message }; } }\n")]));
+      return f;
+    }), true);
+  const grab = async () => {
+    const short = (await (await dev("GET", "/v1/catalog")).json()).apps.find((a) => a.id === "demo.hello").short;
+    return (await (await dev("POST", "/v1/apps/demo.hello/call/grab", { args: { url } }, { "x-app-hash": short })).json()).result;
+  };
+  try {
+    await install("1.3.0", ["example.com"]);
+    assert.match((await grab()).error, /fetch blocked: 127\.0\.0\.1 is not in manifest\.server\.hosts/);
+    await install("1.4.0", ["*"]);
+    assert.equal((await grab()).text, "hi from /page");
+    const store = (await panel("GET", "/panel/api/apps")).body;
+    assert.ok(JSON.stringify(store).includes('"*"'), "the panel gets \"*\" to show as any website");
+  } finally {
+    site.closeAllConnections();
+    site.close();
+  }
+});
+
 test("unpair revokes the token; uninstall keeps data unless asked", async () => {
   const devs = (await panel("GET", "/panel/api/devices")).body.devices;
   assert.equal((await panel("DELETE", `/panel/api/devices/${devs[0].id}`)).status, 200);

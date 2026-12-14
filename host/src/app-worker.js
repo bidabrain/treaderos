@@ -44,7 +44,11 @@ function settingHostnames() {
   return out;
 }
 
+// hosts 里写 "*" 的应用（比如用户自己导入书源、网站事先不知道的阅读类应用）能访问任何网站；商店和面板会标出来。
+// An app whose hosts include "*" (say a reader whose user imports their own book sources, sites unknown in advance)
+// may reach any site; the store and the panel say so.
 function allowedHost(hostname) {
+  if ((hosts || []).includes("*")) return true;
   if (settingHostnames().includes(hostname)) return true;
   return (hosts || []).some((h) => hostname === h || hostname.endsWith("." + h));
 }

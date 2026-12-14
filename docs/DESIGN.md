@@ -175,7 +175,7 @@ Device and host get the same package, but the device unpacks only its own files:
 | `remote.functions` | `server.js` 导出、允许设备调用的函数 |
 | `remote.cache` | 哪些函数的结果可以缓存、缓存多久 |
 | `sync` | 系统后台同步时代调的函数和频率（§9.5） |
-| `server.hosts` | `server.js` 能访问的外部域名白名单 |
+| `server.hosts` | `server.js` 能访问的外部域名白名单；`"*"` 是任何网站（只给事先不知道网站的应用，如用户导入书源的阅读类应用） |
 | `memory` | 申请的 JS 堆大小，不超过系统上限 |
 | `migrate` | 数据格式升级脚本，换版本后第一次运行时执行 |
 
@@ -731,7 +731,7 @@ manifest 声明了 `sync` 时，系统在后台联网时段（和固件更新检
 
 ### 10.3 服务器端
 
-`server.js` 在宿主里以 worker 运行，按约定只用宿主给的 `ctx`（§11.2），外网请求走 `ctx.fetch`、受 `server.hosts` 限制。但 worker 不是安全沙箱：`server.js` 技术上能直接用 Node 自带的网络和文件功能，`ctx.python`、`ctx.browser` 也不受 `server.hosts` 限制。所以**宿主只运行宿主管理员自己装、信得过的应用**，这一点写进部署说明和应用开发指南 4.1。
+`server.js` 在宿主里以 worker 运行，按约定只用宿主给的 `ctx`（§11.2），外网请求走 `ctx.fetch`、受 `server.hosts` 限制（写了 `"*"` 的应用不限网站，商店和面板标“任何网站”；这类应用要跑的第三方规则或脚本自己放进隔离环境）。但 worker 不是安全沙箱：`server.js` 技术上能直接用 Node 自带的网络和文件功能，`ctx.python`、`ctx.browser` 也不受 `server.hosts` 限制。所以**宿主只运行宿主管理员自己装、信得过的应用**，这一点写进部署说明和应用开发指南 4.1。
 
 ---
 
@@ -773,7 +773,7 @@ export async function sync(ctx) {
 
 | 接口 | 说明 |
 | --- | --- |
-| `ctx.fetch` | 只能访问 `server.hosts` 里的域名 |
+| `ctx.fetch` | 只能访问 `server.hosts` 里的域名（`"*"` 时任何网站） |
 | `ctx.kv` | 本应用的键值存储（按设备或全局） |
 | `ctx.files` | 本应用的文件目录 |
 | `ctx.blob.put / ctx.image.toGray(...)` | 存资源；图片缩放、灰度、切屏 |

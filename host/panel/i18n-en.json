@@ -94,6 +94,7 @@
  "有服务器部分": "Has a server part",
  "权限 {name}": "Permission {name}",
  "访问 {host}": "Accesses {host}",
+  "任何网站": "any website",
  "宿主上现在是 {installed}，会换成商店的 {version}（旧的保留，可以回退）。": "The host currently has {installed}; it will be replaced by store version {version} (the old one is kept, so you can roll back).",
  "（作者 {name}）": " (by {name})",
  "这是社区应用{author}，它的服务器部分会在这台宿主上运行。": "This is a community app{author}. Its server part will run on this host.",
