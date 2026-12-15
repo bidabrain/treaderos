@@ -581,7 +581,6 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `os.audio.pause()` / `resume()` / `stop()` | 暂停（功放断电）/ 接着放（放完了的从头放）/ 停下 |
 | `os.audio.seek(ms)` | 跳到第几毫秒，暂停的仍然暂停 |
 | `os.audio.status()` | `{state, position, duration, volume, src, error}`：`state` 是 `"stopped"`、`"loading"`、`"playing"`、`"paused"`、`"ended"`、`"error"`；`position` / `duration` 是毫秒（`duration` 为 0 是不知道）；`error` 是 `"file"`、`"format"`、`"memory"`、`"output"` 或空 |
-| `os.cellular.get()` | 4G（固件 0.0.38 起，老固件没有 `os.cellular`）：`{available, detecting, active, wanted, sim, state, signal, operator, error}`。`available` 是探测到了 4G 模块；`active` 是这次开机用 4G 上网（改设置要重启）；`state` 是 `"off"`、`"starting"`、`"registering"`、`"online"`、`"error"`；`signal` 0..31（-1 不知道）。应用联网照旧用 `remote` / `os.host`，系统自己选 Wi-Fi 或 4G；只做上网，不能打电话、发短信。改设置（`os.cellular.set`）只有桌面能用 |
 | `os.audio.volume()` / `setVolume(0..100)` | 音频的音量（和 `os.sound` 的三档提示音音量分开），默认 60，重启回到默认 |
 
 `os.sound` 示例（闹钟到点）/ Example:
@@ -653,6 +652,22 @@ Another exception is `os.wallpaper.refresh()` (from 0.0.36, needs the `pictures`
 只有桌面能调用 `os.frontlight.set({enabled?, brightness?, warmth?})`；省略字段保留原值，成功返回 true，
 不支持或硬件/配置写入失败返回 false，非法类型/范围抛错。旧固件可能没有 `os.frontlight`，先判断接口是否存在；
 没有前光的板型返回 `available:false`。偏好存于 TF 卡 `TreaderOS/config.json`，睡眠临时关灯不改偏好。
+
+4G 上网（固件 0.0.38 起，Metalio 国内版的 4G 模块，只做上网、不能打电话发短信）：应用联网照旧用 `remote` / `os.host`，
+不用管走的是 Wi-Fi 还是 4G，系统按设置选；和官方固件一样两者二选一，切换要重启。`os.cellular.get()` 返回
+`{available, detecting, active, wanted, sim, state, signal, operator, error}`：`available` 探测到了 4G 模块，`detecting`
+开机后还在探测；`active` 这次开机用 4G 上网，`wanted` 设置里选的（和 `active` 不同就是等重启）；`sim` 是 0 外置卡、1 内置卡；
+`state` 是 `"off"`、`"starting"`、`"registering"`、`"online"`、`"error"`；`signal` 是 0..31（-1 不知道）；`operator`
+运营商名字；`error` 上次没连上的原因。`os.cellular.set({wanted?, sim?})` 只有桌面能调（底栏 4G 按钮和“设置 › 移动网络”用），
+成功返回 true，没有模块或写设置失败返回 false，非法值抛错。旧固件没有 `os.cellular`，先判断接口是否存在。4G 模式下不做局域网直连，
+请求都走设置里的宿主地址；宿主地址本身是局域网地址的话在 4G 上连不到。
+
+4G data (firmware 0.0.38+, the 4G module on domestic Metalio units; data only): apps keep using `remote` / `os.host` and
+do not care whether Wi-Fi or 4G carries it; as in the vendor firmware the device uses one or the other and
+switching restarts. `os.cellular.get()` returns `{available, detecting, active, wanted, sim, state, signal, operator,
+error}`; `os.cellular.set({wanted?, sim?})` is for the launcher only. Older firmware has no `os.cellular`, so check
+first. On 4G the LAN shortcut to the host is skipped and
+requests go to the configured host address, which must then be reachable from the internet.
 
 ---
 
