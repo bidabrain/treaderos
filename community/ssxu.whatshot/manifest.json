@@ -1,0 +1,73 @@
+{
+  "id": "ssxu.whatshot",
+  "name": {
+    "zh": "什么火了",
+    "en": "WhatsHot"
+  },
+  "description": {
+    "zh": "什么火了：热点事件、各平台热榜和 7×24 快讯，一次取一整榜，像看书一样往下读。需要宿主和 API key。",
+    "en": "WhatsHot: trending events, platform hot lists and newsflashes, fetched whole and read like a book. Needs a host and an API key."
+  },
+  "version": "0.1.0",
+  "author": "ssxu",
+  "icon": "scroll",
+  "runtime": 1,
+  "permissions": [
+    "storage",
+    "remote"
+  ],
+  "memory": "1M",
+  "remote": {
+    "functions": [
+      "tree",
+      "sites",
+      "boards",
+      "hotboards",
+      "read"
+    ]
+  },
+  "server": {
+    "hosts": [
+      "api.whatshot.top"
+    ]
+  },
+  "settings": [
+    {
+      "key": "s1",
+      "type": "section",
+      "label": "接口"
+    },
+    {
+      "key": "key",
+      "type": "secret",
+      "label": "API key",
+      "help": "在 whatshot.top 登录后到「API & MCP」页创建，只显示一次。每天 50 次。"
+    },
+    {
+      "key": "limit",
+      "type": "number",
+      "label": "一次取几条",
+      "default": 200,
+      "min": 20,
+      "max": 200,
+      "help": "接口单次最多 200 条。取得多，请求次数就省。"
+    },
+    {
+      "key": "readTtl",
+      "type": "number",
+      "label": "榜单在宿主上缓存几分钟",
+      "default": 15,
+      "min": 1,
+      "max": 120
+    },
+    {
+      "key": "navTtl",
+      "type": "number",
+      "label": "目录在宿主上缓存几分钟",
+      "default": 1440,
+      "min": 60,
+      "max": 10080,
+      "help": "分类、站点、榜单名单，免费接口，不占 API 次数。"
+    }
+  ]
+}
