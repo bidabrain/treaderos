@@ -303,6 +303,9 @@ tos_present_t tos_ui_turn(int dir);
                                    ///< transfer page; the page is already closed
 #define TOS_H_READ_DESKTOP (-10)   ///< 看图时长按选了“设为桌面”（0.0.37 起），路径用 tos_ui_read_picture 取 / A long
                                    ///< press chose "设为桌面" (firmware 0.0.37+); read the path with tos_ui_read_picture
+#define TOS_H_PLAYER (-11)         ///< 播放页上点了什么（0.0.38 起）：index 是 tos_player_hit_t，跳转时 x 是毫秒；点返回时
+                                   ///< 页面已经关了 / Something tapped on the player page (firmware 0.0.38+): index is a
+                                   ///< tos_player_hit_t, x the milliseconds for a seek; on back the page is already closed
 #define TOS_H_READ_DELETED (-8)    ///< 看图时长按删了一张，阅读页还开着 / A long press deleted a picture; the page
                                    ///< stays open
 #define TOS_H_KBD (-3)    ///< 键盘按了确定，文字用 tos_ui_kbd_text 取 / Keyboard Go; read the text with tos_ui_kbd_text
@@ -429,6 +432,41 @@ tos_present_t tos_ui_xfer_show(const tos_xfer_view_t* v);
 /// 关掉传文件页，画回应用的页面。/ Close the transfer page and draw the app's page again.
 tos_present_t tos_ui_xfer_close(void);
 bool tos_ui_xfer_active(void);
+
+/// 系统播放页（ui.play，0.0.38 起）：state 用 tos_audio_state_t 的值。第一次调用打开，之后再调只重画变了的（进度、
+/// 时间、状态只刷进度那块）。/ The system player page (ui.play, firmware 0.0.38+): state takes tos_audio_state_t
+/// values. The first call opens it; later calls redraw what changed (progress, times and status refresh just their
+/// block).
+typedef enum {
+    TOS_PLAYER_STOPPED = 0,
+    TOS_PLAYER_LOADING,
+    TOS_PLAYER_PLAYING,
+    TOS_PLAYER_PAUSED,
+    TOS_PLAYER_ENDED,
+    TOS_PLAYER_ERROR,
+} tos_player_state_t;
+typedef struct {
+    int state;
+    uint32_t pos_ms, dur_ms;
+    int volume;           ///< 0..100
+    char title[96];
+    char subtitle[96];
+    char error[96];       ///< 出错时的说明 / What went wrong, when it did
+} tos_player_view_t;
+typedef enum {
+    TOS_PLAYER_HIT_NONE = 0,
+    TOS_PLAYER_HIT_BACK,
+    TOS_PLAYER_HIT_TOGGLE,
+    TOS_PLAYER_HIT_BACK15,
+    TOS_PLAYER_HIT_FWD15,
+    TOS_PLAYER_HIT_VOL_DOWN,
+    TOS_PLAYER_HIT_VOL_UP,
+    TOS_PLAYER_HIT_SEEK,
+} tos_player_hit_t;
+tos_present_t tos_ui_player_show(const tos_player_view_t* v);
+/// 关掉播放页，画回下面的页面。/ Close the player page and draw what is underneath again.
+tos_present_t tos_ui_player_close(void);
+bool tos_ui_player_active(void);
 
 /// 把一张 JPEG / PNG 铺满整屏画进 fb（锁屏壁纸）；解不开返回 false，fb 已经刷白。调用方自己推屏。
 /// / Draw a JPEG / PNG filling the screen into the fb (lock wallpaper); false when it cannot be decoded, with the fb

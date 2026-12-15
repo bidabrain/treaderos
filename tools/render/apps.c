@@ -542,6 +542,8 @@ static void pump(void) {
             tos_js_event((tos_event_t){TOS_H_READ_DONE, 1});
         tos_xfer_view_t xv;
         if (tos_js_take_xfer(&xv)) tos_ui_xfer_show(&xv);
+        tos_player_view_t pv;
+        if (tos_js_take_player(&pv)) tos_ui_player_show(&pv);
         tos_present_t fp;
         while (tos_js_take_present(&fp)) s_last_frame = fp;
         const tos_js_app_t* next = tos_js_take_switch();
@@ -1051,6 +1053,103 @@ static int showcase(void) {
     }
     printf("showcase done\n");
     return 0;
+}
+
+// 假的音频输出（tos_audio 在设备上）：记下调了什么，状态照着变。/ A fake audio backend (tos_audio runs on the
+// device): records the calls and moves its state accordingly.
+static struct {
+    tos_js_audio_status_t st;
+    char path[400];
+    int plays, pauses, resumes, stops, seeks;
+    uint32_t last_seek;
+} FA;
+static bool fa_play(const char* path, uint32_t start) {
+    snprintf(FA.path, sizeof(FA.path), "%s", path);
+    FA.st = (tos_js_audio_status_t){.state = 2, .pos_ms = start, .dur_ms = 185000, .volume = FA.st.volume, .seq = FA.st.seq + 1};
+    FA.plays++;
+    return true;
+}
+static void fa_pause(void) { if (FA.st.state == 2) { FA.st.state = 3; FA.st.seq++; } FA.pauses++; }
+static void fa_resume(void) { if (FA.st.state == 3) { FA.st.state = 2; FA.st.seq++; } FA.resumes++; }
+static void fa_stop(void) { FA.st.state = 0; FA.st.pos_ms = FA.st.dur_ms = 0; FA.st.seq++; FA.stops++; }
+static void fa_seek(uint32_t ms) { FA.st.pos_ms = ms > FA.st.dur_ms ? FA.st.dur_ms : ms; FA.st.seq++; FA.seeks++; FA.last_seek = ms; }
+static void fa_volume(int v) { FA.st.volume = v; FA.st.seq++; }
+static void fa_status(tos_js_audio_status_t* out) { *out = FA.st; }
+
+// 系统音频（os.audio、ui.play）：没有音频输出时什么都不做；有时 ui.play 打开播放页，点按钮走到音频接口，放完叫
+// onEnd，返回关页面、停下、交回位置；应用退出停下。/ System audio (os.audio, ui.play): nothing happens without audio
+// output; with it ui.play opens the player page, buttons reach the backend, the end calls onEnd, back closes the page,
+// stops and hands back the position, and exiting the app stops it.
+static void audio_api_checks(const tos_js_app_t* catalog, int count) {
+    tos_js_app_t probe = {"demo.audio", "audio probe",
+        "if(os.audio.available() || os.audio.play('data:a.mp3')!==false) throw Error('audio without output');"
+        "if(!(ui.play({src:'data:a.mp3'}) instanceof Promise)) throw Error('ui.play is not a promise');",
+        512 * 1024, NULL};
+    tos_js_set_catalog(&probe, 1);
+    check("audio absent without a PCM board", tos_js_start(&probe) && !tos_ui_player_active());
+    pump();
+    check("ui.play opens no page without audio", !tos_ui_player_active());
+    tos_js_stop();
+    static const tos_js_audio_t fake = {fa_play, fa_pause, fa_resume, fa_stop, fa_seek, fa_volume, fa_status};
+    FA.st.volume = 60;
+    tos_js_set_audio(&fake);
+    probe.code =
+        "if(!os.audio.available()) throw Error('no audio');"
+        "let caught=false;try{os.audio.play('../x.mp3')}catch(e){caught=true}if(!caught) throw Error('bad path accepted');"
+        "ui.render({type:'page',title:'音频',children:[{type:'text',value:'后面的页面'}]});"
+        "ui.play({src:'data:music/第一首歌.mp3',title:'第一首歌',subtitle:'测试专辑 · 测试歌手',start:61000,"
+        "  onEnd(){os.audio.seek(4242)}}).then(r=>{os.audio.setVolume(r.state==='playing'&&r.position>=61000?33:1)});";
+    check("ui.play starts playback", tos_js_start(&probe) && FA.plays == 1 && strstr(FA.path, "music/第一首歌.mp3") && FA.st.pos_ms == 61000);
+    tos_player_view_t pv;
+    const bool got = tos_js_take_player(&pv);
+    check("the player page opens with the current status",
+          got && pv.state == TOS_PLAYER_PLAYING && pv.pos_ms == 61000 && pv.dur_ms == 185000 && pv.volume == 60 &&
+          !strcmp(pv.title, "第一首歌") && !strcmp(pv.subtitle, "测试专辑 · 测试歌手"));
+    if (got) tos_ui_player_show(&pv);
+    pump();
+    check("the player page is up", tos_ui_player_active());
+    shot("player");
+    const int cy = H * 52 / 100 + 160 + 90, dx = W / 4 + 10 < 200 ? W / 4 + 10 : 200;
+    tap_xy(W / 2, cy);   // 播放 / 暂停 / Play / pause
+    pump();
+    check("the big button pauses", FA.pauses == 1 && FA.st.state == 3);
+    shot("player_paused");
+    tap_xy(W / 2 + dx, cy);   // +15
+    check("+15 seeks forward", FA.seeks == 1 && FA.last_seek == 76000);
+    tap_xy(W / 2, cy);
+    check("the big button resumes", FA.resumes == 1 && FA.st.state == 2);
+    tap_xy(W - 60, cy + 64 + 56 + 38);   // 音量加 / Volume up
+    check("volume up adds 10", FA.st.volume == 70);
+    tap_xy(32 + (W - 64) / 2, H * 52 / 100 + 16 + 10);   // 进度条中间 / The middle of the progress bar
+    check("tapping the bar seeks there", FA.last_seek >= 185000 / 2 - 2000 && FA.last_seek <= 185000 / 2 + 2000);
+    FA.st.state = 4;   // 放完 / Ended
+    FA.st.pos_ms = FA.st.dur_ms;
+    FA.st.seq++;
+    settle_net();
+    check("the end calls onEnd", FA.last_seek == 4242);
+    shot("player_ended");
+    FA.st.state = 2;
+    FA.st.pos_ms = 90000;
+    FA.st.seq++;
+    settle_net();
+    const int stops = FA.stops;
+    tap_xy(50, 70);   // 返回 / Back
+    settle_net();
+    check("back closes the page and stops", !tos_ui_player_active() && FA.stops == stops + 1);
+    check("back resolves with the position", FA.st.volume == 33);
+    shot("player_closed");
+    // 后台放：background 为真，返回后不停；应用退出才停。/ Background: with background back does not stop; exiting does.
+    probe.code = "ui.play({src:'data:b.wav',background:true});";
+    check("background play opens the page", tos_js_start(&probe));
+    pump();
+    const int before = FA.stops;
+    tap_xy(50, 70);
+    settle_net();
+    check("background keeps playing after back", !tos_ui_player_active() && FA.stops == before && FA.st.state == 2);
+    tos_js_stop();
+    check("exiting the app stops the audio", FA.stops == before + 1 && FA.st.state == 0);
+    tos_js_set_audio(NULL);
+    tos_js_set_catalog(catalog, count);
 }
 
 static bool test_light_enabled;
@@ -1568,6 +1667,7 @@ int main(int argc, char** argv) {
     tos_pkg_set_root(ROOT);
     tos_js_refresh_apps();
     frontlight_api_checks(builtin,1);
+    audio_api_checks(builtin, 1);
     handler_limit_checks(builtin, 1);
     ime_info_check(builtin, 1);
     bt_info_check(builtin, 1);

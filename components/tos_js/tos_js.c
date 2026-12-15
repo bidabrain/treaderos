@@ -4382,6 +4382,345 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
     return p;
 }
 
+/* ---- 系统音频（os.audio、ui.play，0.0.38 起）/ System audio (os.audio, ui.play, firmware 0.0.38+) ---- */
+
+// os.audio 在后台放卡上的 MP3 / WAV（同一时间一个）；ui.play 再加一个系统播放页。都属于调用的应用：应用退出时停，
+// 锁屏时暂停（main 做）。/ os.audio plays an MP3 / WAV from the card in the background (one at a time); ui.play adds
+// the system player page on top. Both belong to the calling app: they stop when it exits and pause on lock (main
+// does that).
+static tos_js_audio_t s_au;
+static bool s_au_set;
+
+static struct {
+    bool owned;          // 这个应用开始放过 / This app started playback
+    char src[400];       // 应用给的路径 / The path as the app gave it
+    JSValue on_end, on_error;
+    uint32_t seq;
+    int state;
+    // 播放页 / The player page
+    bool page, background, dirty;
+    tos_player_view_t view;
+    JSValue resolve, progress;
+    int64_t shown_ms, report_ms;
+} AU = {.on_end = JS_UNDEFINED, .on_error = JS_UNDEFINED, .resolve = JS_UNDEFINED, .progress = JS_UNDEFINED};
+
+void tos_js_set_audio(const tos_js_audio_t* audio) {
+    s_au_set = audio && audio->play && audio->pause && audio->resume && audio->stop && audio->seek &&
+               audio->set_volume && audio->status;
+    if (s_au_set) s_au = *audio;
+}
+
+static const char* au_state_name(int st) {
+    static const char* const names[] = {"stopped", "loading", "playing", "paused", "ended", "error"};
+    return st >= 0 && st < 6 ? names[st] : "stopped";
+}
+
+static const char* au_error_name(int e) {
+    static const char* const names[] = {"", "file", "format", "memory", "output"};
+    return e >= 0 && e < 5 ? names[e] : "";
+}
+
+static const char* au_error_text(int e) {
+    switch (e) {
+    case 1: return T("打不开这个文件");
+    case 2: return T("不支持这种格式（只放 MP3 和 WAV）");
+    case 3: return T("内存不够");
+    case 4: return T("喇叭打不开");
+    default: return "";
+    }
+}
+
+// 截短不切断汉字。/ Truncate without splitting a multi-byte character.
+static void au_copy(char* out, size_t cap, const char* in) {
+    size_t n = strlen(in);
+    if (n >= cap) {
+        n = cap - 1;
+        while (n && ((unsigned char)in[n] & 0xC0) == 0x80) n--;
+    }
+    memcpy(out, in, n);
+    out[n] = 0;
+}
+
+static void au_free_callbacks(void) {
+    if (!s_ctx) return;
+    JS_FreeValue(s_ctx, AU.on_end);
+    JS_FreeValue(s_ctx, AU.on_error);
+    AU.on_end = AU.on_error = JS_UNDEFINED;
+}
+
+static JSValue au_status_value(JSContext* c, const tos_js_audio_status_t* st) {
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "state", JS_NewString(c, au_state_name(st->state)));
+    JS_SetPropertyStr(c, o, "position", JS_NewInt64(c, st->pos_ms));
+    JS_SetPropertyStr(c, o, "duration", JS_NewInt64(c, st->dur_ms));
+    JS_SetPropertyStr(c, o, "volume", JS_NewInt32(c, st->volume));
+    JS_SetPropertyStr(c, o, "src", JS_NewString(c, AU.owned && st->state ? AU.src : ""));
+    JS_SetPropertyStr(c, o, "error", JS_NewString(c, au_error_name(st->error)));
+    return o;
+}
+
+// 开始放：路径查权限，onEnd / onError 换成新的。/ Start playing: the path is permission-checked and onEnd / onError
+// replaced.
+static bool au_start(JSContext* c, const char* src, uint32_t start, JSValueConst opts) {
+    char path[400];
+    if (!card_path(c, src, path, sizeof(path))) return false;
+    au_free_callbacks();
+    if (JS_IsObject(opts)) {
+        AU.on_end = JS_GetPropertyStr(c, opts, "onEnd");
+        AU.on_error = JS_GetPropertyStr(c, opts, "onError");
+    }
+    au_copy(AU.src, sizeof(AU.src), src);
+    AU.owned = true;
+    if (!s_au.play(path, start)) {
+        JS_ThrowInternalError(c, "audio could not start");
+        return false;
+    }
+    tos_js_audio_status_t st;
+    s_au.status(&st);
+    AU.seq = st.seq;
+    AU.state = st.state;
+    return true;
+}
+
+static JSValue js_audio_available(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewBool(c, s_au_set);
+}
+
+// os.audio.play(src, {start, onEnd, onError}) → true / false（没有音频输出）。/ → true, or false without audio output.
+static JSValue js_audio_play(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!s_au_set) return JS_FALSE;
+    const char* src = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!src) return JS_ThrowTypeError(c, "os.audio.play(src)");
+    const JSValueConst opts = argc > 1 ? argv[1] : JS_UNDEFINED;
+    const int start = JS_IsObject(opts) ? prop_int_or(c, opts, "start", 0) : 0;
+    const bool ok = au_start(c, src, start > 0 ? (uint32_t)start : 0, opts);
+    JS_FreeCString(c, src);
+    if (!ok) return JS_EXCEPTION;
+    AU.dirty = AU.page;
+    return JS_TRUE;
+}
+
+static JSValue js_audio_pause(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (s_au_set && AU.owned) s_au.pause();
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_resume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (s_au_set && AU.owned) s_au.resume();
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_stop(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (s_au_set && AU.owned) s_au.stop();
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_seek(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    int64_t ms = 0;
+    if (argc < 1 || JS_ToInt64(c, &ms, argv[0]) != 0) return JS_EXCEPTION;
+    if (s_au_set && AU.owned) s_au.seek(ms < 0 ? 0 : (uint32_t)ms);
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_status(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_js_audio_status_t st = {0};
+    if (s_au_set) s_au.status(&st);
+    if (!AU.owned) st = (tos_js_audio_status_t){.volume = st.volume};
+    return au_status_value(c, &st);
+}
+static JSValue js_audio_volume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_js_audio_status_t st = {0};
+    if (s_au_set) s_au.status(&st);
+    return JS_NewInt32(c, st.volume);
+}
+static JSValue js_audio_set_volume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    int32_t v = 0;
+    if (argc < 1 || JS_ToInt32(c, &v, argv[0]) != 0) return JS_EXCEPTION;
+    if (v < 0 || v > 100) return JS_ThrowRangeError(c, "volume is 0..100");
+    if (s_au_set) s_au.set_volume(v);
+    AU.dirty = AU.page;
+    return JS_UNDEFINED;
+}
+
+static void au_view_update(const tos_js_audio_status_t* st, bool force);
+
+// ui.play({src, title, subtitle, start, background, onProgress, onEnd, onError}) 打开系统播放页；不给 src 就给正在
+// 放的开页面。点返回时兑现 {position, duration, state}；background 为真时返回后接着在后台放，不然停下。
+// / ui.play({...}) opens the system player page; without src it opens the page for what is already playing. Back
+// resolves {position, duration, state}; with background the audio keeps playing after back, otherwise it stops.
+static JSValue js_play(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.play({src, title})");
+    if (!s_au_set) {
+        // 没有音频输出：马上兑现 false。/ No audio output: resolve false at once.
+        JSValue fns[2];
+        JSValue p = JS_NewPromiseCapability(c, fns);
+        if (JS_IsException(p)) return p;
+        JSValue no = JS_FALSE;
+        JS_FreeValue(c, JS_Call(c, fns[0], JS_UNDEFINED, 1, &no));
+        JS_FreeValue(c, fns[0]);
+        JS_FreeValue(c, fns[1]);
+        return p;
+    }
+    if (AU.page) return JS_ThrowTypeError(c, "the player is already open");
+    if (X.on) return JS_ThrowTypeError(c, "the transfer page is open");
+    const char* src = prop_cstr(c, argv[0], "src");
+    if (src) {
+        const int start = prop_int_or(c, argv[0], "start", 0);
+        const bool ok = au_start(c, src, start > 0 ? (uint32_t)start : 0, argv[0]);
+        JS_FreeCString(c, src);
+        if (!ok) return JS_EXCEPTION;
+    } else if (!AU.owned) {
+        return JS_ThrowTypeError(c, "ui.play needs src when nothing is playing");
+    }
+    memset(&AU.view, 0, sizeof(AU.view));
+    const char* title = prop_cstr(c, argv[0], "title");
+    const char* sub = prop_cstr(c, argv[0], "subtitle");
+    if (title && title[0]) {
+        au_copy(AU.view.title, sizeof(AU.view.title), title);
+    } else {
+        // 没给标题：用文件名（去掉目录和扩展名）。/ No title: the file name without folder and extension.
+        const char* slash = strrchr(AU.src, '/');
+        const char* colon = strchr(AU.src, ':');
+        const char* name = slash ? slash + 1 : colon ? colon + 1 : AU.src;
+        au_copy(AU.view.title, sizeof(AU.view.title), name);
+        char* dot = strrchr(AU.view.title, '.');
+        if (dot && dot != AU.view.title) *dot = 0;
+    }
+    if (sub) au_copy(AU.view.subtitle, sizeof(AU.view.subtitle), sub);
+    if (title) JS_FreeCString(c, title);
+    if (sub) JS_FreeCString(c, sub);
+    AU.background = prop_bool(argv[0], "background");
+    JS_FreeValue(c, AU.progress);
+    AU.progress = JS_GetPropertyStr(c, argv[0], "onProgress");
+    JSValue fns[2];
+    JSValue p = JS_NewPromiseCapability(c, fns);
+    if (JS_IsException(p)) return p;
+    AU.resolve = fns[0];
+    JS_FreeValue(c, fns[1]);
+    AU.page = true;
+    AU.shown_ms = AU.report_ms = 0;
+    // 第一次画就照现在的状态。/ The first draw already shows the current status.
+    tos_js_audio_status_t st;
+    s_au.status(&st);
+    au_view_update(&st, true);
+    return p;
+}
+
+// 播放页的内容照现在的状态填；播放时位置五秒才更新一次（墨水屏少刷）。/ Fill the page from the current status;
+// while playing the position moves only every five seconds (fewer e-ink refreshes).
+static void au_view_update(const tos_js_audio_status_t* st, bool force) {
+    tos_player_view_t* v = &AU.view;
+    const int64_t now = now_ms();
+    const bool changed = force || st->state != v->state || st->volume != v->volume || st->dur_ms != v->dur_ms;
+    const bool tick = st->state == 2 ? now - AU.shown_ms >= 5000 : st->pos_ms / 1000 != v->pos_ms / 1000;
+    if (!changed && !tick) return;
+    v->state = st->state;
+    v->pos_ms = st->pos_ms;
+    v->dur_ms = st->dur_ms;
+    v->volume = st->volume;
+    au_copy(v->error, sizeof(v->error), st->state == 5 ? au_error_text(st->error) : "");
+    AU.shown_ms = now;
+    AU.dirty = true;
+}
+
+static void au_report(const tos_js_audio_status_t* st) {
+    if (!s_ctx || !JS_IsFunction(s_ctx, AU.progress)) return;
+    JSValue arg = au_status_value(s_ctx, st);
+    call0(AU.progress, 1, &arg);
+    if (s_ctx) JS_FreeValue(s_ctx, arg);
+}
+
+// 关页面（点了返回）：交回位置；没说后台放就停下。/ Close the page (back tapped): hand back the position; stop unless
+// background was asked for.
+static void au_page_finish(void) {
+    if (!AU.page) return;
+    AU.page = false;
+    tos_js_audio_status_t st = {0};
+    s_au.status(&st);
+    if (!AU.background && AU.owned) s_au.stop();
+    if (!s_ctx) return;
+    JSValue res = AU.resolve;
+    AU.resolve = JS_UNDEFINED;
+    JS_FreeValue(s_ctx, AU.progress);
+    AU.progress = JS_UNDEFINED;
+    JSValue arg = au_status_value(s_ctx, &st);
+    call0(res, 1, &arg);
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, arg);
+        JS_FreeValue(s_ctx, res);
+    }
+}
+
+static void au_hit(int hit, uint32_t seek_ms) {
+    tos_js_audio_status_t st = {0};
+    s_au.status(&st);
+    switch (hit) {
+    case TOS_PLAYER_HIT_BACK: au_page_finish(); return;
+    case TOS_PLAYER_HIT_TOGGLE:
+        if (st.state == 2 || st.state == 1) s_au.pause();
+        else s_au.resume();
+        break;
+    case TOS_PLAYER_HIT_BACK15: s_au.seek(st.pos_ms > 15000 ? st.pos_ms - 15000 : 0); break;
+    case TOS_PLAYER_HIT_FWD15: s_au.seek(st.pos_ms + 15000); break;
+    case TOS_PLAYER_HIT_VOL_DOWN: s_au.set_volume(st.volume > 10 ? st.volume - 10 : 0); break;
+    case TOS_PLAYER_HIT_VOL_UP: s_au.set_volume(st.volume < 90 ? st.volume + 10 : 100); break;
+    case TOS_PLAYER_HIT_SEEK: s_au.seek(seek_ms); break;
+    default: return;
+    }
+    s_au.status(&st);
+    au_view_update(&st, true);
+}
+
+// 每轮看一下：状态变了叫 onEnd / onError，更新播放页，五秒报一次进度。/ Each round: call onEnd / onError on a
+// state change, update the page, report progress every five seconds.
+static void au_poll(void) {
+    if (!s_au_set || !AU.owned) return;
+    tos_js_audio_status_t st;
+    s_au.status(&st);
+    if (st.seq != AU.seq) {
+        const int was = AU.state;
+        AU.seq = st.seq;
+        AU.state = st.state;
+        if (st.state == 4 && was != 4 && JS_IsFunction(s_ctx, AU.on_end)) {
+            JSValue arg = au_status_value(s_ctx, &st);
+            call0(AU.on_end, 1, &arg);
+            if (s_ctx) JS_FreeValue(s_ctx, arg);
+        } else if (st.state == 5 && was != 5 && JS_IsFunction(s_ctx, AU.on_error)) {
+            JSValue arg = au_status_value(s_ctx, &st);
+            call0(AU.on_error, 1, &arg);
+            if (s_ctx) JS_FreeValue(s_ctx, arg);
+        }
+        if (!s_ctx) return;
+    }
+    if (!AU.page) return;
+    au_view_update(&st, false);
+    const int64_t now = now_ms();
+    if (st.state == 2 && now - AU.report_ms >= 5000) {
+        AU.report_ms = now;
+        au_report(&st);
+    }
+}
+
+bool tos_js_take_player(tos_player_view_t* out) {
+    if (!AU.page || !AU.dirty) return false;
+    AU.dirty = false;
+    *out = AU.view;
+    return true;
+}
+
+// 应用退出：停下、关页面、放掉回调。/ The app exits: stop, close the page, release the callbacks.
+static void au_app_stop(void) {
+    if (s_au_set && AU.owned) s_au.stop();
+    if (AU.page) {
+        AU.page = false;
+        tos_ui_player_close();
+    }
+    au_free_callbacks();
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, AU.resolve);
+        JS_FreeValue(s_ctx, AU.progress);
+    }
+    AU.resolve = AU.progress = JS_UNDEFINED;
+    AU.owned = AU.dirty = false;
+    AU.src[0] = 0;
+}
+
 static void install_api(void) {
     JSValue g = JS_GetGlobalObject(s_ctx);
     JSValue ui = JS_NewObject(s_ctx);
@@ -4392,6 +4731,7 @@ static void install_api(void) {
     put_fn(ui, "note", js_note, 1);
     put_fn(ui, "page", js_page, 0);
     put_fn(ui, "transfer", js_transfer, 1);
+    put_fn(ui, "play", js_play, 1);
     JS_SetPropertyStr(s_ctx, g, "ui", ui);
     put_fn(g, "setTimeout", js_set_timeout, 2);
     put_fn(g, "setInterval", js_set_interval, 2);
@@ -4449,6 +4789,17 @@ static void install_api(void) {
     put_fn(sound, "volume", js_sound_volume, 0);
     put_fn(sound, "setVolume", js_sound_set_volume, 1);
     JS_SetPropertyStr(s_ctx, os, "sound", sound);
+    JSValue audio = JS_NewObject(s_ctx);
+    put_fn(audio, "available", js_audio_available, 0);
+    put_fn(audio, "play", js_audio_play, 2);
+    put_fn(audio, "pause", js_audio_pause, 0);
+    put_fn(audio, "resume", js_audio_resume, 0);
+    put_fn(audio, "stop", js_audio_stop, 0);
+    put_fn(audio, "seek", js_audio_seek, 1);
+    put_fn(audio, "status", js_audio_status, 0);
+    put_fn(audio, "volume", js_audio_volume, 0);
+    put_fn(audio, "setVolume", js_audio_set_volume, 1);
+    JS_SetPropertyStr(s_ctx, os, "audio", audio);
     // 没有蓝牙的固件也有 os.bt（supported() 为 false）。/ Firmware without Bluetooth has os.bt too (supported() false).
     JSValue bt = JS_NewObject(s_ctx);
     put_fn(bt, "supported", js_bt_supported, 0);
@@ -4818,6 +5169,8 @@ void tos_js_stop(void) {
     }
     // 应用放的声音跟着停。/ The app's sound stops with it.
     if (s_snd_stop) s_snd_stop();
+    // 应用放的音频和播放页也是。/ So do the app's audio and player page.
+    au_app_stop();
     // 应用开的“当遥控器”也跟着停。/ Acting as a remote, if the app started it, stops with it too.
     tos_bt_remote_stop();
     // 键盘和词库在应用区里，先关掉。/ The keyboard and lexicon live in the app area; close them first.
@@ -4895,6 +5248,10 @@ void tos_js_event(tos_event_t ev) {
     // that opened it.
     // 阅读页：报进度给 onProgress；退出（或打不开，index 为 1）时兑现 ui.read 的 Promise。/ The reading page: report
     // progress to onProgress; on exit (or a failed open, index 1) settle the ui.read Promise.
+    if (ev.handler == TOS_H_PLAYER) {
+        if (s_au_set && AU.page) au_hit(ev.index, ev.x > 0 ? (uint32_t)ev.x : 0);
+        return;
+    }
     if (ev.handler == TOS_H_XFER_STOP) {
         stat_forget();   // 传进来的书和文件 / Books and files that came in
         xfer_finish(true);
@@ -5054,6 +5411,8 @@ void tos_js_tick(void) {
     }
     net_tick();
     xfer_poll();
+    au_poll();
+    if (!s_ctx) return;
     fj_tick();
     frame_tick();
     if (!s_ctx) return;

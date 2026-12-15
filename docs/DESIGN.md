@@ -651,6 +651,18 @@ Files (`files` permission) browses the card from its root, opens books, comics a
 
 Any app can call `ui.transfer`: the system shows a full-screen page with QR codes and the address, a phone uploads into the given folders (permission checked like file access; `inbox:` and `fonts:` for the launcher only) with the given extensions, and "停止" resolves with the count. Saved Wi-Fi first, the device hotspot as a fallback; no power saving, idle disconnect or power-key lock while it runs.
 
+### 7.15 音频播放 / Audio playback
+
+系统接口（固件 0.0.38 起，只有能放 PCM 的板子；现在是 Metalio，还没在实机上验证）：`os.audio.play / pause / resume / stop / seek / status / setVolume` 不带界面在后台放卡上一个 MP3 或 WAV；`ui.play({src, title, subtitle, start, background, onProgress, onEnd, onError})` 再盖上系统播放页（返回、标题、进度条点哪跳哪、时间、±15 秒、播放暂停、音量），点返回 Promise 交回状态，默认停下（`background: true` 接着放）。
+
+- 照 Metalio 官方固件的做法：MP3 用 minimp3（CC0，`components/tos_audio/vendor/minimp3`，原样，只编 Layer III、不用 SIMD），输出转成 16 kHz 单声道。WAV 收 PCM 8/16 位、单声道或立体声。8–48 kHz 都收。
+- `components/tos_audio`：`tos_audio_dec.c` 边读卡边解（MP3 每次读 16 KB；跳过 ID3v2、末尾 ID3v1；时长看 Xing/Info 头的帧数，没有就按码率估；跳转用 Xing 目录或按码率算字节位置），混成单声道，再用加窗 sinc 多相滤波（24 抽头、32 相、Hann 窗，降采样截止在输出奈奎斯特的 0.9）转到板子的采样率。`tos_audio.c` 两个任务：解码任务（36 KB 栈在 PSRAM，minimp3 一帧要十几 KB 栈）填 1 秒的环形缓冲，输出任务（4 KB 内部栈，I2S 驱动要求）取出来乘音量（平方律，0–100，默认 60）写给板子。开始、跳转、停下换一个段号，旧段的采样对不上就丢。内存都从公共 PSRAM 取（不占应用区）：常驻的解码栈和缓冲约 70 KB，放着一首歌时解码器再占约 47 KB，另有 4 KB 内部栈。任务和缓冲放的时候才建；停下、放完、出错或暂停超过一分钟，两个任务自己退出，最后退的放掉缓冲，暂停久了再接着放就从原位置重开文件。
+- 板级接口 `tos_board_pcm_rate / open / write / close`（见 `docs/BOARDS.md`）：Metalio 和提示音共用 I2S0，开流先关着功放送静音、再开功放垫 300 ms 静音（和提示音一样防爆音）；放 PCM 时 `os.sound` 不响；锁屏前板子打断写入。小纸 rate 为 0，系统不启用，`os.audio.available()` 为假。
+- 锁屏暂停（醒来停在暂停），放的时候不自动锁屏，应用退出时停；页面播放时位置每 5 秒 DU 刷一次，按钮和音量变了刷下半屏。
+- 测试：`tools/board_tests/test_audio_decode.c`（生成的 WAV 转采样率、混声道、跳转；手工拼的静音 MP3 帧带 ID3 和 Xing 头；坏文件），`test_audio_native.c`（Metalio PCM 会话：功放、提示音让路、锁屏打断），渲染测试用假的音频接口点播放页的每个按钮。
+
+System audio (firmware 0.0.38+, boards that can play PCM; Metalio for now, not yet verified on hardware): `os.audio` plays one MP3 / WAV from the card in the background, `ui.play` adds the system player page. Following Metalio's stock firmware, MP3 is decoded by minimp3 (CC0, unmodified) and output is 16 kHz mono; `tos_audio` decodes on a PSRAM-stack task into a one-second ring buffer through an independently written windowed-sinc resampler, and an internal-stack task writes it to the board's `tos_board_pcm_*` output. It pauses on lock, keeps the device awake while playing and stops when the app exits.
+
 ### 7.11 桌面和图标 / Launcher and icons
 
 桌面（0.0.17 起照单色 Material 风格）：标题是按钟点的问候（早上好、下午好……），下面一条今日塔罗横条（和锁屏同一张牌，“设置 › 显示 › 桌面今日塔罗”开关，存在桌面自己的数据里；0.0.37 起新装默认关，用了桌面背景时不能开），再下面应用排成一行 4 个的圆角方块图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑）翻页。底栏是贴底的一整条，带图标的按钮：Wi-Fi（保存和搜索网络，已经从设置里分出来）；板子有前光时接着是前光开关（点一下开或关，灯泡空心是关、实心是开，亮度是 0 时开灯先调到 25%，调亮度和冷暖还在“设置 › 显示 › 前光”）；然后是应用管理（卸载、重新检查收件箱；卸载时选“卸载”只删应用、数据留着，选“删除数据”再确认一次后连 `Apps/<id>/` 整个删掉）、设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。

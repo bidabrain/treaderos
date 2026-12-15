@@ -56,6 +56,7 @@ Every block and API an app can use, in one table; details follow in the sections
 | 系统页面 | `ui.keyboard` | 系统键盘（含拼音） | 3.3 |
 | 系统页面 | `ui.read` | 看书、看漫画、看图 | 3.3 |
 | 系统页面 | `ui.transfer` | Wi-Fi 传文件到指定目录 | 3.3 |
+| 系统页面 | `ui.play`、`os.audio` | 放卡上的 MP3 / WAV：系统播放页，或者不带界面在后台放（固件 0.0.38 起，只有能放音频的板子） | 3.3、3.8 |
 | 设备数据 | `storage` | 应用自己的小 JSON | 3.4 |
 | 设备文件 | `fs.list / stat / remove / copy / removeTree / makeCover` | 卡上文件 | 3.5 |
 | 设备联网 | `remote.call / save` | 调自己的 `server.js`、下载它给的文件 | 3.7 |
@@ -457,6 +458,28 @@ const r = await ui.transfer({
 
 手机或电脑用浏览器打开设备地址上传；收图片的目录（扩展名里有 `.jpg` `.png` 这类）默认在手机上先把图片缩到屏幕大小、转成灰度基准 JPEG 再传，也收手机相册里的 HEIC 等（`convert: false` 传原图）；不收图片的目录默认不转（0.0.29 及以前的固件对所有目录都默认转，选文件时会被安卓浏览器当成选图片）。网络默认先连保存的 Wi-Fi，连不上开设备热点（`network: "wifi" | "hotspot"` 只用一种）。传的时候不锁屏；应用退出传文件也停。文件名太长会在手机上先截短（保留扩展名）；不事先检查剩余空间，卡写满了就放弃那个文件并报错。目录按第 4 节的权限检查，最多 6 个。
 
+**`ui.play({src, title, subtitle, start, background, onProgress, onEnd, onError})` → `Promise<{state, position, duration, volume, src, error} | false>`**：系统播放页（固件 0.0.38 起）。
+
+```js
+if (os.audio && os.audio.available()) {
+  const r = await ui.play({
+    src: "data:audio/第一章.mp3",
+    title: "第一章",
+    subtitle: "某本有声书",
+    start: storage.get("pos", 0),                 // 从哪里开始放（毫秒）/ where to start (ms)
+    onProgress: (s) => storage.set("pos", s.position),
+  });
+  storage.set("pos", r.position);
+}
+```
+
+- 放卡上的 MP3（MPEG-1/2 Layer III）和 WAV（PCM 8/16 位、单声道或立体声），采样率 8–48 kHz 都行，系统转成板子要的单声道（Metalio 是 16 kHz）。路径和 `fs` 一样按第 4 节的权限检查。
+- 页面上有返回、标题和副标题、进度条（点哪跳哪）、时间、后退 15 秒 / 播放暂停 / 前进 15 秒、音量。播放时位置每 5 秒刷一次（墨水屏少刷）。
+- 点返回（或按返回键、Home）关页面，Promise 交回关的时候的状态；默认同时停下，`background: true` 时接着在后台放（之后用 `os.audio` 控制，不给 `src` 再调 `ui.play` 能重新打开页面）。
+- `onProgress(status)` 播放时每 5 秒调一次，用来存进度；`onEnd` 放完、`onError` 出错时调一次。
+- 不能放音频的板子（小纸只有蜂鸣器）上 `os.audio.available()` 为假，`ui.play` 直接交回 `false`，不开页面。
+- 锁屏时暂停（醒来停在暂停）；放的时候不自动锁屏；应用退出时停下。同一时间只放一个文件，新的顶掉旧的。
+
 ### 3.4 数据：`storage`
 
 ```js
@@ -552,6 +575,13 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `os.sound.beep(hz, ms)` | 响一声，默认 2000 Hz、120 ms，马上返回 |
 | `os.sound.play([[hz, ms], ...])` | 在后台按顺序放，`hz` 为 0 是休止；最多 64 个音，每个最长 2000 ms；新的会顶掉正在放的 |
 | `os.sound.stop()` | 停下。应用退出、锁屏时系统也会停 |
+
+| `os.audio.available()` | 能不能放音频（MP3 / WAV）：板子能放 PCM 才是真。固件 0.0.38 起（老固件没有 `os.audio`，先判断 `os.audio &&`） |
+| `os.audio.play(src, {start, onEnd, onError})` | 不带界面在后台放卡上的文件，`start` 是从第几毫秒开始；马上返回 `true`（没有音频是 `false`），打不开、格式不对在 `onError` 里报 |
+| `os.audio.pause()` / `resume()` / `stop()` | 暂停（功放断电）/ 接着放（放完了的从头放）/ 停下 |
+| `os.audio.seek(ms)` | 跳到第几毫秒，暂停的仍然暂停 |
+| `os.audio.status()` | `{state, position, duration, volume, src, error}`：`state` 是 `"stopped"`、`"loading"`、`"playing"`、`"paused"`、`"ended"`、`"error"`；`position` / `duration` 是毫秒（`duration` 为 0 是不知道）；`error` 是 `"file"`、`"format"`、`"memory"`、`"output"` 或空 |
+| `os.audio.volume()` / `setVolume(0..100)` | 音频的音量（和 `os.sound` 的三档提示音音量分开），默认 60，重启回到默认 |
 
 `os.sound` 示例（闹钟到点）/ Example:
 

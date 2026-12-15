@@ -190,6 +190,32 @@ bool tos_board_sound_busy(void);
 /// 音量档：1 低、2 中、3 高，之后放的音都用它。每档多响由板子定。/ Volume level: 1 low, 2 medium, 3 high, used by
 /// every note played afterwards. How loud each level is is up to the board.
 void tos_board_sound_set_volume(int level);
+
+/* ---- PCM 音频（0.0.38 起，可选）/ PCM audio (firmware 0.0.38+, optional) ---- */
+// 放音乐、有声书这类采样数据（tos_audio 组件用）。只有蜂鸣器的板子不支持：rate 是 0，open 返回
+// ESP_ERR_NOT_SUPPORTED。open、write、close 要在同一个任务里调。/ Sampled audio such as music and audiobooks (used by
+// the tos_audio component). Boards with only a buzzer do not support it: the rate is 0 and open returns
+// ESP_ERR_NOT_SUPPORTED. Call open, write and close from one task.
+
+/// 能放 PCM 时返回板子要的采样率（单声道 16 位，赫兹），不能放是 0。/ The sample rate the board wants (mono 16-bit,
+/// Hz) when it can play PCM, 0 when it cannot.
+int tos_board_pcm_rate(void);
+
+/// 占用喇叭准备放 PCM：正在响的提示音停掉，在 close 之前提示音都不响。返回时功放已经开好，可以写。没有硬件返回
+/// ESP_ERR_NOT_SUPPORTED；正在锁屏收尾返回 ESP_ERR_INVALID_STATE。/ Take the speaker for PCM: any note playing
+/// stops, and notes stay silent until close. On return the amplifier is on and writing may start.
+/// ESP_ERR_NOT_SUPPORTED without the hardware; ESP_ERR_INVALID_STATE while the device is locking.
+esp_err_t tos_board_pcm_open(void);
+
+/// 写一段单声道 16 位采样（板子要的采样率），送出去才返回（最多阻塞几十毫秒）。锁屏打断了返回
+/// ESP_ERR_INVALID_STATE，之后要 close。/ Write mono 16-bit samples at the board's rate; returns once they are handed
+/// over (blocking for tens of ms at most). ESP_ERR_INVALID_STATE when locking interrupted it; close afterwards.
+esp_err_t tos_board_pcm_write(const int16_t* pcm, size_t frames);
+
+/// 关功放、放掉音频输出，提示音恢复。没开过也可以调。/ Turn the amplifier off and release the output; notes work
+/// again. Safe to call when not open.
+void tos_board_pcm_close(void);
+
 /// Optional frontlight. Percentages 0..100; get returns false when unavailable.
 typedef struct { bool enabled; int brightness; int warmth; } tos_frontlight_t;
 bool tos_board_frontlight_get(tos_frontlight_t* out);

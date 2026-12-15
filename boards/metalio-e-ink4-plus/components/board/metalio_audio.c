@@ -137,6 +137,39 @@ metalio_audio_result_t metalio_audio_play_session(const metalio_audio_stream_t* 
     return play_pcm(io,notes,count,volume,warm,true);
 }
 
+// PCM（音乐、有声书）：开流时和提示音一样先关着功放送静音、确认时钟，再开功放垫 300 ms 静音；之后每个单声道采样放进
+// 两个 32 位声道的高 16 位。/ PCM (music, audiobooks): opening sends silence with the amplifier off to confirm the
+// clocks, as notes do, then 300 ms of silence with it on; each mono sample then goes to the top 16 bits of both
+// 32-bit slots.
+metalio_audio_result_t metalio_audio_pcm_begin(const metalio_audio_stream_t* io) {
+    int32_t pcm[160*2];
+    if(!io->amp(io->ctx,false) || !io->open(io->ctx)) return io->cancelled(io->ctx) ? METALIO_AUDIO_CANCELLED : METALIO_AUDIO_ERROR;
+    metalio_audio_result_t result=silence(io,pcm,4);
+    if(result!=METALIO_AUDIO_OK) return result;
+    if(io->cancelled(io->ctx)) return METALIO_AUDIO_CANCELLED;
+    if(!io->amp(io->ctx,true)) return METALIO_AUDIO_ERROR;
+    return silence(io,pcm,30);
+}
+metalio_audio_result_t metalio_audio_pcm_write(const metalio_audio_stream_t* io,const int16_t* mono,size_t frames) {
+    int32_t pcm[160*2];
+    while(frames) {
+        const size_t n=frames<160 ? frames : 160;
+        for(size_t j=0;j<n;j++) pcm[2*j]=pcm[2*j+1]=(int32_t)mono[j]*65536;
+        const metalio_audio_result_t result=send_pcm(io,pcm,n);
+        if(result!=METALIO_AUDIO_OK) return result;
+        mono+=n;frames-=n;
+    }
+    return METALIO_AUDIO_OK;
+}
+bool metalio_audio_pcm_end(const metalio_audio_stream_t* io) {
+    int32_t pcm[160*2];
+    // 没被打断就垫一点静音把最后一段送完。/ Unless interrupted, pad a little silence so the last block plays out.
+    if(!io->cancelled(io->ctx)) (void)silence(io,pcm,4);
+    bool ok=io->amp(io->ctx,false);
+    if(!io->close(io->ctx)) ok=false;
+    return ok;
+}
+
 bool metalio_audio_enqueue(metalio_audio_queue_t* q,const tos_note_t* notes,int count) {
     if(q->paused || !notes || count<=0) return false;
     if(count>METALIO_AUDIO_NOTES) count=METALIO_AUDIO_NOTES;

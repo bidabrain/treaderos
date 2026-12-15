@@ -49,6 +49,7 @@
 #include "tos_pkg.h"
 #include "tos_crash.h"
 #include "tos_startup.h"
+#include "tos_audio.h"
 #include "tos_board.h"
 #include "tos_bt.h"
 #include "tos_i18n.h"
@@ -257,6 +258,9 @@ static void pump(int force) {
     // transfer page.
     tos_xfer_view_t xv;
     if (tos_js_take_xfer(&xv)) present(tos_ui_xfer_show(&xv));
+    // 应用开着 ui.play：画（或更新）系统播放页。/ An app has ui.play open: draw (or update) the system player page.
+    tos_player_view_t pv;
+    if (tos_js_take_player(&pv)) present(tos_ui_player_show(&pv));
     // frame 贴完数据：刷变了的那块。/ A frame applied data: present the changed area.
     tos_present_t fp;
     while (tos_js_take_present(&fp)) present(fp);
@@ -334,6 +338,11 @@ static const tos_bt_storage_t BT_STORE = {bt_store_load, bt_store_save};
 // Go to the launcher (Home) or the recent apps: first let the current app wind down (the reading page closes and
 // hands it the position, the keyboard cancels), then open the launcher.
 static void to_launcher(const char* page) {
+    if (tos_ui_player_active()) {
+        tos_ui_player_close();
+        tos_js_event((tos_event_t){.handler = TOS_H_PLAYER, .index = TOS_PLAYER_HIT_BACK});
+        tos_js_tick();
+    }
     if (tos_ui_xfer_active()) {
         tos_ui_xfer_close();
         tos_js_event((tos_event_t){.handler = TOS_H_XFER_STOP, .index = 0});
@@ -364,13 +373,20 @@ static void on_key(int k) {
     // 应用用 app.onKey 接了左右键（比如 frame 游戏）：先交给它。阅读页、键盘、传文件开着时照旧。/ An app that took the
     // left and right keys with app.onKey (a frame game, say) gets them first; not while the reader, keyboard or
     // transfer is open.
-    if (!tos_ui_read_active() && !tos_ui_kbd_active() && !tos_ui_xfer_active() &&
+    if (!tos_ui_read_active() && !tos_ui_kbd_active() && !tos_ui_xfer_active() && !tos_ui_player_active() &&
         (k == TOS_KEY_BACK || k == TOS_KEY_RECENT) && tos_js_key(k == TOS_KEY_BACK ? "key1" : "key3")) {
         pump(-1);
         return;
     }
     if (k == TOS_KEY_BACK && tos_ui_xfer_active()) {
         xfer_stop();
+        return;
+    }
+    // 播放页：返回键和点左上返回一样。/ The player page: Back works like tapping back at the top left.
+    if (k == TOS_KEY_BACK && tos_ui_player_active()) {
+        present(tos_ui_player_close());
+        tos_js_event((tos_event_t){.handler = TOS_H_PLAYER, .index = TOS_PLAYER_HIT_BACK});
+        pump(-1);
         return;
     }
     if (k == TOS_KEY_BACK) {
@@ -644,6 +660,15 @@ static bool js_sound_play(const uint16_t* hz_ms, int count) {
     return tos_board_sound_play(notes, count) == ESP_OK;
 }
 
+// os.audio / ui.play 接到 tos_audio。/ os.audio and ui.play go to tos_audio.
+static bool js_audio_play(const char* path, uint32_t start_ms) { return tos_audio_play(path, start_ms) == ESP_OK; }
+static void js_audio_status(tos_js_audio_status_t* out) {
+    tos_audio_status_t st;
+    tos_audio_status(&st);
+    *out = (tos_js_audio_status_t){.state = st.state, .error = st.error, .pos_ms = st.pos_ms, .dur_ms = st.dur_ms,
+                                   .volume = st.volume, .seq = st.seq};
+}
+
 // 触摸音：手指一按下就“嗒”一声，全局（应用里也响）。应用正在放声音时不打断它。/ Touch click: a tick as soon as a
 // finger lands, everywhere (inside apps too). An app's sound that is playing is not cut off.
 static void touch_click(bool on) {
@@ -742,6 +767,9 @@ static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "lock");
     // 锁屏会关 Wi-Fi，传文件先停掉。/ Locking turns Wi-Fi off, so stop a transfer first.
     xfer_stop();
+    // 正在放的音频暂停（睡着时喇叭不响），醒来停在暂停。/ Audio playing pauses (the speaker is silent asleep) and
+    // stays paused on waking.
+    tos_audio_pause();
     app_touch_pause();
     tos_crash_note_stage("light lock face");
     draw_lock_face(false);
@@ -935,6 +963,15 @@ static void ui_run(void) {
     tos_ui_set_desktop_alloc(tos_js_native_calloc, tos_js_native_free);
     // 应用的 os.sound 经板级接口发声。/ Apps' os.sound goes through the board interface.
     tos_js_set_sound(tos_board_sound_ready, js_sound_play, tos_board_sound_stop, tos_board_sound_set_volume);
+    // 能放 PCM 的板子（Metalio）才有系统音频播放；小纸上 os.audio.available() 为 false。/ Only boards that can play
+    // PCM (Metalio) get system audio playback; on the Pico os.audio.available() is false.
+    if (tos_board_pcm_rate() > 0) {
+        const tos_audio_output_t out = {.rate = tos_board_pcm_rate(), .open = tos_board_pcm_open,
+                                        .write = tos_board_pcm_write, .close = tos_board_pcm_close};
+        static const tos_js_audio_t js_audio = {js_audio_play, tos_audio_pause, tos_audio_resume, tos_audio_stop,
+                                                tos_audio_seek, tos_audio_set_volume, js_audio_status};
+        if (tos_audio_init(&out)) tos_js_set_audio(&js_audio);
+    }
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
@@ -1028,7 +1065,7 @@ static void ui_run(void) {
             last_power_cfg_ms = now;
             tos_net_status(&power);
         }
-        if (down || tos_ui_xfer_active() || tos_js_busy()) last_input_ms = now;
+        if (down || tos_ui_xfer_active() || tos_js_busy() || tos_audio_active()) last_input_ms = now;
         if (power.lock_idle > 0 && now - last_input_ms >= (int64_t)power.lock_idle * 60000) {
             ESP_LOGI(TAG, "auto-lock after %d min idle", power.lock_idle);
             lock_or_off(power.lock_mode);

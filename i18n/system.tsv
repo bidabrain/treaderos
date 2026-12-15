@@ -59,6 +59,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 下划线	Underline	下線	밑줄
 下午好	Good afternoon	こんにちは	좋은 오후예요
 下载失败	Download failed	ダウンロードに失敗しました	다운로드에 실패했어요
+不支持这种格式（只放 MP3 和 WAV）	Unsupported format (MP3 and WAV only)	対応していない形式です（MP3 と WAV のみ）	지원하지 않는 형식입니다 (MP3와 WAV만)
 不是有效的应用包（zip 打不开）	Not a valid app package (can't open zip)	有効なアプリパッケージではありません（zipを開けません）	올바른 앱 패키지가 아니에요 (zip을 열 수 없음)
 不淡化	None	なし	없음
 不用	None	なし	없음
@@ -260,6 +261,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 命运之轮	Wheel of Fortune	運命の輪	운명의 수레바퀴
 和喜欢的人分享。	Share with someone you love.	好きな人と分かち合いましょう。	좋아하는 사람과 나눠요.
 善待自己。	Be kind to yourself.	自分を大切にしましょう。	스스로에게 친절해요.
+喇叭打不开	The speaker could not start	スピーカーを開けません	스피커를 열 수 없습니다
 回复太大	Reply too large	応答が大きすぎます	응답이 너무 커요
 回应别人的好意。	Return others' kindness.	人の好意に応えましょう。	남의 호의에 보답해요.
 回顾过去，你会听见新的召唤。	Look back and you'll hear a new calling.	過去を振り返れば、新たな呼び声が聞こえます。	과거를 돌아보면 새로운 부름이 들려요.
@@ -371,6 +373,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 就事论事。	Stick to the facts.	事実だけで話しましょう。	사실에 집중해요.
 已保存	Saved	保存済み	저장됨
 已保存“{ssid}”，下次联网先试它	Saved “{ssid}”; it will be tried first next time	「{ssid}」を保存しました。次回はこれを最初に試します	“{ssid}”을(를) 저장했어요. 다음 연결 때 먼저 시도해요
+已停止	Stopped	停止しました	정지됨
 已关掉桌面今日塔罗	Home tarot turned off	ホームのタロットをオフにしました	홈 타로를 껐어요
 已关机	Powered off	電源オフ	전원 꺼짐
 已删除	Deleted	削除しました	삭제됨
@@ -382,6 +385,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 已收好 %d 个	%d received	%d件受信済み	%d개 받음
 已收好 %d 个文件	%d files received	%d件のファイルを受信しました	파일 %d개를 받았어요
 已断开，不会再自动连它	Disconnected; won’t auto-connect again	切断しました。今後は自動接続しません	연결을 끊었어요. 다시 자동 연결하지 않아요
+已暂停	Paused	一時停止中	일시 정지됨
 已经排在最前，联网时先试它。	Already at the top; it’s tried first.	すでに一番上にあり、最初に試します。	이미 맨 위에 있어 먼저 시도해요.
 已经是最新的了	Already up to date	すでに最新です	이미 최신이에요
 已装的应用	Installed apps	インストール済みアプリ	설치된 앱
@@ -452,6 +456,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 手机上传	Upload from phone	スマホからアップロード	휴대폰으로 올리기
 手机上传壁纸	Upload wallpaper from phone	スマホから壁紙をアップロード	휴대폰으로 배경 올리기
 手机连上和设备同一个 Wi-Fi“%s”，用浏览器打开下面的地址，或者扫码。	Connect your phone to the same Wi-Fi as the device (“%s”), then open the address below in a browser or scan the code.	スマホをデバイスと同じWi-Fi「%s」に接続し、ブラウザで下のアドレスを開くか、コードを読み取ってください。	휴대폰을 기기와 같은 Wi-Fi “%s”에 연결한 뒤, 브라우저로 아래 주소를 열거나 코드를 스캔하세요.
+打不开这个文件	Cannot open this file	このファイルを開けません	이 파일을 열 수 없습니다
 打不开这个漫画包	Can't open this comic	このコミックを開けません	이 만화를 열 수 없어요
 打不开这本书（%s）	Can't open this book (%s)	この本を開けません（%s）	이 책을 열 수 없어요 (%s)
 打开宿主面板的“设备”页，核对配对码一致后点“批准”。批准后这里会自动完成。	Open the Devices page on the host panel, check the code matches, then tap “Approve”. This finishes automatically once approved.	ホストパネルの「デバイス」ページを開き、コードが一致することを確認して「承認」を押してください。承認後、自動的に完了します。	호스트 패널의 “기기” 페이지를 열고 코드가 같은지 확인한 뒤 “승인”을 누르세요. 승인하면 자동으로 완료돼요.
@@ -497,6 +502,8 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 放下一些，脚步会轻松。	Drop some and your steps will lighten.	少し手放せば、足取りが軽くなります。	조금 내려놓으면 발걸음이 가벼워져요.
 放下工作一会。	Step away from work a while.	少し仕事から離れましょう。	잠시 일을 내려놓아요.
 放不下的事拖住了你。	What you can't let go holds you back.	手放せないことが足を引っ張っています。	놓지 못한 일이 발목을 잡고 있어요.
+放不了这个文件	Cannot play this file	このファイルは再生できません	이 파일을 재생할 수 없습니다
+放完了	Finished	再生が終わりました	재생 완료
 放慢语速。	Speak more slowly.	ゆっくり話しましょう。	천천히 말해요.
 放软一点。	Soften up a little.	少し柔らかくなりましょう。	조금 부드러워져요.
 教皇	The Hierophant	教皇	교황
@@ -617,6 +624,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 正在打开…	Opening…	開いています…	여는 중…
 正在打开蓝牙…	Turning on Bluetooth…	Bluetooth をオンにしています…	Bluetooth 켜는 중…
 正在搜索。把遥控器调到配对状态（多半是长按某个键几秒）。	Searching. Put the remote in pairing mode (usually by holding a key for a few seconds).	検索中です。リモコンをペアリングモードにしてください（多くはキーを数秒長押しします）。	검색 중이에요. 리모컨을 페어링 모드로 바꾸세요 (보통 키를 몇 초간 길게 눌러요).
+正在播放	Now playing	再生中	재생 중
 正在收另一个文件，等它传完	Receiving another file. Wait for it to finish	別のファイルを受信中です。完了までお待ちください	다른 파일을 받는 중이에요. 끝날 때까지 기다리세요
 正在收：%s	Receiving: %s	受信中：%s	받는 중: %s
 正在连 GitHub 查最新固件…	Checking GitHub for the latest firmware…	GitHub で最新ファームウェアを確認中…	GitHub에서 최신 펌웨어 확인 중…
@@ -886,6 +894,7 @@ manifest.json 读不出来	Can't read manifest.json	manifest.jsonを読み込め
 需要更新的系统才能运行	Requires a newer system version	新しいシステムが必要です	새 시스템 버전이 필요해요
 面对该负的责任。	Face your responsibilities.	負うべき責任と向き合いましょう。	져야 할 책임을 마주해요.
 音量	Volume	音量	음량
+音量 %d	Volume %d	音量 %d	볼륨 %d
 音量{level}	Volume {level}	音量 {level}	음량 {level}
 页边距	Margins	余白	여백
 首行缩进	Indent	字下げ	들여쓰기

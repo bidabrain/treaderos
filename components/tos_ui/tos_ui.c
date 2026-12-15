@@ -1978,7 +1978,7 @@ bool tos_ui_has_dialog(void) { return has_dialog(&s_cur); }
 tos_present_t tos_ui_set_status(const tos_status_t* st) {
     if (!memcmp(st, &s_status, sizeof(s_status))) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     s_status = *st;
-    if (!s_fb || tread_active() || txfer_active() || s_full) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (!s_fb || tread_active() || txfer_active() || tplay_active() || s_full) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     fill(status_rect(), INK_WHITE);
     draw_status();
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = status_rect()};
@@ -2349,7 +2349,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
     if (s_page >= s_cur.pages) s_page = s_cur.pages - 1;
     // 键盘开着：页面在下面换了，先不画，关键盘时整屏画。/ Keyboard open: the page underneath changed; it is drawn
     // when the keyboard closes.
-    if (tkbd_active() || tread_active() || txfer_active()) {
+    if (tkbd_active() || tread_active() || txfer_active() || tplay_active()) {
         s_pending = (EpdRect){0};
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
@@ -2393,6 +2393,7 @@ tos_present_t tos_ui_commit(tos_tree_t* tree, tos_commit_t how) {
 tos_present_t tos_ui_redraw(tos_refresh_t mode) {
     if (tkbd_active()) tkbd_draw();
     else if (txfer_active()) txfer_draw();
+    else if (tplay_active()) tplay_draw();
     else if (tread_active()) tread_draw();
     else {
         draw_frame(&s_cur);
@@ -2510,7 +2511,7 @@ bool tos_ui_find_text(const char* text, int* x, int* y) {
 }
 
 tos_present_t tos_ui_turn(int dir) {
-    if (txfer_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (txfer_active() || tplay_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     if (tread_active()) {
         bool settle;
         if (tread_turn(dir, &settle) == TREAD_NONE) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
@@ -2669,6 +2670,12 @@ tos_present_t tos_ui_press(int x, int y) {
         s_read_x = x;
         s_read_y = y;
         s_pressed_kind = 8;
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
+    if (tplay_active()) {
+        s_read_x = x;
+        s_read_y = y;
+        s_pressed_kind = 9;
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     if (tread_active()) {
@@ -2832,7 +2839,8 @@ tos_present_t tos_ui_xfer_show(const tos_xfer_view_t* v) {
 tos_present_t tos_ui_xfer_close(void) {
     if (!txfer_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     txfer_close();
-    if (tread_active()) tread_draw();
+    if (tplay_active()) tplay_draw();
+    else if (tread_active()) tread_draw();
     else draw_frame(&s_cur);
     s_pending = (EpdRect){0};
     s_force_full = true;
@@ -2840,6 +2848,40 @@ tos_present_t tos_ui_xfer_close(void) {
 }
 
 bool tos_ui_xfer_active(void) { return txfer_active(); }
+
+tos_present_t tos_ui_player_show(const tos_player_view_t* v) {
+    const bool covered = txfer_active();
+    if (!covered) {
+        s_pressed = NULL;
+        s_pressed_kind = 0;
+    }
+    const tplay_change_t c = tplay_show(v);
+    // 传文件页盖在上面：画是画了，等它关掉时一起上屏。/ The transfer page is on top: drawn, but shown when it closes.
+    if (covered) {
+        txfer_draw();
+        return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
+    switch (c) {
+    case TPLAY_ALL: return full(TOS_REFRESH_GL16);
+    case TPLAY_CONTROLS: return (tos_present_t){.mode = TOS_REFRESH_DU, .area = tplay_lower_rect()};
+    case TPLAY_PROGRESS: return (tos_present_t){.mode = TOS_REFRESH_DU, .area = tplay_progress_rect()};
+    default: return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    }
+}
+
+tos_present_t tos_ui_player_close(void) {
+    if (!tplay_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    tplay_close();
+    if (s_pressed_kind == 9) s_pressed_kind = 0;
+    if (txfer_active()) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
+    if (tread_active()) tread_draw();
+    else draw_frame(&s_cur);
+    s_pending = (EpdRect){0};
+    s_force_full = true;
+    return full(TOS_REFRESH_GL16);
+}
+
+bool tos_ui_player_active(void) { return tplay_active(); }
 tos_present_t tos_ui_read_hold(void) {
     if (!tread_active() || s_pressed_kind != 7) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     if (tread_hold() != TREAD_REDRAW) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
@@ -2978,6 +3020,18 @@ tos_event_t tos_ui_release(bool inside, tos_present_t* out) {
         }
         return ev;
     }
+    if (s_pressed_kind == 9) {
+        s_pressed_kind = 0;
+        uint32_t ms = 0;
+        // 按下和松开都在同一个按钮上才算。/ Counts only when press and release land on the same control.
+        const tos_player_hit_t hit = inside ? tplay_hit(s_read_x, s_read_y, &ms) : TOS_PLAYER_HIT_NONE;
+        if (hit == TOS_PLAYER_HIT_NONE) return ev;
+        ev.handler = TOS_H_PLAYER;
+        ev.index = hit;
+        ev.x = (int)ms;
+        if (hit == TOS_PLAYER_HIT_BACK && out) *out = tos_ui_player_close();
+        return ev;
+    }
     const bool marked = s_pressed_mark.width > 0;
     if (marked) {
         if (s_dot_save) dots_off();
@@ -3102,7 +3156,8 @@ tos_present_t tos_ui_frame_apply(const tos_frame_t* f, const uint8_t* data, size
     const box_t* b = frame_box(f->id, BX_FRAME);
     // 被确认框、键盘、阅读页挡着，或者还没画上：只更新缓冲，下次整页画时补上。/ Covered by a dialog, the keyboard
     // or the reader, or not drawn yet: only the buffer changes; the next full draw brings it on screen.
-    if (!s_fb || !b || has_dialog(&s_cur) || tkbd_active() || tread_active() || txfer_active()) {
+    if (!s_fb || !b || has_dialog(&s_cur) || tkbd_active() || tread_active() || txfer_active() ||
+        tplay_active()) {
         t->stale = true;
         return none;
     }
@@ -3162,7 +3217,7 @@ bool tos_ui_frame_pixels(const char* id, uint8_t* out, size_t cap, int* w, int* 
 }
 
 tos_present_t tos_ui_toast(const char* text) {
-    if (!text || !text[0] || tkbd_active() || tread_active() || txfer_active()) {
+    if (!text || !text[0] || tkbd_active() || tread_active() || txfer_active() || tplay_active()) {
         return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
     const tos_present_t p = tos_ui_note(text);

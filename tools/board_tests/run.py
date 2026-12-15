@@ -27,6 +27,6 @@ for test in sorted(HERE.glob("test_*.c")):
     cmd += ["-I" + str(p) for p in (ROOT / "drivers").glob("*/include")]
     cmd += ["-I" + str(ROOT / "components/tos_json/include"), "-I" + str(ROOT / "components/tos_net/include"),
             "-I" + str(ROOT / "components/tos_board/include"), "-I" + str(ROOT / "components/tos_bt/include"), "-I" + str(ROOT / "components/tos_mem/include"), "-I" + str(ROOT / "components/tos_i18n/include"), "-I" + str(ROOT / "drivers/epdiy/src")]
-    subprocess.run(cmd + [str(test), "-o", str(binary)], check=True)
+    subprocess.run(cmd + [str(test), "-o", str(binary), "-lm"], check=True)
     subprocess.run([str(binary)], check=True)
     print(test.stem + ": PASS", flush=True)

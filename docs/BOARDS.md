@@ -53,6 +53,15 @@ See the header for details. It covers:
   (frequency, ms) in the background, stopping, whether it is sounding, three volume levels (how loud each is is up to
   the board). The board stops it before sleeping. Apps reach it through `os.sound`; the system's touch click uses it
   too.
+- PCM 音频（0.0.38 起，可选）：`tos_board_pcm_rate()` 报板子要的采样率（单声道 16 位），`open` 占住喇叭（提示音停掉、
+  在 `close` 之前不响）并开好功放，`write` 写一段采样（送出去才返回），`close` 关功放放掉输出。系统的 `tos_audio`
+  组件（`os.audio`、`ui.play`）用它放 MP3 / WAV；睡眠前板子打断正在写的（`write` 返回 `ESP_ERR_INVALID_STATE`）。不能
+  放的板子 rate 返回 0、`open` 返回 `ESP_ERR_NOT_SUPPORTED`，系统就不启用音频播放。/ PCM audio (0.0.38+, optional):
+  `tos_board_pcm_rate()` reports the board's rate (mono 16-bit), `open` takes the speaker (notes stop and stay silent
+  until `close`) with the amplifier on, `write` sends samples (returning once handed over) and `close` mutes and
+  releases. The system `tos_audio` component (`os.audio`, `ui.play`) plays MP3 / WAV through it; before sleeping the
+  board interrupts a write (`ESP_ERR_INVALID_STATE`). A board without it returns rate 0 and `ESP_ERR_NOT_SUPPORTED`,
+  and the system leaves audio playback off.
 - TF 卡：能不能用，必要时重新挂载。/ Whether the TF card is usable, remounting when needed.
 
 板子没有的能力不报错：没有屏外按键区就总是 -1，没有电量计就返回 false，不能拿起唤醒就只等电源键，没有发声硬件就
@@ -62,6 +71,7 @@ See the header for details. It covers:
 | 能力 / Capability | 小纸 Pico / Read Pico | Metalio E-Ink4-Plus |
 | --- | --- | --- |
 | 声音 / Sound | 蜂鸣器（GPIO2），音量靠占空比 / Buzzer (GPIO2), volume by PWM duty | UART1 确认模式、I2S0 从机 + PA_EN，三档音量 / UART1 mode handshake, I2S0 slave + PA_EN, three volume levels |
+| PCM 音频 / PCM audio | 没有（rate 0）/ None (rate 0) | 16 kHz 单声道，同一路 I2S0（未在实机验证）/ 16 kHz mono over the same I2S0 (not yet verified on hardware) |
 
 A missing capability is never an error: no key area always answers -1, no gauge answers false, without pickup
 sensing light sleep waits for the power key only, and without sound hardware `tos_board_sound_ready()` is false and

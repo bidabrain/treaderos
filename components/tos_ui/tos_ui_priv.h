@@ -152,6 +152,18 @@ EpdRect txfer_status_rect(void);
 bool txfer_hit_stop(int x, int y);
 void txfer_close(void);
 
+/* ---- 播放页（tos_player.c）/ Player page (tos_player.c) ---- */
+
+typedef enum { TPLAY_NONE, TPLAY_PROGRESS, TPLAY_CONTROLS, TPLAY_ALL } tplay_change_t;
+bool tplay_active(void);
+void tplay_draw(void);
+tplay_change_t tplay_show(const tos_player_view_t* v);
+EpdRect tplay_progress_rect(void);
+/// 进度和控制一起（从进度块到屏幕底）。/ Progress and controls together (from the progress block to the bottom).
+EpdRect tplay_lower_rect(void);
+tos_player_hit_t tplay_hit(int x, int y, uint32_t* seek_ms);
+void tplay_close(void);
+
 /* ---- 阅读页（tos_read.c）/ Reading page (tos_read.c) ---- */
 
 typedef enum { TREAD_NONE, TREAD_REDRAW, TREAD_EXIT, TREAD_WALLPAPER, TREAD_DELETED, TREAD_DESKTOP } tread_result_t;
