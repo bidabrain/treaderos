@@ -3364,6 +3364,52 @@ static JSValue js_frontlight_set(JSContext* c, JSValueConst t, int argc, JSValue
     }
     return JS_NewBool(c,s_light_set(enabled,brightness,warmth));
 }
+// 4G（固件 0.0.38 起）：get 查状态；set 改设置里的“用 4G 上网”（重启生效）和 SIM 卡槽（下次连接生效），只有桌面能改。
+// 4G (firmware 0.0.38+): get reads the state; set changes the "use 4G" setting (after a restart) and the SIM slot (from
+// the next connection); only the launcher may change them.
+static JSValue js_cell_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    static const char* const STATES[] = {"off", "starting", "registering", "online", "error"};
+    tos_net_cell_t st;
+    tos_net_cell(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "available", JS_NewBool(c, st.hardware == 1));
+    JS_SetPropertyStr(c, o, "detecting", JS_NewBool(c, st.hardware < 0));
+    JS_SetPropertyStr(c, o, "active", JS_NewBool(c, st.active));
+    JS_SetPropertyStr(c, o, "wanted", JS_NewBool(c, st.wanted));
+    JS_SetPropertyStr(c, o, "sim", JS_NewInt32(c, st.sim_slot));
+    JS_SetPropertyStr(c, o, "state", JS_NewString(c, STATES[st.state >= 0 && st.state <= 4 ? st.state : 0]));
+    JS_SetPropertyStr(c, o, "signal", JS_NewInt32(c, st.csq >= 0 && st.csq <= 31 ? st.csq : -1));
+    JS_SetPropertyStr(c, o, "operator", JS_NewString(c, st.oper));
+    JS_SetPropertyStr(c, o, "error", JS_NewString(c, st.error));
+    return o;
+}
+static JSValue js_cell_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "os.cellular.set({wanted, sim})");
+    tos_net_cell_t st;
+    tos_net_cell(&st);
+    if (st.hardware != 1) return JS_FALSE;
+    tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1};
+    JSValue v = JS_GetPropertyStr(c, argv[0], "wanted");
+    if (JS_IsException(v)) return JS_EXCEPTION;
+    if (JS_IsBool(v)) cfg.cellular = JS_ToBool(c, v) ? 2 : 1;
+    else if (!JS_IsUndefined(v)) {
+        JS_FreeValue(c, v);
+        return JS_ThrowTypeError(c, "wanted must be boolean");
+    }
+    JS_FreeValue(c, v);
+    v = JS_GetPropertyStr(c, argv[0], "sim");
+    if (JS_IsException(v)) return JS_EXCEPTION;
+    if (!JS_IsUndefined(v)) {
+        int32_t n = -1;
+        const bool ok = JS_IsNumber(v) && !JS_ToInt32(c, &n, v) && (n == 0 || n == 1);
+        JS_FreeValue(c, v);
+        if (!ok) return JS_ThrowRangeError(c, "sim must be 0 (external) or 1 (internal)");
+        cfg.sim_slot = n + 1;
+    }
+    if (!cfg.cellular && !cfg.sim_slot) return JS_TRUE;
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
+}
 static JSValue js_power_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     tos_net_status_t st;
     tos_net_status(&st);
@@ -4837,6 +4883,10 @@ static void install_api(void) {
     put_fn(light,"get",js_frontlight_get,0);
     put_fn(light,"set",js_frontlight_set,1);
     JS_SetPropertyStr(s_ctx,os,"frontlight",light);
+    JSValue cell = JS_NewObject(s_ctx);
+    put_fn(cell, "get", js_cell_get, 0);
+    put_fn(cell, "set", js_cell_set, 1);
+    JS_SetPropertyStr(s_ctx, os, "cellular", cell);
     JSValue wallpaper = JS_NewObject(s_ctx);
     put_fn(wallpaper, "get", js_wallpaper_get, 0);
     put_fn(wallpaper, "set", js_wallpaper_set, 1);

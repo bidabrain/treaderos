@@ -241,6 +241,17 @@ static const prim_t G_LIGHT[] = {
 static const prim_t G_LIGHT_ON[] = {
     DISC(0.00f, -0.22f, 0.57f), QUAD(1, -0.31f, 0.16f, 0.31f, 0.16f, 0.27f, 0.48f, -0.27f, 0.48f), BULB_BASE,
 };
+// 移动数据（4G）：一上一下两个箭头（照手机上的移动数据图标）；没在用 4G 时加一道斜杠，斜杠两边先擦出空隙。
+// Mobile data (4G): an up and a down arrow (after the phone mobile-data icon); when 4G is not in use a slash crosses
+// them, with a gap cleared on both sides first.
+#define CELL_ARROWS                                                                                              \
+    SEG(0.30f, 0.58f, 0.30f, -0.70f, 0.17f), SEG(0.30f, -0.74f, 0.04f, -0.46f, 0.17f),                         \
+        SEG(0.30f, -0.74f, 0.56f, -0.46f, 0.17f), SEG(-0.30f, -0.58f, -0.30f, 0.70f, 0.17f),                   \
+        SEG(-0.30f, 0.74f, -0.56f, 0.46f, 0.17f), SEG(-0.30f, 0.74f, -0.04f, 0.46f, 0.17f)
+static const prim_t G_CELL[] = {
+    CELL_ARROWS, CUT(-0.74f, -0.74f, 0.74f, 0.74f, 0.36f), SEG(-0.74f, -0.74f, 0.74f, 0.74f, 0.17f),
+};
+static const prim_t G_CELL_ON[] = {CELL_ARROWS};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -277,7 +288,7 @@ static const struct {
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
     G("clock", G_CLOCK),      G("globe", G_GLOBE),
     G("sound", G_SOUND),     G("bluetooth", G_BT),
-    G("light", G_LIGHT),     G("light_on", G_LIGHT_ON),
+    G("light", G_LIGHT),     G("light_on", G_LIGHT_ON), G("cellular", G_CELL), G("cellular_on", G_CELL_ON),
     GT("x", G_X, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xE4, 0xE4, 0x00, 0x80, NULL),

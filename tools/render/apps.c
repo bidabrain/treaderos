@@ -1202,6 +1202,63 @@ static void frontlight_api_checks(const tos_js_app_t* catalog, int count) {
     tos_js_stop();
 }
 
+// 4G（固件 0.0.38 起）：没有模块或还在探测时底栏没有 4G 按钮；有模块时按钮在 Wi-Fi 左边，点了先问，确认才存设置、
+// 请求重启；设置里的“移动网络”页显示状态、换 SIM 卡槽、出错原因。/ 4G (firmware 0.0.38+): no 4G button without the
+// module or while probing; with it the button sits left of Wi-Fi, a tap asks first and only a confirmation saves the
+// setting and requests a restart; Settings › Mobile network shows the state, switches the SIM slot and the failure.
+extern tos_net_cell_t g_net_cell;
+static void cellular_checks(const tos_js_app_t* catalog, int count) {
+    tos_js_set_catalog(catalog, count);
+    memset(&g_net_cell, 0, sizeof(g_net_cell));
+    launcher();
+    check("no 4G button without a module", !find_any("4G"));
+    tos_js_stop();
+    g_net_cell.hardware = -1;
+    launcher();
+    check("no 4G button while still probing", !find_any("4G"));
+    tos_js_stop();
+    g_net_cell.hardware = 1;
+    launcher();
+    check("the dock has a 4G button once the module is found", find_any("4G"));
+    shot("metalio_dock_cell_off");
+    tap_text("4G");
+    shot("metalio_cell_confirm");
+    check("tapping 4G asks before switching", tos_ui_has_dialog() && tos_ui_has_text("改用 4G 上网"));
+    tap_text("取消");
+    check("cancel keeps Wi-Fi and asks nothing more",
+          !tos_ui_has_dialog() && !g_net_cell.wanted && tos_js_take_system() == TOS_SYS_NONE);
+    tap_text("4G");
+    tap_text("重启");
+    check("confirming saves 4G and requests a restart", g_net_cell.wanted && tos_js_take_system() == TOS_SYS_RESTART);
+    tos_js_stop();
+    // 重启后：用着 4G、连上了。/ After the restart: on 4G and connected.
+    g_net_cell.active = true;
+    g_net_cell.state = 3;
+    g_net_cell.csq = 22;
+    snprintf(g_net_cell.oper, sizeof(g_net_cell.oper), "CHINA MOBILE");
+    launcher();
+    shot("metalio_dock_cell_on");
+    tap_text("设置");
+    check("settings list the mobile network", find_any("移动网络"));
+    tap_find("移动网络");
+    shot("metalio_cell_page");
+    check("the page shows operator and signal", tos_ui_has_text("已连接 · CHINA MOBILE · 信号强"));
+    tap_text("内置 SIM 卡");
+    check("picking the internal slot saves it", g_net_cell.sim_slot == 1 && tos_ui_has_text("下次连 4G 时换到这个卡槽"));
+    shot("metalio_cell_sim");
+    g_net_cell.state = 4;
+    snprintf(g_net_cell.error, sizeof(g_net_cell.error), "没插 SIM 卡（或者插在另一个卡槽）");
+    tap_text("刷新");
+    check("a failure shows its reason", tos_ui_has_text("上次没连上：没插 SIM 卡（或者插在另一个卡槽）"));
+    shot("metalio_cell_error");
+    tap_text("用 4G 上网");
+    check("turning 4G off asks first", tos_ui_has_dialog() && tos_ui_has_text("改用 Wi-Fi 上网"));
+    tap_text("重启");
+    check("confirming saves Wi-Fi and requests a restart", !g_net_cell.wanted && tos_js_take_system() == TOS_SYS_RESTART);
+    tos_js_stop();
+    memset(&g_net_cell, 0, sizeof(g_net_cell));
+}
+
 // 一页 300 行加底栏和确认框：正文把回调用完以前，底栏和确认框先登记，都点得动；第 300 行也点得动。
 // A page of 300 rows with a dock and a dialog: the dock and dialog register before the body can use up the callbacks,
 // so both respond, and so does the 300th row.
@@ -1661,12 +1718,13 @@ int main(int argc, char** argv) {
         return 0;
     }
     static tos_js_app_t builtin[1];
-    builtin[0] = (tos_js_app_t){"os.launcher", "桌面", slurp("main/apps/launcher.js"), 640 * 1024, NULL};
+    builtin[0] = (tos_js_app_t){"os.launcher", "桌面", slurp("main/apps/launcher.js"), 768 * 1024, NULL};
     tos_js_set_catalog(builtin, 1);
     tos_js_set_data_root(ROOT);
     tos_pkg_set_root(ROOT);
     tos_js_refresh_apps();
     frontlight_api_checks(builtin,1);
+    cellular_checks(builtin, 1);
     audio_api_checks(builtin, 1);
     handler_limit_checks(builtin, 1);
     ime_info_check(builtin, 1);

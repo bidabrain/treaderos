@@ -40,6 +40,7 @@ let btHostForget = null;    // 等确认要忘记的被遥控设备 / Controlled
 let btTimer = 0;            // 蓝牙页每秒看一次状态 / The Bluetooth pages check the state every second
 let btSig = "";             // 上次画的蓝牙状态 / The Bluetooth state last drawn
 let btLearning = 0;         // 正在设的翻页键方向 / The page key direction being set
+let cellAsk = null;         // 等确认的上网方式切换：true 切到 4G，false 切到 Wi-Fi / Pending network switch: true to 4G, false to Wi-Fi
 
 const IDLE_MIN = [1, 2, 5, 10, 0];
 // 锁屏三选一，照 Treader。/ The three lock choices, after Treader.
@@ -132,11 +133,11 @@ function homePage() {
       onTap: () => os.open(a.id),
     })),
   });
-  const dialog = results.length && {
+  const dialog = (results.length && {
     title: t("刚才安装"),
     text: results.map((r) => (r.ok ? t("{id} {version} 装好了", { id: r.id, version: r.version }) : t("{file} 没装上：{error}", { file: r.file, error: r.error }))).join("\n"),
     buttons: [{ text: t("知道了"), primary: true, onTap() { results = []; draw(); } }],
-  };
+  }) || cellDialog();
   // backdrop：铺设置里选的桌面背景（0.0.37 起），没选就照旧白底。/ backdrop: the desktop background picked in
   // Settings (firmware 0.0.37+); plain white when none.
   ui.render({ title: greeting(), body, dock: dock(), dialog, backdrop: true });
@@ -147,7 +148,15 @@ function homePage() {
 // toggles on a tap, a hollow bulb when off and a solid one when on; turning it on at 0% brightness goes to 25% so it
 // actually lights.
 function dock() {
-  const items = [{ text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } }];
+  const items = [];
+  // 4G（固件 0.0.38 起）：探测到模块才有，放在 Wi-Fi 左边；两个箭头是用着 4G，加斜杠是用着 Wi-Fi。点一下问要不要切换
+  // （要重启）。/ 4G (firmware 0.0.38+): only when the module was found, left of Wi-Fi; the two arrows mean 4G is in
+  // use, with a slash Wi-Fi is. A tap asks whether to switch (it takes a restart).
+  const cell = os.cellular && os.cellular.get();
+  if (cell && cell.available) {
+    items.push({ text: "4G", icon: cell.active ? "cellular_on" : "cellular", onTap() { cellAsk = !cell.active; draw(); } });
+  }
+  items.push({ text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } });
   const fl = os.frontlight && os.frontlight.get();
   if (fl && fl.available) {
     items.push({
@@ -488,7 +497,99 @@ function settingsPage() {
       onTap() { go("set_bt"); },
     });
   }
-  ui.render({ title: t("设置"), back: true, body });
+  // 移动网络：探测到 4G 模块才显示。/ Mobile network: shown only when the 4G module was found.
+  const cell = os.cellular && os.cellular.get();
+  if (cell && cell.available) {
+    body.splice(body.length - 1, 0, {
+      type: "row",
+      icon: "cellular_on",
+      text: t("移动网络"),
+      sub: cell.active ? cellStateText(cell) : t("没在用（现在用 Wi-Fi 上网）"),
+      chevron: true,
+      onTap() { go("set_cell"); },
+    });
+  }
+  ui.render({ title: t("设置"), back: true, body, dialog: cellDialog() });
+}
+
+/* ---- 移动网络 / Mobile network ---- */
+
+// 4G 的状态一句话。/ The 4G state in one line.
+function cellStateText(cell) {
+  if (cell.state === "starting") return t("正在启动 4G 模块…");
+  if (cell.state === "registering") return t("正在找移动网络…");
+  if (cell.state === "online") {
+    const s = cell.signal;
+    const level = s < 0 ? "" : s < 10 ? t("信号弱") : s < 20 ? t("信号中") : t("信号强");
+    return [t("已连接"), cell.operator, level].filter((x) => x).join(" · ");
+  }
+  if (cell.state === "error" && cell.error) return t("上次没连上：{error}", { error: cell.error });
+  return t("没连着（有网络请求时才连）");
+}
+
+// 切换上网方式要重启：先问。/ Switching the network takes a restart: ask first.
+function cellDialog() {
+  if (cellAsk === null) return undefined;
+  return {
+    title: cellAsk ? t("改用 4G 上网") : t("改用 Wi-Fi 上网"),
+    text: cellAsk
+      ? t("要重启才生效。之后应用和系统上网都走 4G，用 SIM 卡的流量；手机传文件、Wi-Fi 安装应用照旧临时用 Wi-Fi。现在重启吗？")
+      : t("要重启才生效，之后上网都走 Wi-Fi。现在重启吗？"),
+    buttons: [
+      { text: t("取消"), onTap() { cellAsk = null; draw(); } },
+      {
+        text: t("重启"),
+        primary: true,
+        onTap() {
+          const want = cellAsk;
+          cellAsk = null;
+          if (os.cellular.set({ wanted: want })) os.restart();
+          else { if (ui.note) ui.note(t("没保存上，请检查 TF 卡")); draw(); }
+        },
+      },
+    ],
+  };
+}
+
+// 移动网络页：用不用 4G（切换要重启）、现在的状态、SIM 卡槽。只做上网。/ The mobile network page: whether to use 4G
+// (switching restarts), the current state and the SIM slot. Data only.
+function cellPage() {
+  const cell = os.cellular.get();
+  const body = [];
+  body.push({
+    type: "toggle",
+    text: t("用 4G 上网"),
+    sub: t("切换要重启；关着时用 Wi-Fi 上网"),
+    value: cell.active,
+    onChange() { cellAsk = !cell.active; draw(); },
+  });
+  if (cell.wanted !== cell.active) {
+    body.push({ type: "text", text: cell.wanted ? t("已选好用 4G，重启后生效。") : t("已选好用 Wi-Fi，重启后生效。") });
+    body.push({ type: "button", text: t("现在重启"), primary: true, onTap() { os.restart(); } });
+  }
+  if (cell.active) body.push({ type: "text", text: cellStateText(cell) });
+  body.push({ type: "text", text: t("SIM 卡") });
+  [[0, t("外置 SIM 卡")], [1, t("内置 SIM 卡")]].forEach(([n, name]) => {
+    body.push({
+      type: "row",
+      text: name,
+      check: cell.sim === n,
+      onTap() {
+        if (cell.sim === n) return;
+        note = os.cellular.set({ sim: n }) ? t("下次连 4G 时换到这个卡槽") : t("没保存上，请检查 TF 卡");
+        draw();
+      },
+    });
+  });
+  if (note) body.push({ type: "text", text: note });
+  body.push({ type: "text", text: t("只用来上网，不能打电话、发短信。") });
+  ui.render({
+    title: t("移动网络"),
+    back: true,
+    body,
+    dialog: cellDialog(),
+    actions: [{ text: t("刷新"), icon: "refresh", onTap() { draw(); } }],
+  });
 }
 
 // 语言：四选一，选了马上生效（系统界面立刻换，打开的应用下次打开时换）。/ Language: one of four, effective at once
@@ -1472,6 +1573,7 @@ function draw() {
   else if (page === "set_sleep") sleepPage();
   else if (page === "set_sound") soundPage();
   else if (page === "set_bt") btPage();
+  else if (page === "set_cell") cellPage();
   else if (page === "bt_scan") btScanPage();
   else if (page === "bt_dev") btDevPage();
   else if (page === "set_about") aboutPage();
@@ -1489,7 +1591,8 @@ function draw() {
 }
 
 app.onBack(() => {
-  if (wiping) wiping = false;
+  if (cellAsk !== null) cellAsk = null;
+  else if (wiping) wiping = false;
   else if (confirming) confirming = null;
   else if (netPick) netPick = null;
   else if (forgetting) forgetting = null;

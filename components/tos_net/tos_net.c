@@ -20,6 +20,7 @@
 #include "tos_net_download.h"
 #include "tos_time.h"
 #include "tos_frontlight_config.h"
+#include "tos_cell.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -53,6 +54,10 @@ static const char* TAG = "tos_net";
 
 #define PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define IDLE_OFF_MS 30000
+// 4G 闲这么久才断（注册慢，不像 Wi-Fi 那样 30 秒就断；断了模块留着注册、自己睡）。/ 4G idles this long before it
+// drops (registering is slow, unlike Wi-Fi's 30 seconds; once dropped the module stays registered and sleeps).
+#define CELL_IDLE_OFF_MS 120000
+#define CELL_UP_MS 90000
 #define CONNECT_MS 15000
 #define HTTP_TIMEOUT_MS 20000
 #define BODY_DEFAULT_MAX (256 * 1024)
@@ -90,6 +95,14 @@ static volatile bool s_ap;        // 开着设备热点 / The device hotspot is 
 static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
 static char s_error[160];
 static void (*s_activity)(bool);
+// 4G（固件 0.0.38 起）：s_cell_hw 是开机后探测的结果（NVS tos/cell_hw：-1 还没测、0 没有、1 有），s_cell_mode 是这次开机
+// 用不用 4G（开机时定，换了要重启），s_cell_want 是设置里选的，s_cell_on 是现在的连接走 4G。
+// 4G (firmware 0.0.38+): s_cell_hw is the probe result after boot (NVS tos/cell_hw: -1 not yet, 0 absent, 1 present),
+// s_cell_mode whether this boot uses 4G (fixed at boot; changing it takes a restart), s_cell_want the setting, and
+// s_cell_on whether the current link is 4G.
+static int s_cell_hw = -1;
+static bool s_cell_mode, s_cell_want, s_cell_on;
+static int s_sim_slot;
 
 static void set_error(const char* e) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -147,6 +160,8 @@ void tos_net_reload(void) {
     bool pickup = false, time_auto = true, tarot = false, sound = true, touch_sound = false, bluetooth = false;
     bool smooth = true;
     int volume = 2;
+    bool cell_want = false;
+    int sim_slot = 0;
     char* cfg = NULL;
     bool clean = true;
     if (tos_config_file_read(TOS_NET_CONFIG_PATH, &cfg, &clean) != ESP_OK)
@@ -172,6 +187,10 @@ void tos_net_reload(void) {
         touch_sound = ts && atoi(ts) == 1;
         const char* vo = tos_json_find(cfg, "volume");
         if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
+        const char* ce = tos_json_find(cfg, "cellular");
+        cell_want = ce && atoi(ce) == 1;
+        const char* ss = tos_json_find(cfg, "sim_slot");
+        sim_slot = ss && atoi(ss) == 1 ? 1 : 0;
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         tos_json_get_str(cfg, "desktop", desktop, sizeof(desktop));
@@ -240,6 +259,8 @@ void tos_net_reload(void) {
     s_sound = sound;
     s_touch_sound = touch_sound;
     s_volume = volume;
+    s_cell_want = cell_want;
+    s_sim_slot = sim_slot;
     xSemaphoreGive(s_lock);
     tos_time_apply(tz, time_auto);
     memset(token, 0, sizeof(token));
@@ -270,6 +291,7 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     int desktop_fade = -1;
     int text_size = -1;
     int lock_idle = -1, lock_mode = -1, text_depth = -1, pickup = -1, time_auto = -1, tz = -1, tarot = -1, sound = -1, touch_sound = -1, volume = 0, bluetooth = -1, smooth = -1;
+    int cellular = -1, sim_slot = -1;
     char* cfg = NULL;
     // 文件内容不合规（手改坏了、带 BOM、超长）照样宽松读、照样能改，写回前把原文件备份成 config.json.bak；只有读卡
     // 出错才拒绝修改，免得覆盖一个只是暂时读不出的文件。/ A file that is not clean (hand-edited badly, a BOM, too long)
@@ -298,6 +320,10 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (ts) touch_sound = atoi(ts) == 1;
         const char* vo = tos_json_find(cfg, "volume");
         if (vo && atoi(vo) >= 1 && atoi(vo) <= 3) volume = atoi(vo);
+        const char* ce = tos_json_find(cfg, "cellular");
+        if (ce) cellular = atoi(ce) == 1;
+        const char* ss = tos_json_find(cfg, "sim_slot");
+        if (ss) sim_slot = atoi(ss) == 1;
         tos_json_get_str(cfg, "host", host, sizeof(host));
         tos_json_get_str(cfg, "wallpaper", wallpaper, sizeof(wallpaper));
         tos_json_get_str(cfg, "desktop", desktop, sizeof(desktop));
@@ -355,6 +381,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->sound > 0) sound = c->sound == 2;
     if (c->touch_sound > 0) touch_sound = c->touch_sound == 2;
     if (c->volume >= 1 && c->volume <= 3) volume = c->volume;
+    if (c->cellular > 0) cellular = c->cellular == 2;
+    if (c->sim_slot > 0) sim_slot = c->sim_slot == 2;
     if (c->clear_wifi) {
         wifi_changed = wifi;
         wifi = false;
@@ -394,6 +422,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
         if (sound >= 0) fprintf(f, ",\n  \"sound\": %d", sound);
         if (touch_sound >= 0) fprintf(f, ",\n  \"touch_sound\": %d", touch_sound);
         if (volume > 0) fprintf(f, ",\n  \"volume\": %d", volume);
+        if (cellular >= 0) fprintf(f, ",\n  \"cellular\": %d", cellular);
+        if (sim_slot >= 0) fprintf(f, ",\n  \"sim_slot\": %d", sim_slot);
         fprintf(f, ",\n  \"frontlight_enabled\": %d,\n  \"frontlight_brightness\": %d,\n  \"frontlight_warmth\": %d",
                 frontlight.enabled,frontlight.brightness,frontlight.warmth);
         if (wallpaper[0]) {
@@ -541,6 +571,19 @@ static void wifi_down(void) {
     // down the connection is surely dead; the handle's buffers live in internal memory, so free it all (TF-card DMA
     // needs internal memory too).
     keep_drop();
+    // 走的是 4G：断开 4G（模块留着注册，自己睡）；下次的接口是新的，DNS 重新判断。/ On 4G: drop it (the module stays
+    // registered and sleeps); the next interface is new, so DNS is decided again.
+    if (s_cell_on) {
+        tos_cell_down(false);
+        s_cell_on = false;
+        s_public_dns = false;
+        if (s_online) {
+            s_online = false;
+            ESP_LOGI(TAG, "4g off");
+            if (s_activity) s_activity(false);
+        }
+        return;
+    }
     if (s_wifi_started) {
         if (s_activity && !s_online) s_activity(false);
         esp_wifi_disconnect();
@@ -738,6 +781,31 @@ static esp_err_t wifi_up(void) {
 
 void tos_net_wifi_changed(void) { s_reconnect = true; }
 
+// 普通请求要联网：这次开机用 4G 就开 4G，否则连 Wi-Fi；已经连着（包括传文件时连的 Wi-Fi）就直接用。
+// Ordinary requests need the network: 4G when this boot uses it, otherwise Wi-Fi; an existing link (including Wi-Fi
+// held for a transfer) is used as it is.
+static esp_err_t net_up(void) {
+    if (s_online) return ESP_OK;
+    if (!s_cell_mode) return wifi_up();
+    if (s_activity) s_activity(true);
+    const esp_err_t err = tos_cell_up(s_sim_slot, CELL_UP_MS);
+    if (err != ESP_OK) {
+        tos_cell_info_t ci;
+        tos_cell_info(&ci);
+        set_error(ci.error[0] ? ci.error : T("4G 连不上"));
+        if (s_activity) s_activity(false);
+        return err;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_online = true;
+    s_cell_on = true;
+    xSemaphoreGive(s_lock);
+    ESP_LOGI(TAG, "4g up");
+    tos_mem_internal_log("4g up");
+    tos_time_sync_online(3000);
+    return ESP_OK;
+}
+
 /* ---- 传文件时的连接 / Links for transfers ---- */
 
 // 热点：名字 ReadPico-<MAC 后四位>，口令和 Treader 传书一样，最多 2 台，地址 192.168.4.1。
@@ -794,6 +862,9 @@ static esp_err_t ap_up(char* ssid, size_t cap) {
 // hotspot, a fixed public passphrase).
 static void run_link(int mode, tos_net_result_t* r) {
     char body[256];
+    // 传文件要用 Wi-Fi（手机和设备在一个网里或者连热点）：走着 4G 就先断开。/ Transfers need Wi-Fi (the phone on the
+    // same network or on the hotspot): drop 4G first.
+    if (mode && s_cell_on) wifi_down();
     if (mode == 0) {
         s_hold = false;
         ap_down();
@@ -921,13 +992,14 @@ static void mkdirs_for(const char* file) {
 
 // 路由器的 DNS 解析不了就换公共 DNS（照 Treader）。/ Switch to public DNS when the router's cannot resolve (as Treader).
 static bool use_public_dns(void) {
-    if (!s_netif || s_public_dns) return false;
+    esp_netif_t* nif = s_cell_on ? tos_cell_netif() : s_netif;
+    if (!nif || s_public_dns) return false;
     esp_netif_dns_info_t dns = {0};
     dns.ip.type = ESP_IPADDR_TYPE_V4;
     dns.ip.u_addr.ip4.addr = esp_ip4addr_aton("223.5.5.5");
-    if (esp_netif_set_dns_info(s_netif, ESP_NETIF_DNS_MAIN, &dns) != ESP_OK) return false;
+    if (esp_netif_set_dns_info(nif, ESP_NETIF_DNS_MAIN, &dns) != ESP_OK) return false;
     dns.ip.u_addr.ip4.addr = esp_ip4addr_aton("119.29.29.29");
-    esp_netif_set_dns_info(s_netif, ESP_NETIF_DNS_BACKUP, &dns);
+    esp_netif_set_dns_info(nif, ESP_NETIF_DNS_BACKUP, &dns);
     s_public_dns = true;
     ESP_LOGW(TAG, "router DNS failed, using public DNS");
     return true;
@@ -984,7 +1056,7 @@ static void run_release(const job_t* j, tos_net_result_t* r) {
         snprintf(r->error, sizeof(r->error), "%s", T("设备热点开着，先停掉传文件"));
         return;
     }
-    r->err = wifi_up();
+    r->err = net_up();
     if (cancelled_result(j, r)) return;
     if (r->err != ESP_OK) {
         tos_net_status_t st;
@@ -1076,12 +1148,13 @@ static void lan_forget(void) {
 static void lan_check(const job_t* parent) {
     // Internal probes ignore only app cancellation; sleep cancels the session.
     job_t q = {.method = "GET", .path = "/v1/lan", .max_body = 8192, .gen = parent->gen};
-    if (job_cancelled(&q) || s_lan_base[0] || esp_timer_get_time() < s_lan_next_us || s_ap) return;
+    // 4G 上没有局域网。/ There is no LAN on 4G.
+    if (job_cancelled(&q) || s_lan_base[0] || esp_timer_get_time() < s_lan_next_us || s_ap || s_cell_mode) return;
     s_lan_next_us = esp_timer_get_time() + LAN_RECHECK_US;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool ready = s_host[0] && s_token[0];
     xSemaphoreGive(s_lock);
-    if (!ready || wifi_up() != ESP_OK || job_cancelled(&q)) return;
+    if (!ready || net_up() != ESP_OK || job_cancelled(&q)) return;
     esp_netif_ip_info_t me;
     esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (!sta || esp_netif_get_ip_info(sta, &me) != ESP_OK || !me.ip.addr) return;
@@ -1186,7 +1259,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
         snprintf(r->error, sizeof(r->error), "%s", T("没有填宿主地址"));
         return;
     }
-    r->err = wifi_up();
+    r->err = net_up();
     if (cancelled_result(j, r)) return;
     if (r->err != ESP_OK) {
         tos_net_status_t st;
@@ -1434,20 +1507,53 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
 // tos_net_radio_off 发来的“关射频”信号：job 号用 -1，不经过准入，也不出结果。/ The radio-off signal from
 // tos_net_radio_off: job number -1, bypassing admission and producing no result.
 #define JOB_RADIO_OFF (-1)
+#define JOB_CELL_PROBE (-2)
 static SemaphoreHandle_t s_radio_off_done;
+
+// 记下探测结果（NVS tos/cell_hw）。/ Store the probe result (NVS tos/cell_hw).
+static void cell_hw_write(void* p) {
+    nvs_handle_t h;
+    if (nvs_open("tos", NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_i8(h, "cell_hw", (int8_t)*(int*)p) == ESP_OK) nvs_commit(h);
+    nvs_close(h);
+}
+
+static void cell_hw_read(void* p) {
+    nvs_handle_t h;
+    int8_t v = -1;
+    if (nvs_open("tos", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_i8(h, "cell_hw", &v) != ESP_OK) v = -1;
+        nvs_close(h);
+    }
+    *(int*)p = v < -1 || v > 1 ? -1 : v;
+}
 
 static void task(void* arg) {
     job_t j;
     for (;;) {
         const bool idle_off = s_online && !s_hold;
-        if (xQueueReceive(s_jobs, &j, idle_off ? pdMS_TO_TICKS(IDLE_OFF_MS) : portMAX_DELAY) != pdTRUE) {
+        const unsigned idle_ms = s_cell_on ? CELL_IDLE_OFF_MS : IDLE_OFF_MS;
+        if (xQueueReceive(s_jobs, &j, idle_off ? pdMS_TO_TICKS(idle_ms) : portMAX_DELAY) != pdTRUE) {
             wifi_down();
             continue;
         }
         if (j.job == JOB_RADIO_OFF) {
-            // 传文件时（热点、一直连着）不关，和以前一样。/ Not during a transfer (hotspot, kept online), as before.
-            if (!s_hold) wifi_down();
+            // 传文件时（热点、一直连着）不关，和以前一样。4G 模式下连模块的射频也关掉（AT+CFUN=0），醒来下次联网再开。
+            // Not during a transfer (hotspot, kept online), as before. In 4G mode the module's radio goes off too
+            // (AT+CFUN=0) and comes back with the next request after waking.
+            if (!s_hold) {
+                if (s_cell_mode) tos_cell_down(true);
+                wifi_down();
+            }
             xSemaphoreGive(s_radio_off_done);
+            continue;
+        }
+        if (j.job == JOB_CELL_PROBE) {
+            int found = tos_cell_probe();
+            if (found >= 0) tos_internal_call(cell_hw_write, &found);
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            s_cell_hw = found;
+            xSemaphoreGive(s_lock);
             continue;
         }
         if (s_reconnect && !s_hold) {
@@ -1466,6 +1572,7 @@ static void task(void* arg) {
             run(&j, &r);
         }
         job_free(&j);
+        if (s_cell_on) tos_cell_sample();
         tos_net_jobs_finish();
         // Admission reserved this result slot. Never block the sole worker:
         // it must still drain later cancelled jobs while the UI is sleeping.
@@ -1523,7 +1630,45 @@ esp_err_t tos_net_start(void (*activity)(bool online)) {
         return ESP_ERR_NO_MEM;
     }
     s_started = true;
+    // 4G：板子可能有模块时，开机读探测结果，还没测过就排一次探测；这次开机用不用 4G 现在定下。/ 4G: when the board
+    // may carry the module, read the probe result at boot and queue a probe if there is none; whether this boot uses
+    // 4G is fixed now.
+    if (tos_cell_supported()) {
+        int hw = -1;
+        tos_internal_call(cell_hw_read, &hw);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_cell_hw = hw;
+        s_cell_mode = hw == 1 && s_cell_want;
+        xSemaphoreGive(s_lock);
+        tos_net_jobs_set_suspend_hook(tos_cell_abort);
+        ESP_LOGI(TAG, "4g: module %s, %s", hw == 1 ? "present" : hw == 0 ? "absent" : "not probed yet",
+                 s_cell_mode ? "using 4G" : "using Wi-Fi");
+        if (hw < 0) {
+            job_t probe = {0};
+            probe.job = JOB_CELL_PROBE;
+            xQueueSend(s_jobs, &probe, 0);
+        }
+    }
     return ESP_OK;
+}
+
+void tos_net_cell(tos_net_cell_t* out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->sim_slot = 0;
+    if (!tos_cell_supported() || !s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    out->hardware = s_cell_hw;
+    out->active = s_cell_mode;
+    out->wanted = s_cell_want;
+    out->sim_slot = s_sim_slot;
+    xSemaphoreGive(s_lock);
+    tos_cell_info_t ci;
+    tos_cell_info(&ci);
+    out->state = (int)ci.state;
+    out->csq = ci.csq;
+    memcpy(out->oper, ci.oper, sizeof(out->oper));
+    memcpy(out->error, ci.error, sizeof(out->error));
 }
 
 bool tos_net_radio_off(unsigned timeout_ms) {

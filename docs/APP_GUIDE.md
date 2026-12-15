@@ -581,6 +581,7 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `os.audio.pause()` / `resume()` / `stop()` | 暂停（功放断电）/ 接着放（放完了的从头放）/ 停下 |
 | `os.audio.seek(ms)` | 跳到第几毫秒，暂停的仍然暂停 |
 | `os.audio.status()` | `{state, position, duration, volume, src, error}`：`state` 是 `"stopped"`、`"loading"`、`"playing"`、`"paused"`、`"ended"`、`"error"`；`position` / `duration` 是毫秒（`duration` 为 0 是不知道）；`error` 是 `"file"`、`"format"`、`"memory"`、`"output"` 或空 |
+| `os.cellular.get()` | 4G（固件 0.0.38 起，老固件没有 `os.cellular`）：`{available, detecting, active, wanted, sim, state, signal, operator, error}`。`available` 是探测到了 4G 模块；`active` 是这次开机用 4G 上网（改设置要重启）；`state` 是 `"off"`、`"starting"`、`"registering"`、`"online"`、`"error"`；`signal` 0..31（-1 不知道）。应用联网照旧用 `remote` / `os.host`，系统自己选 Wi-Fi 或 4G；只做上网，不能打电话、发短信。改设置（`os.cellular.set`）只有桌面能用 |
 | `os.audio.volume()` / `setVolume(0..100)` | 音频的音量（和 `os.sound` 的三档提示音音量分开），默认 60，重启回到默认 |
 
 `os.sound` 示例（闹钟到点）/ Example:

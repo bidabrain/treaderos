@@ -100,6 +100,8 @@ static inline esp_err_t nvs_flash_init(void) { return ESP_OK; }
 static inline esp_err_t nvs_open(const char* ns, int mode, nvs_handle_t* handle) { *handle=1; return ESP_OK; }
 static inline esp_err_t nvs_get_str(nvs_handle_t handle, const char* key, char* value, size_t* size) { return ESP_ERR_NOT_FOUND; }
 static inline esp_err_t nvs_set_str(nvs_handle_t handle, const char* key, const char* value) { return ESP_OK; }
+static inline esp_err_t nvs_get_i8(nvs_handle_t handle, const char* key, int8_t* value) { return ESP_ERR_NOT_FOUND; }
+static inline esp_err_t nvs_set_i8(nvs_handle_t handle, const char* key, int8_t value) { return ESP_OK; }
 static inline esp_err_t nvs_erase_key(nvs_handle_t handle, const char* key) { return ESP_OK; }
 static inline esp_err_t nvs_commit(nvs_handle_t handle) { return ESP_OK; }
 static inline void nvs_close(nvs_handle_t handle) {}

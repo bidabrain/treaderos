@@ -1136,3 +1136,14 @@ bool tos_board_card_ready(void) {
     s_card_retry_ms = now + 2000;
     return false;
 }
+
+/* ---- 4G 模块 / 4G module ---- */
+
+// NT26 接在 UART2：TX58、RX59，忙闲线 MRDY60（输出）、SRDY3（输入）。电源是共享的 P14，复位和触摸共用 P12（都是开机
+// 拉高、一直开着）。国内版才装模块，有没有由 tos_cell 开机后探测。/ The NT26 sits on UART2: TX58, RX59, ready lines
+// MRDY60 (output) and SRDY3 (input). Power is the shared P14 and reset shares P12 with touch (both raised at boot and
+// kept on). Only domestic units carry the module; tos_cell probes for it after boot.
+bool tos_board_cell(tos_board_cell_t* out) {
+    if (out) *out = (tos_board_cell_t){.uart = 2, .tx = 58, .rx = 59, .mrdy = 60, .srdy = 3};
+    return true;
+}

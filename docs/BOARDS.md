@@ -62,6 +62,13 @@ See the header for details. It covers:
   releases. The system `tos_audio` component (`os.audio`, `ui.play`) plays MP3 / WAV through it; before sleeping the
   board interrupts a write (`ESP_ERR_INVALID_STATE`). A board without it returns rate 0 and `ESP_ERR_NOT_SUPPORTED`,
   and the system leaves audio playback off.
+- 4G 模块（0.0.38 起，可选）：`tos_board_cell()` 板子可能装 4G 模块时填好接线（串口号、TX、RX、MRDY、SRDY）返回 true，
+  不可能装的返回 false。模块装没装、协议、开关射频都由系统的 `tos_cell` 组件做（开机后问一次 AT，结果存在 NVS
+  `tos/cell_hw`）；模块电源和其他外设共用，板子开机拉高、不单独断。/ 4G module (0.0.38+, optional): `tos_board_cell()`
+  fills in the wiring (UART, TX, RX, MRDY, SRDY) and returns true when the board may carry a module, false when it
+  cannot. Whether one is fitted, the protocol and the radio are handled by the system `tos_cell` component (one AT probe
+  after boot, kept in NVS `tos/cell_hw`); the module's power is shared with other peripherals, raised at boot and never
+  cut on its own.
 - TF 卡：能不能用，必要时重新挂载。/ Whether the TF card is usable, remounting when needed.
 
 板子没有的能力不报错：没有屏外按键区就总是 -1，没有电量计就返回 false，不能拿起唤醒就只等电源键，没有发声硬件就
@@ -72,6 +79,7 @@ See the header for details. It covers:
 | --- | --- | --- |
 | 声音 / Sound | 蜂鸣器（GPIO2），音量靠占空比 / Buzzer (GPIO2), volume by PWM duty | UART1 确认模式、I2S0 从机 + PA_EN，三档音量 / UART1 mode handshake, I2S0 slave + PA_EN, three volume levels |
 | PCM 音频 / PCM audio | 没有（rate 0）/ None (rate 0) | 16 kHz 单声道，同一路 I2S0（未在实机验证）/ 16 kHz mono over the same I2S0 (not yet verified on hardware) |
+| 4G / Cellular | 没有 / None | 国内版的 NT26：UART2（TX58、RX59，2 Mbaud）、MRDY60、SRDY3，电源 P14、复位和触摸共用 P12（未在实机验证）/ NT26 on domestic units: UART2 (TX58, RX59, 2 Mbaud), MRDY60, SRDY3, power P14, reset shared with touch on P12 (not yet verified on hardware) |
 
 A missing capability is never an error: no key area always answers -1, no gauge answers false, without pickup
 sensing light sleep waits for the power key only, and without sound hardware `tos_board_sound_ready()` is false and

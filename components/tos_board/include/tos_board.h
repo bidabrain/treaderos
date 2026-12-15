@@ -216,6 +216,21 @@ esp_err_t tos_board_pcm_write(const int16_t* pcm, size_t frames);
 /// again. Safe to call when not open.
 void tos_board_pcm_close(void);
 
+// 4G 模块（固件 0.0.38 起，tos_cell 组件用）：板子把接线告诉系统，协议由 tos_cell 做。板子上可能装、也可能没装模块，
+// 有没有由 tos_cell 开机后问一次 AT 来定。模块的电源和别的外设共用，开机就开着，系统只用 AT 命令关射频。
+// The 4G module (firmware 0.0.38+, used by tos_cell): the board reports the wiring and tos_cell speaks the protocol.
+// A board may or may not have the module fitted; tos_cell decides once by probing with AT after boot. The module shares
+// its power with other peripherals and is powered from boot; the system turns the radio off with AT commands only.
+typedef struct {
+    int uart;   ///< 串口号 / UART port
+    int tx, rx; ///< 主控发、收 / Host transmit and receive GPIOs
+    int mrdy;   ///< 主控忙闲线（输出，低是忙）/ Host ready line (output, low = busy)
+    int srdy;   ///< 模块忙闲线（输入，低是忙）/ Module ready line (input, low = busy)
+} tos_board_cell_t;
+/// 板子可能有 4G 模块时填好接线返回 true；不可能有返回 false。/ Fill in the wiring and return true when the board may
+/// carry a 4G module; false when it cannot.
+bool tos_board_cell(tos_board_cell_t* out);
+
 /// Optional frontlight. Percentages 0..100; get returns false when unavailable.
 typedef struct { bool enabled; int brightness; int warmth; } tos_frontlight_t;
 bool tos_board_frontlight_get(tos_frontlight_t* out);

@@ -112,8 +112,24 @@ typedef struct {
     int frontlight_enabled;   ///< 0 keeps, 1 off, 2 on
     int frontlight_brightness, frontlight_warmth; ///< 0 keeps, n stores n-1 (1..101)
     const char* lang;        ///< 系统语言 "zh"、"en"、"ja"、"ko"，NULL 不改 / System language, NULL keeps
+    int cellular;            ///< 用 4G 上网（重启生效）：0 不改，1 关，2 开 / Use 4G (after a restart): 0 keeps, 1 off, 2 on
+    int sim_slot;            ///< SIM 卡槽：0 不改，1 外置，2 内置 / SIM slot: 0 keeps, 1 external, 2 internal
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
+
+/// 4G（固件 0.0.38 起）。板子不可能有模块时全是 0。/ 4G (firmware 0.0.38+). All zero when the board cannot carry the
+/// module.
+typedef struct {
+    int hardware;     ///< 模块：-1 还在探测，0 没有，1 有 / Module: -1 still probing, 0 absent, 1 present
+    bool active;      ///< 这次开机用 4G 上网 / This boot uses 4G
+    bool wanted;      ///< 设置里选了 4G（和 active 不同时要重启）/ 4G is chosen in Settings (restart when it differs from active)
+    int sim_slot;     ///< 0 外置卡，1 内置卡 / 0 external card, 1 internal
+    int state;        ///< tos_cell_state_t：0 没开，1 启动，2 找网络，3 连着，4 出错 / 0 off, 1 starting, 2 registering, 3 online, 4 error
+    int csq;          ///< 信号 0..31，-1 或 99 不知道 / Signal 0..31, -1 or 99 unknown
+    char oper[40];    ///< 运营商 / Operator
+    char error[96];   ///< 上次没连上的原因 / Why the last attempt failed
+} tos_net_cell_t;
+void tos_net_cell(tos_net_cell_t* out);
 
 /// 保存的 Wi-Fi（不含密码），来源见 TOS_WIFI_*。/ A saved Wi-Fi network (no password); see TOS_WIFI_* for sources.
 #define TOS_WIFI_OWN 0       ///< TreaderOS 自己保存的（卡上加密文件）/ Saved by TreaderOS (encrypted card file)

@@ -80,14 +80,14 @@ extern const uint8_t launcher_bc_start[] asm("_binary_launcher_bc_start");
 extern const uint8_t launcher_bc_end[] asm("_binary_launcher_bc_end");
 #endif
 
-// 桌面的 JS 堆：壁纸页最重（约 450 KB），加了蓝牙设置页以后首次编译又多二十几 KB，给 640 KB 留余量；它和别的应用
-// 不同时跑，用的是同一块应用区。/ The launcher's JS heap: the wallpaper page is the heaviest (about 450 KB) and the
-// Bluetooth pages add a couple dozen KB to the first compile, so 640 KB leaves headroom; it never runs alongside
-// another app and uses the same app area.
+// 桌面的 JS 堆：壁纸页最重（约 450 KB），蓝牙设置页、4G（0.0.38 起）又各多十几二十 KB，640 KB 已经贴边，给 768 KB；
+// 它和别的应用不同时跑，用的是同一块应用区（普通应用 1.5 MB）。/ The launcher's JS heap: the wallpaper page is the
+// heaviest (about 450 KB) and the Bluetooth and 4G (0.0.38+) pages add a dozen or two KB each, which left 640 KB at the
+// edge, so 768 KB; it never runs alongside another app and uses the same app area (1.5 MB for ordinary apps).
 // 字节码地址开机时填（两个符号相减不是编译期常量）。/ The bytecode is filled in at boot (the difference of two
 // symbols is not a compile-time constant).
 static tos_js_app_t APPS[] = {
-    {"os.launcher", N_("桌面"), launcher_js, 640 * 1024, NULL, NULL, 0},
+    {"os.launcher", N_("桌面"), launcher_js, 768 * 1024, NULL, NULL, 0},
 };
 
 static EpdiyHighlevelState s_hl;
