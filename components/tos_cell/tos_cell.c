@@ -29,6 +29,7 @@
  */
 #include "tos_cell.h"
 
+#include "esp_attr.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -104,7 +105,9 @@ static volatile bool s_online;
 static bool s_radio_on;            // 可能开着射频（CFUN=1 过）/ The radio may be on (CFUN=1 was sent)
 static int64_t s_csq_us;
 
-static char s_at_buf[1024];
+// 放在 PSRAM：小纸也编进了这个组件，内部内存的静态变量不运行也占着，会挤掉 Wi-Fi 初始化要的内部内存。/ In PSRAM:
+// Read Pico builds this component too, and internal-RAM statics take room even unused, squeezing Wi-Fi init.
+EXT_RAM_BSS_ATTR static char s_at_buf[1024];
 static size_t s_at_len;
 static bool s_at_waiting;
 

@@ -14,6 +14,7 @@
  * 冻结：只画和判断点在哪，不碰音频；做什么由调用方决定。/ Frozen: drawing and hit-testing only, no audio; what to do
  * is the caller's call.
  */
+#include "esp_attr.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -27,7 +28,7 @@
 static struct {
     bool on;
     tos_player_view_t v;
-} P;
+} P EXT_RAM_BSS_ATTR;   // 在 PSRAM：小纸也编进了播放页，不占内部内存 / In PSRAM: Read Pico builds the player too
 
 // 竖直方向按屏幕高度分。/ Vertical positions are fractions of the screen height.
 static int glyph_cy(void) { return H * 27 / 100; }

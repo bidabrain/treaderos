@@ -3922,6 +3922,8 @@ static struct {
     char part[480], name[256];
     JSValue resolve, reject, progress;
     int64_t last_report;
+    uint8_t* buf;   // 复制用的缓冲，复制时才拿 / The copy buffer, taken only while copying
+    size_t buf_size;
 } F;
 
 static void fj_free(void) {
@@ -3937,8 +3939,31 @@ static void fj_free(void) {
     }
     heap_caps_free(F.items);
     F.items = NULL;
+    heap_caps_free(F.buf);
+    F.buf = NULL;
+    F.buf_size = 0;
     F.n = F.at = 0;
     F.on = false;
+}
+
+// 复制缓冲：以前是 32 KB 的静态数组，开机就一直占着内部内存（小纸上蓝牙开着时 Wi-Fi 初始化就差这一点）；现在复制时才拿，
+// 用完放掉。先要内部 DMA 内存（读写 TF 卡最快），不够就要小一点的，再不行用 PSRAM（慢些，但照样能复制）。
+// The copy buffer: it used to be a 32 KB static array holding internal RAM from boot (on Read Pico with Bluetooth on,
+// Wi-Fi init came up just short); now it is taken while copying and released after. Internal DMA memory first (fastest
+// for the TF card), a smaller block if that fails, then PSRAM (slower, but copying still works).
+static bool fj_buffer(void) {
+    if (F.buf) return true;
+    static const size_t SIZES[] = {32 * 1024, 8 * 1024};
+    for (size_t i = 0; i < sizeof(SIZES) / sizeof(SIZES[0]) && !F.buf; i++) {
+        F.buf = heap_caps_malloc(SIZES[i], MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+        F.buf_size = SIZES[i];
+    }
+    if (!F.buf) {
+        F.buf = heap_caps_malloc(32 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        F.buf_size = 32 * 1024;
+    }
+    if (!F.buf) F.buf_size = 0;
+    return F.buf != NULL;
 }
 
 static bool fj_add(const char* src, const char* dst, bool dir) {
@@ -4023,14 +4048,14 @@ static void fj_report(void) {
 static void fj_tick(void) {
     if (!F.on || !s_ctx) return;
     const int64_t until = now_ms() + 40;
-    static uint8_t buf[32 * 1024];
+    if (F.copy && !fj_buffer()) return fj_settle(false, T("内存不够"));
     while (F.on && now_ms() < until) {
         if (F.copy) {
             if (F.out) {
-                const size_t n = fread(buf, 1, sizeof(buf), F.in);
-                if (n && fwrite(buf, 1, n, F.out) != n) return fj_settle(false, T("写不进 TF 卡（空间不够？）"));
+                const size_t n = fread(F.buf, 1, F.buf_size, F.in);
+                if (n && fwrite(F.buf, 1, n, F.out) != n) return fj_settle(false, T("写不进 TF 卡（空间不够？）"));
                 F.bytes += n;
-                if (n == sizeof(buf)) continue;
+                if (n == F.buf_size) continue;
                 fclose(F.in);
                 F.in = NULL;
                 const bool closed = fclose(F.out) == 0;

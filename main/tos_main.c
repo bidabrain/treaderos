@@ -162,14 +162,16 @@ static tos_status_t read_status(void) {
 // buffers in PSRAM compete with presenting, so give the refresh more margin (as in Treader).
 static void on_net(bool online) { display_set_bulk_io(online); }
 
-#if CONFIG_IDF_TARGET_ESP32S31
-// S31：第一次初始化 Wi-Fi 内部内存不够时，蓝牙先让出开机预留的控制器内存。蓝牙的开关都在主循环里做，联网任务只提
-// 请求、等主循环做完（最多 5 秒）；Wi-Fi 启动后再请主循环按设置把蓝牙开回来（这时现申请，内存不够就报错）。小纸不用：
-// 它的 Wi-Fi 固定缓冲已经收小，开机预留以后两边都放得下。/ S31: when the first Wi-Fi init runs out of internal memory,
+// 第一次初始化 Wi-Fi 内部内存不够时，蓝牙先让出开机预留的控制器内存。蓝牙的开关都在主循环里做，联网任务只提请求、
+// 等主循环做完（最多 5 秒）；Wi-Fi 启动后再请主循环按设置把蓝牙开回来（这时现申请，内存不够就报错）。原来只有 S31
+// 用；小纸收小了 Wi-Fi 固定缓冲，本来两边都放得下，但蓝牙开着时实测只剩 42 KB（最大块 30 KB），Wi-Fi 的 8 块固定接收
+// 缓冲只拿到 7 块、初始化失败（“扫描失败”），所以两块板都用。/ When the first Wi-Fi init runs out of internal memory,
 // Bluetooth gives back the controller memory reserved at boot. Bluetooth is switched only in the main loop, so the
 // network task asks and waits for the main loop (at most 5 s); once Wi-Fi has started it asks the main loop to bring
-// Bluetooth back per Settings (allocating on the spot, reporting an error if memory is short). Read Pico does not need
-// this: its smaller fixed Wi-Fi buffers leave room for both after the boot reservation.
+// Bluetooth back per Settings (allocating on the spot, reporting an error if memory is short). This used to be S31
+// only; Read Pico's smaller fixed Wi-Fi buffers were meant to leave room for both, but with Bluetooth on it measured
+// 42 KB free (largest block 30 KB), Wi-Fi got 7 of its 8 fixed RX buffers and init failed ("scan failed"), so both
+// boards use it.
 static volatile bool s_bt_yield_ask, s_bt_yield_done, s_bt_yield_ok, s_bt_restore_ask;
 
 static bool bt_yield_for_wifi(void) {
@@ -194,9 +196,6 @@ static void bt_wifi_requests(void) {
         tos_bt_resume();
     }
 }
-#else
-static void bt_wifi_requests(void) {}
-#endif
 
 static bool frontlight_get(bool* enabled, int* brightness, int* warmth) {
     tos_frontlight_t state;
@@ -874,9 +873,7 @@ static void ui_run(void) {
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
-#if CONFIG_IDF_TARGET_ESP32S31
     tos_net_set_memory_yield(bt_yield_for_wifi, bt_restore_after_wifi);
-#endif
     tos_mem_internal_log("boot");
     // 有蓝牙的板子：趁还没联网、内存是整的，先把蓝牙要的内部内存拿到（不管设置开没开），之后随时开关都不看碎片的运气。
     // 这份内存由收小的 Wi-Fi 固定缓冲腾出来（boards/read-pico/sdkconfig.defaults）。/ Boards with Bluetooth: take its

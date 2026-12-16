@@ -17,6 +17,7 @@
  */
 #include "tos_audio.h"
 
+#include "esp_attr.h"
 #include <string.h>
 
 #include "esp_heap_caps.h"
@@ -45,7 +46,9 @@ static tos_audio_error_t s_error;
 static uint32_t s_seq, s_dur;
 static TickType_t s_state_tick;   // 状态上次变的时候 / When the state last changed
 static int s_volume = 60;
-static char s_path[400];
+// 放在 PSRAM：小纸也编进了这个组件，内部内存的静态变量不运行也占着，会挤掉 Wi-Fi 初始化要的内部内存。/ In PSRAM:
+// Read Pico builds this component too, and internal-RAM statics take room even unused, squeezing Wi-Fi init.
+EXT_RAM_BSS_ATTR static char s_path[400];
 static uint32_t s_file_gen;   // 换文件（或重开）加一 / Bumped on a new (or reopened) file
 static uint32_t s_seg;        // 开始、跳转、停下加一 / Bumped on play, seek and stop
 static uint32_t s_base_ms;    // 这一段从文件哪里开始 / Where in the file this segment starts
@@ -145,7 +148,7 @@ static tos_audio_error_t dec_error(int err) {
 static void dec_task(void* arg) {
     (void)arg;
     int16_t* buf = heap_caps_malloc(DEC_BLOCK * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    static char path[400];
+    EXT_RAM_BSS_ATTR static char path[400];   // 在 PSRAM，见 s_path / In PSRAM, see s_path
     tos_audio_dec_t* dec = NULL;
     uint32_t file_gen = 0, seg = 0;
     for (;;) {
@@ -227,7 +230,7 @@ static void dec_task(void* arg) {
 
 static void out_task(void* arg) {
     (void)arg;
-    static int16_t chunk[CHUNK];
+    EXT_RAM_BSS_ATTR static int16_t chunk[CHUNK];   // 在 PSRAM，见 s_path / In PSRAM, see s_path
     bool open = false;
     for (;;) {
         lock();
