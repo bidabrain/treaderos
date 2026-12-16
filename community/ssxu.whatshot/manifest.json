@@ -8,7 +8,7 @@
     "zh": "什么火了：热点事件、各平台热榜和 7×24 快讯，一次取一整榜，像看书一样往下读。需要宿主和 API key。",
     "en": "WhatsHot: trending events, platform hot lists and newsflashes, fetched whole and read like a book. Needs a host and an API key."
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "ssxu",
   "icon": "scroll",
   "runtime": 1,
