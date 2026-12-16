@@ -1,6 +1,8 @@
 {
- "{name}：{size}，这种文件不能直接打开": "{name}: {size}. This type of file can't be opened",
+ "“{name}”有 {size}，超过 256 KB，太大了打不开": "\"{name}\" is {size}, over 256 KB: too big to open",
  "打不开：{error}": "Can't open: {error}",
+ "读不了这个文件": "can't read this file",
+ "{name}：{size}，这种文件不能直接打开": "{name}: {size}. This type of file can't be opened",
  "{verb} {done}/{total}（{size}）": "{verb} {done}/{total} ({size})",
  "{verb} {done}/{total}": "{verb} {done}/{total}",
  "正在复制…": "Copying…",
@@ -12,6 +14,8 @@
  "已删除“{name}”（{n} 个文件）": "Deleted \"{name}\" ({n} files)",
  "已删除“{name}”": "Deleted \"{name}\"",
  "删除失败：{error}": "Delete failed: {error}",
+ "共 {n} 行，最新的在上面": "{n} lines, newest first",
+ "这个文件是空的。": "This file is empty.",
  "粘贴到这里": "Paste here",
  "复制的：{name}": "Copied: {name}",
  "不粘贴了": "Cancel paste",
@@ -28,8 +32,5 @@
  "已复制“{name}”，到要放的文件夹点“粘贴到这里”": "Copied \"{name}\". Go to the destination folder and tap \"Paste here\"",
  "TF 卡": "TF card",
  "完成": "Done",
- "选择": "Select",
- "共 {n} 行，最新的在上面": "{n} lines, newest first",
- "这个文件是空的。": "This file is empty.",
- "读不了这个文件": "can't read this file"
+ "选择": "Select"
 }

@@ -1,17 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
 // IT之家（设备部分）：只有“最新”和“热榜”两个列表，没有搜索、不用登录。
-// - 列表：两个列表的切换放在标题栏、刷新图标旁边（翻到第几页都能切，不用翻回第一页），下面是新闻卡片：左边缩略图，标题、
-//   时间和评论数。缩略图由宿主转成灰度，一张张取，取到的先画；点刷新让宿主重取最新一批。
+// - 列表：正文顶上“最新 | 热榜”切换，刷新在底栏，下面是新闻卡片：左边缩略图，标题、时间和评论数。缩略图由宿主转成
+//   灰度，一张张取，取到的先画；点刷新让宿主重取最新一批。
 // - 详情：照手机上的新闻页一页往下翻——标题、时间作者、第一张图（点开进系统看图页左右翻整篇）、正文段落、评论。
 //   正文和评论一次就回来（宿主用普通请求取，不用浏览器），不用排队也不用轮询。卡上存过的正文直接读，不再联网。
 // - 图片：点开第一张图时，宿主编好的 CBZ（一屏一页）下到卡上，之后翻页不再请求宿主。
 // - 卡上的缓存都有上限：正文、评论、缩略图放打包缓存（卡上各两个段文件，旧的自动轮换掉）；大图包最多 30 篇、合计
 //   48 MB，旧的先删。
 // IT Home (device half): only two lists, "Latest" and "Ranking" — no search, no sign-in.
-// - Lists: the two lists are switched from the header, next to the refresh icon (so the switch is there on any page, no
-//   scrolling back to the top), with news cards below: cover on the left, title, time and comment count. Covers are
-//   grayed by the host and fetched one by one; a refresh asks the host for the newest batch.
+// - Lists: "最新 | 热榜" tabs at the top of the body and refresh in the dock, with news cards below: cover on the left,
+//   title, time and comment count. Covers are grayed by the host and fetched one by one; a refresh asks the host for
+//   the newest batch.
 // - Article: one scrolling page like the phone news page — title, time and author, the first picture (a tap opens the
 //   system reader to turn through all of them), the body paragraphs, then comments. Body and comments come back in one
 //   go (the host uses plain requests, no browser), so there is no queue and no polling. A body kept on the card is
@@ -46,6 +46,21 @@ let thumbHold = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const join = (parts) => parts.filter(Boolean).join(" · ");
+// 长正文合成几块 text：一页最多 32 块（0.0.36 以前 16 块），多的不画，一段一块会把后面吞掉。/ Long text joined into a
+// few text blocks: a page draws at most 32 (16 before 0.0.36), so one block per paragraph would drop the rest.
+function chunks(parts, sep = "\n\n", max = 3000) {
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > max) {
+      out.push(cur);
+      cur = "";
+    }
+    cur = cur ? cur + sep + p : p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 // 正文和评论放打包缓存：不一篇一个小文件，旧的自动轮换掉（没了就再向宿主要）。/ Bodies and comments go in a pack
 // cache: no small file per article, and old ones rotate out (fetched again from the host when gone).
 const postPath = (id) => "data:posts.pack#" + id;
@@ -182,12 +197,17 @@ function switchSeg(next) {
 }
 
 function listPage() {
-  const body = [];
+  const body = [{
+    type: "tabs",
+    items: APP.segs.map(([, n]) => n),
+    value: Math.max(0, APP.segs.findIndex(([k]) => k === seg)),
+    onChange(i) { switchSeg(APP.segs[i][0]); },
+  }];
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   const items = lists[seg] || [];
   if (!items.length && !busy) {
-    body.push({ type: "text", text: "还没有内容。点右上角刷新，宿主会去 IT之家取最新的一批。" });
+    body.push({ type: "text", text: "还没有内容。点底栏的“刷新”，宿主会去 IT之家取最新的一批。" });
   }
   const n = Math.min(items.length, shown[seg] || SHOW);
   for (let i = 0; i < n; i++) body.push(card(items[i]));
@@ -203,15 +223,13 @@ function listPage() {
     body.push({ type: "button", text: "加载更多", onTap() { loadFeed(true); } });
   }
   ui.render({
-    // 标题带上当前列表，两个按钮长得一样时也知道在看哪个。/ The title carries the current list, so it is clear which
-    // shows even though the two capsules look alike.
+    // 标题带上当前列表，翻到后面几页（看不到顶上的切换）时也知道在看哪个。/ The title carries the current list, so it
+    // is clear which shows on later pages, where the tabs at the top are out of view.
     title: APP.title + " · " + (seg === "hot" ? "热榜" : "最新"),
+    back: true,
     body,
-    actions: [
-      { text: "刷新", icon: "refresh", disabled: !!busy, onTap() { refresh(); } },
-      { text: "热榜", onTap() { switchSeg("hot"); } },
-      { text: "最新", onTap() { switchSeg("new"); } },
-    ],
+    // 刷新在底栏第一个（正在取时变灰）。/ Refresh is the first dock button (grayed while fetching).
+    dock: [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap() { refresh(); } }],
   }, { keepPage: "list-" + seg });
 }
 
@@ -439,8 +457,8 @@ function postPage() {
       // reasons sit right under the picture, visible at once (at the end they needed paging to the last screen).
       if (note) body.push({ type: "text", text: note });
     }
-    for (const p of d.paras || []) body.push({ type: "text", text: p });
-    if (!(d.paras || []).length) body.push({ type: "text", text: "这篇没有正文，点“重取”再试一次。" });
+    for (const p of chunks(d.paras || [])) body.push({ type: "text", text: p });
+    if (!(d.paras || []).length) body.push({ type: "text", text: "这篇没有正文，点底栏的“重取”再试一次。" });
     body.push({ type: "section", text: "评论 " + total });
     const list = d.comments || [];
     if (!list.length) body.push({ type: "text", text: "还没有评论。" });
@@ -450,10 +468,11 @@ function postPage() {
         avatar: false,
         author: c.user,
         meta: join([c.floor, c.time, c.likes ? "赞 " + c.likes : ""]),
-        text: c.text,
-        lines: 10,
+        // 回复并进这张卡片的正文，不再一条一块 text（一页最多 32 块）。/ Replies go into the card's text instead of a
+        // text block each (a page draws at most 32).
+        text: [c.text, ...(c.replies || []).map((rp) => "回复 " + rp.user + "：" + rp.text)].join("\n"),
+        lines: (c.replies || []).length ? 0 : 10,
       });
-      for (const rp of c.replies || []) body.push({ type: "text", text: "回复 " + rp.user + "：" + rp.text });
     }
   }
   if (note && !(d && d.images > 0)) body.push({ type: "text", text: note });
@@ -461,7 +480,8 @@ function postPage() {
     title: APP.item,
     back: true,
     body,
-    actions: [{ text: "重取", icon: "refresh", disabled: post.state === "loading", onTap() { refetch(b); } }],
+    // 重取在底栏（正在取时变灰）。/ Refetch sits in the dock (grayed while fetching).
+    dock: [{ text: "重取", icon: "refresh", disabled: post.state === "loading", onTap() { refetch(b); } }],
   }, { keepPage: "post" });
 }
 

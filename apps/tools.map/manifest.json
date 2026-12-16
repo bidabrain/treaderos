@@ -10,7 +10,7 @@
     "zh": "在设备上搜地点、查路线（步行、骑车、开车）、看地图；收藏存在宿主上（也能在宿主面板里搜好加进来），想离线看的地方点“离线保存”存到卡上。宿主用 OpenStreetMap 查地点、路线、画地图，不用注册、不用 key。不导航",
     "en": "Search places, find walking, cycling or driving routes and browse the map; favourites live on the host and Save offline keeps an area on the card. OpenStreetMap, no sign-up or key. No navigation"
   },
-  "version": "0.2.2",
+  "version": "0.2.3",
   "icon": "assets/icon.png",
   "runtime": 3,
   "permissions": [

@@ -11,6 +11,11 @@
 // fallback. Typesetting uses the host's own browser (Chromium and Noto fonts ship in the image) with nothing to install.
 // The host keeps just the newest picture (one file overwritten in ctx.files); blobs the device takes expire in 25 hours.
 
+// 多语言：给设备看的报错用 tr(ctx, "中文", {占位})，按设备语言查 i18n/（宿主 0.4.13 起有 ctx.t；老宿主原样中文）。
+// Multilingual: errors for the device go through tr(ctx, "Chinese", {placeholders}), looked up in i18n/ by the device
+// language (ctx.t from host 0.4.13; older hosts keep the Chinese).
+const tr = (ctx, s, a) => (ctx.t ? ctx.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+
 const BASE_DEFAULT = "https://v1.hitokoto.cn";
 const KEEP_FILE = "hitokoto.jpg";   // 预建图在 ctx.files 里的文件名 / the pre-rendered picture kept in ctx.files
 const BLOB_TTL = 25 * 3600;         // 给设备取的 blob 放 25 小时 / blobs for the device live 25 hours
@@ -41,9 +46,17 @@ function buildUrl(cfg) {
 
 // 从一言接口取一句。/ Fetch one quote from the hitokoto API.
 async function fetchQuote(ctx) {
-  const r = await ctx.fetch(buildUrl(useSettings(ctx)));
-  if (!r.ok) throw new Error("一言接口回了一个错误（" + r.status + "）");
-  const raw = await r.text();
+  // 连不上（fetch failed、超时）别把英文原样交给设备，换成一句人话。/ A failed connection (fetch failed, a timeout)
+  // is not passed to the device in raw English; say it plainly.
+  let r, raw;
+  try {
+    r = await ctx.fetch(buildUrl(useSettings(ctx)), { signal: AbortSignal.timeout(20e3) });
+    if (r.ok) raw = await r.text();
+  } catch (e) {
+    ctx.warn("hitokoto fetch: " + String(e.message || e).slice(0, 200));
+    throw new Error(tr(ctx, "宿主连不上一言接口，检查宿主的网络或面板里的接口地址"));
+  }
+  if (!r.ok) throw new Error(tr(ctx, "一言接口回了一个错误（{status}）", { status: r.status }));
   let j;
   try {
     j = JSON.parse(raw);
@@ -51,7 +64,7 @@ async function fetchQuote(ctx) {
     j = { hitokoto: raw.trim() }; // 没回 JSON 的实例就当纯文本句子用 / a mirror answering plain text still works
   }
   const text = String(j.hitokoto || "").trim();
-  if (!text) throw new Error("一言接口这次没给句子");
+  if (!text) throw new Error(tr(ctx, "一言接口这次没给句子"));
   return {
     text,
     from: String(j.from || "").trim(),
@@ -127,14 +140,22 @@ async function renderBlob(ctx, s) {
   const d = new Date();   // 宿主当地日期 / the host's local date
   const p = (n) => (n < 10 ? "0" + n : "" + n);
   const day = d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
-  const b64 = await ctx.browser.use(async (page) => {
-    await page.setViewportSize({ width: W, height: H });
-    await page.setContent(pageHtml(s.text, attr, day), { waitUntil: "load" });
-    await page.waitForFunction(() => window.__fitted === true, null, { timeout: 15000 }).catch(() => {});
-    return (await page.screenshot({ type: "png" })).toString("base64");
-  }, { timeoutMs: 55000 });
+  // 浏览器的报错（Playwright 超时这类）记进日志，给设备一句人话。/ Browser errors (Playwright timeouts and the like) go
+  // to the log; the device gets a plain sentence.
+  let b64;
+  try {
+    b64 = await ctx.browser.use(async (page) => {
+      await page.setViewportSize({ width: W, height: H });
+      await page.setContent(pageHtml(s.text, attr, day), { waitUntil: "load" });
+      await page.waitForFunction(() => window.__fitted === true, null, { timeout: 15000 }).catch(() => {});
+      return (await page.screenshot({ type: "png" })).toString("base64");
+    }, { timeoutMs: 55000 });
+  } catch (e) {
+    ctx.warn("hitokoto render: " + String(e.message || e).slice(0, 200));
+    throw new Error(tr(ctx, "宿主的浏览器没画出锁屏图，稍后再试"));
+  }
   const png = Buffer.from(String(b64 || ""), "base64");
-  if (!png.length) throw new Error("锁屏图没画出来");
+  if (!png.length) throw new Error(tr(ctx, "锁屏图没画出来"));
   return ctx.image.gray(png, { width: W, height: H, fit: "cover", quality: 85 });
 }
 

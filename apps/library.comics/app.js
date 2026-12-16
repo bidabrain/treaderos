@@ -28,7 +28,13 @@ let sort = storage.get("sort", 0); // 0 最近 1 名字 / 0 recent 1 name
 // 这次打开做不出封面的（比如第一话还在下载），下次打开再试，不记在卡上。/ Covers that failed this run (say the first
 // episode was still downloading) are retried next time, not remembered on the card.
 let noCover = {};
-let items = storage.get("items", []); // 首页：系列和单本（上次扫到的）/ Top level: series and single books (as last scanned)
+// 首页：系列和单本（上次扫到的）。存的时候系列只记每话的文件名（f），读出来再展开成 {path, name}，大书库的
+// store.json 小一半多；老版本存的 eps 照样认。/ Top level: series and single books (as last scanned). Stored, a series
+// keeps only its episodes' file names (f), expanded to {path, name} on reading, so a big library's store.json is less
+// than half the size; the eps older versions stored still load.
+const packItems = (list) => list.map((it) => (it.eps ? { name: it.name, f: it.eps.map((ep) => ep.path.slice(it.name.length + 1)) } : it));
+const unpackItems = (list) => list.map((it) => (it.f ? { name: it.name, eps: it.f.map((n) => ({ path: it.name + "/" + n, name: title(n) })) } : it));
+let items = []; // 读出来在下面 title() 定义之后 / Loaded below, after title() is defined
 let series = null; // 打开的系列 {name, eps} / The open series
 let note = "";
 let manage = false;
@@ -82,6 +88,7 @@ function natural(a, b) {
 }
 
 const title = (file) => file.replace(CBZ, "");
+items = unpackItems(storage.get("items", []));
 
 // 读卡的调用出错（最常见的是文件夹名、文件名太长，超出固件的路径上限）不能让整个应用被结束：接住，当作没有。
 // A failing card call (most often a folder or file name over the firmware's path limit) must not end the whole app:
@@ -133,7 +140,7 @@ async function scan() {
     } else if (CBZ.test(e.name)) next.push({ name: title(e.name), path: e.name });
   }
   items = next;
-  storage.set("items", items);
+  storage.set("items", packItems(items));
   scanning = false;
   // 删掉已经不在卡上的进度。/ Drop progress for files no longer on the card.
   const have = new Set();
@@ -229,7 +236,7 @@ async function open(it, i) {
         onProgress: keep,
       });
     } catch (e) {
-      r = { error: /bad path/.test(e.message) ? t("文件名太长，打不开（固件限制路径 160 字节，约 50 个汉字）。把文件夹或文件名改短一点再试") : e.message };
+      r = { error: /bad path/.test(e.message) ? t("文件名太长，打不开（超出了固件的路径长度上限）。把文件夹或文件名改短一点再试") : e.message };
     }
     if (r.error) {
       note = t("打不开《{name}》：{error}", { name: ep.name, error: r.error });
@@ -362,15 +369,22 @@ function drawUpload() {
     body.push({ type: "text", text: t("30 分钟内有效，只能传一本。") });
     body.push({ type: "button", text: t("换一个二维码"), onTap: showQr });
   } else body.push({ type: "button", text: t("显示上传二维码"), primary: true, onTap: showQr });
-  body.push({ type: "button", text: t("查看宿主上做好的漫画"), onTap() { refreshJobs(false); } });
   if (hostJobs && hostJobs.length) {
     body.push({ type: "section", text: t("宿主上 {n} 本", { n: hostJobs.length }) });
     for (const j of hostJobs) body.push(jobRow(j));
   }
   body.push({ type: "section", text: t("直接传到设备") });
   body.push({ type: "text", text: t("不经宿主，手机连设备把 CBZ 原样传进卡上 comics 文件夹。") });
-  body.push({ type: "button", text: t("Wi-Fi 直接传"), onTap: wifi });
-  ui.render({ title: t("传漫画"), back: true, body });
+  // 查看宿主上做好的、Wi-Fi 直接传在底栏。/ Checking the host and the Wi-Fi transfer are in the dock.
+  ui.render({
+    title: t("传漫画"),
+    back: true,
+    body,
+    dock: [
+      { text: t("查看宿主"), icon: "refresh", disabled: hostBusy, onTap() { refreshJobs(false); } },
+      { text: t("Wi-Fi 直接传"), icon: "wifi", disabled: !!dl, onTap() { if (!dl) wifi(); } },
+    ],
+  });
 }
 
 /* ---- 删除和清进度 / Deleting and clearing ---- */
@@ -442,14 +456,17 @@ function drawSeries() {
   });
   body.push({ type: "section", text: t("{n} 话", { n: s.eps.length }) });
   s.eps.forEach((ep, i) => body.push({ type: "row", text: ep.name, value: status(ep.path), onTap() { open(s, i); } }));
-  body.push({
-    type: "stack",
-    items: [
-      { type: "button", text: t("清除进度"), onTap() { confirm = { kind: "clear", item: s }; draw(); } },
-      { type: "button", text: t("删除系列"), onTap() { confirm = { kind: "delete", item: s }; draw(); } },
+  // 清除进度、删除系列在底栏，都先确认。/ Clearing progress and deleting the series are in the dock, both confirmed.
+  ui.render({
+    title: s.name,
+    back: true,
+    body,
+    dialog: confirmDialog(),
+    dock: [
+      { text: t("清除进度"), icon: "clock", onTap() { confirm = { kind: "clear", item: s }; draw(); } },
+      { text: t("删除系列"), icon: "trash", onTap() { confirm = { kind: "delete", item: s }; draw(); } },
     ],
   });
-  ui.render({ title: s.name, back: true, body, dialog: confirmDialog() });
 }
 
 function draw() {
@@ -471,7 +488,7 @@ function draw() {
       image: coverOf(it),
       onTap() {
         note = "";
-        if (it.tooLong) note = t("《{name}》这个文件夹的名字太长（固件限制路径 160 字节，约 50 个汉字），打不开。在电脑上把文件夹名改短一点再放回来。", { name: it.name });
+        if (it.tooLong) note = t("《{name}》这个文件夹的名字太长（超出了固件的路径长度上限），打不开。在电脑上把文件夹名改短一点再放回来。", { name: it.name });
         else if (manage) confirm = { kind: "delete", item: it };
         else if (it.eps) series = it;
         else return open(it, 0);

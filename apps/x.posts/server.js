@@ -256,8 +256,9 @@ async function timelineRound(ctx, seg) {
     st.posts[p.id] = { ...(st.posts[p.id] || {}), ...p, fetched: st.posts[p.id]?.fetched || Date.now() };
     ids.push(p.id);
   }
-  // 新取到的在前，旧的接在后面，最多 300 条。/ New ones first, older ones after, at most 300.
-  st[seg] = [...ids, ...st[seg].filter((id) => !ids.includes(id))].slice(0, 300);
+  // 新取到的在前，旧的接在后面；设置“宿主上最多留几条”两个分段各占一半。/ New ones first, older ones after; the
+  // "max posts kept on the host" setting is split evenly between the two segments.
+  st[seg] = [...ids, ...st[seg].filter((id) => !ids.includes(id))].slice(0, Math.max(50, Math.round(CFG.keep / 2)));
   st.last[seg] = Date.now();
   const keep = new Set([...st.foryou, ...st.following]);
   for (const id of Object.keys(st.posts)) if (!keep.has(id)) delete st.posts[id];
@@ -326,33 +327,59 @@ async function fetchAll(urls, get) {
   return out.filter(Boolean);
 }
 
+// 后台报错存成一句人话给设备看，只留最近 20 条、一天后作废（键里有帖子编号，不封顶会越存越多）。/ Background errors
+// are kept as one plain sentence for the device, only the latest 20 and for a day (keys carry post ids, so they would
+// pile up otherwise).
+const ERR_KEEP = 20;
+const ERR_TTL = 24 * 3600 * 1000;
+function plainError(ctx, e) {
+  const msg = String((e && e.message) || e || "");
+  // 自己用 fail() 抛的已经是给人看的话。/ What fail() throws is already meant for people.
+  if (e && typeof e.code === "number") return msg;
+  const why = msg.slice(0, 80);
+  if (/timeout|timed out/i.test(msg)) return tr(ctx, "网站太久没响应，过会儿再试");
+  if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket|network/i.test(msg)) return tr(ctx, "宿主连不上网站，看看宿主的网络");
+  if (/browser|Target .*closed|context .*closed/i.test(msg)) return tr(ctx, "宿主的浏览器出错了，过会儿再试");
+  return tr(ctx, "宿主取内容时出错（{why}）", { why });
+}
+
+async function putError(ctx, key, e) {
+  const errs = (await ctx.kv.get("errors")) || {};
+  errs[key] = { msg: plainError(ctx, e), t: Date.now() };
+  const now = Date.now();
+  const keep = Object.entries(errs)
+    .filter(([, v]) => v && typeof v === "object" && now - v.t < ERR_TTL)
+    .sort((a, b) => b[1].t - a[1].t)
+    .slice(0, ERR_KEEP);
+  await ctx.kv.set("errors", Object.fromEntries(keep));
+}
+
 function job(ctx, key, fn) {
   if (ctx.isRunning(key)) return;
   ctx.background(key, async () => {
     try {
       await fn();
     } catch (e) {
-      const errs = (await ctx.kv.get("errors")) || {};
-      errs[key] = e.message;
-      await ctx.kv.set("errors", errs);
+      await putError(ctx, key, e);
     }
   });
 }
 
 async function takeError(ctx, key) {
   const errs = (await ctx.kv.get("errors")) || {};
-  const e = errs[key] || "";
-  if (e) {
-    delete errs[key];
-    await ctx.kv.set("errors", errs);
-  }
-  return e;
+  const v = errs[key];
+  if (!v) return "";
+  delete errs[key];
+  await ctx.kv.set("errors", errs);
+  // 老版本存的是字符串。/ Older versions stored a plain string.
+  return typeof v === "string" ? v : v.msg || "";
 }
 
 /* ---- 设备接口 / Device functions ---- */
 
-const brief = (p) => ({
-  id: p.id, title: (p.rtBy ? "🔁 " : "") + p.title, author: p.user, likes: p.likes, time: p.time, at: Date.parse(p.time) || 0,
+// 设备字体没有转推的箭头符号，转推写成文字。/ The device font has no repost arrow symbol, so reposts are marked in words.
+const brief = (ctx, p) => ({
+  id: p.id, title: (p.rtBy ? tr(ctx, "[转推]") + " " : "") + p.title, author: p.user, likes: p.likes, time: p.time, at: Date.parse(p.time) || 0,
   comments: p.replies || "", reposts: p.reposts || "", images: p.images.length,
 });
 
@@ -376,7 +403,7 @@ export async function feed(ctx, { seg = "foryou", limit = 50, before = "" } = {}
   if (!OPS[seg]) throw fail(tr(ctx, "分段不对"), 400);
   const st = await load(ctx);
   const p = page(st[seg], before, Math.min(150, limit));
-  return { seg, posts: p.slice.map((id) => st.posts[id]).filter(Boolean).map(brief), more: p.more, error: before ? "" : await takeError(ctx, seg) };
+  return { seg, posts: p.slice.map((id) => st.posts[id]).filter(Boolean).map((x) => brief(ctx, x)), more: p.more, error: before ? "" : await takeError(ctx, seg) };
 }
 
 export async function refresh(ctx, { seg = "foryou" } = {}) {
@@ -402,13 +429,13 @@ export async function note(ctx, { id } = {}) {
   const st = await load(ctx);
   const p = st.posts[id];
   if (!p) throw fail(tr(ctx, "没有这条帖子"), 404);
-  const text = p.text + (p.quote ? `\n\n// ${p.quote.user}：${p.quote.text}` : "") + (p.rtBy ? "\n\n🔁 " + tr(ctx, "{user} 转推", { user: p.rtBy }) : "");
-  if (p.detail) return { pending: false, post: { ...brief(p), text, comments: p.detail.replies, images: p.images.length } };
+  const text = p.text + (p.quote ? `\n\n// ${p.quote.user}：${p.quote.text}` : "") + (p.rtBy ? "\n\n" + tr(ctx, "{user} 转推", { user: p.rtBy }) : "");
+  if (p.detail) return { pending: false, post: { ...brief(ctx, p), text, comments: p.detail.replies, images: p.images.length } };
   const err = await takeError(ctx, "post:" + id);
   // 回复取不到也先给正文；noReplies 告诉设备别存（设备以前认文字里的“没取到”，翻译后认不出）。/ Without replies the
   // text still comes; noReplies tells the device not to keep it (it used to look for "没取到" in the text, which
   // translation hides).
-  if (err) return { pending: false, post: { ...brief(p), text: text + "\n\n" + tr(ctx, "（回复没取到：{err}）", { err }), comments: [], images: p.images.length, noReplies: true } };
+  if (err) return { pending: false, post: { ...brief(ctx, p), text: text + "\n\n" + tr(ctx, "（回复没取到：{err}）", { err }), comments: [], images: p.images.length, noReplies: true } };
   job(ctx, "post:" + id, () => detailOf(ctx, id));
   return { pending: true };
 }

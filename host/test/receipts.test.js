@@ -181,6 +181,11 @@ test("incremental sync: edits, a month move, favorites, removal, paging and rese
   assert.ok(!existsSync(join(ctx.dir, "clean", a.id + ".jpg")), "pictures removed");
   assert.equal((await app.list(ctx, { since: d2.cursor })).items.length, 0);
   await assert.rejects(app.update(ctx, { id: a.id, note: "x" }), /删掉/);
+  // 设备带 soft：应用自己的错误放在返回值里带 code，不抛出。/ With soft (the device) the app's own errors come back
+  // in the result with a code instead of a throw.
+  assert.deepEqual(await app.update(ctx, { id: a.id, note: "x", soft: true }), { error: "这张收据已经删掉了", code: 404 });
+  assert.equal((await app.pages(ctx, { id: a.id, soft: true })).code, 404);
+  assert.equal((await app.update(ctx, { id: b.id, amount: "abc", soft: true })).code, 400);
 
   // 一次最多 limit 条，接着要。/ At most limit per call, then continue.
   for (let i = 0; i < 5; i++) await app.update(ctx, { id: b.id, note: "n" + i });

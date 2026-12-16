@@ -30,7 +30,7 @@ let note = "";
 let timer = 0;                                // 等宿主的看门狗 / watchdog for a slow host
 
 function typeName(k) {
-  return TYPE_NAMES[k] || t("随机");
+  return TYPE_NAMES[k] ? t(TYPE_NAMES[k]) : t("随机");
 }
 
 function fmtDate(ms) {
@@ -79,13 +79,17 @@ function refreshLock() {
   }
 }
 
+// 系统没能重建锁屏缓存时的提示。/ What to say when the system could not rebuild the lock cache.
+const NOT_REBUILT = N_("图存好了，但锁屏没换成新句子：点“设为壁纸”，在看图页按住图片重新设一次");
+
 // 画完图后按固件的能力给一句提示。/ Say what the firmware did with the fresh picture.
 function wallNote() {
   const r = refreshLock();
   if (r === "other") return t("锁屏图已画好：在看图页按住它，选“设为壁纸”");
   if (r === "yes") return t("锁屏图已更新，下次锁屏就是新句子");
   if (r === "old") return t("锁屏图已更新（这个固件要重启后才换锁屏）");
-  return storage.get("guided", false) ? t("锁屏图已更新") : t("锁屏图已画好：在看图页按住它，选“设为壁纸”");
+  // refresh() 返回 false：锁屏没换，别说“已更新”。/ refresh() said false: the lock did not change, so do not say it did.
+  return storage.get("guided", false) ? t(NOT_REBUILT) : t("锁屏图已画好：在看图页按住它，选“设为壁纸”");
 }
 
 function draw() {
@@ -205,7 +209,8 @@ async function setWall() {
     await ui.read({ src: PIC_PATH });   // 打开看图页：按住图片会弹出系统的“设为壁纸”菜单 / the viewer's hold menu sets it
     // 用户长按设好后立刻重建锁屏缓存（新固件）；锁屏用的不是这张就不重建，提示一句。/ Rebuild the cache at once once
     // set (newer firmware); when the wallpaper is another picture, skip it and say so.
-    note = refreshLock() === "other" ? t("锁屏图已画好：在看图页按住它，选“设为壁纸”") : ""; draw();
+    const lock = refreshLock();
+    note = lock === "other" ? t("锁屏图已画好：在看图页按住它，选“设为壁纸”") : lock === "no" ? t(NOT_REBUILT) : ""; draw();
   } catch (e) {
     console.log("hitokoto setWall:", e.message);
     busy = ""; note = t("锁屏图没做成：{error}", { error: e.message || "" }); draw();

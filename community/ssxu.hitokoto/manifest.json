@@ -9,7 +9,7 @@
     "en": "Fetches a hitokoto quote and typesets it as a portrait grayscale picture; set it as the lock wallpaper with a long press. Categories are multi-selected in the host panel."
   },
   "author": "ssxu",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "icon": "quote",
   "runtime": 1,
   "permissions": [

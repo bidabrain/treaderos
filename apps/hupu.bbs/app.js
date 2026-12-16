@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 虎扑（设备部分），界面照 Treader 的虎扑标签：顶部分段“推荐 | 关注 | 比分”，标题栏右边是刷新图标，下面一个“专区”按钮。
+// 虎扑（设备部分），界面照 Treader 的虎扑标签：顶部分段“推荐 | 关注 | 比分”，底栏是“刷新”和“专区”。
 // - 虎扑是论坛，内容太多，宿主不定时去拉：设备点什么，才请宿主去取什么。
 // - 推荐和关注是帖子卡片（推荐带宿主裁好的灰度封面，存在打包缓存里）；关注的是专区（存在设备上，最多 12 个），刷新时
 //   宿主取这几个专区的第一页混排。
@@ -9,7 +9,7 @@
 //   直接读卡上的，超过了重新向宿主要，取不到就读旧的。
 // - 主帖只有文字（不超过 5000 字）时不做 EPUB：正文直接显示在帖子页“正文”这一栏，回复在“回复”栏。
 // - 比分：NBA、CBA、英超、LOL、网球的赛程，一次一天；已结束的比赛点进去看球员评分。
-// Hupu (device half), laid out after Treader's Hupu tab: "推荐 | 关注 | 比分" on top, a refresh icon in the title bar and a "专区" button below.
+// Hupu (device half), laid out after Treader's Hupu tab: "推荐 | 关注 | 比分" on top, with "刷新" and "专区" in the dock.
 // - Hupu is a forum with far too much content, so the host never pulls on a timer: the host fetches only what the
 //   device asks for.
 // - Recommended and followed lists are post cards (recommended ones carry a gray cover cropped by the host, kept in a
@@ -46,6 +46,21 @@ let day = null;          // 比分：当前这一天 / Scores: the day shown
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const join = (parts) => parts.filter(Boolean).join(" · ");
+// 长正文合成几块 text：一页最多 32 块（0.0.36 以前 16 块），多的不画，一段一块会把后面吞掉。/ Long text joined into a
+// few text blocks: a page draws at most 32 (16 before 0.0.36), so one block per paragraph would drop the rest.
+function chunks(parts, sep = "\n\n", max = 3000) {
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > max) {
+      out.push(cur);
+      cur = "";
+    }
+    cur = cur ? cur + sep + p : p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 const thumbPath = (id) => "data:thumbs.pack#" + id;
 const postPath = (id) => "data:cache/" + id + ".epub";
 const replyPath = (id) => "data:replies.pack#" + id;
@@ -437,7 +452,7 @@ async function openRating(m) {
   try {
     me.data = await remote.call("rating", { k: m.k, n: m.n });
   } catch (e) {
-    note = e.message;
+    note = "这场的球员评分没取到：" + e.message;
   }
   if (top() !== me) return;
   busy = "";
@@ -481,9 +496,6 @@ function mainPage() {
       fetchThumbs();
     },
   }];
-  // 专区是普通按钮（不用底栏，底栏每页都要留出一大块）。/ Zones is a plain button (no dock, which takes a large strip
-  // on every page).
-  body.push({ type: "button", text: "专区", onTap: openZones });
   if (seg === "score") {
     body.push({
       type: "tabs",
@@ -522,10 +534,12 @@ function mainPage() {
     }
   }
   // 看完帖子返回停在刚才那页。/ Back from a post lands on the same page.
-  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
-  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => loadList(true) }];
-  ui.render({ title: "虎扑", back: true, body, actions }, { keepPage: "list-" + seg });
+  // 底栏：刷新在第一个（正在刷新时变灰），后面是“专区”。/ The dock: refresh first (grayed while busy), then zones.
+  const dock = [
+    { text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => loadList(true) },
+    { text: "专区", icon: "list", onTap: openZones },
+  ];
+  ui.render({ title: "虎扑", back: true, body, dock }, { keepPage: "list-" + seg });
 }
 
 function zonesPage() {
@@ -560,7 +574,6 @@ function zonePage(me) {
       moreThreads(me, true);
     },
   }];
-  body.push({ type: "button", text: followed(me.zone.id) ? "取消关注" : "关注这个专区", primary: !followed(me.zone.id), onTap: () => toggleFollow(me.zone) });
   head(body);
   if (me.skipped) body.push({ type: "section", text: "前面 " + me.skipped + " 条已收起，点刷新回到最新" });
   for (const b of me.items) body.push(card({ ...b, zone: me.zone.name }, false));
@@ -568,8 +581,22 @@ function zonePage(me) {
     if (me.end) body.push({ type: "section", text: "没有更多了" });
     else body.push({ type: "button", text: "加载更多", onTap: () => moreThreads(me, false) });
   }
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => moreThreads(me, true) }];
-  ui.render({ title: me.zone.name, back: true, body, actions }, { keepPage: "zone-" + me.zone.name });
+  // 底栏：刷新、关注 / 取消关注；取消关注先确认（关注流会清掉重取）。/ The dock: refresh, then follow / unfollow;
+  // unfollowing asks first (the follow feed is dropped and fetched again).
+  const on = followed(me.zone.id);
+  const dock = [
+    { text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => moreThreads(me, true) },
+    { text: on ? "取消关注" : "关注", icon: on ? "check" : "heart", onTap() { if (on) { me.ask = true; draw(); } else toggleFollow(me.zone); } },
+  ];
+  const dialog = me.ask ? {
+    title: "取消关注",
+    text: "不再关注“" + me.zone.name + "”？“关注”里它的帖子会去掉，以后可以再关注。",
+    buttons: [
+      { text: "留着", onTap() { me.ask = false; draw(); } },
+      { text: "不再关注", primary: true, onTap() { me.ask = false; toggleFollow(me.zone); } },
+    ],
+  } : undefined;
+  ui.render({ title: me.zone.name, back: true, body, dock, dialog }, { keepPage: "zone-" + me.zone.name });
 }
 
 function ratingPage(me) {
@@ -623,7 +650,7 @@ function postPage(me) {
   body.push({ type: "post", avatar: false, author: b.zone || "虎扑", meta: join([b.user, b.time]), text: b.title, lines: 3 });
   head(body);
   if (d && d.body && me.tab === 0) {
-    for (const t of d.body) body.push({ type: "text", text: t });
+    for (const t of chunks(d.body)) body.push({ type: "text", text: t });
     if (!d.body.length) body.push({ type: "text", text: "（这个帖子没有正文）" });
   } else if (d) {
     if (d.lights.length) {
@@ -659,6 +686,12 @@ function draw() {
 
 app.onBack(() => {
   if (!stack.length) return app.exit();
+  // 确认框开着时返回键先关它。/ With the dialog open, back closes it first.
+  const t = top();
+  if (t.ask) {
+    t.ask = false;
+    return draw();
+  }
   stack.pop();
   busy = "";
   note = "";

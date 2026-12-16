@@ -1,8 +1,7 @@
 // 韩语单词：《快乐韩国语》两册每课的生词，卡片正反面、认识 / 模糊 / 不认识、间隔重复复习、进度统计。只在设备上跑，
-// 不用宿主。单词表是自己从教材抄的，只给自己用，不进仓库、不上商店。
+// 不用宿主。单词表从这两册教材整理，打包在应用里。
 // Korean words: the new words of each lesson in two textbooks, flash cards, know / unsure / don't know, spaced review
-// and statistics. Device only, no host. The word lists were copied from the textbooks for personal use only: never in
-// the repository or the store.
+// and statistics. Device only, no host. The word lists are compiled from the two textbooks and ship inside the app.
 
 const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
 const N_ = (s) => s;

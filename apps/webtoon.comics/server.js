@@ -295,6 +295,32 @@ async function convert(ctx, id, no, key) {
   progress.delete(key);
 }
 
+// 清理：转好了 6 小时没人取的 CBZ 删掉；失败记录留 1 天、最多 20 条。/ Tidy up: converted CBZs nobody collected in 6
+// hours are removed; failure records are kept for a day, 20 at most.
+const READY_MS = 6 * 3600 * 1000;
+const FAILED_MS = 24 * 3600 * 1000;
+const FAILED_MAX = 20;
+
+async function tidy(ctx) {
+  const now = Date.now();
+  const ready = (await ctx.kv.get("ready")) || {};
+  let changed = false;
+  for (const [k, v] of Object.entries(ready)) {
+    if (now - (v.t || 0) < READY_MS || ctx.isRunning(k)) continue;
+    if (v.blob) await ctx.blob.remove(v.blob).catch(() => {});
+    delete ready[k];
+    changed = true;
+  }
+  if (changed) await ctx.kv.set("ready", ready);
+  const failed = (await ctx.kv.get("failed")) || {};
+  // 老版本存的是一句话、没有时间：当作过期。/ Older versions stored a bare message without a time: treat as expired.
+  const keep = Object.entries(failed)
+    .filter(([, v]) => v && typeof v === "object" && now - (v.t || 0) < FAILED_MS)
+    .sort((a, b) => b[1].t - a[1].t)
+    .slice(0, FAILED_MAX);
+  if (keep.length !== Object.keys(failed).length) await ctx.kv.set("failed", Object.fromEntries(keep));
+}
+
 // 要一话：转好了给 blob；在转给进度；还没开始就在后台开始转。/ Ask for an episode: the blob when converted, progress
 // while converting, and a background conversion started when it has not begun.
 export async function episode(ctx, { id, no } = {}) {
@@ -302,6 +328,7 @@ export async function episode(ctx, { id, no } = {}) {
   no = Number(no);
   if (!Number.isInteger(no) || no <= 0) throw fail(tr(ctx, "话数不对"), 400);
   const key = `${lang(ctx)}:${id}:${no}`;
+  await tidy(ctx);
   const ready = ((await ctx.kv.get("ready")) || {})[key];
   if (ready) return { state: "done", blob: ready.blob, pages: ready.pages };
   const failed = ((await ctx.kv.get("failed")) || {})[key];
@@ -310,7 +337,7 @@ export async function episode(ctx, { id, no } = {}) {
     const all = (await ctx.kv.get("failed")) || {};
     delete all[key];
     await ctx.kv.set("failed", all);
-    return { state: "failed", error: failed };
+    return { state: "failed", error: typeof failed === "string" ? failed : failed.error };
   }
   if (!ctx.isRunning(key)) {
     ctx.background(key, async () => {
@@ -319,7 +346,7 @@ export async function episode(ctx, { id, no } = {}) {
       } catch (e) {
         progress.delete(key);
         const all = (await ctx.kv.get("failed")) || {};
-        all[key] = e.message;
+        all[key] = { error: e.message, t: Date.now() };
         await ctx.kv.set("failed", all);
       }
     });
@@ -353,9 +380,10 @@ export async function cover(ctx, { id, thumb } = {}) {
   } catch {
     return { blob: null };
   }
-  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  // 带 ttl：设备没来说“取完了”也会过期删掉。/ With a ttl: it expires even if the device never says it is done.
+  const blob = await ctx.blob.put(jpg, "image/jpeg", { ttl: 3600 });
   const covers = (await ctx.kv.get("covers")) || {};
-  if (covers[id] && covers[id] !== blob.$blob) await ctx.blob.remove(covers[id]);
+  if (covers[id] && covers[id] !== blob.$blob) await ctx.blob.remove(covers[id]).catch(() => {});
   covers[id] = blob.$blob;
   await ctx.kv.set("covers", covers);
   return { blob };
@@ -365,7 +393,7 @@ export async function coverDone(ctx, { id } = {}) {
   id = checkId(ctx, id);
   const covers = (await ctx.kv.get("covers")) || {};
   if (covers[id]) {
-    await ctx.blob.remove(covers[id]);
+    await ctx.blob.remove(covers[id]).catch(() => {});
     delete covers[id];
     await ctx.kv.set("covers", covers);
   }

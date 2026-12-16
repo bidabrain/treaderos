@@ -43,8 +43,31 @@ function find(id) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 书名变成能当文件名的样子。/ Turn a title into a usable file name.
+// 0.0.25 以前的固件整条卡上路径最多 160 字节（之后约 400）：只在老固件上把名字按字节截短，新固件上的名字照旧，已经下好的
+// 文件对得上。/ Firmware before 0.0.25 allows 160 bytes for a whole card path (about 400 after): only there are names cut
+// by bytes, so names on newer firmware stay as before and match files already downloaded.
+const shortPaths = (() => {
+  const v = String((os.info() || {}).version || "0").split(".").map(Number);
+  return !(v[0] > 0 || v[1] > 0 || (v[2] || 0) >= 25);
+})();
+function cutBytes(s, max) {
+  let out = "", n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    const b = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    if (n + b > max) break;
+    out += ch;
+    n += b;
+  }
+  return out;
+}
+
 function safeName(title, suffix) {
-  const t = String(title).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim().slice(0, 60) || "book";
+  // 去掉开头的点：点开头的文件书架看不到。/ Drop leading dots: files starting with a dot are hidden from the shelf.
+  let t = String(title).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+/, "").trim().slice(0, 60) || "book";
+  // 老固件：最长的是封面 /sdcard/books/.covers/<名字>.txt.jpg，要放进 160 字节。/ Old firmware: the longest path is the
+  // cover, /sdcard/books/.covers/<name>.txt.jpg, which must fit in 160 bytes.
+  if (shortPaths) t = cutBytes(t, 129 - suffix.length).trim() || "book";
   return t + suffix + ".txt";
 }
 
@@ -71,13 +94,14 @@ async function downloadOne(id) {
   for (;;) {
     await sleep(3000);
     const st = await remote.call("status", { job, bookId: id });
-    if (st.state === "failed") throw new Error("番茄下载器下载失败");
+    if (st.state === "failed") throw new Error("番茄下载器下载失败" + (st.message ? "：" + st.message : "（没给原因，看下载器的日志）"));
     if (st.state === "done") {
       const title = st.title || book.title;
       const file = fileFor(book, title);
       busy = "《" + title + "》：存到卡上…";
       draw();
       await remote.save(st.blob, "books:" + file);
+      remote.call("release", { bookId: id }).catch(() => {});   // 宿主那份删掉 / Drop the host copy
       const first = !book.file || !book.chapters;
       book.title = title;
       book.file = file;
@@ -389,9 +413,9 @@ function shelfPage() {
     back: true,
     body,
     dock: [
+      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       { text: "书城", icon: "store", onTap: openStore },
       { text: "搜索", icon: "search", onTap: doSearch },
-      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       viewButton(),
       { text: manage ? "管理完了" : "管理书架", icon: manage ? "check" : "gear", onTap() { manage = !manage; draw(); } },
     ],
@@ -444,13 +468,14 @@ function storePage() {
     const cats = storeIdx.cats.filter((x) => x.male === male);
     body.push({ type: "tabs", items: cats.map((c) => c.name), value: -1, onChange(i) { openCategory(cats[i]); } });
   } else if (!busy) {
-    body.push({ type: "button", text: "重新打开书城", onTap() { storeIdx = null; openStore(); } });
+    body.push({ type: "text", text: "书城没打开。点下面的“重新打开”再试一次。" });
   }
   ui.render({
     title: "书城",
     back: true,
     body,
     dock: [
+      { text: "重新打开", icon: "refresh", disabled: !!busy, onTap() { if (busy) return; storeIdx = null; openStore(); } },
       { text: "搜索", icon: "search", onTap: doSearch },
       { text: "书架", icon: "book", onTap() { page = "shelf"; note = ""; draw(); } },
     ],
@@ -527,13 +552,12 @@ function bookPage() {
   if (note) body.push({ type: "text", text: note });
   if (b.file) body.push({ type: "button", text: "阅读" + (b.pos ? "（" + b.pos.pct + "%）" : ""), primary: true, onTap() { openBook(b); } });
   else body.push({ type: "text", text: "下载好就会出现在卡上的 books 文件夹里。" });
-  body.push({
-    type: "button",
-    text: b.file ? "重新下载 / 下载更新" : "下载",
-    disabled: queue.includes(b.bookId),
-    onTap() { enqueue([b.bookId]); page = "shelf"; draw(); },
-  });
-  body.push({ type: "button", text: "从书架删除", onTap() { confirmDelete = true; draw(); } });
+  // 重新下载、删除在底栏。/ Re-download and delete are in the dock.
+  const queued = queue.includes(b.bookId);
+  const dock = [
+    { text: b.file ? "重新下载" : "下载", icon: "download", disabled: queued, onTap() { if (queued) return; enqueue([b.bookId]); page = "shelf"; draw(); } },
+    { text: "删除", icon: "trash", onTap() { confirmDelete = true; draw(); } },
+  ];
   const dialog = confirmDelete && {
     title: "删除《" + b.title + "》？",
     text: "从书架上拿掉，同时删除卡上的文件。番茄下载器那边的书不受影响。",
@@ -557,7 +581,7 @@ function bookPage() {
       },
     ],
   };
-  ui.render({ title: b.title, back: true, body, dialog });
+  ui.render({ title: b.title, back: true, body, dialog, dock });
 }
 
 function draw() {
@@ -574,6 +598,7 @@ app.onBack(() => {
   else if (page === "detail") page = detailFrom;
   else if (page === "rank") page = "store";
   else if (page !== "shelf") page = "shelf";
+  else if (manage) manage = false; // 先退出管理 / Leave manage mode first
   else return app.exit();
   note = "";
   draw();

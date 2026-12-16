@@ -16,6 +16,7 @@ let items = storage.get("items", [
   { text: t("整理漫画"), done: false },
 ]);
 let filter = 0;
+let confirming = false;   // “删除已完成”的确认框 / The confirmation for deleting finished items
 const FILTERS = [N_("全部"), N_("未完成"), N_("已完成")];
 
 function save() {
@@ -28,6 +29,16 @@ function shown() {
 
 function draw() {
   const left = items.filter((it) => !it.done).length;
+  const finished = items.length - left;
+  // 删除已完成在底栏，先确认。/ Deleting finished items is in the dock, after a confirmation.
+  const dialog = confirming && {
+    title: t("删除 {n} 条已完成的待办？", { n: finished }),
+    text: t("删了找不回来。"),
+    buttons: [
+      { text: t("取消"), onTap() { confirming = false; draw(); } },
+      { text: t("删除"), primary: true, onTap() { items = items.filter((it) => !it.done); confirming = false; save(); draw(); } },
+    ],
+  };
   ui.render({
     title: t("待办"),
     back: true,
@@ -53,14 +64,18 @@ function draw() {
         check: it.done,
         onTap() { it.done = !it.done; save(); draw(); },
       })),
-      {
-        type: "button",
-        text: t("删除已完成"),
-        disabled: items.every((it) => !it.done),
-        onTap() { items = items.filter((it) => !it.done); save(); draw(); },
-      },
     ],
+    dialog,
+    dock: [{ text: t("删除已完成"), icon: "trash", disabled: !finished, onTap() { if (!finished) return; confirming = true; draw(); } }],
   });
 }
+
+app.onBack(() => {
+  if (confirming) {
+    confirming = false;
+    return draw();
+  }
+  app.exit();
+});
 
 draw();

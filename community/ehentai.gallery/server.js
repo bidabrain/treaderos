@@ -316,6 +316,8 @@ async function gdata(ctx, pairs) {
   return out;
 }
 
+const CACHE_KEEP = 3600e3;     // 列表缓存过了有效期再留一小时就删 / List caches go an hour past their lifetime
+
 async function cached(ctx, key, ttl, fresh, make) {
   const name = "c_" + key.replace(/[^\w.-]/g, "_").slice(0, 100) + ".json";
   let old = null;
@@ -325,7 +327,25 @@ async function cached(ctx, key, ttl, fresh, make) {
   if (old && Date.now() - old.t < (fresh ? 60e3 : ttl)) return old.v;
   const v = await make();
   await ctx.files.write(name, JSON.stringify({ t: Date.now(), v }));
+  await sweepCache(ctx, ttl);
   return v;
+}
+
+// 列表缓存每个搜索词、每一页一个文件，不清会一直攒：最多一小时扫一次，过期一小时以上的删掉。/ The list cache keeps a
+// file per search and page and would pile up forever: at most hourly, files more than an hour past their lifetime go.
+async function sweepCache(ctx, ttl) {
+  const last = (await ctx.kv.get("cacheSweep")) || 0;
+  if (Date.now() - last < 3600e3) return;
+  await ctx.kv.set("cacheSweep", Date.now());
+  for (const f of await ctx.files.list()) {
+    const name = String(f);
+    if (!/^c_.*\.json$/.test(name)) continue;
+    let t = 0;
+    try {
+      t = JSON.parse((await ctx.files.read(name)).toString("utf8")).t || 0;
+    } catch {}
+    if (Date.now() - t > ttl + CACHE_KEEP) await ctx.files.remove(name).catch(() => {});
+  }
 }
 
 // 列表：kind 是 home（首页）、popular（热门）、search（搜索）、fav（收藏）；next 是上一页给的游标。/ A list: kind is

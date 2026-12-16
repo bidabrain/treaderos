@@ -57,16 +57,27 @@ function fail(message, code = 502) {
 function why(ctx, status, j) {
   const code = (j && j.error && j.error.code) || "";
   const msg = (j && j.error && j.error.message) || (j && j.message) || "";
-  const tail = msg ? "（" + msg + "）" : "";
   if (code === "DAILY_QUOTA_EXCEEDED") return tr(ctx, "今天的 API 次数用完了，北京时间 0 点恢复");
-  if (status === 401 || status === 403) return tr(ctx, "API key 没填或不对") + tail;
-  if (status === 429) return tr(ctx, "接口太忙，过一会儿再试") + tail;
+  if (status === 401 || status === 403)
+    return msg ? tr(ctx, "API key 没填或不对（{msg}）", { msg }) : tr(ctx, "API key 没填或不对");
+  if (status === 429) return msg ? tr(ctx, "接口太忙，过一会儿再试（{msg}）", { msg }) : tr(ctx, "接口太忙，过一会儿再试");
   if (status === 404) return tr(ctx, "没有这个站点或榜单");
-  return tr(ctx, "接口返回 HTTP {status}", { status }) + tail;
+  return msg ? tr(ctx, "接口返回 HTTP {status}（{msg}）", { status, msg }) : tr(ctx, "接口返回 HTTP {status}", { status });
+}
+
+// ctx.fetch 连不上时（fetch failed、超时）原始英文记进日志，设备收到一句人话。/ When ctx.fetch cannot connect (fetch
+// failed, a timeout) the raw English goes to the log and the device gets a plain sentence.
+async function apiFetch(ctx, url, opts) {
+  try {
+    return await ctx.fetch(url, { ...opts, signal: AbortSignal.timeout(30e3) });
+  } catch (e) {
+    ctx.warn("fetch " + url.replace(API, "") + ": " + String((e && e.message) || e).slice(0, 200));
+    throw fail(tr(ctx, "宿主连不上什么火了的接口（api.whatshot.top），检查宿主的网络后再试"));
+  }
 }
 
 async function getJson(ctx, path) {
-  const r = await ctx.fetch(API + path, { headers: { "user-agent": UA, accept: "application/json" } });
+  const r = await apiFetch(ctx, API + path, { headers: { "user-agent": UA, accept: "application/json" } });
   let j = null;
   try {
     j = await r.json();
@@ -81,7 +92,21 @@ async function cached(ctx, key, ttlMin, fn) {
   if (hit && now - (hit.at || 0) < ttlMin * 60000) return hit.data;
   const data = await fn();
   await ctx.kv.set(key, { at: now, data });
+  await sweepNav(ctx, ttlMin);
   return data;
+}
+
+// 每个分类、站点一条目录缓存，点过的会一直攒：最多一小时扫一次，过期的删掉。/ The catalog cache keeps an entry per
+// category and site opened, which would pile up: at most hourly, expired entries go.
+async function sweepNav(ctx, ttlMin) {
+  const now = Date.now();
+  if (now - ((await ctx.kv.get("navSweep")) || 0) < 3600e3) return;
+  await ctx.kv.set("navSweep", now);
+  for (const k of await ctx.kv.keys()) {
+    if (!k.startsWith("nav:")) continue;
+    const v = await ctx.kv.get(k);
+    if (!v || now - (v.at || 0) >= ttlMin * 60000) await ctx.kv.delete(k);
+  }
 }
 
 /* ---- 目录 / Catalog（免费 / free，不需要 key / no key） ---- */
@@ -213,7 +238,7 @@ async function fetchBoard(ctx, s, b, force) {
   }
   if (!CFG.key)
     throw fail(tr(ctx, "没填 API key，请在宿主面板 › 应用 › 设置里填（key 在 https://whatshot.top/account/developer 创建）"), 401);
-  const r = await ctx.fetch(API + "/current", {
+  const r = await apiFetch(ctx, API + "/current", {
     method: "POST",
     headers: {
       "user-agent": UA,
@@ -253,14 +278,14 @@ function fmtTime(s) {
 function buildText(ctx, title, d) {
   const out = [];
   out.push(String(title || d.title || tr(ctx, "榜单")).trim());
-  if (d.updateTime) out.push(tr(ctx, "更新") + " " + fmtTime(d.updateTime));
+  if (d.updateTime) out.push(tr(ctx, "更新于 {time}", { time: fmtTime(d.updateTime) }));
   out.push("");
   const items = d.items || [];
   if (!items.length) out.push(tr(ctx, "这个榜单现在是空的。"));
   items.forEach((it, i) => {
     out.push((it.rank || i + 1) + ". " + (it.title || ""));
     const m = [];
-    if (it.hot !== null && it.hot !== undefined && it.hot !== "") m.push(tr(ctx, "热度") + " " + it.hot);
+    if (it.hot !== null && it.hot !== undefined && it.hot !== "") m.push(tr(ctx, "热度 {hot}", { hot: it.hot }));
     if (it.publishedAt) m.push(fmtTime(it.publishedAt));
     if (m.length) out.push(m.join(" · "));
     if (it.description) out.push(it.description);

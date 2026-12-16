@@ -11,10 +11,10 @@
  "哲学": "Philosophy",
  "抖机灵": "Wit",
  "随机": "Any",
+ "图存好了，但锁屏没换成新句子：点“设为壁纸”，在看图页按住图片重新设一次": "The picture is saved, but the lock screen didn't switch: tap “Set as wallpaper” and long-press the picture to set it again.",
+ "锁屏图已画好：在看图页按住它，选“设为壁纸”": "Lock picture drawn — long-press it in the viewer and pick “Set as wallpaper”.",
  "锁屏图已更新，下次锁屏就是新句子": "Lock picture updated — the next lock shows the new quote.",
  "锁屏图已更新（这个固件要重启后才换锁屏）": "Lock picture updated (this firmware applies it after a reboot).",
- "锁屏图已更新": "Lock picture updated.",
- "锁屏图已画好：在看图页按住它，选“设为壁纸”": "Lock picture drawn — long-press it in the viewer and pick “Set as wallpaper”.",
  "正在取第一句……": "Fetching your first quote…",
  "缓存": "cached",
  "取自一言": "From hitokoto",
@@ -32,5 +32,10 @@
  "取不到新句子（{error}），先显示上次缓存": "Couldn't fetch a new quote ({error}); showing the last cached one.",
  "取不到句子（{error}）": "Couldn't fetch a quote ({error}).",
  "已存进 pictures/一言/，按提示按住图片设成锁屏壁纸": "Saved under pictures/一言/ — press and hold the picture to set it as the lock wallpaper.",
- "锁屏图没做成：{error}": "The lock picture failed: {error}"
+ "锁屏图没做成：{error}": "The lock picture failed: {error}",
+ "宿主连不上一言接口，检查宿主的网络或面板里的接口地址": "The host can't reach the hitokoto API; check the host's network or the API address in the panel.",
+ "一言接口回了一个错误（{status}）": "The hitokoto API returned an error ({status})",
+ "一言接口这次没给句子": "The hitokoto API sent no quote this time",
+ "宿主的浏览器没画出锁屏图，稍后再试": "The host's browser couldn't draw the lock picture; try again later.",
+ "锁屏图没画出来": "The lock picture couldn't be drawn"
 }

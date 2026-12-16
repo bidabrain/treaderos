@@ -209,6 +209,20 @@ async function sweep(keepId) {
       await fs.removeTree(paperDir(id));
     } catch {}
   }
+  // 卡上有、记录里没有的全文文件夹（打不开时删了记录、删到一半断电）也删掉。/ Full-text folders on the card with no
+  // record (the record dropped when a screen would not open, or power lost halfway) go too.
+  const want = new Set(Object.keys(kept).concat(keepId ? [keepId] : []).map((id) => paperDir(id)));
+  let dirs = [];
+  try {
+    dirs = fs.list("data:papers") || [];
+  } catch {}
+  for (const e of dirs) {
+    const dir = "data:papers/" + e.name;
+    if (!e.dir || want.has(dir)) continue;
+    try {
+      await fs.removeTree(dir);
+    } catch {}
+  }
 }
 
 async function openFull(p) {
@@ -296,7 +310,7 @@ async function fetchScreens(me) {
       if (me.prep) {
         reader = null;
         note = t("全文没下完：{msg}", { msg: e.message });
-      } else note = t("后面的没下完（{msg}），点右上角再试", { msg: e.message });
+      } else note = t("后面的没下完（{msg}）。点屏幕中间，再点“接着下载”", { msg: e.message });
       draw();
     }
   } finally {
@@ -366,18 +380,18 @@ function mainPage() {
   }];
   head(body);
   if (seg === 0) {
-    if (!list.items.length && !busy) body.push({ type: "text", text: t("还没有论文。先在宿主面板“应用 › arXiv › 面板”里选订阅的分类，再点右上角刷新。") });
+    if (!list.items.length && !busy) body.push({ type: "text", text: t("还没有论文。先在宿主面板“应用 › arXiv › 面板”里选订阅的分类，再点下面的“刷新”。") });
     for (const p of list.items) body.push(card(p, "list"));
   } else {
     const items = (favList && favList.items) || [];
     if (!items.length && !busy) body.push({ type: "text", text: t("还没有收藏。打开一篇论文，点“收藏”。") });
     for (const p of items) body.push(card(p, "fav"));
   }
-  const actions = [
-    { text: t("搜索"), icon: "search", onTap() { find = find || { q: "", field: 0, sort: 0, items: [], total: 0 }; note = ""; draw(); } },
+  const dock = [
     { text: t("刷新"), icon: "refresh", disabled: !!busy, onTap() { seg === 1 ? loadFavs() : loadList(true); } },
+    { text: t("搜索"), icon: "search", onTap() { find = find || { q: "", field: 0, sort: 0, items: [], total: 0 }; note = ""; draw(); } },
   ];
-  ui.render({ title: "arXiv", back: true, body, actions }, { keepPage: "main-" + seg });
+  ui.render({ title: "arXiv", back: true, body, dock }, { keepPage: "main-" + seg });
 }
 
 function searchPage() {
@@ -448,7 +462,8 @@ function prepPage() {
 }
 
 function readPage() {
-  const tail = reader.got < reader.n ? t("（已下 {n}）", { n: reader.got }) : "";
+  const v = { i: reader.i + 1, n: reader.n, got: reader.got };
+  const where = reader.got < reader.n ? t("{i} / {n}（已下 {got}）", v) : reader.i + 1 + " / " + reader.n;
   ui.render({
     fullscreen: true,
     body: [
@@ -461,15 +476,20 @@ function readPage() {
         gestures: ["tap"],
         feedback: "none",
         ghostEvery: 6,
-        // 这一屏打不开（文件坏了）：说一声，删掉记录，下次重新下。/ A screen that will not open (a damaged file):
-        // say so and drop the record so the next open downloads again.
+        // 这一屏打不开（文件坏了）：说一声，退出阅读，删掉记录和卡上这篇的文件夹，再点“读全文”重新下。/ A screen
+        // that will not open (a damaged file): say so, leave the reader, drop the record and the paper's folder on the
+        // card; tapping "read full text" again downloads it anew.
         onError(err) {
+          if (!reader) return;
+          const id = reader.p.id;
           console.log("screen " + reader.i + ": " + err.code + " " + err.message);
-          note = t("这一屏打不开（{code}）", { code: err.code });
+          reader = null;
+          note = t("这一屏打不开（{code}），这篇的全文已删掉，再点“读全文”重新下", { code: err.code });
           const next = { ...kept };
-          delete next[reader.p.id];
+          delete next[id];
           setKept(next);
           draw();
+          Promise.resolve().then(() => fs.removeTree(paperDir(id))).catch(() => {});
         },
         onInput(ev) {
           if (ev.type !== "tap") return;
@@ -481,7 +501,7 @@ function readPage() {
           }
         },
       },
-      { type: "section", text: (note ? note + "  " : "") + (reader.i + 1) + " / " + reader.n + tail },
+      { type: "section", text: note ? note + "  " + where : where },
     ],
   });
 }
@@ -489,7 +509,8 @@ function readPage() {
 // 工具条：字号、目录、收藏、退出。/ The toolbar: size, contents, favourite and leave.
 function barPage() {
   const p = reader.p;
-  const body = [{ type: "section", text: t("第 {i} / {n} 屏", { i: reader.i + 1, n: reader.n }) + (reader.got < reader.n ? t("，已下 {n}", { n: reader.got }) : "") }];
+  const v = { i: reader.i + 1, n: reader.n, got: reader.got };
+  const body = [{ type: "section", text: reader.got < reader.n ? t("第 {i} / {n} 屏，已下 {got}", v) : t("第 {i} / {n} 屏", v) }];
   body.push({ type: "section", text: t("字号（换了要宿主重新排）") });
   body.push({
     type: "tabs",
@@ -531,7 +552,11 @@ function barPage() {
       });
     }
   }
-  ui.render({ title: p.t, back: true, body }, { keepPage: "bar-" + p.id });
+  // 后台没在下、还有没下完的：底栏给一个“接着下载”。/ Screens left and nothing downloading: the dock offers to go on.
+  const dock = reader.got < reader.n && !fetchingShots
+    ? [{ text: t("接着下载"), icon: "refresh", onTap() { const r = reader; r.bar = false; note = ""; draw(); fetchScreens(r); } }]
+    : undefined;
+  ui.render({ title: p.t, back: true, body, dock }, { keepPage: "bar-" + p.id });
 }
 
 function draw() {

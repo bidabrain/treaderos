@@ -42,6 +42,7 @@ let loading = "";            // 正在取的分段 / The segment being fetched
 let error = "";
 let film = null, filmLoading = false, filmError = "", filmFrom = "home";
 let review = null;
+let askUnwant = false;       // 正在问要不要从想看里去掉 / Asking whether to drop from the want list
 let query = "", results = null, searching = false, searchError = "";
 const posterTried = new Set();
 
@@ -50,6 +51,21 @@ const posterTried = new Set();
 const curMode = () => MODES[mode] || MODES[0];
 const curSeg = () => curMode().segs[segOf[mode] || 0] || curMode().segs[0];
 const rating = (r) => (r ? r.toFixed(1) : "暂无评分");
+// 长正文合成几块 text：一页最多 32 块（0.0.36 以前 16 块），多的不画，一段一块会把后面吞掉。/ Long text joined into a
+// few text blocks: a page draws at most 32 (16 before 0.0.36), so one block per paragraph would drop the rest.
+function chunks(parts, sep = "\n\n", max = 3000) {
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > max) {
+      out.push(cur);
+      cur = "";
+    }
+    cur = cur ? cur + sep + p : p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 function count(n) {
   if (!n) return "0";
   if (n >= 10000) return (n / 10000).toFixed(n >= 100000 ? 0 : 1) + " 万";
@@ -183,7 +199,7 @@ function homePage() {
     { type: "tabs", items: m.segs.map((x) => x.tab), value: segOf[mode] || 0, onChange(i) { segOf[mode] = i; storage.set("segOf", segOf); load(); } },
   ];
   const data = lists[s.key];
-  if (!data) body.push({ type: "text", text: loading === s.key ? "正在从豆瓣获取" + s.name + "…" : error ? "没取到：" + error : "点右上角刷新，从豆瓣获取" + s.name + "。" });
+  if (!data) body.push({ type: "text", text: loading === s.key ? "正在从豆瓣获取" + s.name + "…" : error ? "没取到" + s.name + "：" + error : "点底栏的“刷新”，从豆瓣获取" + s.name + "。" });
   else {
     const state = loading === s.key ? "正在更新…" : error ? "更新失败，显示的是" + ago(data.at) + "的" : ago(data.at) + "获取";
     body.push({ type: "section", text: `${s.name} · ${data.total || data.items.length} 部 · ${state}` });
@@ -192,9 +208,10 @@ function homePage() {
   }
   ui.render({
     title: "豆瓣影视",
-    actions: [{ text: "刷新", icon: "refresh", disabled: !!loading, onTap: load }],
     body,
+    // 刷新在底栏第一个（正在取时变灰）。/ Refresh is the first dock button (grayed while fetching).
     dock: [
+      { text: "刷新", icon: "refresh", disabled: !!loading, onTap: load },
       { text: "搜索", icon: "search", onTap() { page = "search"; draw(); } },
       { text: "想看", icon: "heart", onTap() { page = "want"; draw(); } },
     ],
@@ -241,7 +258,21 @@ function detailPage() {
     for (const r of f.reviews) body.push({ type: "row", text: r.title, sub: `${r.user} · 有用 ${count(r.useful)}`, chevron: true, onTap() { openReview(r); } });
   }
   const wanted = isWanted(f.id);
-  ui.render({ title: f.title, back: true, body, dock: [{ text: wanted ? "已想看" : "想看", icon: wanted ? "check" : "heart", onTap: toggleWant }] });
+  // 从想看里去掉先确认。/ Dropping from the want list asks first.
+  const dialog = askUnwant ? {
+    title: "不想看了",
+    text: "把“" + f.title + "”从想看里去掉？",
+    buttons: [
+      { text: "留着", onTap() { askUnwant = false; draw(); } },
+      { text: "去掉", primary: true, onTap() { askUnwant = false; toggleWant(); } },
+    ],
+  } : undefined;
+  const tap = () => {
+    if (!wanted) return toggleWant();
+    askUnwant = true;
+    draw();
+  };
+  ui.render({ title: f.title, back: true, body, dialog, dock: [{ text: wanted ? "已想看" : "想看", icon: wanted ? "check" : "heart", onTap: tap }] });
 }
 
 function searchPage() {
@@ -260,7 +291,7 @@ function reviewPage() {
   const body = [{ type: "section", text: r.user ? r.user + " 的评论" : "评论" }];
   if (r.loading) body.push({ type: "text", text: "正在从豆瓣获取…" });
   else if (r.error) body.push({ type: "text", text: "没取到：" + r.error });
-  else for (const p of String(r.text || "").split(/\n+/)) if (p.trim()) body.push({ type: "text", text: p.trim() });
+  else for (const p of chunks(String(r.text || "").split(/\n+/).map((x) => x.trim()).filter(Boolean))) body.push({ type: "text", text: p });
   ui.render({ title: r.title, back: true, body });
 }
 
@@ -273,6 +304,11 @@ function draw() {
 }
 
 app.onBack(() => {
+  // 确认框开着时返回键先关它。/ With the dialog open, back closes it first.
+  if (askUnwant) {
+    askUnwant = false;
+    return draw();
+  }
   if (page === "review") page = "detail";
   else if (page === "detail") page = filmFrom;
   else if (page === "home") return app.exit();

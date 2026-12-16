@@ -20,6 +20,7 @@ const BOARD = N * SIDE;
 const STATUS_H = 60;
 
 let stones = storage.get("stones", []);   // 落子顺序 [{x, y, c}]，c 1 黑 2 白 / Moves in order; c 1 black, 2 white
+let asking = false;                        // 正在问“清空棋盘？” / Showing the "clear the board?" dialog
 
 function at(x, y) {
   const s = stones.find((m) => m.x === x && m.y === y);
@@ -55,11 +56,25 @@ function draw() {
         draw();
       },
     }],
+    // 清空找不回来，先问一句。/ Clearing cannot be undone, so ask first.
+    dialog: asking ? {
+      title: t("清空棋盘？"),
+      text: t("这 {n} 手棋都会去掉，不能撤销。", { n: stones.length }),
+      buttons: [
+        { text: t("取消"), onTap() { asking = false; draw(); } },
+        { text: t("清空"), primary: true, onTap() { asking = false; stones = []; storage.set("stones", stones); draw(); } },
+      ],
+    } : undefined,
     dock: [
       { text: t("撤销"), icon: "refresh", onTap() { stones.pop(); storage.set("stones", stones); draw(); } },
-      { text: t("清空"), icon: "trash", onTap() { stones = []; storage.set("stones", stones); draw(); } },
+      { text: t("清空"), icon: "trash", disabled: !stones.length, onTap() { asking = true; draw(); } },
     ],
   });
 }
 
+// 返回键先关掉确认框，再退出。/ Back closes the dialog first, then leaves the app.
+app.onBack(() => {
+  if (asking) { asking = false; return draw(); }
+  app.exit();
+});
 draw();

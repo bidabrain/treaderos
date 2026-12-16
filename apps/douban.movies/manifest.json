@@ -8,7 +8,7 @@
     "zh": "豆瓣电影和剧集：热映、即将上映、热门、口碑、Top250，国产、欧美、韩剧、日剧、动画、综艺；详情、短评、影评，搜索，想看清单；点了才去豆瓣取",
     "en": "Douban films and TV series: now playing, coming soon, trending, weekly best, Top 250 and more; details, comments, reviews, search and a watch list; fetched on tap"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [

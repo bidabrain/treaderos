@@ -30,6 +30,12 @@ let cached = storage.get("cached", []);      // 卡上的 EPUB 帖子，新的�
 let cachedAt = storage.get("cachedAt", {});
 let textAt = storage.get("textAt", {});      // 纯文字帖子存的时间 / When text-only threads were kept
 let sort = storage.get("sort", 0);
+// 收藏的吧最近取到的第一页（离线时先画它）：kw → {sort, t, items}，最多 LISTS_MAX 个吧、每个 LIST_KEEP 条，只存画卡片
+// 要的字段（最多一百二十 KB 左右）。/ The first page last fetched for saved forums (drawn first when offline): kw → {sort, t, items}, at most
+// LISTS_MAX forums of LIST_KEEP each, only the fields the cards need (about 120 KB at most).
+const LISTS_MAX = 8;
+const LIST_KEEP = 30;
+let forumLists = storage.get("forumLists", {});
 
 let stack = [];          // 打开的子页 / Open sub-pages: {kind: "forum" | "loading" | "post" | "subs", ...}
 let busy = "";
@@ -39,6 +45,21 @@ let results = null;      // 搜吧结果 / Search results
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const join = (parts) => parts.filter(Boolean).join(" · ");
+// 长正文合成几块 text：一页最多 32 块（0.0.36 以前 16 块），多的不画，一段一块会把后面吞掉。/ Long text joined into a
+// few text blocks: a page draws at most 32 (16 before 0.0.36), so one block per paragraph would drop the rest.
+function chunks(parts, sep = "\n\n", max = 3000) {
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > max) {
+      out.push(cur);
+      cur = "";
+    }
+    cur = cur ? cur + sep + p : p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 const thumbPath = (id) => "data:thumbs.pack#" + id;
 const postPath = (id) => "data:cache/" + id + ".epub";
 const replyPath = (id) => "data:replies.pack#" + id;
@@ -53,6 +74,20 @@ function save() {
   storage.set("cachedAt", cachedAt);
   storage.set("textAt", textAt);
   storage.set("sort", sort);
+  storage.set("forumLists", forumLists);
+}
+
+// 存一个收藏的吧的列表：摘要截短，超过 LISTS_MAX 个吧时丢最久没取的。/ Keep a saved forum's list: excerpts cut
+// short, and past LISTS_MAX forums the one fetched longest ago goes.
+function keepList(me) {
+  if (!saved(me.kw)) return;
+  const items = me.items.slice(0, LIST_KEEP).map((b) => ({
+    id: b.id, title: String(b.title || "").slice(0, 80), abs: b.abs ? String(b.abs).slice(0, 40) : "", user: b.user, at: b.at, created: b.created,
+    replies: b.replies, top: b.top, good: b.good, img: b.img,
+  }));
+  forumLists[me.kw] = { sort, t: Date.now(), items };
+  const names = Object.keys(forumLists).sort((a, b) => forumLists[b].t - forumLists[a].t);
+  for (const k of names.slice(LISTS_MAX)) delete forumLists[k];
 }
 
 // 今天的写时分，别的写月日。/ Today shows hours and minutes; other days show month and day.
@@ -84,8 +119,10 @@ async function doSearch(word) {
 }
 
 function toggleSave(name) {
-  if (saved(name)) forums = forums.filter((f) => f.name !== name);
-  else if (forums.length >= FORUMS_MAX) {
+  if (saved(name)) {
+    forums = forums.filter((f) => f.name !== name);
+    delete forumLists[name];
+  } else if (forums.length >= FORUMS_MAX) {
     note = "最多收藏 " + FORUMS_MAX + " 个吧，先取消一个";
     return draw();
   } else forums = [{ name }, ...forums];
@@ -98,6 +135,13 @@ function toggleSave(name) {
 
 async function openForum(name) {
   const me = { kind: "forum", kw: name, items: [], page: 0, end: false, skipped: 0 };
+  // 收藏的吧先画上次存的列表（同一种排序），取到新的再换掉；离线时就看存的。/ A saved forum first shows the list
+  // kept last time (same order) and swaps in the new one when it arrives; offline, the kept one stays.
+  const kept = forumLists[name];
+  if (kept && kept.sort === sort && kept.items.length) {
+    me.items = kept.items.slice();
+    me.stale = true;
+  }
   stack.push(me);
   note = "";
   await moreThreads(me, false);
@@ -111,18 +155,26 @@ async function moreThreads(me, fresh) {
     const page = fresh ? 1 : me.page + 1;
     const r = await remote.call("threads", { kw: me.kw, sort, page, fresh });
     if (top() !== me) return;
-    const have = new Set(fresh ? [] : me.items.map((b) => b.id));
+    // 先画的是存着的列表时，取到的第一页整个换掉它。/ When the kept list was drawn first, the fetched first page
+    // replaces it.
+    const reset = fresh || me.stale;
+    const have = new Set(reset ? [] : me.items.map((b) => b.id));
     const got = (r.items || []).filter((b) => !have.has(b.id));
-    if (fresh || !me.items.length) seen = [...got.map((b) => b.id), ...seen].slice(0, 800);
-    const all = [...(fresh ? [] : me.items), ...got];
+    if (reset || !me.items.length) seen = [...got.map((b) => b.id), ...seen].slice(0, 800);
+    const all = [...(reset ? [] : me.items), ...got];
     // 超过 KEEP 条就收起最前面的，接着往后加载。/ Past KEEP the earliest fold away and loading goes on.
-    me.skipped = (fresh ? 0 : me.skipped) + Math.max(0, all.length - KEEP);
+    me.skipped = (reset ? 0 : me.skipped) + Math.max(0, all.length - KEEP);
     me.items = all.slice(-KEEP);
     me.page = page;
     me.end = !!r.end;
+    me.stale = false;
     if (r.forum) me.kw = r.forum;
+    if (page === 1) {
+      keepList(me);
+      save();
+    }
   } catch (e) {
-    note = "没取到：" + e.message;
+    note = me.stale ? "连不上，显示的是上次存的列表（" + e.message + "）" : "没取到：" + e.message;
   }
   if (top() !== me) return;
   busy = "";
@@ -449,7 +501,7 @@ function mainPage() {
       });
   } else {
     head(body);
-    if (!forums.length) body.push({ type: "text", text: "还没有收藏的吧。点上面的“搜吧”找一个，进吧以后点“收藏这个吧”。" });
+    if (!forums.length) body.push({ type: "text", text: "还没有收藏的吧。点上面的“搜吧”找一个，进吧以后点底栏的“收藏”。" });
     for (const f of forums) body.push({ type: "row", text: f.name + "吧", chevron: true, onTap: () => openForum(f.name) });
   }
   ui.render({ title: "贴吧", back: true, body });
@@ -466,7 +518,6 @@ function forumPage(me) {
       moreThreads(me, true);
     },
   }];
-  body.push({ type: "button", text: saved(me.kw) ? "取消收藏" : "收藏这个吧", primary: !saved(me.kw), onTap: () => toggleSave(me.kw) });
   head(body);
   if (me.skipped) body.push({ type: "section", text: "前面 " + me.skipped + " 条已收起，点刷新回到最新" });
   for (const b of me.items) body.push(card(b, me));
@@ -474,10 +525,22 @@ function forumPage(me) {
     if (me.end) body.push({ type: "section", text: "没有更多了" });
     else body.push({ type: "button", text: "加载更多", onTap: () => moreThreads(me, false) });
   }
-  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
-  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => moreThreads(me, true) }];
-  ui.render({ title: me.kw + "吧", back: true, body, actions }, { keepPage: "forum-" + me.kw + "-" + sort });
+  // 底栏：刷新（正在刷新时变灰）、收藏 / 取消收藏；取消收藏先确认（存着的列表一起删）。/ The dock: refresh (grayed
+  // while busy), then save / unsave; unsaving asks first (the kept list goes with it).
+  const on = saved(me.kw);
+  const dock = [
+    { text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => moreThreads(me, true) },
+    { text: on ? "取消收藏" : "收藏", icon: on ? "check" : "heart", onTap() { if (on) { me.ask = true; draw(); } else { toggleSave(me.kw); if (top() === me && saved(me.kw)) { keepList(me); save(); } } } },
+  ];
+  const dialog = me.ask ? {
+    title: "取消收藏",
+    text: "不再收藏" + me.kw + "吧？“我的吧”里会去掉它，以后可以再收藏。",
+    buttons: [
+      { text: "留着", onTap() { me.ask = false; draw(); } },
+      { text: "取消收藏", primary: true, onTap() { me.ask = false; toggleSave(me.kw); } },
+    ],
+  } : undefined;
+  ui.render({ title: me.kw + "吧", back: true, body, dock, dialog }, { keepPage: "forum-" + me.kw + "-" + sort });
 }
 
 function postPage(me) {
@@ -496,7 +559,7 @@ function postPage(me) {
   body.push({ type: "post", avatar: false, author: b.user || "贴吧用户", meta: when(b.created), text: b.title, lines: 3 });
   head(body);
   if (d && d.body && me.tab === 0) {
-    for (const t of d.body) body.push({ type: "text", text: t });
+    for (const t of chunks(d.body)) body.push({ type: "text", text: t });
     if (!d.body.length) body.push({ type: "text", text: "（这个帖子没有正文）" });
   } else if (d) {
     for (const f of d.list) body.push(floorCard(me, f));
@@ -539,6 +602,11 @@ function draw() {
 
 app.onBack(() => {
   if (!stack.length) return app.exit();
+  // 确认框开着时返回键先关它。/ With the dialog open, back closes it first.
+  if (top().ask) {
+    top().ask = false;
+    return draw();
+  }
   stack.pop();
   busy = "";
   note = "";

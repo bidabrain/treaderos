@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 懂球帝（设备部分），界面照虎扑应用：顶上分类（热门、头条、各联赛……，分类多时两行加“更多”），刷新在标题栏右边，下面
+// 懂球帝（设备部分），界面照虎扑应用：顶上分类（热门、头条、各联赛……，分类多时两行加“更多”），刷新在底栏，下面
 // 是新闻卡片（左边灰度封面、标题、时间和评论数，视频标出来），翻到最后“加载更多”。
 // - 宿主不定时去拉：设备点什么，才请宿主去取什么。每个分类的列表存在设备上，离线也能看上次的。
 // - 点开一篇：带图的正文由宿主做成一本小 EPUB（图片穿插在文字中间），存进应用缓存（最多 30 篇、48 MB，旧的先删），
 //   直接用系统阅读页看，看完回到文章页的评论；只有文字的正文不做 EPUB，直接显示在文章页“正文”这一栏（照虎扑）。
 //   顶上“正文 | 评论 N”，评论是纯文字。两小时内再打开直接读卡上的。
 // Dongqiudi (device half), laid out like the Hupu app: tabs on top (hot, headlines, each league, ...; two rows plus
-// "更多" when there are many), refresh in the title bar, then news cards (a gray cover on the left, the title, time and comment
+// "更多" when there are many), refresh in the dock, then news cards (a gray cover on the left, the title, time and comment
 // count, videos marked) with "加载更多" at the end.
 // - The host never pulls on a timer: it fetches only what the device asks for. Each tab's list is kept on the device
 //   and readable offline.
@@ -16,7 +16,8 @@
 //   comments afterwards; a text-only body skips the EPUB and shows under "正文" on the article page (as Hupu). "正文 |
 //   评论 N" sits on top and comments are plain text. Within two hours it opens from the card.
 
-const KEEP = 200;                  // 每个分类在设备上最多留几条 / Most entries kept per tab on the device
+const KEEP = 100;                  // 每个分类在设备上最多留几条 / Most entries kept per tab on the device
+const LISTS_BYTES = 150 * 1024;    // 各分类的列表加起来最多约多少字节 / About how many bytes all tabs' lists may take
 const POST_FRESH = 2 * 3600e3;     // 卡上的文章两小时内直接读 / Articles on the card open directly for two hours
 
 let tabs = storage.get("tabs", []);          // [{id, name}]
@@ -26,6 +27,7 @@ let nexts = storage.get("nexts", {});        // tab → 下一页地址 / next-p
 let seen = storage.get("seen", []);
 let cached = storage.get("cached", []);      // 卡上的文章 id，新的在前 / Articles on the card, newest first
 let cachedAt = storage.get("cachedAt", {});
+let listUsed = storage.get("listUsed", {});  // tab → 上次看的时间 / tab → when last viewed
 let busy = "";
 let note = "";
 let loading = null;      // 正在取的文章 / The article being fetched
@@ -34,6 +36,21 @@ let textAt = storage.get("textAt", {});      // 纯文字文章存下的时间 /
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const join = (parts) => parts.filter(Boolean).join(" · ");
+// 长正文合成几块 text：一页最多 32 块（0.0.36 以前 16 块），多的不画，一段一块会把后面吞掉。/ Long text joined into a
+// few text blocks: a page draws at most 32 (16 before 0.0.36), so one block per paragraph would drop the rest.
+function chunks(parts, sep = "\n\n", max = 3000) {
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > max) {
+      out.push(cur);
+      cur = "";
+    }
+    cur = cur ? cur + sep + p : p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 const thumbPath = (id) => "data:thumbs.pack#" + id;
 const postPath = (id) => "data:cache/" + id + ".epub";
 const textPath = (id) => "data:text.pack#" + id;
@@ -47,6 +64,28 @@ function save() {
   storage.set("cached", cached);
   storage.set("cachedAt", cachedAt);
   storage.set("textAt", textAt);
+  storage.set("listUsed", listUsed);
+}
+
+// 整份 store.json 要在 200 KB 内：每个分类最多 KEEP 条（老版本存的多出来的截掉），加起来超了就丢最久没看的分类，下次点
+// 进去重新取。/ The whole store.json has to stay within 200 KB: at most KEEP entries per tab (extra ones stored by older
+// versions are cut), and past the total the tab viewed longest ago is dropped and fetched again when next opened.
+function trimLists() {
+  for (const k of Object.keys(lists)) if (lists[k].length > KEEP) lists[k] = lists[k].slice(0, KEEP);
+  if (tab) listUsed[tab] = Date.now();
+  const bytes = (v) => {
+    const s = JSON.stringify(v);
+    return s.length + s.replace(/[\x00-\x7f]/g, "").length * 2;
+  };
+  let size = bytes(lists);
+  const order = Object.keys(lists).filter((k) => k !== tab).sort((a, b) => (listUsed[a] || 0) - (listUsed[b] || 0));
+  for (const k of order) {
+    if (size <= LISTS_BYTES) break;
+    size -= bytes(lists[k]);
+    delete lists[k];
+    delete nexts[k];
+  }
+  for (const k of Object.keys(listUsed)) if (!lists[k] && k !== tab) delete listUsed[k];
 }
 
 /* ---- 列表 / Lists ---- */
@@ -80,6 +119,7 @@ async function loadList(fresh) {
     lists[here] = [...r.items, ...old.filter((b) => !ids.has(b.id))].slice(0, KEEP);
     if (!old.length || !nexts[here]) nexts[here] = r.next || "";
     if (fresh) note = added ? "新到 " + added + " 条" : "没有新的";
+    trimLists();
     save();
   } catch (e) {
     note = "没取到：" + e.message;
@@ -102,6 +142,7 @@ async function loadMore() {
     lists[here] = [...(lists[here] || []), ...got].slice(0, KEEP);
     nexts[here] = lists[here].length >= KEEP ? "" : r.next || "";
     note = got.length ? "又取到 " + got.length + " 条" : "没有更早的了";
+    trimLists();
     save();
   } catch (e) {
     note = "没取到：" + e.message;
@@ -343,6 +384,7 @@ function mainPage() {
       onChange(i) {
         tab = tabs[i].id;
         note = "";
+        listUsed[tab] = Date.now();
         save();
         if (!(lists[tab] || []).length) loadList(false);
         else {
@@ -362,10 +404,9 @@ function mainPage() {
     else body.push({ type: "section", text: "没有更早的了" });
   }
   // 看完文章回来停在刚才那页。/ Back from an article lands on the same page.
-  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
-  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => loadList(true) }];
-  ui.render({ title: "懂球帝", back: true, body, actions }, { keepPage: "list-" + tab });
+  // 刷新在底栏第一个（刷新图标，正在刷新时变灰）。/ Refresh is the first dock button (a refresh icon, grayed while busy).
+  const dock = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: () => loadList(true) }];
+  ui.render({ title: "懂球帝", back: true, body, dock }, { keepPage: "list-" + tab });
 }
 
 function loadingPage() {
@@ -392,7 +433,7 @@ function articlePage() {
   if (note) body.push({ type: "text", text: note });
   if (art.tab === 0 && art.body) {
     body.push({ type: "post", avatar: false, author: b.label || "懂球帝", meta: b.time, text: b.title, lines: 3 });
-    for (const p of art.body) body.push({ type: "text", text: p });
+    for (const p of chunks(art.body)) body.push({ type: "text", text: p });
   } else if (c) {
     if (!c.list.length) body.push({ type: "text", text: "还没有评论。" });
     for (const x of c.list) {
@@ -419,6 +460,7 @@ app.onBack(() => {
   } else app.exit();
 });
 
+trimLists();
 draw();
 (async () => {
   await loadTabs();

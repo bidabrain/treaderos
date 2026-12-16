@@ -5,7 +5,7 @@
     "zh": "用手机或电脑把 PDF 传给宿主，宿主按屏幕画好每一页（整页、按屏宽或双栏），设备下到卡上离线读；记阅读位置、目录、跳页",
     "en": "Send PDFs to the host from a phone or computer; the host draws pages for the screen (whole page, screen width or two columns) and the device reads them offline, remembering your place"
   },
-  "version": "0.1.2",
+  "version": "0.1.3",
   "icon": "assets/icon.png",
   "runtime": 3,
   "permissions": ["storage", "remote"],

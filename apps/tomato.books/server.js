@@ -276,9 +276,10 @@ export async function cover(ctx, { bookId, thumb }) {
   } catch {
     return { blob: null };
   }
-  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  // 带 ttl：设备没来说“取完了”也会过期删掉。/ With a ttl: it expires even if the device never says it is done.
+  const blob = await ctx.blob.put(jpg, "image/jpeg", { ttl: 3600 });
   const covers = (await ctx.kv.get("covers")) || {};
-  if (covers[bookId] && covers[bookId] !== blob.$blob) await ctx.blob.remove(covers[bookId]);
+  if (covers[bookId] && covers[bookId] !== blob.$blob) await ctx.blob.remove(covers[bookId]).catch(() => {});
   covers[bookId] = blob.$blob;
   await ctx.kv.set("covers", covers);
   return { blob };
@@ -288,7 +289,7 @@ export async function cover(ctx, { bookId, thumb }) {
 export async function coverDone(ctx, { bookId }) {
   const covers = (await ctx.kv.get("covers")) || {};
   if (covers[bookId]) {
-    await ctx.blob.remove(covers[bookId]);
+    await ctx.blob.remove(covers[bookId]).catch(() => {});
     delete covers[bookId];
     await ctx.kv.set("covers", covers);
   }
@@ -307,7 +308,8 @@ export async function status(ctx, { job, bookId }) {
   // answer as Treader does: TXT and the default name.
   if (item.format_options != null) await api(ctx, "POST", `/api/jobs/${Number(job)}/format`, { value: "txt" });
   if (item.book_name_options != null) await api(ctx, "POST", `/api/jobs/${Number(job)}/book_name`, { value: null });
-  if (item.state === "failed") return { state: "failed", title };
+  // 失败时带上下载器给的原因。/ On failure, pass on the downloader's reason.
+  if (item.state === "failed") return { state: "failed", title, message: String(item.message || item.error || "").slice(0, 120) };
   if (item.state !== "done") {
     return {
       state: item.state || "queued",
@@ -324,13 +326,26 @@ export async function status(ctx, { job, bookId }) {
   if (!rel) throw fail("下载器说完成了，但书库里找不到这本书的 TXT");
   const path = "/download/" + rel.split("/").map(encodeURIComponent).join("/");
   const text = Buffer.from(await (await request(ctx, "GET", path)).arrayBuffer());
-  const blob = await ctx.blob.put(text, "text/plain; charset=utf-8");
+  // 设备存好调 release 删；没来调的 6 小时后过期。/ Removed by release once the device has it; expires after 6 hours
+  // otherwise.
+  const blob = await ctx.blob.put(text, "text/plain; charset=utf-8", { ttl: 6 * 3600 });
   const blobs = (await ctx.kv.get("blobs")) || {};
   const old = blobs[bookId];
-  if (old && old !== blob.$blob) await ctx.blob.remove(old);
+  if (old && old !== blob.$blob) await ctx.blob.remove(old).catch(() => {});
   blobs[bookId] = blob.$blob;
   await ctx.kv.set("blobs", blobs);
   return { state: "done", title, chapters, blob };
+}
+
+// 设备把书存好以后删掉宿主上的那份。/ Remove the host copy once the device has saved the book.
+export async function release(ctx, { bookId } = {}) {
+  const blobs = (await ctx.kv.get("blobs")) || {};
+  if (blobs[bookId]) {
+    await ctx.blob.remove(blobs[bookId]).catch(() => {});
+    delete blobs[bookId];
+    await ctx.kv.set("blobs", blobs);
+  }
+  return { ok: true };
 }
 
 // 检查更新：先让下载器扫一遍它书库里的书，拿每本的章节总数；设备书架上有、下载器书库里没有的书（换了新下载器，

@@ -1719,6 +1719,7 @@ export async function chapters(ctx, { bookId, list = false } = {}) {
 }
 
 export async function jobList(ctx) {
+  await sweepSometimes(ctx);
   const all = Object.values(await jobs(ctx)).sort((a, b) => (a.q || 0) - (b.q || 0));
   if (all.some((j) => j.state === "running" || j.state === "queued")) kick(ctx);
   return { jobs: all.map(view), signedIn: await signedIn(ctx) };
@@ -1776,12 +1777,21 @@ export async function sweep(ctx) {
   return { ok: true };
 }
 
+// 清理放在常调的 jobList 和面板里顺手做，一小时最多一次（宿主重启后先做一次）。/ The sweep rides along with the
+// often-called jobList and the panel, at most once an hour (once first after a host restart).
+let sweptAt = 0;
+async function sweepSometimes(ctx) {
+  if (Date.now() - sweptAt < 3600e3) return;
+  sweptAt = Date.now();
+  await sweep(ctx).catch((e) => ctx.warn?.("清理没做完：" + e.message));
+}
+
 /* ---- 宿主面板 / Host panel ---- */
 
 const STATE = { queued: "排队中", running: "下载中", paused: "已暂停", ready: "下好了，等设备取", partial: "下了一部分，等设备取", failed: "失败", idle: "没有要下的，各章留在宿主上（30 天没动就删）" };
 
 export async function panel(ctx) {
-  await sweep(ctx);
+  await sweepSometimes(ctx);
   const blocks = [];
   blocks.push({ type: "text", muted: true, text: (await signedIn(ctx))
     ? "已扫码登录：能下自己已购买的章节。"
@@ -1797,7 +1807,14 @@ export async function panel(ctx) {
     const buttons = [];
     if (j.state === "queued" || j.state === "running") buttons.push({ text: "暂停", fn: "pause", args: { bookId: j.bookId } });
     if (j.state === "paused" || j.state === "failed") buttons.push({ text: "继续", fn: "resume", args: { bookId: j.bookId } });
-    buttons.push({ text: j.state === "ready" || j.state === "partial" || j.state === "idle" ? "删除" : "取消", danger: true, fn: "cancel", args: { bookId: j.bookId } });
+    const del = j.state === "ready" || j.state === "partial" || j.state === "idle";
+    buttons.push({
+      text: del ? "删除" : "取消",
+      danger: true,
+      fn: "cancel",
+      args: { bookId: j.bookId },
+      confirm: del ? `删掉宿主上《${j.title}》下好的章？删了要重新下。` : `取消《${j.title}》的下载？已经下好的章会一起删掉。`,
+    });
     let sub = STATE[j.state] || j.state;
     if (!v.full && (j.state === "running" || j.state === "queued")) sub = "在线看" + (v.at >= 0 ? `：正在下第 ${v.at + 1} 章` : "");
     if (v.total) sub += ` · ${v.done}/${v.total} 章`;

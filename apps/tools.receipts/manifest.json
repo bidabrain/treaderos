@@ -10,7 +10,7 @@
     "zh": "用手机客户端拍收据、传到自己的宿主（在外面也能传），设备上按月份看、搜索、收藏后离线看，导出到图片文件夹",
     "en": "Photograph receipts with the phone client and send them to your own host from anywhere; browse by month, search, keep favorites offline and export to pictures on the device"
   },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "icon": "scroll",
   "runtime": 1,
   "permissions": [

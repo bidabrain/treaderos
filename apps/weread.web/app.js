@@ -23,10 +23,12 @@ let manage = false;
 // 书的封面：卡上 books/.covers/ 里有的（取回时带来，书架应用也用）记在 saved 里；在线书架的小封面放打包缓存。
 // Covers: those in books/.covers/ (brought when collecting, also used by the Books app) are noted in saved; the online
 // shelf's small covers live in the pack cache.
-// bookId → true：data:covers.pack 里有；"none"：这本书没有封面。以前取失败一次也记成没有、再也不取，这里把那些旧记录
-// 丢掉重新取。/ bookId → true: in data:covers.pack; "none": the book has no cover. One failed fetch used to be recorded
-// as none and never retried; those old records are dropped here to be fetched again.
-let packed = Object.fromEntries(Object.entries(storage.get("packed", {})).filter(([, v]) => v === true || v === "none"));
+// 打包缓存里有没有小封面用 fs.stat 看（缓存轮换掉了就再取）；这里只记“这本书没有封面”，最多 NO_COVER 条。以前也记
+// “有”（true），轮换后不再取，这里丢掉。/ Whether the pack cache holds a small cover is checked with fs.stat (fetched
+// again once rotated out); only "this book has no cover" is kept here, at most NO_COVER entries. The old "has one"
+// (true) records stopped refetching after a rotation and are dropped here.
+const NO_COVER = 300;
+let packed = Object.fromEntries(Object.entries(storage.get("packed", {})).filter(([, v]) => v === "none"));
 // 书城：搜索框，下面“推荐 / 榜单 / 分类”。/ The store: a search box above "推荐 / 榜单 / 分类".
 const RANKS = [
   ["rising", "飙升"], ["newbook", "新书"], ["general_novel_rising", "小说"], ["hot_search", "热搜"], ["all", "总榜"],
@@ -86,6 +88,8 @@ function save() {
   storage.set("pos", pos);
   storage.set("signedIn", signedIn);
   storage.set("shelf", shelfBooks);
+  const ks = Object.keys(packed);
+  for (const k of ks.slice(0, Math.max(0, ks.length - NO_COVER))) delete packed[k];
   storage.set("packed", packed);
   storage.set("rdc", rdc);
 }
@@ -98,7 +102,7 @@ const coverOf = (b) => "books:.covers/" + fileOf(b) + ".jpg";
 const packOf = (id) => "data:covers.pack#" + id;
 function imageOf(b) {
   if (saved[b.bookId] && saved[b.bookId].cover) return coverOf(b);
-  return packed[b.bookId] ? packOf(b.bookId) : undefined;
+  return fs.stat(packOf(b.bookId)) ? packOf(b.bookId) : undefined;
 }
 const onCard = (b) => !!(saved[b.bookId] && fs.stat("books:" + fileOf(b)));
 // 只在线看过、卡上没有 TXT 的书也在本地书架上（一本书只有一条）。/ Books only read online, with no TXT on the card, are
@@ -152,19 +156,21 @@ async function loadJobs() {
   poll();
 }
 
-// 有书在下时每 5 秒问一次进度；离开应用就停。/ Ask for progress every 5 s while a book downloads; stops when the
-// app closes.
+// 有书在下（排队或在下）时每 5 秒问一次进度，只在本地书架和书的详情页上问；离开这两页或应用就停，回到本地书架时
+// 重新取一次再接着问。/ Ask for progress every 5 s while a book is queued or downloading, only on the local shelf and
+// the book details; stops on leaving them or the app, and coming back to the local shelf fetches again and resumes.
+const watching = () => page === "local" || page === "book";
 async function poll() {
   if (polling) return;
   polling = true;
-  while (jobs.some((j) => j.state === "queued" || j.state === "running")) {
+  while (watching() && jobs.some((j) => j.state === "queued" || j.state === "running")) {
     await sleep(5000);
     try {
       jobs = (await remote.call("jobList", {})).jobs;
     } catch (e) {
       break;
     }
-    if (!busy && !confirm && !jump && (page === "local" || page === "book")) draw();
+    if (!busy && !confirm && !jump && watching()) draw();
   }
   polling = false;
 }
@@ -436,6 +442,13 @@ const chOffOf = (k, off) => (k === 0 ? 0 : 1500 + (k - 1) * 5000) + off;
 function openOnline(b, at, back) {
   jump = null;
   note = "";
+  // 在线看靠 ui.page() 知道读到哪、什么时候往后接，固件 0.0.22 才有；更老的固件不进阅读页，免得一调就把应用结束。/
+  // Online reading relies on ui.page() (firmware 0.0.22+) for the spot and when to join more; older firmware stays
+  // out of the reading page instead of being stopped on the first call.
+  if (typeof ui.page !== "function") {
+    note = "在线看要固件 0.0.22 或更新的版本，可以先下载到卡上看";
+    return draw();
+  }
   current = current && current.bookId === b.bookId ? current : { bookId: b.bookId, title: b.title, author: b.author || "", from: page };
   if (!at && rd && rd.b.bookId === b.bookId && rd.segs.length) {
     if (page !== "read" && page !== "toc") rd.back = page;
@@ -863,6 +876,25 @@ async function syncShelfQuiet() {
   } catch (e) { /* 下次刷新再同步 / synced next refresh */ }
 }
 
+// 删东西前的确认框：confirm 是 {title, text, ok, run}（退出登录另用字符串 "logout"）。/ The confirm box before deleting:
+// confirm is {title, text, ok, run} (logging out uses the string "logout" instead).
+function ask(title, text, ok, run) {
+  confirm = { title, text, ok, run };
+  draw();
+}
+function askDialog() {
+  const c = confirm;
+  if (!c || typeof c !== "object") return null;
+  return {
+    title: c.title,
+    text: c.text,
+    buttons: [
+      { text: "不了", onTap() { confirm = null; draw(); } },
+      { text: c.ok, primary: true, onTap() { confirm = null; c.run(); } },
+    ],
+  };
+}
+
 function jumpDialog() {
   if (!jump) return null;
   const { b, prog } = jump;
@@ -969,7 +1001,7 @@ async function fetchCovers(list, where) {
           continue;
         }
         await remote.save(c.blob, packOf(c.bookId));
-        packed[c.bookId] = true;
+        delete packed[c.bookId];
         if (++got % 6 === 0 && !busy && !confirm) draw();
       }
     }
@@ -986,14 +1018,17 @@ function head(body) {
   if (note) body.push({ type: "text", text: note });
 }
 
-// 底栏：三个分区，书架上多一个封面 / 列表切换，本地书架再多一个管理。/ The dock: three sections, plus a cover / list
-// switch on the shelves and a manage switch on the local shelf.
+// 底栏：三个分区，在线书架紧跟着“同步”，书架上多一个封面 / 列表切换，本地书架再多一个管理。本地书架的下载进度
+// 进来时自动取、有书在下时自动接着取，不放刷新按钮（底栏满了）。/ The dock: three sections, then "sync" on the online
+// shelf, a cover / list switch on the shelves and a manage switch on the local shelf. The local shelf fetches download
+// progress on entry and keeps fetching while a book downloads, so it has no refresh button (the dock is full).
 function dock() {
   const d = [
     { text: "本地书架", icon: "book", onTap() { go("local"); } },
     { text: "在线书架", icon: "server", onTap() { go("online"); } },
     { text: "书城", icon: "store", onTap() { go("store"); } },
   ];
+  if (page === "online") d.push({ text: "同步", icon: "refresh", disabled: !!busy, onTap: syncShelf });
   if (page === "local" || page === "online" || page === "store") {
     d.push({ text: grid ? "列表" : "封面", icon: grid ? "list" : "grid", onTap() { grid = !grid; storage.set("grid", grid); draw(); } });
   }
@@ -1054,7 +1089,6 @@ function localPage() {
     title: "本地书架",
     back: true,
     body,
-    actions: [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: loadJobs }],
     dock: dock(),
     dialog: jumpDialog() || undefined,
   }, { keepPage: "local" });
@@ -1066,7 +1100,7 @@ function onlinePage() {
   const body = [];
   head(body);
   if (!shelfBooks.length && !busy) {
-    body.push({ type: "text", text: "点右上角刷新同步微信读书书架。要扫码登录，或者在宿主面板里微读的设置填微信读书 API Key。" });
+    body.push({ type: "text", text: "点下面的“同步”取微信读书书架。要扫码登录，或者在宿主面板里微读的设置填微信读书 API Key。" });
   }
   const state = (b) => (onCard(b) ? "卡上有" : busyJob(b.bookId) ? "下载中" : "");
   if (grid) {
@@ -1100,7 +1134,6 @@ function onlinePage() {
     title: "在线书架" + (shelfBooks.length ? " · " + shelfBooks.length + " 本" : ""),
     back: true,
     body,
-    actions: [{ text: "同步", icon: "refresh", disabled: !!busy, onTap: syncShelf }],
     dock: dock(),
     dialog: dialog || undefined,
   }, { keepPage: "online" });
@@ -1224,19 +1257,31 @@ function bookPage() {
     const text = stream ? (j && j.done ? "全本下载（已下好的章不重下）" : "全本下载") : have || j ? "重新下载" : "下载（宿主下好后取回）";
     body.push({ type: "button", text, primary: !have && !j && !stream, disabled: !d, onTap() { act("enqueue", b); } });
   }
-  if (j && !j.blob) body.push({ type: "button", text: j.state === "idle" ? "删掉宿主上下好的章" : "取消下载", onTap() { act("cancel", b); } });
+  if (j && !j.blob) {
+    const idle = j.state === "idle";
+    body.push({
+      type: "button",
+      text: idle ? "删掉宿主上下好的章" : "取消下载",
+      onTap() {
+        ask(idle ? "删掉宿主上下好的章？" : "取消下载？", (idle ? "宿主上已经下好的 " + j.done + " 章会删掉" : "宿主上这本已经下好的章会一起删掉") + "，要看得重新下。卡上的书不动。",
+          idle ? "删掉" : "取消下载", () => act("cancel", b));
+      },
+    });
+  }
   if (onlineOnly(b)) {
     body.push({
       type: "button",
       text: "从书架移除（删掉在线看的缓存和进度）",
       onTap() {
-        dropRead(b.bookId);
-        if (rd && rd.b.bookId === b.bookId) rd = null;
-        delete saved[b.bookId];
-        delete pos[b.bookId];
-        save();
-        note = "已移除";
-        draw();
+        ask("从书架移除？", "这本书在线看的缓存和小纸上的阅读进度会删掉，找不回来。微信读书上的书架和进度不动。", "移除", () => {
+          dropRead(b.bookId);
+          if (rd && rd.b.bookId === b.bookId) rd = null;
+          delete saved[b.bookId];
+          delete pos[b.bookId];
+          save();
+          note = "已移除";
+          draw();
+        });
       },
     });
   }
@@ -1245,13 +1290,15 @@ function bookPage() {
       type: "button",
       text: "删掉卡上的文件",
       onTap() {
-        fs.remove("books:" + fileOf(b));
-        fs.remove(coverOf(b));
-        delete saved[b.bookId];
-        delete pos[b.bookId];
-        save();
-        note = "已删除";
-        draw();
+        ask("删掉卡上的文件？", "卡上的《" + b.title + "》、它的封面和阅读进度会删掉，找不回来，要看得重新下载。", "删掉", () => {
+          fs.remove("books:" + fileOf(b));
+          fs.remove(coverOf(b));
+          delete saved[b.bookId];
+          delete pos[b.bookId];
+          save();
+          note = "已删除";
+          draw();
+        });
       },
     });
   }
@@ -1259,7 +1306,7 @@ function bookPage() {
     body.push({ type: "section", text: "相似的书" });
     for (const x of similarBooks) body.push({ type: "row", text: x.title, sub: x.author, chevron: true, onTap() { openBook(x); } });
   }
-  ui.render({ title: b.title, back: true, body, dialog: jumpDialog() || undefined }, { keepPage: "book" });
+  ui.render({ title: b.title, back: true, body, dialog: jumpDialog() || askDialog() || undefined }, { keepPage: "book" });
 }
 
 // 目录：一屏 50 章，标出哪章已下好、哪章没购买、上次读到哪。/ The contents, 50 chapters a window, marking the chapters
@@ -1346,26 +1393,26 @@ function readPage() {
     else if (r.locked >= 0 && n.ch >= r.locked) body.push({ type: "text", text: "第 " + (r.locked + 1) + " 章起没有购买（或者要扫码登录后才能看）。" });
     else if (r.pending) body.push({ type: "text", text: r.error ? "没取到：" + r.error : "正在下第 " + (n.ch + 1) + " 章…" + (n.k ? "（这一章后面的部分）" : "") });
   }
-  // 新固件：点左右翻页，底栏调字号、行距。老固件不认这些，照常显示，也不放这几个按钮。/ New firmware: tap the sides
-  // to turn, and the dock sets the size and spacing. Old firmware ignores these, shows the page as before and gets no
-  // such buttons.
+  // 底栏“目录”；新固件还能点左右翻页，底栏调字号、行距。老固件不认这些，照常显示，也不放这几个按钮。/ The dock
+  // has the contents; new firmware also taps the sides to turn and the dock sets the size and spacing. Old firmware
+  // ignores these, shows the page as before and gets no such buttons.
+  // 字号、行距按钮没有合适的内置图标，只写字。/ No built-in icon fits the size and spacing buttons, so they are text only.
   const opts = { keepPage: "rd-" + r.win };
-  let dock;
+  const dock = [{ text: "目录", icon: "list", onTap() { openToc(r.b); } }];
   if (readerOpts) {
     opts.tapTurn = true;
     if (openAt >= 0) opts.openAt = openAt;
     opts.text = { size: rdSize, lead: rdLead };
-    dock = [
+    dock.push(
       { text: "A-", disabled: rdSize <= -3, onTap() { setReader(rdSize - 1, rdLead); } },
       { text: "A+", disabled: rdSize >= 12, onTap() { setReader(rdSize + 1, rdLead); } },
       { text: "行距" + LEADS[rdLead], onTap() { setReader(rdSize, rdLead >= 4 ? 1 : rdLead + 1); } },
-    ];
+    );
   }
   ui.render({
     title: r.b.title,
     back: true,
     body,
-    actions: [{ text: "目录", icon: "list", onTap() { openToc(r.b); } }],
     dock,
   }, opts);
 }
@@ -1395,7 +1442,15 @@ function loginPage() {
   ui.render({ title: "登录微信读书", back: true, body });
 }
 
+// 进本地书架时自动取一次下载进度（有书在下就接着每 5 秒取，见 poll）。/ Entering the local shelf fetches download
+// progress once (and every 5 s while a book downloads, see poll).
+let atLocal = true;                        // 启动时下面直接取 / Fetched right below on start
 function draw() {
+  if (page !== "local") atLocal = false;
+  else if (!atLocal) {
+    atLocal = true;
+    loadJobs();
+  }
   if (page === "login") loginPage();
   else if (page === "read" && rd) readPage();
   else if (page === "toc" && current) tocPage();

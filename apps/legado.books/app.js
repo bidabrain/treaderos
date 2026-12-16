@@ -31,6 +31,7 @@ let cancelling = null; // 正在取消的书号 / The book id being cancelled
 let query = "";
 let job = null;
 let hits = [];
+let hitCount = 0; // 宿主一共找到几本（只交回前 60 本）/ Books the host found in all (it sends the first 60)
 let errors = [];
 let prog = null; // {finished, total, done}
 let switchFor = null; // 换源时是给哪本书 / The shelf book a source switch is for
@@ -44,6 +45,7 @@ let detailFrom = "search";
 let srcInfo = null; // 书源概况 / Source overview
 let group = null;
 let groupList = null;
+let groupCount = 0; // 这一组一共几个书源（宿主只交回前 150 个）/ Sources in the group (the host sends the first 150)
 let upUrl = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -248,6 +250,7 @@ async function doSearch(q0, forBook) {
   query = q;
   page = "search";
   hits = [];
+  hitCount = 0;
   errors = [];
   prog = null;
   note = "";
@@ -265,6 +268,7 @@ async function doSearch(q0, forBook) {
       const p = await remote.call("searchPoll", { job: mine });
       if (job !== mine) return;
       hits = p.items;
+      hitCount = p.count || hits.length;
       errors = p.errors;
       prog = { finished: p.finished, total: p.total, done: p.done };
       busy = p.done ? "" : t("已搜 {a}/{b} 个书源…", { a: p.finished, b: p.total });
@@ -410,7 +414,9 @@ async function openGroup(g) {
   note = "";
   draw();
   try {
-    groupList = (await remote.call("sources", { group: g })).list;
+    const r = await remote.call("sources", { group: g });
+    groupList = r.list;
+    groupCount = r.listCount || groupList.length;
   } catch (e) {
     note = t("取不到书源：{e}", { e: e.message });
   }
@@ -487,6 +493,7 @@ async function deleteSources(what) {
     busy = "";
     if (what.url && page === "group") {
       groupList = groupList.filter((x) => x.url !== what.url);
+      groupCount = Math.max(groupList.length, groupCount - 1);
       if (!groupList.length) page = "sources";
     } else page = "sources";
   } catch (e) {
@@ -523,15 +530,16 @@ function shelfPage() {
   const body = [];
   if (busy) body.push({ type: "text", text: busy });
   if (working && nowId && cancelling !== nowId) {
-    const items = [{ text: t("取消这本"), onTap() { cancelDownload(nowId); } }];
-    if (queue.length) items.push({ text: t("全部取消（还有 {n} 本等着）", { n: queue.length }), onTap: cancelAll });
-    body.push({ type: "buttons", items });
+    // 设备上没有 buttons 积木（那是宿主面板的），一个个 button 放。/ The device has no buttons block (that one is the
+    // host panel's), so plain buttons one by one.
+    body.push({ type: "button", text: t("取消这本"), onTap() { cancelDownload(nowId); } });
+    if (queue.length) body.push({ type: "button", text: t("全部取消（还有 {n} 本等着）", { n: queue.length }), onTap: cancelAll });
   }
   if (note) body.push({ type: "text", text: note });
   const pending = books.filter((b) => b.file && (b.remote || 0) > (b.chapters || 0));
   if (pending.length && !working) body.push({ type: "button", text: t("下载 {n} 本更新", { n: pending.length }), primary: true, onTap() { for (const b of pending) enqueue(b.id, true); } });
   if (!books.length) body.push({ type: "text", text: t("书架是空的。先在宿主面板 › 应用 › 阅读 › 面板里导入书源（或在“书源”页用手机上传），再点“搜索”找书，在详情页点“加入书架并下载”。") });
-  else body.push({ type: "section", text: (manage ? t("点一本看详情、换源或删除") + " · " : "") + t("{n} 本", { n: books.length }) });
+  else body.push({ type: "section", text: manage ? t("点一本看详情、换源或删除 · {n} 本", { n: books.length }) : t("{n} 本", { n: books.length }) });
   if (grid) {
     body.push({ type: "grid", cells: books.map((b) => ({ text: b.title, badge: manage ? t("管理") : status(b), image: b.file && fs.stat(coverOf(b)) ? coverOf(b) : undefined, onTap() { tapShelf(b); } })) });
   } else {
@@ -542,8 +550,8 @@ function shelfPage() {
     back: true,
     body,
     dock: [
-      { text: t("搜索"), icon: "search", onTap() { doSearch(); } },
       { text: working ? t("下载中") : t("检查更新"), icon: "refresh", onTap() { if (!working && !busy) checkUpdates(); } },
+      { text: t("搜索"), icon: "search", onTap() { doSearch(); } },
       { text: t("书源"), icon: "store", onTap: openSources },
       viewButton(),
       { text: manage ? t("管理完了") : t("管理书架"), icon: manage ? "check" : "gear", onTap() { manage = !manage; draw(); } },
@@ -558,6 +566,7 @@ function searchPage() {
   if (note) body.push({ type: "text", text: note });
   if (prog && prog.done) body.push({ type: "section", text: t("搜了 {n} 个书源，找到 {b} 本", { n: prog.total, b: hits.length }) });
   if (errors.length) body.push({ type: "row", text: t("{n} 个书源出错", { n: errors.length }), chevron: true, onTap() { page = "errors"; draw(); } });
+  if (hitCount > hits.length) body.push({ type: "text", text: t("一共找到 {n} 本，只显示最像的前 {k} 本。没有想要的就把书名写全、加上作者再搜。", { n: hitCount, k: hits.length }) });
   for (const h of hits) {
     body.push({
       type: "row",
@@ -594,7 +603,7 @@ function detailPage() {
   const kind = d.kind || h.kind;
   if (kind) body.push({ type: "row", text: t("分类"), value: kind });
   if (info) {
-    body.push({ type: "row", text: t("章节"), value: t("{n} 章", { n: d.chapters }) + (d.vip ? t("（{n} 章要付费，多半取不到）", { n: d.vip }) : "") });
+    body.push({ type: "row", text: t("章节"), value: d.vip ? t("{n} 章（{v} 章要付费，多半取不到）", { n: d.chapters, v: d.vip }) : t("{n} 章", { n: d.chapters }) });
     if (d.lastChapter) body.push({ type: "row", text: t("最新"), value: d.lastChapter });
     if (d.wordCount || h.wordCount) body.push({ type: "row", text: t("字数"), value: d.wordCount || h.wordCount });
     if (d.updateTime) body.push({ type: "row", text: t("更新"), value: d.updateTime });
@@ -608,7 +617,7 @@ function detailPage() {
   if (switchFor) {
     body.push({ type: "button", text: t("《{t}》换成这个书源", { t: switchFor.title }), primary: true, disabled: !info || s.sid === switchFor.sid, onTap: switchSource });
   } else if (have && have.file && have.sid === s.sid) {
-    body.push({ type: "button", text: t("开始阅读") + (have.pos ? "（" + have.pos.pct + "%）" : ""), primary: true, onTap() { openBook(have); } });
+    body.push({ type: "button", text: have.pos ? t("开始阅读（{p}%）", { p: have.pos.pct }) : t("开始阅读"), primary: true, onTap() { openBook(have); } });
   } else if (have && (queue.some((q) => q.id === have.id) || nowId === have.id)) {
     if (busy && nowId === have.id) body.push({ type: "text", text: busy });
     body.push({ type: "button", text: cancelling === have.id ? t("正在取消…") : t("取消下载"), disabled: cancelling === have.id, onTap() { cancelDownload(have.id); } });
@@ -626,18 +635,31 @@ function srcsPage() {
   ui.render({ title: t("选书源"), back: true, body });
 }
 
+// 书架上一本书的章数：下了几章、书源上有没有更多。/ A shelf book's chapters: how many are downloaded, and whether the
+// source has more.
+function chaptersText(b) {
+  if (!b.file) return t("还没下载");
+  const v = { got: b.got, n: b.chapters, r: b.remote };
+  const part = b.got != null && b.got < b.chapters;
+  const more = (b.remote || 0) > b.chapters;
+  if (part && more) return t("{got} / {n} 章，书源上有 {r} 章", v);
+  if (part) return t("{got} / {n} 章", v);
+  if (more) return t("{n} 章，书源上有 {r} 章", v);
+  return t("{n} 章", v);
+}
+
 function bookPage() {
   const b = current;
   const body = [
     { type: "row", text: t("作者"), value: b.author || "—" },
     { type: "row", text: t("书源"), value: b.sname || "—" },
-    { type: "row", text: t("章节"), value: b.file ? (b.got != null && b.got < b.chapters ? b.got + " / " : "") + t("{n} 章", { n: b.chapters }) + ((b.remote || 0) > b.chapters ? t("，书源上有 {n} 章", { n: b.remote }) : "") : t("还没下载") },
+    { type: "row", text: t("章节"), value: chaptersText(b) },
     { type: "row", text: t("文件"), value: b.file ? "books/" + b.file : "—" },
   ];
   if (b.lost) body.push({ type: "text", text: t("卡上的文件不见了（可能在书库里删掉或改名了）。点“下载”重新下，宿主上下好的章还在，很快。") });
   if (b.note) body.push({ type: "text", text: t("上次下载：{e}", { e: b.note }) });
   if (note) body.push({ type: "text", text: note });
-  if (b.file) body.push({ type: "button", text: t("阅读") + (b.pos ? "（" + b.pos.pct + "%）" : ""), primary: true, onTap() { openBook(b); } });
+  if (b.file) body.push({ type: "button", text: b.pos ? t("阅读（{p}%）", { p: b.pos.pct }) : t("阅读"), primary: true, onTap() { openBook(b); } });
   if (isDownloading(b.id)) {
     if (nowId === b.id && busy) body.push({ type: "text", text: busy });
     body.push({ type: "button", text: cancelling === b.id ? t("正在取消…") : t("取消下载"), disabled: cancelling === b.id, onTap() { cancelDownload(b.id); } });
@@ -680,6 +702,7 @@ function sourcesPage() {
     body.push({ type: "row", text: t("书源"), value: t("{n} 个，启用 {on} 个", { n: s.total, on: s.enabled }) });
     if (s.total) body.push({ type: "row", text: t("能用 / 部分功能做不了 / 用不了"), value: s.ok + " / " + s.partial + " / " + s.bad });
     if (s.groups.length) body.push({ type: "section", text: t("分组") });
+    if (s.groupCount > s.groups.length) body.push({ type: "text", text: t("一共 {n} 个分组，只显示书源最多的前 {k} 个。", { n: s.groupCount, k: s.groups.length }) });
     for (const g of s.groups) body.push({ type: "row", text: g.name, value: t("{on}/{n} 启用", { on: g.on, n: g.n }), chevron: true, onTap() { openGroup(g.name); } });
     if (!s.total) body.push({ type: "text", text: t("还没有书源。") });
     if (s.bad) {
@@ -693,7 +716,7 @@ function sourcesPage() {
   body.push({ type: "section", text: t("导入书源") });
   body.push({ type: "text", text: t("在宿主面板 › 应用 › 阅读 › 面板里填书源网址导入（可以订阅，以后自动更新），也可以粘贴书源 JSON，或者用手机扫码上传 JSON 文件。书源是别人写的规则和脚本，只导入信得过的。") });
   body.push({ type: "button", text: t("手机上传书源"), onTap: showUpload });
-  ui.render({ title: t("书源"), back: true, body, dialog: ask || undefined, dock: [shelfButton(), { text: t("刷新"), icon: "refresh", onTap: openSources }] });
+  ui.render({ title: t("书源"), back: true, body, dialog: ask || undefined, dock: [{ text: t("刷新"), icon: "refresh", onTap: openSources }, shelfButton()] });
 }
 
 function groupPage() {
@@ -709,6 +732,7 @@ function groupPage() {
   if (!groupList) body.push({ type: "text", text: t("正在取…") });
   else {
     body.push({ type: "section", text: t("点一行启用、停用或删除") });
+    if (groupCount > groupList.length) body.push({ type: "text", text: t("这一组一共 {n} 个书源，只显示前 {k} 个。别的在宿主面板里管。", { n: groupCount, k: groupList.length }) });
     for (const s of groupList) {
       const st = s.status === "bad" ? t("用不了") : s.status === "partial" ? t("部分功能做不了") : "";
       body.push({ type: "row", text: s.name, sub: [st, s.issues].filter(Boolean).join(t("：")), check: !!s.on, onTap() { sourceMenu(s); } });
@@ -743,6 +767,7 @@ function draw() {
 app.onBack(() => {
   if (ask) ask = null;
   else if (confirmDelete) confirmDelete = false;
+  else if (page === "shelf" && manage) manage = false;
   else if (page === "errors") page = "search";
   else if (page === "srcs") page = "detail";
   else if (page === "detail") page = detailFrom;

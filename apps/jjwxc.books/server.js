@@ -672,7 +672,8 @@ export async function cover(ctx, { bookId, thumb } = {}) {
   } catch {
     return { blob: null };
   }
-  const blob = await ctx.blob.put(jpg, "image/jpeg");
+  // 带 ttl：设备没来说“取完了”也会过期删掉。/ With a ttl: it expires even if the device never says it is done.
+  const blob = await ctx.blob.put(jpg, "image/jpeg", { ttl: 3600 });
   const covers = (await ctx.kv.get("covers")) || {};
   if (covers[bookId] && covers[bookId] !== blob.$blob) await ctx.blob.remove(covers[bookId]).catch(() => {});
   covers[bookId] = blob.$blob;

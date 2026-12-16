@@ -12,7 +12,7 @@
     "ja": "Legado 形式の書籍ソースを読み込み、検索・目次・TXT 一括ダウンロードと更新。ソースは他人のスクリプトなので信頼できるものだけを。JS は隔離環境で実行し、LAN には接続させません",
     "ko": "Legado 형식 도서 소스를 가져와 검색, 목차, TXT 통째 다운로드와 업데이트. 소스는 남이 쓴 스크립트이니 믿을 수 있는 것만 가져오세요. JS는 격리 환경에서 실행되고 LAN에는 접근하지 못해요"
   },
-  "version": "0.1.4",
+  "version": "0.1.5",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote", "library"],

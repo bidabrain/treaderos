@@ -29,6 +29,23 @@ const BLOB_TTL = 600;
 const EXPORT_MAX = 200 * 1048576;
 const err = (msg, code = 400) => Object.assign(new Error(msg), { code });
 
+// 设备调用带 soft: true 时，应用自己的错误（收据删掉了、金额不对……）不抛出，放进返回值 {error, code}：设备上
+// remote.call 拒绝时只有一句 e.message、没有 code，设备要按 code 分清“这张没了”和“连不上”，不能去匹配哪种语言的
+// 文字。不带 soft 的调用（手机、面板、测试）照旧抛出。/ A device call with soft: true gets the app's own errors (the
+// receipt was deleted, a bad amount…) in the result as {error, code} instead of a throw: a rejected remote.call on
+// the device carries only e.message, no code, and the device must tell "this one is gone" from "cannot connect" by
+// code rather than by matching text in some language. Calls without soft (phone, panel, tests) still throw.
+const softly = (fn) => async (ctx, args = {}) => {
+  const { soft, ...rest } = args || {};
+  if (!soft) return fn(ctx, rest);
+  try {
+    return await fn(ctx, rest);
+  } catch (e) {
+    if (e && typeof e.code === "number" && e.code < 500) return { error: String(e.message), code: e.code };
+    throw e;
+  }
+};
+
 // store.js 的 cleanMeta 没有 ctx，它的两句报错在这里翻。CSV 表头、导出的文件名和 dav.js 的进度不翻（文件内容，或者
 // 在后台跑）。/ store.js's cleanMeta has no ctx, so its two errors are translated here. The CSV header, exported file
 // names and dav.js progress stay Chinese (file content, or running in the background).
@@ -163,7 +180,7 @@ async function find(ctx, id) {
 
 // 设备用图：一张收据一个 CBZ（一屏一页），设备 remote.save 到卡上，用 ui.read 看。/ Device pages: one CBZ per receipt
 // (a page per screen), saved by the device and opened with ui.read.
-export async function pages(ctx, { id } = {}) {
+async function pagesOf(ctx, { id } = {}) {
   const r = await find(ctx, String(id));
   let cbz = await readFile(ctx, "dev/" + r.id + ".cbz");
   if (!cbz) {
@@ -178,7 +195,7 @@ export async function pages(ctx, { id } = {}) {
 // 全尺寸的图：处理后的（默认）或原图（orig，没有就给处理后的）。设备导出到图片文件夹、手机看大图和分享用。
 // The full picture: the processed one (default) or the original (orig, falling back to the processed one), for the
 // device's export to pictures and the phone's viewer and sharing.
-export async function image(ctx, { id, orig = false } = {}) {
+async function imageOf(ctx, { id, orig = false } = {}) {
   const r = await find(ctx, String(id));
   const b = (orig && (await readFile(ctx, "orig/" + r.id + ".jpg"))) || (await readFile(ctx, "clean/" + r.id + ".jpg"));
   if (!b) throw err(tr(ctx, "宿主上找不到这张的图"), 404);
@@ -276,7 +293,7 @@ export async function ingest(ctx, { file, name }) {
 // 改信息（商家、金额、日期、标签、备注、付款方式、收藏）。改了日期跨月的，留一条旧月份的删除记录让各端挪过去。
 // Edit fields (shop, amount, date, tag, note, payment, favorite). A date moved to another month leaves a removal record
 // for the old month so every end moves it.
-export async function update(ctx, { id, ...fields } = {}) {
+async function updateOne(ctx, { id, ...fields } = {}) {
   const meta = checkMeta(ctx, fields);
   if (!Object.keys(meta).length) throw err(tr(ctx, "没有要改的"));
   return serial(async () => {
@@ -298,7 +315,7 @@ export async function update(ctx, { id, ...fields } = {}) {
 
 // 删除：图和索引都删，留删除记录让设备和手机同步时也删掉。/ Remove: pictures and entry go; a removal record makes
 // devices and phones drop it on their next sync.
-export async function remove(ctx, { id } = {}) {
+async function removeOne(ctx, { id } = {}) {
   return serial(async () => {
     const index = await loadIndex(ctx);
     const i = index.findIndex((x) => x.id === String(id));
@@ -494,17 +511,22 @@ export async function panelOpen(ctx, { id } = {}) {
   return { message: "" };
 }
 
+export const pages = softly(pagesOf);
+export const image = softly(imageOf);
+export const update = softly(updateOne);
+export const remove = softly(removeOne);
+
 export async function panelClose(ctx) {
   await ctx.kv.delete("panelOpen");
   return { message: "" };
 }
 
 export async function panelSave(ctx, { id, values = {} } = {}) {
-  const r = await update(ctx, { id, shop: values.shop, amount: values.amount, at: values.at, tag: values.tag, pay: values.pay, note: values.note });
+  const r = await updateOne(ctx, { id, shop: values.shop, amount: values.amount, at: values.at, tag: values.tag, pay: values.pay, note: values.note });
   return { message: tr(ctx, "保存好了：{name}", { name: r.item.shop || r.item.id }) };
 }
 
 export async function panelFav(ctx, { id, fav } = {}) {
-  await update(ctx, { id, fav: !!fav });
+  await updateOne(ctx, { id, fav: !!fav });
   return { message: fav ? tr(ctx, "收藏了，设备和手机同步后会缓存下来") : tr(ctx, "取消收藏了") };
 }

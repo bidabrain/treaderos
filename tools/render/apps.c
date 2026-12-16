@@ -1046,7 +1046,7 @@ static int showcase(void) {
     tap_xy(40, 50);
 
     open_app("library.todo");
-    tap(1);
+    tap(2);
     if (pinyin_ime_ready() || tos_ui_kbd_active()) {
         type_keys("yuedu");
         shot("showcase_pinyin");
@@ -1759,16 +1759,18 @@ int main(int argc, char** argv) {
     check("no file escaped its folder", !exists(ROOT "/demo.path/escape.js") && !exists(ROOT "/escape.js"));
 
     // 从卡上运行，数据存进 Apps/<id>/data。/ Run from the card; data goes to Apps/<id>/data.
+    // 待办的底栏“删除已完成”排在正文前面，占 1 号：输入框是 2，第一条是 4。/ The to-do dock button comes before the body
+    // and takes handler 1: the input is 2, the first item 4.
     open_app("library.todo");
     check("to-do runs from the card", on("library.todo"));
-    tap(3);   // 勾选第一条 / Check the first item
+    tap(4);   // 勾选第一条 / Check the first item
     shot("todo_from_card");
     check("to-do data stored in Apps/library.todo/data", exists(ROOT "/library.todo/data/store.json"));
 
     // 键盘：点输入框打开；有拼音词库就打“nihao”选第一个候选，再空格上屏“shu”，确定后应用收到文字；没有词库是英文键盘。
     // Keyboard: tapping the input opens it; with the pinyin lexicon type "nihao", pick the first candidate, commit "shu"
     // with space, and Go hands the text to the app; without the lexicon it is the English keyboard.
-    tap(1);
+    tap(2);
     check("tapping the input opens the keyboard", tos_ui_kbd_active());
     shot("kbd_open");
     const bool ime = pinyin_ime_ready();
@@ -1824,7 +1826,7 @@ int main(int argc, char** argv) {
         tos_ui_kbd_cancel();
     }
     shot("todo_after_kbd");
-    tap(1);
+    tap(2);
     type_keys("xy");
     tos_ui_kbd_cancel();
     check("cancel closes without adding", !tos_ui_kbd_active()
@@ -1840,7 +1842,7 @@ int main(int argc, char** argv) {
     check("upgrade starts a trial", exists(ROOT "/library.todo/code/trial"));
     check("upgrade keeps the app data", exists(ROOT "/library.todo/data/store.json"));
     open_app("library.todo");
-    tap(1);   // 新增：正常退出算通过试用 / Add; leaving normally passes the trial
+    tap(2);   // 新增：正常退出算通过试用 / Add; leaving normally passes the trial
     tos_js_event((tos_event_t){TOS_H_BACK, 0});
     pump();
     check("leaving normally ends the trial", !exists(ROOT "/library.todo/code/trial"));
@@ -2129,14 +2131,15 @@ int main(int argc, char** argv) {
     settle_net();
     shot("tomato_offline");
     check("an offline update check keeps the app running", on("tomato.books"));
-    // 书城离线：给出错误和“重新打开书城”，返回回到书架。/ The store offline: an error and a retry button; back
-    // returns to the shelf.
+    // 书城离线：给出错误和底栏的“重新打开”（以前是正文里的“重新打开书城”，按应用指南挪进了底栏），返回回到书架。
+    // The store offline: an error and the dock's "重新打开" (formerly a "重新打开书城" button in the body, moved into the
+    // dock per the app guide); back returns to the shelf.
     tap_text("书城");
     settle_net();
     shot("tomato_store_offline");
     {
         int x, y;
-        check("an offline store offers a retry", on("tomato.books") && tos_ui_find_text("重新打开书城", &x, &y));
+        check("an offline store offers a retry", on("tomato.books") && tos_ui_find_text("重新打开", &x, &y));
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         check("back from the store returns to the shelf", tos_ui_find_text("检查更新", &x, &y));
@@ -2415,9 +2418,11 @@ int main(int argc, char** argv) {
         tap_text("书城");
         settle_net();
         shot("jjwxc_store_offline");
-        check("an offline store offers a retry", on("jjwxc.books") && tos_ui_find_text("重新打开书城", &x, &y));
+        // 重试按钮在底栏，叫“重新打开”（以前是正文里的“重新打开书城”）。/ The retry button is in the dock, named
+        // "重新打开" (formerly "重新打开书城" in the body).
+        check("an offline store offers a retry", on("jjwxc.books") && tos_ui_find_text("重新打开", &x, &y));
         g_net_answer = jjwxc_host;
-        tap_text("重新打开书城");
+        tap_text("重新打开");
         settle_net();
         shot("jjwxc_store");
         check("the store shows its lists", tos_ui_find_text("今日限免", &x, &y) && tos_ui_find_text("百合", &x, &y));
@@ -2698,9 +2703,10 @@ int main(int argc, char** argv) {
         pump();
         check("back from the details returns to the shelf, still managing", find_any("管理完了"));
         tap_text("管理完了");
-        // 在线书架：同步微信读书书架，封面网格，登录是可选的。/ The online shelf: sync, a cover grid, optional sign-in.
+        // 在线书架：同步微信读书书架，封面网格，登录是可选的。同步按钮在底栏，提示跟着说“点下面的‘同步’”。/ The
+        // online shelf: sync, a cover grid, optional sign-in. Sync is a dock button, so the hint points down at it.
         tap_text("在线书架");
-        check("the online shelf asks for a sync first", tos_ui_has_text("点右上角刷新同步微信读书书架。要扫码登录，或者在宿主面板里微读的设置填微信读书 API Key。"));
+        check("the online shelf asks for a sync first", tos_ui_has_text("点下面的“同步”取微信读书书架。要扫码登录，或者在宿主面板里微读的设置填微信读书 API Key。"));
         tap_text("同步");
         for (int k = 0; k < 4; k++) settle_net();
         shot("wrweb_online");
@@ -3057,6 +3063,9 @@ int main(int argc, char** argv) {
     {
         static uint8_t px[684 * 1216];
         int fw = 0, fh = 0, dark = 0;
+        // 离线地图（卡上的 .tfrm）要固件 0.0.18 起，老固件上应用不让离线保存。/ Offline maps (.tfrm on the card)
+        // need firmware 0.0.18+; on older firmware the app refuses to save offline.
+        tos_js_set_info("0.0.18", "");
         put_inbox("tools.map-current.tpk");
         launcher();
         g_net_answer = map_host;
@@ -3064,8 +3073,8 @@ int main(int argc, char** argv) {
         settle_net();
         shot("map_home");
         check("the map app opens empty", on("tools.map") && tos_ui_has_text("地图数据 © OpenStreetMap 贡献者"));
-        // 宿主面板上加、删的收藏，点右上角刷新就跟上。/ Favourites added or removed in the host panel show up after
-        // the refresh button at the top right.
+        // 宿主面板上加、删的收藏，点底栏的刷新就跟上。/ Favourites added or removed in the host panel show up after
+        // the refresh button in the dock.
         s_map_fav = 1;
         tap_text("刷新");
         settle_net();
@@ -3185,13 +3194,17 @@ int main(int argc, char** argv) {
         tap_text("管理");
         pump();
         check("manage marks rows for deletion", tos_ui_has_text("点一个删掉"));
-        // 收藏和离线地图同名：第一下删掉收藏（宿主上），第二下删掉离线地图（卡上的文件）。/ The favourite and the
-        // offline map share a name: the first tap removes the favourite (on the host), the second the offline map (the
-        // files on the card).
+        // 收藏和离线地图同名：第一下删掉收藏（宿主上），第二下删掉离线地图（卡上的文件）。每次删之前先弹确认框，点框里的
+        // “删除”才删。/ The favourite and the offline map share a name: the first tap removes the favourite (on the
+        // host), the second the offline map (the files on the card). Each asks first; "删除" in the dialog deletes.
         tap_text("北京南站");
+        check("deleting a favourite asks first", tos_ui_has_dialog() && s_map_fav);
+        tap_text("删除");
         settle_net();
         check("deleting the favourite goes to the host", !s_map_fav);
         tap_text("北京南站");
+        check("deleting an offline map asks first", tos_ui_has_dialog());
+        tap_text("删除");
         settle_net();
         check("deleting the offline map removes its files", count_files(ROOT "/tools.map/data/off") == 0 && !tos_ui_has_text("离线地图"));
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
@@ -3310,6 +3323,7 @@ int main(int argc, char** argv) {
         }
         launcher();
         g_net_answer = NULL;
+        tos_js_set_info("0.0.10", "");
     }
     // PDF 阅读：宿主上的列表、上传页（二维码和网址）、打开一本（下 4 屏到卡上，从第一屏开始）、翻页和屏下键、工具条
     // 里的目录跳页、退出后列表记着读到哪、没联网时只列卡上的并照样能读、只删卡上的、三档显示大小列表都点得到。
@@ -3719,6 +3733,12 @@ int main(int argc, char** argv) {
         tos_js_event(ev);
         pump();
         shot("board_one");
+        check("the stone shows", tos_ui_has_text("第 2 手 · 白方走"));
+        // 第一手让底栏的“清空”从灰变亮，底栏也要刷，所以量第二手。/ The first move enables the dock's "清空", so the
+        // dock repaints too; measure the second move instead.
+        tos_ui_press(cx + 4 * 64 + 20, cy + 4 * 64 + 30);
+        tos_js_event(tos_ui_release(true, &o));
+        pump();
         printf("      board tap -> %dx%d+%d+%d, %d more\n", s_last_commit.area.width, s_last_commit.area.height,
                s_last_commit.area.x, s_last_commit.area.y, s_last_commit.more_n);
         // 只刷那一格和下面那行字，分开刷、不刷中间。/ Only that square and the status line, separately, not the space
@@ -3729,13 +3749,13 @@ int main(int argc, char** argv) {
             check("a move refreshes only what changed",
                   s_last_commit.mode == TOS_REFRESH_GL16 && s_last_commit.more_n >= 1 && total < 64 * 64 * 2 + 300 * 50);
         }
-        check("the stone shows", tos_ui_has_text("第 2 手 · 白方走"));
-        tos_ui_press(cx + 4 * 64 + 20, cy + 4 * 64 + 30);
-        tos_js_event(tos_ui_release(true, &o));
-        pump();
         shot("board_two");
         tap_text("撤销");
         check("undo takes back the last move", tos_ui_has_text("第 2 手"));
+        // 清空先弹确认框，点框里的“清空”才清（框是模态的，第二下只会点到框里的按钮）。/ Clear asks first; the
+        // dialog's "清空" clears (the dialog is modal, so the second tap can only hit its button).
+        tap_text("清空");
+        check("clear asks first", tos_ui_has_dialog() && tos_ui_has_text("第 2 手"));
         tap_text("清空");
         check("clear empties the board", tos_ui_has_text("第 1 手"));
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
@@ -4083,7 +4103,8 @@ int main(int argc, char** argv) {
         settle_net();
         check("the QR code is shown", tos_ui_find_text("换一个二维码", &x1, &y1));
         shot("comics_upload_qr");
-        tap_text("查看宿主上做好的漫画");
+        // “查看宿主上做好的漫画”挪进底栏，改叫“查看宿主”。/ "查看宿主上做好的漫画" moved into the dock as "查看宿主".
+        tap_text("查看宿主");
         settle_net();
         check("comics on the host are listed", tos_ui_find_text("做好的本子", &x1, &y1));
         shot("comics_upload_jobs");
@@ -4091,7 +4112,7 @@ int main(int argc, char** argv) {
         settle_net();
         settle_net();
         shot("comics_upload_failed");
-        check("a failed download keeps the app running", on("library.comics") && tos_ui_find_text("查看宿主上做好的漫画", &x1, &y1));
+        check("a failed download keeps the app running", on("library.comics") && tos_ui_find_text("查看宿主", &x1, &y1));
         g_net_answer = NULL;
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();

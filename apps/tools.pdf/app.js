@@ -30,7 +30,14 @@ const N_ = (s) => s;
 
 const AUTO_KEEP = 5;                          // 自动留在卡上几本 / Books kept on the card automatically
 const MODES = [N_("整页"), N_("按屏宽"), N_("双栏")];
-const caps = typeof ui.frameCaps === "function" ? ui.frameCaps() : null;
+// 一屏一屏是卡上的 .tfrm：0.0.16、0.0.17 读一屏要一整块 512 KB，几乎每屏都打不开，当作不能看。/ Screens are .tfrm
+// files on the card: 0.0.16 and 0.0.17 need a whole 512 KB block per screen and fail almost every time, so treat them
+// as unable to read.
+const fwOk = (() => {
+  const v = String((os.info() || {}).version || "0").split(".").map(Number);
+  return v[0] > 0 || v[1] > 0 || (v[2] || 0) >= 18;
+})();
+const caps = fwOk && typeof ui.frameCaps === "function" ? ui.frameCaps() : null;
 // 屏幕大小：frame 能占的宽高，下面留 80 给页码那一行。/ Screen size: the frame's room, with 80 left below for the
 // page-number line.
 const FW = caps ? caps.maxWidth : 0, FH = caps ? caps.maxHeight - 80 : 0;
@@ -428,7 +435,7 @@ function mainPage() {
       ids.add(d.id);
       body.push(docRow(d));
     }
-    if (!list.items.length && !busy) body.push({ type: "text", text: t("宿主上还没有 PDF。点右上角“上传”，用手机扫码或电脑浏览器打开网址传上去。") });
+    if (!list.items.length && !busy) body.push({ type: "text", text: t("宿主上还没有 PDF。点下面的“上传”，用手机扫码或电脑浏览器打开网址传上去。") });
   }
   // 卡上有、宿主列表里没有的（离线，或宿主上删了）。/ On the card but not in the host's list (offline, or deleted on
   // the host).
@@ -445,9 +452,9 @@ function mainPage() {
     title: t("PDF 阅读"),
     back: true,
     body,
-    actions: [
-      { text: t("上传"), icon: "plus", onTap: showUpload },
+    dock: [
       { text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: loadList },
+      { text: t("上传"), icon: "plus", onTap: showUpload },
     ],
   }, { keepPage: "main" });
 }
@@ -476,7 +483,8 @@ function prepPage() {
 function readPage() {
   const r = reader;
   const pages = r.d.pages || r.pageStart.length;
-  const line = pageLabel(r, pages) + (r.done && countShots(r.have) >= r.n ? "" : t("（已下 {n} 屏）", { n: countShots(r.have) }));
+  const label = pageLabel(r, pages);
+  const line = r.done && countShots(r.have) >= r.n ? label : t("{page}（已下 {n} 屏）", { page: label, n: countShots(r.have) });
   ui.render({
     fullscreen: true,
     body: [

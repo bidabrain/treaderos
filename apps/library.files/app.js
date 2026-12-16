@@ -20,6 +20,21 @@ const VIEW = /\.(txt|epub|cbz|zip|jpe?g|png)$/i;
 // (the end of the file) first, at most 300 lines. For example TreaderOS/crash.log.
 const PLAIN = /\.(log|json|csv|md|ini|cfg|conf)$/i;
 const PLAIN_LINES = 300;
+// 长正文合成几块 text：一页最多 32 块（0.0.36 以前 16 块），多的不画，一段一块会把后面吞掉。/ Long text joined into a
+// few text blocks: a page draws at most 32 (16 before 0.0.36), so one block per paragraph would drop the rest.
+function chunks(parts, sep = "\n\n", max = 3000) {
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > max) {
+      out.push(cur);
+      cur = "";
+    }
+    cur = cur ? cur + sep + p : p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 let viewing = null;    // 正在看的纯文本 {name, lines, total} / The plain text being viewed
 let dir = "";          // 当前目录，相对卡根，"" 是根 / Current folder relative to the card root, "" for the root
 let entries = [];
@@ -75,8 +90,18 @@ function go(d) {
   draw();
 }
 
+// fs.readText 最多读 256 KB，更大的先看大小、说清是太大。/ fs.readText reads at most 256 KB; bigger files are caught by
+// their size first and called too big.
+const PLAIN_MAX = 256 * 1024;
+
 function openPlain(e) {
-  const text = fs.readText(card(join(dir, e.name)));
+  const path = card(join(dir, e.name));
+  const st = fs.stat(path);
+  if (st && st.size > PLAIN_MAX) {
+    note = t("“{name}”有 {size}，超过 256 KB，太大了打不开", { name: e.name, size: size(st.size) });
+    return draw();
+  }
+  const text = fs.readText(path);
   if (text == null) {
     note = t("打不开：{error}", { error: t("读不了这个文件") });
     return draw();
@@ -143,7 +168,7 @@ async function remove(e) {
 function plainPage() {
   const body = [{ type: "section", text: t("共 {n} 行，最新的在上面", { n: viewing.total }) }];
   if (!viewing.lines.length) body.push({ type: "text", text: t("这个文件是空的。") });
-  for (const l of viewing.lines) body.push({ type: "text", text: l });
+  for (const l of chunks(viewing.lines, "\n")) body.push({ type: "text", text: l });
   ui.render({ title: viewing.name, back: true, body });
 }
 

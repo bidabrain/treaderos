@@ -49,8 +49,31 @@ function setAccount(a) {
   storage.set("account", account);
 }
 
+// 0.0.25 以前的固件整条卡上路径最多 160 字节（之后约 400）：只在老固件上把名字按字节截短，新固件上的名字照旧，已经下好的
+// 文件对得上。/ Firmware before 0.0.25 allows 160 bytes for a whole card path (about 400 after): only there are names cut
+// by bytes, so names on newer firmware stay as before and match files already downloaded.
+const shortPaths = (() => {
+  const v = String((os.info() || {}).version || "0").split(".").map(Number);
+  return !(v[0] > 0 || v[1] > 0 || (v[2] || 0) >= 25);
+})();
+function cutBytes(s, max) {
+  let out = "", n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    const b = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    if (n + b > max) break;
+    out += ch;
+    n += b;
+  }
+  return out;
+}
+
 function safeName(title, suffix) {
-  const t = String(title).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim().slice(0, 60) || "book";
+  // 去掉开头的点：点开头的文件书架看不到。/ Drop leading dots: files starting with a dot are hidden from the shelf.
+  let t = String(title).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+/, "").trim().slice(0, 60) || "book";
+  // 老固件：最长的是封面 /sdcard/books/.covers/<名字>.txt.jpg，要放进 160 字节。/ Old firmware: the longest path is the
+  // cover, /sdcard/books/.covers/<name>.txt.jpg, which must fit in 160 bytes.
+  if (shortPaths) t = cutBytes(t, 129 - suffix.length).trim() || "book";
   return t + suffix + ".txt";
 }
 
@@ -187,24 +210,37 @@ function enqueue(id, fresh) {
   draw();
 }
 
+const UPDATE_BATCH = 10;
+
 async function checkUpdates() {
   const ids = books.filter((b) => b.file).map((b) => b.bookId);
   if (!ids.length) {
     note = "书架上还没有下好的书";
     return draw();
   }
-  busy = "正在检查更新…";
   note = "";
-  draw();
-  try {
-    const r = await remote.call("updates", { ids });
-    for (const b of books) if (r.totals[b.bookId]) b.remote = r.totals[b.bookId];
-    save();
-    const n = books.filter((b) => b.file && (b.remote || 0) > (b.chapters || 0)).length;
-    note = n ? n + " 本有更新" : "都是最新的";
-  } catch (e) {
-    note = "检查更新失败：" + e.message;
+  // 一次只问 UPDATE_BATCH 本：宿主一本一个请求、中间等一秒，整架一次问会超过 remote.call 约 60 秒的上限。没查到的
+  // 本数照实说，不说“都是最新的”。/ Ask about UPDATE_BATCH books per call: the host makes one request per book a second
+  // apart, so a whole shelf in one call would pass remote.call's limit of about 60 s. Books not checked are reported.
+  let missed = 0, error = "";
+  for (let i = 0; i < ids.length; i += UPDATE_BATCH) {
+    const part = ids.slice(i, i + UPDATE_BATCH);
+    busy = "正在检查更新（" + i + "/" + ids.length + "）";
+    draw();
+    try {
+      const r = await remote.call("updates", { ids: part });
+      for (const b of books) if (r.totals[b.bookId]) b.remote = r.totals[b.bookId];
+      missed += part.filter((id) => !r.totals[id]).length;
+      save();
+    } catch (e) {
+      error = e.message;
+      missed += ids.length - i;
+      break;
+    }
   }
+  const n = books.filter((b) => b.file && (b.remote || 0) > (b.chapters || 0)).length;
+  note = n ? n + " 本有更新" : missed ? "" : "都是最新的";
+  if (missed) note += (note ? "；" : "") + missed + " 本没查到" + (error ? "：" + error : "，过一会儿再试");
   busy = "";
   draw();
 }
@@ -422,9 +458,9 @@ function shelfPage() {
     body,
     dialog,
     dock: [
+      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       { text: "书城", icon: "store", onTap: openStore },
       { text: "搜索", icon: "search", onTap: doSearch },
-      { text: working ? "下载中" : "检查更新", icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       viewButton(),
       { text: manage ? "管理完了" : "管理书架", icon: manage ? "check" : "gear", onTap() { manage = !manage; draw(); } },
     ],
@@ -495,13 +531,14 @@ function storePage() {
       body.push({ type: "tabs", items: list.map((c) => c.name), value: -1, onChange(i) { openCategory(list[i]); } });
     }
   } else if (!busy) {
-    body.push({ type: "button", text: "重新打开书城", onTap() { cats = null; openStore(); } });
+    body.push({ type: "text", text: "书城没打开。点下面的“重新打开”再试一次。" });
   }
   ui.render({
     title: "书城",
     back: true,
     body,
     dock: [
+      { text: "重新打开", icon: "refresh", disabled: !!busy, onTap() { if (busy) return; cats = null; openStore(); } },
       { text: "搜索", icon: "search", onTap: doSearch },
       { text: "书架", icon: "book", onTap() { page = "shelf"; note = ""; draw(); } },
     ],
@@ -571,15 +608,15 @@ function bookPage() {
     { type: "row", text: "文件", value: b.file ? "books/" + b.file : "—" },
   ];
   if (note) body.push({ type: "text", text: note });
+  const queued = queue.some((q) => q.bookId === b.bookId);
+  const download = () => { enqueue(b.bookId, true); page = "shelf"; draw(); };
   if (b.file) body.push({ type: "button", text: "阅读" + (b.pos ? "（" + b.pos.pct + "%）" : ""), primary: true, onTap() { openBook(b); } });
-  body.push({
-    type: "button",
-    text: b.file ? "重新下载 / 下载更新" : "下载",
-    disabled: queue.some((q) => q.bookId === b.bookId),
-    onTap() { enqueue(b.bookId, true); page = "shelf"; draw(); },
-  });
-  body.push({ type: "button", text: "看详情", onTap() { showDetail({ bookId: b.bookId, title: b.title, author: b.author, thumb: b.thumb || "" }, "book"); } });
-  body.push({ type: "button", text: "从书架删除", onTap() { confirmDelete = true; draw(); } });
+  else body.push({ type: "button", text: queued ? "等待下载" : "下载", primary: true, disabled: queued, onTap: download });
+  // 其余操作在底栏。/ The other actions are in the dock.
+  const dock = [];
+  if (b.file) dock.push({ text: "重新下载", icon: "download", disabled: queued, onTap() { if (!queued) download(); } });
+  dock.push({ text: "看详情", icon: "info", onTap() { showDetail({ bookId: b.bookId, title: b.title, author: b.author, thumb: b.thumb || "" }, "book"); } });
+  dock.push({ text: "删除", icon: "trash", onTap() { confirmDelete = true; draw(); } });
   const dialog = confirmDelete && {
     title: "删除《" + b.title + "》？",
     text: "从书架上拿掉，同时删除卡上的文件。",
@@ -603,7 +640,7 @@ function bookPage() {
       },
     ],
   };
-  ui.render({ title: b.title, back: true, body, dialog });
+  ui.render({ title: b.title, back: true, body, dialog, dock });
 }
 
 function draw() {
@@ -625,6 +662,7 @@ app.onBack(() => {
     page = "shelf";
     login = null;
   } else if (page !== "shelf") page = "shelf";
+  else if (manage) manage = false; // 先退出管理 / Leave manage mode first
   else return app.exit();
   note = "";
   draw();

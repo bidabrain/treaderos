@@ -12,14 +12,29 @@ const W = 640;
 const PIECE_H = 960;
 const RES = /!\[([^\]]*)\]\(:\/([0-9a-f]{32})\)/g;
 
+// 自己写的字：server.js 用 tr() 按调用方的语言翻好传进来（words），没传就是下面的中文。/ Our own text: server.js
+// passes it translated to the caller's language with tr() (words); without it, the Chinese below.
+const fill = (s, a) => s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k])));
+const ZH = {
+  pic: "[图]",
+  attach: (name) => fill("[附件：{name}]", { name }),
+  file: "[附件]",
+  picMissing: "[图没取到]",
+  morePics: (n) => fill("[还有 {n} 张图没放进来，请在 Joplin 里查看]", { n }),
+  untitled: "（无标题）",
+  note: "笔记",
+  locale: "zh-CN",
+};
+
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 // 一行里的行内标记去掉，留文字。/ Strip inline marks from a line, keeping the text.
-function inline(s) {
+function inline(s, w = ZH) {
+  const pic = w.pic;
   return String(s)
-    .replace(RES, "[图]")
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "[图]")
-    .replace(/\[([^\]]*)\]\(:\/[0-9a-f]{32}\)/g, "[附件：$1]")
+    .replace(RES, () => pic)
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, () => pic)
+    .replace(/\[([^\]]*)\]\(:\/[0-9a-f]{32}\)/g, (m, name) => w.attach(name))
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/<[^>]+>/g, "")
     .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
@@ -46,7 +61,8 @@ function lineKind(raw) {
 
 // 纯文字段落：每行一段，空行、分隔线不要，代码块原样。/ Plain paragraphs: one per line, blanks and rules dropped, code
 // blocks as written.
-export function plainParagraphs(md) {
+export function plainParagraphs(md, words) {
+  const w = { ...ZH, ...words };
   const out = [];
   let code = false;
   for (const raw of String(md || "").split(/\r?\n/)) {
@@ -60,7 +76,7 @@ export function plainParagraphs(md) {
     }
     const l = lineKind(raw);
     if (l.k === "hr" || l.k === "skip") continue;
-    const t = inline(l.t || "");
+    const t = inline(l.t || "", w);
     if (!t) continue;
     out.push(l.k === "q" ? "「" + t + "」" : t);
   }
@@ -89,14 +105,15 @@ function page(title, body) {
 
 // 做成 EPUB。get(资源 id) 给附件的字节，mime(资源 id) 给类型；最多放 maxImages 张图。/ Build the EPUB. get(resource
 // id) gives an attachment's bytes and mime(resource id) its type; at most maxImages pictures.
-export async function buildNote(ctx, d, { get, mime, maxImages = 40 }) {
+export async function buildNote(ctx, d, { get, mime, maxImages = 40, words }) {
+  const w = { ...ZH, ...words };
   const files = [];
   let n = 0, left = 0;
-  let body = "<h1>" + esc(d.title || "（无标题）") + "</h1>\n";
-  if (d.updated) body += "<p>" + esc(new Date(d.updated).toLocaleString("zh-CN")) + "</p>\n";
+  let body = "<h1>" + esc(d.title || w.untitled) + "</h1>\n";
+  if (d.updated) body += "<p>" + esc(new Date(d.updated).toLocaleString(w.locale)) + "</p>\n";
   let code = false, codeBuf = [];
   const picture = async (rid) => {
-    if (!/^image\//.test(mime(rid) || "image/")) return "<p>[附件]</p>\n";
+    if (!/^image\//.test(mime(rid) || "image/")) return "<p>" + esc(w.file) + "</p>\n";
     if (n >= maxImages) {
       left++;
       return "";
@@ -105,7 +122,7 @@ export async function buildNote(ctx, d, { get, mime, maxImages = 40 }) {
     try {
       parts = await pieces(ctx, await get(rid));
     } catch {}
-    if (!parts.length) return "<p>[图没取到]</p>\n";
+    if (!parts.length) return "<p>" + esc(w.picMissing) + "</p>\n";
     return parts
       .map((jpg) => {
         const name = "i/" + String(++n).padStart(3, "0") + ".jpg";
@@ -145,7 +162,7 @@ export async function buildNote(ctx, d, { get, mime, maxImages = 40 }) {
         continue;
       }
       if (l.k === "skip") continue;
-      const t = inline(l.t || "");
+      const t = inline(l.t || "", w);
       if (!t) continue;
       if (l.k === "h") body += "<h" + Math.min(3, l.level + 1) + ">" + esc(t) + "</h" + Math.min(3, l.level + 1) + ">\n";
       else if (l.k === "q") body += "<blockquote><p>" + esc(t) + "</p></blockquote>\n";
@@ -153,7 +170,7 @@ export async function buildNote(ctx, d, { get, mime, maxImages = 40 }) {
     }
   }
   if (code && codeBuf.length) body += "<pre>" + esc(codeBuf.join("\n")) + "</pre>\n";
-  if (left) body += "<p>[还有 " + left + " 张图没放进来，请在 Joplin 里查看]</p>\n";
+  if (left) body += "<p>" + esc(w.morePics(left)) + "</p>\n";
 
   const id = "joplin-" + d.id;
   const opf =
@@ -166,7 +183,7 @@ export async function buildNote(ctx, d, { get, mime, maxImages = 40 }) {
   const ncx =
     '<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="' +
     esc(id) + '"/></head><docTitle><text>' + esc(d.title) + '</text></docTitle><navMap><navPoint id="n0" playOrder="1"><navLabel><text>' +
-    esc(d.title || "笔记") + '</text></navLabel><content src="c1.xhtml"/></navPoint></navMap></ncx>\n';
+    esc(d.title || w.note) + '</text></navLabel><content src="c1.xhtml"/></navPoint></navMap></ncx>\n';
   const container =
     '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>' +
     '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>\n';

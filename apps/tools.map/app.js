@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // 地图（设备部分）：搜地点、查路线、看地图、收藏、离线保存。设备没有 GPS，也不导航：在这里查一个地方，看它在哪、周围
 // 有什么，或者查两个地方之间怎么走（步行、骑车、开车，宿主用 OSRM 查，地图上画出路线，另有逐段说明）。
-// - 首页：收藏（存在宿主上，这里留一份名单）、离线地图（存在卡上，可以删）、最近看过；底栏是搜索、地图、管理。
+// - 首页：收藏（存在宿主上，这里留一份名单）、离线地图（存在卡上，可以删）、最近看过；底栏是刷新、搜索、地图、管理。
 // - 搜索：有搜索历史时先到搜地点页，点最近搜过的词直接搜，或者开系统键盘输入新的；宿主去 OpenStreetMap 查，结果按
 //   离现在看着的位置远近标出距离。
 // - 地图：整屏远程画面（宿主画好的 TFRM 帧）。点一下把那里挪到中间，长按问“这是哪里”；画面里画着回到地点、放大、
@@ -13,7 +13,7 @@
 // GPS and does not navigate: look a place up to see where it is and what is around it, or how to get between two places
 // (walking, cycling or driving, found by the host with OSRM, drawn on the map, with step-by-step directions).
 // - Home: favourites (kept on the host, with a copy of the list here), offline maps (on the card, deletable) and
-//   recently viewed places; the dock has search, map and manage.
+//   recently viewed places; the dock has refresh, search, map and manage.
 // - Search: with history, a search page lists recent queries to run with one tap or opens the system keyboard for a
 //   new one; the host looks it up on OpenStreetMap and results show how far they are from where the map is looking.
 // - Map: a full-screen remote frame (TFRM screens drawn by the host). A tap moves that spot to the middle, a long press
@@ -30,6 +30,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* ---- 屏幕和坐标 / Screen and coordinates ---- */
 
 const caps = typeof ui.frameCaps === "function" ? ui.frameCaps() : { maxWidth: 684, maxHeight: 1216 };
+// 卡上的 .tfrm（离线保存、最近看过）要固件 0.0.18 起才读得稳：0.0.16、0.0.17 读一屏要一整块 512 KB，常常打不开。/
+// Card .tfrm files (offline saves, recent screens) need firmware 0.0.18+: 0.0.16 and 0.0.17 need a whole 512 KB
+// block per screen and often fail.
+const cardFrames = (() => {
+  const v = String((os.info() || {}).version || "0").split(".").map(Number);
+  return v[0] > 0 || v[1] > 0 || (v[2] || 0) >= 18;
+})();
 const pct = os.display && os.display.scale ? os.display.scale() : 100;
 const S = (v) => Math.floor((v * pct + 50) / 100); // 和系统一样按显示大小放大 / Scaled like the system does
 // 地图占满屏宽；高度是整屏减去底栏和下面一行说明。/ The map spans the screen width; its height is the screen less the
@@ -298,9 +305,9 @@ async function refresh() {
   inflight = false;
   if (failed) {
     // 没联网：先找离线保存，再找最近看过的这一屏。/ Offline: an offline save first, then a recent screen.
-    const hit = offlineAt(want.lat, want.lon, want.z);
+    const hit = cardFrames && offlineAt(want.lat, want.lon, want.z);
     if (hit && page === "map") return openOff(hit, t("没联网，改看离线保存的地图"), from);
-    const r = recentAt(want, here.pin);
+    const r = cardFrames && recentAt(want, here.pin);
     if (r) {
       src = recentPath(r);
       offline1 = true;
@@ -406,9 +413,9 @@ function mark(spot) {
 /* ---- 收藏（在宿主上）/ Favourites (on the host) ---- */
 
 // 收藏名单在宿主上，宿主面板也能改，设备拿不到通知，所以这几时候去拉：打开应用、回到首页、停在首页时每分钟、
-// 点首页右上角的刷新。名单没变不重画。
+// 点首页底栏的刷新。名单没变不重画。
 // The favourites live on the host and the panel can change them without telling the device, so the list is fetched
-// on opening, on returning home, every minute while home is showing and from the refresh button at the top right.
+// on opening, on returning home, every minute while home is showing and from the refresh button in the home dock.
 // Nothing is redrawn when the list did not change.
 const FAV_POLL_MS = 60000;
 let favTimer = null;
@@ -471,6 +478,10 @@ async function setFav(p, on) {
 // along it, levels and count chosen by the host).
 async function saveOffline() {
   if (saving || offline1) return;
+  if (!cardFrames) {
+    note = t("离线地图要固件 0.0.18 或更新的版本");
+    return draw();
+  }
   const onRoute = !!(here.route && rt && rt.id === here.route);
   const levels = onRoute ? [rt.z] : here.z < ZMAX ? [here.z, here.z + 1] : [here.z];
   const at = onRoute ? { lat: rt.lat, lon: rt.lon, z: rt.z } : { lat: here.lat, lon: here.lon, z: here.z };
@@ -535,6 +546,10 @@ async function saveOffline() {
 /* ---- 离线地图页 / The offline map page ---- */
 
 function openOff(hit, msg, back) {
+  if (!cardFrames) {
+    note = t("离线地图要固件 0.0.18 或更新的版本");
+    return draw();
+  }
   offv = { e: hit.e, z: hit.z, i: hit.i, j: hit.j };
   cardShown = true;
   from = back || page;
@@ -642,6 +657,19 @@ async function runSearch(q) {
   draw();
 }
 
+// 删东西前先问一句。/ Ask before deleting anything.
+function askDelete(title, text, run) {
+  dialog = {
+    title,
+    text,
+    buttons: [
+      { text: t("取消"), onTap() { dialog = null; draw(); } },
+      { text: t("删除"), primary: true, onTap() { dialog = null; run(); } },
+    ],
+  };
+  draw();
+}
+
 function findPage() {
   const body = [
     { type: "row", text: t("输入要找的地方"), icon: "search", onTap: typeSearch },
@@ -651,11 +679,17 @@ function findPage() {
     body.push({ type: "section", text: t("最近搜过") });
     for (const q of qhist) body.push({ type: "row", text: q, chevron: true, onTap() { runSearch(q); } });
   }
+  const clear = () => askDelete(t("清空搜索记录？"), t("最近搜过的 {n} 条都会删掉。", { n: qhist.length }), () => {
+    qhist = [];
+    storage.set("qhist", qhist);
+    draw();
+  });
   ui.render({
     title: t("搜地点"),
     back: true,
-    actions: [{ text: t("清空"), icon: "trash", disabled: !qhist.length, onTap() { qhist = []; storage.set("qhist", qhist); draw(); } }],
     body,
+    dialog: dialog || undefined,
+    dock: [{ text: t("清空"), icon: "trash", disabled: !qhist.length, onTap: clear }],
   }, { keepPage: "find" });
 }
 
@@ -684,7 +718,7 @@ function fmtTime(sec) {
 }
 
 function routeSummary(r) {
-  return MODE_NAMES[r.mode]() + " " + fmtDist(r.dist) + " · " + fmtTime(r.time);
+  return t("{mode} {dist} · {time}", { mode: MODE_NAMES[r.mode](), dist: fmtDist(r.dist), time: fmtTime(r.time) });
 }
 
 // 打开路线页；从地图来时终点默认是地图上标着的地点。/ Open the route page; from the map the end defaults to the
@@ -862,7 +896,7 @@ function homePage() {
       type: "row", text: f.name, sub: f.sub || undefined,
       value: manage ? t("删除") : off && off.e.done ? t("离线") : "",
       onTap() {
-        if (manage) setFav(f, false);
+        if (manage) askDelete(t("删掉收藏“{name}”？", { name: f.name }), t("宿主上的这条收藏也会删掉，离线地图不动。"), () => setFav(f, false));
         else openMap(f, "home");
       },
     });
@@ -876,7 +910,7 @@ function homePage() {
         value: manage ? t("删除") : "",
         onTap() {
           if (manage) {
-            if (e !== saving) removeOffline(e).then(draw);
+            if (e !== saving) askDelete(t("删掉离线地图“{name}”？", { name: e.name }), t("卡上存的 {mb} 会删掉，要看得联网重新保存。", { mb: fmtMB(e.bytes) }), () => removeOffline(e).then(draw));
           } else openOff({ e, z: e.levels[0], i: 0, j: 0 }, "", "home");
         },
       });
@@ -893,9 +927,10 @@ function homePage() {
   ui.render({
     title: t("地图"),
     back: true,
-    actions: [{ text: t("刷新"), icon: "refresh", disabled: favSyncing, onTap() { syncFavs(true); } }],
     body,
+    dialog: dialog || undefined,
     dock: [
+      { text: t("刷新"), icon: "refresh", disabled: favSyncing, onTap() { syncFavs(true); } },
       { text: t("搜索"), icon: "search", onTap: doSearch },
       { text: t("地图"), icon: "picture", onTap() { openMap(null, "home"); } },
       { text: manage ? t("完成") : t("管理"), icon: manage ? "check" : "trash", disabled: !favs.length && !offline.length && !manage, onTap() { manage = !manage; note = ""; draw(); } },

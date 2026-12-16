@@ -196,17 +196,20 @@ function routeUrl(ctx, mode, a, b) {
 }
 
 // 每一步的说明（OSRM 的 maneuver → 一句话）。/ One step's instruction (an OSRM maneuver as a sentence).
-function turnWord(ctx, mod) {
+// 转弯说明：有路名和没路名各写一整句（各语言语序不同，不拼）。/ Turn instructions: a whole sentence with and without
+// the road name (word order differs between languages, so nothing is joined).
+function turnText(ctx, mod, road) {
+  const v = { road };
   switch (mod) {
-    case "left": return tr(ctx, "左转");
-    case "right": return tr(ctx, "右转");
-    case "slight left": return tr(ctx, "向左前方");
-    case "slight right": return tr(ctx, "向右前方");
-    case "sharp left": return tr(ctx, "向左急转");
-    case "sharp right": return tr(ctx, "向右急转");
-    case "uturn": return tr(ctx, "掉头");
-    case "straight": return tr(ctx, "直行");
-    default: return tr(ctx, "继续走");
+    case "left": return road ? tr(ctx, "左转，进入{road}", v) : tr(ctx, "左转");
+    case "right": return road ? tr(ctx, "右转，进入{road}", v) : tr(ctx, "右转");
+    case "slight left": return road ? tr(ctx, "向左前方，进入{road}", v) : tr(ctx, "向左前方");
+    case "slight right": return road ? tr(ctx, "向右前方，进入{road}", v) : tr(ctx, "向右前方");
+    case "sharp left": return road ? tr(ctx, "向左急转，进入{road}", v) : tr(ctx, "向左急转");
+    case "sharp right": return road ? tr(ctx, "向右急转，进入{road}", v) : tr(ctx, "向右急转");
+    case "uturn": return road ? tr(ctx, "掉头，进入{road}", v) : tr(ctx, "掉头");
+    case "straight": return road ? tr(ctx, "直行，进入{road}", v) : tr(ctx, "直行");
+    default: return road ? tr(ctx, "继续走，进入{road}", v) : tr(ctx, "继续走");
   }
 }
 
@@ -216,11 +219,9 @@ function stepText(ctx, st) {
   if (m.type === "depart") return road ? tr(ctx, "出发，沿{road}走", { road }) : tr(ctx, "出发");
   if (m.type === "arrive") return tr(ctx, "到达终点");
   if (/roundabout|rotary/.test(m.type || "") && m.exit) {
-    const s = tr(ctx, "进环岛，从第 {n} 个出口出去", { n: m.exit });
-    return road ? s + tr(ctx, "，进入{road}", { road }) : s;
+    return road ? tr(ctx, "进环岛，从第 {n} 个出口出去，进入{road}", { n: m.exit, road }) : tr(ctx, "进环岛，从第 {n} 个出口出去", { n: m.exit });
   }
-  const w = turnWord(ctx, m.modifier);
-  return road ? w + tr(ctx, "，进入{road}", { road }) : w;
+  return turnText(ctx, m.modifier, road);
 }
 
 const pt = (p) => (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)) ? { lat: Number(p.lat), lon: wrapLon(Number(p.lon)) } : null);
@@ -529,7 +530,7 @@ export async function panel(ctx) {
   const find = (await ctx.kv.get("panelFind")) || { q: "", items: [] };
   const blocks = [{ type: "section", text: tr(ctx, "收藏的地点（{n}）", { n: list.length }) }];
   if (!list.length) blocks.push({ type: "text", muted: true, text: tr(ctx, "还没有。在设备的地图上点“收藏”，或者在下面搜一个加进来。") });
-  for (const f of list) blocks.push({ type: "row", text: f.name, sub: f.sub || f.lat.toFixed(5) + ", " + f.lon.toFixed(5), buttons: [{ text: tr(ctx, "删除"), danger: true, fn: "removeFav", args: { id: f.id } }] });
+  for (const f of list) blocks.push({ type: "row", text: f.name, sub: f.sub || f.lat.toFixed(5) + ", " + f.lon.toFixed(5), buttons: [{ text: tr(ctx, "删除"), danger: true, fn: "removeFav", args: { id: f.id }, confirm: tr(ctx, "删掉收藏“{name}”？", { name: f.name }) }] });
   blocks.push({ type: "divider" });
   blocks.push({ type: "section", text: tr(ctx, "在电脑上搜地点") });
   blocks.push({ type: "input", key: "q", label: tr(ctx, "地名、地址"), value: find.q });

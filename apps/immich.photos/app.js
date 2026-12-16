@@ -80,6 +80,9 @@ async function more(list, fresh) {
     list.items = all.slice(-KEEP);
     list.page = page;
     list.more = !!r.more;
+    // 连不上宿主时系统给上次存下的列表（remote.cache）。/ Offline, the system answers with the list stored last time
+    // (remote.cache).
+    if (r.$cachedAt) note = t("连不上宿主，显示的是上次取到的列表");
   } catch (e) {
     note = t("没取到：{msg}", { msg: e.message });
   }
@@ -93,7 +96,9 @@ async function loadAlbums(fresh) {
   note = "";
   draw();
   try {
-    albums = (await remote.call("albums", { fresh: !!fresh })).albums || [];
+    const r = await remote.call("albums", { fresh: !!fresh });
+    albums = r.albums || [];
+    if (r.$cachedAt) note = t("连不上宿主，显示的是上次取到的列表");
   } catch (e) {
     note = t("没取到：{msg}", { msg: e.message });
   }
@@ -332,10 +337,9 @@ function mainPage() {
       body.push({ type: "text", text: seg === "favorites" ? t("Immich 里还没有收藏的照片。在 Immich 里点照片上的心形就会出现在这里。") : t("Immich 里还没有照片。") });
     grid(body, list);
   }
-  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
-  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: () => (seg === "albums" ? loadAlbums(true) : more(segList(), true)) }];
-  ui.render({ title: "Immich", back: true, body, actions }, { keepPage: "main-" + seg });
+  // 刷新在底栏（正在刷新时变灰）。/ Refresh is in the dock (grayed while busy).
+  const dock = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap() { if (!busy) seg === "albums" ? loadAlbums(true) : more(segList(), true); } }];
+  ui.render({ title: "Immich", back: true, body, dock }, { keepPage: "main-" + seg });
 }
 
 function albumPage(me) {
@@ -343,8 +347,8 @@ function albumPage(me) {
   head(body);
   if (!me.list.items.length && !busy && !me.list.more) body.push({ type: "text", text: t("这个相册是空的。") });
   grid(body, me.list);
-  const actions = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap: () => more(me.list, true) }];
-  ui.render({ title: me.album.name, back: true, body, actions }, { keepPage: "album-" + me.album.id });
+  const dock = [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap() { if (!busy) more(me.list, true); } }];
+  ui.render({ title: me.album.name, back: true, body, dock }, { keepPage: "album-" + me.album.id });
 }
 
 function draw() {

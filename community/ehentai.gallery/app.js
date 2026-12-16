@@ -155,18 +155,18 @@ async function downloadOne(job) {
       return;
     }
     if (r.state === "quota") throw Object.assign(new Error(r.error || "看图额度用完了"), { quota: true });
-    if (r.state === "failed") throw new Error(r.error || "宿主没说原因");
+    if (r.state === "failed") throw Object.assign(new Error(r.error || "宿主没说原因"), { gallery: true });
     busy = label + "：" + (r.total ? r.done + "/" + r.total + " 页" : "准备中") + "…";
     draw();
     await sleep(4000);
   }
-  throw new Error("等太久了");
+  throw Object.assign(new Error("等太久了"), { gallery: true });
 }
 
 async function work() {
   if (working || paused) return;
   working = true;
-  let done = 0, lastError = "";
+  let done = 0, lastError = "", stopped = "";
   while (queue.length && !paused) {
     const job = queue[0];
     try {
@@ -178,6 +178,15 @@ async function work() {
         paused = e.message + "。明天点“继续下载”。";
         break;
       }
+      // 宿主说这一卷做不成（gallery）才算这部作品的问题；连不上宿主、存卡失败这类先停下，队列原样留着，下次打开接着下
+      // （不然离线打开一次，整个队列就被清空）。/ Only the host saying this volume cannot be made (gallery) counts
+      // against the gallery; an unreachable host or a failed card write stops here and keeps the queue for the next
+      // opening (otherwise opening once offline would empty the whole queue).
+      if (!e.gallery) {
+        stopped = e.message;
+        console.log("download stopped at " + job.gid + "/" + job.vol + ": " + e.message);
+        break;
+      }
       lastError = e.message;
       // 这一卷失败了就跳过这部作品后面的卷，别的接着下。/ A failed volume skips the rest of that gallery; others go on.
       queue = queue.filter((q) => q.gid !== job.gid);
@@ -187,7 +196,7 @@ async function work() {
   }
   working = false;
   busy = "";
-  note = paused ? "" : lastError ? "下好 " + done + " 卷，有作品没下成：" + lastError : done ? "下好 " + done + " 卷" : note;
+  note = paused ? "" : stopped ? "下载先停了，没下完的 " + queue.length + " 卷留着，下次打开接着下：" + stopped : lastError ? "下好 " + done + " 卷，有作品没下成：" + lastError : done ? "下好 " + done + " 卷" : note;
   save();
   draw();
 }
@@ -296,13 +305,6 @@ function mainPage() {
       else draw();
     },
   });
-  body.push({
-    type: "stack",
-    items: [
-      { type: "button", text: "刷新", onTap: () => loadList(false, true) },
-      { type: "button", text: "搜索", onTap: search },
-    ],
-  });
   if (site === "ex" && login && !login.ex) body.push({ type: "text", text: "里站要先登录：宿主面板 › 应用 › E-Hentai › 面板。" });
   head(body);
   const cur = lists[listKey()];
@@ -320,7 +322,16 @@ function mainPage() {
     });
     if (cur.next && !busy) body.push({ type: "button", text: "加载更多", onTap: () => loadList(true, false) });
   }
-  ui.render({ title: site === "ex" ? "ExHentai" : "E-Hentai", back: true, body });
+  // 刷新、搜索放底栏，刷新第一个。/ Refresh and search sit in the dock, refresh first.
+  ui.render({
+    title: site === "ex" ? "ExHentai" : "E-Hentai",
+    back: true,
+    body,
+    dock: [
+      { text: "刷新", icon: "refresh", onTap: () => loadList(false, true) },
+      { text: "搜索", icon: "search", onTap: search },
+    ],
+  });
 }
 
 function detailPage(t) {

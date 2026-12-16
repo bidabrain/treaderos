@@ -4,7 +4,7 @@
 // - 上传：设备调 uploadStart 拿一个一次性上传链接（30 分钟），做成二维码给手机扫；手机传完，宿主调 uploaded 排进队列。
 // - 优化：后台一本一本做。按自然顺序读包里的图（跳过 __MACOSX 和隐藏文件），转灰度、切白边、横的跨页按设置拆成两页
 //   （默认从左往右），每页缩进 684×1216 屏幕；竖长条（条漫）照 WEBTOON 那样在分镜空白处按屏切。做成一个 CBZ。
-// - 取走：设备点“查看宿主上做好的漫画”看列表，下载好调 done，宿主马上删掉那份。
+// - 取走：设备在传漫画页点底栏“查看宿主”看列表，下载好调 done，宿主马上删掉那份。
 // - 清理：传来的原文件做完就删；做好没取走的 24 小时后删；失败的记录 24 小时后删；做好的总共超过上限（默认 2 GB）先删
 //   最旧的。
 // Comics (host half): a phone sends one CBZ to the host, the host reshapes it for e-ink, and the device collects it.
@@ -14,7 +14,7 @@
 //   (__MACOSX and hidden files skipped), grayed, trimmed of white borders, landscape spreads split into two pages per
 //   the setting (left to right by default) and each page fitted to the 684x1216 screen; tall strips (webtoon style)
 //   are cut per screen in the panel gutters as for WEBTOON. The result is one CBZ.
-// - Collecting: the device lists them with "查看宿主上做好的漫画" and calls done after downloading; the host removes
+// - Collecting: the device lists them with "查看宿主" in the upload page's dock and calls done after downloading; the host removes
 //   its copy at once.
 // - Cleanup: the uploaded original goes as soon as it is processed; finished books not collected go after 24 hours;
 //   failed entries after 24 hours; when finished books exceed the cap (2 GB by default) the oldest go first.
@@ -201,7 +201,7 @@ export async function uploaded(ctx, { file, name, size }) {
   jobs.push(job);
   await store(ctx, jobs);
   kick(ctx);
-  return { message: tr(ctx, "传好了，宿主正在优化《{name}》。回到设备上点“查看宿主上做好的漫画”下载", { name: job.name }) };
+  return { message: tr(ctx, "传好了，宿主正在优化《{name}》。回到设备的“传漫画”页，点底栏的“查看宿主”下载", { name: job.name }) };
 }
 
 // 宿主上的漫画：排队、在做、做好、失败。/ Comics on the host: queued, working, ready, failed.

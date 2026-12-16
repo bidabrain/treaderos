@@ -337,7 +337,11 @@ export async function article(ctx, { id, fresh = false } = {}) {
     } catch (e) {
       ctx.warn("文章 " + id + " 没做成：" + String((e && e.stack) || e).slice(0, 300));
       const errs = (await ctx.kv.get("errors")) || {};
-      errs[id] = String(e.message || e).slice(0, 120);
+      // 自己 fail() 抛的是给人看的话；别的（做图、打包出的英文错）换成一句人话再附上原因。/ What fail() throws is
+      // meant for people; anything else (English errors from pictures or packing) becomes a plain sentence with the
+      // reason after it.
+      const msg = String((e && e.message) || e);
+      errs[id] = (e && typeof e.code === "number" ? msg : "宿主做这篇文章时出错（" + msg.slice(0, 80) + "）").slice(0, 120);
       await ctx.kv.set("errors", errs);
     }
   });

@@ -59,9 +59,9 @@ export function screenDim(w, h) {
 }
 export const renderKey = (id, mode, d) => id + "-m" + mode + "-" + d.w + "x" + d.h + "-r" + RENDER_VERSION;
 const shot = (key, i) => "r/" + key + "/" + String(i).padStart(5, "0") + ".tfrm";
-const checkId = (id) => {
+const checkId = (ctx, id) => {
   id = str(id);
-  if (!/^[0-9a-f]{16}$/.test(id)) throw fail("bad id");
+  if (!/^[0-9a-f]{16}$/.test(id)) throw fail(tr(ctx, "这本 PDF 的编号不对。回到列表刷新一下，再重新打开"));
   return id;
 };
 const modeOf = (m) => (MODES.includes(Number(m)) ? Number(m) : 1);
@@ -280,7 +280,7 @@ export async function uploaded(ctx, { file, name } = {}) {
 // Open a book: when drawn, the screen count and where each page starts; otherwise draw in the background and say how
 // far it got (screens already drawn can be fetched).
 export async function open(ctx, { id, mode, w, h } = {}) {
-  id = checkId(id);
+  id = checkId(ctx, id);
   mode = modeOf(mode);
   const d = await findDoc(ctx, id);
   if (d.error) return { state: "failed", error: errText(ctx, d) };
@@ -333,7 +333,7 @@ export async function open(ctx, { id, mode, w, h } = {}) {
 
 // 取第 i 屏：存成 10 分钟的短期 blob 给设备下。/ Screen i, as a ten-minute blob for the device to download.
 export async function screen(ctx, { id, mode, w, h, i = 0 } = {}) {
-  const key = renderKey(checkId(id), modeOf(mode), screenDim(w, h));
+  const key = renderKey(checkId(ctx, id), modeOf(mode), screenDim(w, h));
   let body;
   try {
     body = await ctx.files.read(shot(key, Math.max(0, Math.floor(Number(i) || 0))));
@@ -345,7 +345,7 @@ export async function screen(ctx, { id, mode, w, h, i = 0 } = {}) {
 
 // 记阅读位置：比宿主上的新才算。/ Record the reading position: only a newer one counts.
 export async function pos(ctx, { id, page, t } = {}) {
-  id = checkId(id);
+  id = checkId(ctx, id);
   page = Math.max(0, Math.floor(Number(page) || 0));
   t = Number(t) || Date.now();
   const d = await patchDoc(ctx, id, (x) => {
@@ -356,7 +356,7 @@ export async function pos(ctx, { id, page, t } = {}) {
 
 // 删一本：原始 PDF、各种排好的画面都删。/ Delete a book: the original and every drawn copy.
 export async function remove(ctx, { id } = {}) {
-  id = checkId(id);
+  id = checkId(ctx, id);
   await saveDocs(ctx, (await loadDocs(ctx)).filter((d) => d.id !== id));
   await ctx.files.remove(pdfFile(id)).catch(() => {});
   const idx = await cacheIndex(ctx);
@@ -387,17 +387,19 @@ export async function panel(ctx) {
   for (const d of docs) {
     const sub = [d.pages ? tr(ctx, "{n} 页", { n: d.pages }) : d.error || tr(ctx, "正在读取…"), MBs(d.size)];
     if (d.pos) sub.push(tr(ctx, "读到第 {p} 页", { p: d.pos.page + 1 }));
-    blocks.push({ type: "row", text: d.name, sub: sub.join(" · "), buttons: [{ type: "button", text: tr(ctx, "删除"), danger: true, fn: "panelRemove", args: { id: d.id } }] });
+    blocks.push({ type: "row", text: d.name, sub: sub.join(" · "), buttons: [{ type: "button", text: tr(ctx, "删除"), danger: true, fn: "panelRemove", args: { id: d.id }, confirm: tr(ctx, "删掉《{name}》？原始 PDF 和排好的画面都会删掉，找不回来。", { name: d.name }) }] });
   }
   blocks.push({ type: "section", text: tr(ctx, "排好的画面") });
   blocks.push({ type: "text", text: tr(ctx, "占 {used}，上限 {cap} MB（在设置里改）。删了不影响原始 PDF，再打开会重新排。", { used: MBs(used), cap: cfg(ctx).cacheMB }) });
-  blocks.push({ type: "button", text: tr(ctx, "清空排好的画面"), fn: "clearCache" });
+  blocks.push({ type: "button", text: tr(ctx, "清空排好的画面"), fn: "clearCache", confirm: tr(ctx, "清空所有排好的画面？原始 PDF 不动，再打开时要重新排，要等一会儿。") });
   return { blocks };
 }
 
-export async function panelRemove(ctx, { args = {} } = {}) {
-  const d = (await loadDocs(ctx)).find((x) => x.id === args.id);
-  await remove(ctx, { id: args.id });
+// 面板按钮的 args 摊平在第一层传进来（{...args, values}），不是 {args}。/ A panel button's args arrive flattened
+// ({...args, values}), not as {args}.
+export async function panelRemove(ctx, { id } = {}) {
+  const d = (await loadDocs(ctx)).find((x) => x.id === id);
+  await remove(ctx, { id });
   return { message: tr(ctx, "删掉了《{name}》", { name: d ? d.name : "" }) };
 }
 

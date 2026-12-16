@@ -237,7 +237,7 @@ test("positions: only newer ones count", async () => {
   assert.deepEqual((await srv.pos(ctx, { id: d.id, page: 2, t: 2000 })).pos, { page: 2, t: 2000 });
   assert.deepEqual((await srv.pos(ctx, { id: d.id, page: 0, t: 1000 })).pos, { page: 2, t: 2000 });
   assert.deepEqual((await srv.list(ctx)).items[0].pos, { page: 2, t: 2000 });
-  await assert.rejects(srv.pos(ctx, { id: "../x", page: 1 }), /bad id/);
+  await assert.rejects(srv.pos(ctx, { id: "../x", page: 1 }), /编号不对/);
 });
 
 test("cache cap drops the least recently opened; delete removes everything; panel", async () => {
@@ -268,7 +268,7 @@ test("cache cap drops the least recently opened; delete removes everything; pane
   assert.ok(![...files.keys()].some((k) => k.startsWith("r/" + a.id + "-m1")));
   const p = await srv.panel(ctx);
   assert.ok(p.blocks.some((x) => x.type === "row" && x.text === "A"));
-  assert.match((await srv.panelRemove(ctx, { args: { id: a.id } })).message, /A/);
+  assert.match((await srv.panelRemove(ctx, { id: a.id, values: {} })).message, /A/);
   assert.ok(![...files.keys()].some((k) => k.includes(a.id)));
   assert.equal((await srv.list(ctx)).items.length, 1);
   await assert.rejects(srv.open(ctx, { id: a.id, mode: 1, w: 684, h: 923 }), /没有这本/);

@@ -321,27 +321,53 @@ async function fetchAll(urls, get) {
   return out.filter(Boolean);
 }
 
+// 后台报错存成一句人话给设备看，只留最近 20 条、一天后作废（键里有帖子编号，不封顶会越存越多）。/ Background errors
+// are kept as one plain sentence for the device, only the latest 20 and for a day (keys carry post ids, so they would
+// pile up otherwise).
+const ERR_KEEP = 20;
+const ERR_TTL = 24 * 3600 * 1000;
+const fmt = (s, a) => s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k])));
+function plainError(ctx, e) {
+  const msg = String((e && e.message) || e || "");
+  // 自己用 fail() 抛的已经是给人看的话。/ What fail() throws is already meant for people.
+  if (e && typeof e.code === "number") return msg;
+  const why = msg.slice(0, 80);
+  if (/timeout|timed out/i.test(msg)) return "网站太久没响应，过会儿再试";
+  if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket|network/i.test(msg)) return "宿主连不上网站，看看宿主的网络";
+  if (/browser|Target .*closed|context .*closed/i.test(msg)) return "宿主的浏览器出错了，过会儿再试";
+  return fmt("宿主取内容时出错（{why}）", { why });
+}
+
+async function putError(ctx, key, e) {
+  const errs = (await ctx.kv.get("errors")) || {};
+  errs[key] = { msg: plainError(ctx, e), t: Date.now() };
+  const now = Date.now();
+  const keep = Object.entries(errs)
+    .filter(([, v]) => v && typeof v === "object" && now - v.t < ERR_TTL)
+    .sort((a, b) => b[1].t - a[1].t)
+    .slice(0, ERR_KEEP);
+  await ctx.kv.set("errors", Object.fromEntries(keep));
+}
+
 function job(ctx, key, fn) {
   if (ctx.isRunning(key)) return;
   ctx.background(key, async () => {
     try {
       await fn();
     } catch (e) {
-      const errs = (await ctx.kv.get("errors")) || {};
-      errs[key] = e.message;
-      await ctx.kv.set("errors", errs);
+      await putError(ctx, key, e);
     }
   });
 }
 
 async function takeError(ctx, key) {
   const errs = (await ctx.kv.get("errors")) || {};
-  const e = errs[key] || "";
-  if (e) {
-    delete errs[key];
-    await ctx.kv.set("errors", errs);
-  }
-  return e;
+  const v = errs[key];
+  if (!v) return "";
+  delete errs[key];
+  await ctx.kv.set("errors", errs);
+  // 老版本存的是字符串。/ Older versions stored a plain string.
+  return typeof v === "string" ? v : v.msg || "";
 }
 
 /* ---- 设备接口 / Device functions ---- */

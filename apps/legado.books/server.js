@@ -242,7 +242,10 @@ export async function searchStart(ctx, { q, sids } = {}) {
 export async function searchPoll(ctx, { job } = {}) {
   const j = searches.get(job);
   if (!j) throw new Error(tr(ctx, "这次搜索已经过期了，请重新搜"));
-  const items = rank(j).slice(0, 60).map((it) => ({
+  // 最多交 60 本，count 是一共找到几本，设备上好提示“只显示前 60 本”。/ At most 60 books go back; count is how many
+  // were found, so the device can say only the first 60 are shown.
+  const all = rank(j);
+  const items = all.slice(0, 60).map((it) => ({
     name: it.name,
     author: it.author,
     kind: (it.kind || "").slice(0, 40),
@@ -252,7 +255,7 @@ export async function searchPoll(ctx, { job } = {}) {
     srcs: it.srcs.slice(0, 12),
     n: it.srcs.length,
   }));
-  return { done: j.done, total: j.total, finished: j.finished, items, errors: j.errors.slice(0, 80) };
+  return { done: j.done, total: j.total, finished: j.finished, items, count: all.length, errors: j.errors.slice(0, 80) };
 }
 
 export async function searchStop(ctx, { job } = {}) {
@@ -682,11 +685,17 @@ export async function sources(ctx, { group } = {}) {
     ok: list.filter((e) => e.status === "ok").length,
     partial: list.filter((e) => e.status === "partial").length,
     bad: list.filter((e) => e.status === "bad").length,
+    // 分组最多 60 个、组里的书源最多 150 个；groupCount、listCount 是一共几个，设备上提示只显示了前面的。/ At most 60
+    // groups and 150 sources per group; groupCount and listCount are the totals, so the device can say only the first
+    // ones are shown.
     groups: [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 60),
+    groupCount: groups.size,
   };
   if (group !== undefined) {
     const inGroup = (e) => ((e.source.bookSourceGroup || tr(ctx, "未分组")).split(/[,，;；]/)[0].trim() || tr(ctx, "未分组")) === group;
-    out.list = list.filter(inGroup).slice(0, 150).map((e) => ({ url: e.source.bookSourceUrl, name: e.source.bookSourceName.slice(0, 40), on: e.source.enabled, status: e.status, issues: issueText(ctx, e.issues) }));
+    const mine = list.filter(inGroup);
+    out.listCount = mine.length;
+    out.list = mine.slice(0, 150).map((e) => ({ url: e.source.bookSourceUrl, name: e.source.bookSourceName.slice(0, 40), on: e.source.enabled, status: e.status, issues: issueText(ctx, e.issues) }));
   }
   return out;
 }
@@ -823,7 +832,7 @@ export async function panel(ctx) {
         sub: s.error ? tr(ctx, "上次失败：{e}", { e: s.error }) : s.t ? tr(ctx, "上次更新 {t}，{n} 个书源", { t: new Date(s.t).toLocaleString(), n: s.n || 0 }) : "",
         buttons: [
           { text: tr(ctx, "更新"), fn: "pullSubOne", args: { url: s.url } },
-          { text: tr(ctx, "取消订阅"), danger: true, fn: "removeSub", args: { url: s.url } },
+          { text: tr(ctx, "取消订阅"), danger: true, fn: "removeSub", args: { url: s.url }, confirm: tr(ctx, "取消这个订阅？已经导入的书源留着，只是以后不再自动更新。") },
         ],
       });
     }

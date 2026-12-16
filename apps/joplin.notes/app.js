@@ -32,9 +32,14 @@ let seg = storage.get("seg", "folders");
 let cached = storage.get("cached", []);      // 卡上的 EPUB 笔记 / EPUB notes on the card
 let cachedAt = storage.get("cachedAt", {});  // id → 笔记的更新时间 / id → the note's update time
 
+// 离线列表：上次取到的笔记本和最近笔记（限条数、只留画列表的字段）。开了打开密码就不存，免得没解锁也能看到标题。
+// Offline lists: the notebooks and recent notes fetched last (capped, only the fields the lists draw). Not kept with an
+// opening PIN on, so titles do not show without unlocking.
+const offline = storage.get("offline", null);   // {folders, recent}
+
 let status = null;
-let folders = null;
-let recent = null;       // {notes, more, page}
+let folders = offline ? offline.folders : null;
+let recent = offline ? offline.recent : null;    // {notes, more, page}
 let query = "";
 let results = null;
 let stack = [];          // {kind: "folder" | "note" | "loading", ...}
@@ -76,6 +81,7 @@ function lockNow() {
   cached = [];
   cachedAt = {};
   save();
+  storage.set("offline", null);
   remote.call("lock", {}).catch(() => {});
 }
 
@@ -209,6 +215,21 @@ function pinPage() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const join = (parts) => parts.filter(Boolean).join(" · ");
+// 长正文合成几块 text：一页最多 32 块（0.0.36 以前 16 块），多的不画，一段一块会把后面吞掉。/ Long text joined into a
+// few text blocks: a page draws at most 32 (16 before 0.0.36), so one block per paragraph would drop the rest.
+function chunks(parts, sep = "\n\n", max = 3000) {
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if (cur && cur.length + p.length > max) {
+      out.push(cur);
+      cur = "";
+    }
+    cur = cur ? cur + sep + p : p;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 const top = () => stack[stack.length - 1];
 const postPath = (id) => "data:cache/" + id + ".epub";
 
@@ -234,6 +255,7 @@ async function loadStatus(force) {
     status = await remote.call("status", { force: !!force });
     pinOn = !!status.pin;
     if (status.locked) locked = true;
+    if (pinOn) storage.set("offline", null);
   } catch (e) {
     note = t("连不上宿主：{msg}", { msg: e.message });
   }
@@ -244,9 +266,24 @@ async function loadLists() {
   try {
     folders = (await call("folders", {})).folders || [];
     recent = await call("notes", { page: 1 });
+    keepOffline();
   } catch (e) {
     note = t("没取到：{msg}", { msg: e.message });
   }
+}
+
+// 存一份离线列表：笔记本最多 300 个、最近笔记 40 条，摘要截短。/ Keep an offline copy: at most 300 notebooks and 40
+// recent notes, with short snippets.
+function keepOffline() {
+  if (!status || pinOn) return storage.set("offline", null);
+  storage.set("offline", {
+    folders: (folders || []).slice(0, 300).map((f) => ({ id: f.id, title: f.title, depth: f.depth, count: f.count })),
+    recent: {
+      notes: ((recent && recent.notes) || []).slice(0, 40).map((n) => ({ id: n.id, title: n.title, updated: n.updated, todo: n.todo, done: n.done, pics: n.pics, snippet: String(n.snippet || "").slice(0, 60) })),
+      more: !!(recent && recent.more),
+      page: 1,
+    },
+  });
 }
 
 // 宿主在同步时每 3 秒看一次进度，做完重取列表。/ While the host syncs, check progress every 3 s and reload the lists
@@ -437,9 +474,8 @@ function mainPage() {
   const body = [];
   if (status && !status.configured) {
     body.push({ type: "text", text: t("还没设置同步目标。在宿主面板“应用 › Joplin › 设置”里选同步方式（WebDAV 或 Joplin Server），填地址、账号和密码；开了端到端加密的再填主密码。填好回来点“同步”。") });
-    body.push({ type: "button", text: t("同步"), primary: true, onTap: syncNow });
     head(body);
-    return ui.render({ title: "Joplin", back: true, body });
+    return ui.render({ title: "Joplin", back: true, body, dock: [{ text: t("同步"), icon: "refresh", onTap: syncNow }] });
   }
   body.push({
     type: "tabs",
@@ -451,13 +487,6 @@ function mainPage() {
       save();
       draw();
     },
-  });
-  body.push({
-    type: "stack",
-    items: [
-      { type: "button", text: status && status.syncing ? t("同步中…") : t("同步"), disabled: !!(status && status.syncing), onTap: syncNow },
-      { type: "button", text: pinOn ? t("打开密码：开") : t("打开密码：关"), onTap() { stack.push({ kind: "pin" }); note = ""; draw(); } },
-    ],
   });
   const line = statusLine();
   if (line) body.push({ type: "section", text: line });
@@ -478,7 +507,13 @@ function mainPage() {
       for (const n of results.notes) body.push(noteRow(n));
     }
   }
-  ui.render({ title: "Joplin", back: true, body }, { keepPage: "main-" + seg });
+  // 同步、打开密码在底栏。/ Sync and the opening PIN are in the dock.
+  const syncing = !!(status && status.syncing);
+  const dock = [
+    { text: syncing ? t("同步中…") : t("同步"), icon: "refresh", disabled: syncing, onTap() { if (!syncing) syncNow(); } },
+    { text: t("打开密码"), icon: "lock", onTap() { stack.push({ kind: "pin" }); note = ""; draw(); } },
+  ];
+  ui.render({ title: "Joplin", back: true, body, dock }, { keepPage: "main-" + seg });
 }
 
 function folderPage(me) {
@@ -494,7 +529,7 @@ function notePage(me) {
   const n = me.n;
   const body = [{ type: "post", avatar: false, author: (n.todo ? (n.done ? "[x] " : "[ ] ") : "") + n.title, meta: when(n.updated), text: "", lines: 0 }];
   head(body);
-  for (const para of me.body) body.push({ type: "text", text: para });
+  for (const para of chunks(me.body)) body.push({ type: "text", text: para });
   if (!me.body.length) body.push({ type: "text", text: t("（这条笔记是空的）") });
   ui.render({ title: t("笔记"), back: true, body }, { keepPage: "note-" + n.id });
 }

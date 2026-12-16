@@ -27,6 +27,9 @@ const N_ = (s) => s;
 
 const REMOTE = os.bt && os.bt.remote;
 const HOSTS = !!(REMOTE && os.bt.remote.hosts && os.bt.remote.pairNew);
+// 忘记设备单独判断：没有 forget 的固件只列出设备，点了不弹确认。/ Forgetting is checked on its own: firmware without
+// forget only lists the devices, and tapping one asks nothing.
+const FORGET = !!(REMOTE && os.bt.remote.forget);
 let tab = 0;          // 0 方向键，1 数字键，2 设备 / 0 arrows, 1 digits, 2 devices
 let note = "";        // 上一次按键没发出去的说明 / Why the last key did not go out
 let sig = "";         // 上次画的状态 / The state last drawn
@@ -218,7 +221,11 @@ function devicesTab(body, s, list) {
       text: h.name || h.addr,
       sub: h.name ? h.addr : "",
       value: h.connected ? t("已连接") : "",
-      onTap() { forgetting = h; draw(); },
+      onTap() {
+        if (!FORGET) return;
+        forgetting = h;
+        draw();
+      },
     });
   }
   body.push({ type: "text", text: t("配对过设备以后，只有这些设备能连上来。要换一台：点“配对新设备”，会先断开现在连着的，接下来一分钟里新设备可以来配对。") });
@@ -234,7 +241,7 @@ function devicesTab(body, s, list) {
 }
 
 function forgetDialog() {
-  if (!forgetting) return null;
+  if (!forgetting || !FORGET) return null;
   const h = forgetting;
   const label = h.name || h.addr;
   return {
@@ -246,7 +253,7 @@ function forgetDialog() {
         text: t("忘记"),
         primary: true,
         onTap() {
-          note = os.bt.remote.forget(h.addr) ? "" : t("没删掉");
+          note = FORGET && os.bt.remote.forget(h.addr) ? "" : t("没删掉");
           forgetting = null;
           draw();
         },

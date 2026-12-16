@@ -2,7 +2,7 @@
   "id": "library.todo",
   "name": { "zh": "待办", "en": "To-do", "ja": "ToDo", "ko": "할 일" },
   "description": { "zh": "简单的待办清单", "en": "A simple to-do list" },
-  "version": "1.0.2",
+  "version": "1.0.3",
   "icon": "check",
   "runtime": 1,
   "permissions": ["storage"],

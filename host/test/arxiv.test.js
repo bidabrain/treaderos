@@ -141,7 +141,7 @@ test("arxiv: panel picks group, archive and category, then the list follows the 
   assert.equal(a.abs, "Galaxies are round.");
   assert.equal(ctx.asked.length, n);
 
-  await ax.removeSub(ctx, { args: { code: "astro-ph" } });
+  await ax.removeSub(ctx, { code: "astro-ph", values: {} });   // 宿主把按钮的 args 摊平传进来 / args arrive flattened
   assert.deepEqual(ctx.store.subs, ["cs.CL"]);
 });
 

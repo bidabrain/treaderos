@@ -83,9 +83,20 @@ function writeMonth(ym, list) {
 // 只存设备要用的字段。/ Keep only the fields the device uses.
 const slim = (r) => ({ id: r.id, at: r.at, shop: r.shop, amount: r.amount, tag: r.tag, note: r.note, pay: r.pay, fav: !!r.fav, pages: r.pages, from: r.from, added: r.added });
 
-// 宿主说这张已经删掉了（宿主按设备语言翻，和这里的 t 查同一份 i18n/）。/ The host says the receipt is gone (it
-// translates by the device language, from the same i18n/ as t here).
-const gone = (e) => /删掉/.test(e.message) || e.message === t("这张收据已经删掉了");
+// 调宿主的 pages / image / update / remove 带 soft：宿主把应用自己的错误放在返回值里带 code（见 server.js 的
+// softly），这里抛成带 code 的错误；连不上宿主、没配对这类系统错误照常抛出，没有 code。这样按 code 判断，不用匹配
+// 哪种语言的文字。/ Calls to pages / image / update / remove go with soft: the host puts the app's own errors in the
+// result with a code (see softly in server.js), thrown here as an error with that code; system errors (cannot reach
+// the host, not paired) are thrown as usual with no code. So checks go by code, not by matching text in some language.
+async function call(fn, args) {
+  const r = await remote.call(fn, Object.assign({ soft: true }, args));
+  if (r && r.error && r.code) throw Object.assign(new Error(r.error), { code: r.code });
+  return r;
+}
+
+// 宿主说这张没了（删掉了，或者宿主上找不到它的图）：跳过这张，不当成离线。/ The host says this one is gone (deleted,
+// or its picture is missing on the host): skip it, do not treat it as offline.
+const gone = (e) => e.code === 404;
 
 function findItem(id) {
   const ym = favs[id];
@@ -149,7 +160,7 @@ function evict() {
 // 从宿主取一张的整图（CBZ）存进缓存；收藏的顺手做一个封面（不怕缩略图被轮换掉）。/ Fetch one receipt's CBZ into the
 // cache; a favorite also gets a cover made locally so it never depends on the rotating thumbnail pack.
 async function fetchImg(id) {
-  const r = await remote.call("pages", { id });
+  const r = await call("pages", { id });
   await remote.save(r.blob, imgPath(id));
   const st = fs.stat(imgPath(id));
   imgs[id] = [nowS(), st ? st.size : r.size || 0];
@@ -259,7 +270,7 @@ async function flushPending() {
   while (pend.length) {
     const op = pend[0];
     try {
-      await remote.call("update", { id: op.id, fav: op.fav });
+      await call("update", { id: op.id, fav: op.fav });
     } catch (e) {
       if (!gone(e)) throw e;
     }
@@ -321,6 +332,11 @@ function go(fn) {
 }
 
 function back() {
+  // 返回键先关掉“更多”页的确认框。/ Back closes the confirmation on the More page first.
+  if (moreAsk) {
+    moreAsk = "";
+    return redraw();
+  }
   if (!stack.length) return app.exit();
   redraw = stack.pop();
   redraw();
@@ -396,9 +412,9 @@ function home() {
     back: true,
     body,
     dock: [
+      { text: t("同步"), icon: "refresh", disabled: syncing, onTap() { sync(true); } },
       { text: t("搜索"), icon: "search", onTap() { go(search); } },
       { text: t("连接手机"), icon: "plus", onTap() { go(pair); } },
-      { text: t("同步"), icon: "refresh", disabled: syncing, onTap() { sync(true); } },
       { text: t("更多"), icon: "apps", onTap() { go(more); } },
     ],
   }, { keepPage: "home-" + view });
@@ -463,7 +479,7 @@ async function view1(r) {
     try {
       await fetchImg(r.id);
     } catch (e) {
-      online = gone(e) ? online : false;
+      online = e.code ? online : false;
       return note(t("取不到：{error}", { error: e.message }));
     }
   }
@@ -479,7 +495,7 @@ async function toggleFav(r) {
   upsertLocal(r);
   redraw();
   try {
-    await remote.call("update", { id: r.id, fav });
+    await call("update", { id: r.id, fav });
     online = true;
     note(fav ? t("收藏了，图会留在设备上") : t("取消收藏了"));
     if (fav && !cached(r.id)) {
@@ -487,7 +503,7 @@ async function toggleFav(r) {
       redraw();
     } else if (fav) fs.makeCover(imgPath(r.id), covPath(r.id));
   } catch (e) {
-    if (gone(e)) return note(e.message);
+    if (e.code) return note(e.message);
     online = false;
     pend = pend.filter((x) => x.id !== r.id).concat([{ id: r.id, fav }]);
     storage.set("pend", pend);
@@ -500,12 +516,14 @@ async function edit(r, key, label, value, chinese) {
   if (v === null || v === undefined) return redraw();
   const old = ymOf(r.at);
   try {
-    const res = await remote.call("update", { id: r.id, [key]: v.trim() });
+    const res = await call("update", { id: r.id, [key]: v.trim() });
     online = true;
     upsertLocal(res.item, old);
     note(t("改好了"));
   } catch (e) {
-    note(online === false || /连|网|宿主/.test(e.message) ? t("要联网才能改：{error}", { error: e.message }) : e.message);
+    // 带 code 的是宿主说的原因（金额不对、删掉了），照原样说；没有 code 的是连不上。/ With a code it is the host's
+    // reason (bad amount, deleted), shown as is; without one the host could not be reached.
+    note(e.code ? e.message : t("要联网才能改：{error}", { error: e.message }));
   }
   redraw();
 }
@@ -520,11 +538,11 @@ function tagPick(r) {
       { type: "tabs", items, value: items.indexOf(r.tag), async onChange(i) {
         const old = ymOf(r.at);
         try {
-          const res = await remote.call("update", { id: r.id, tag: items[i] });
+          const res = await call("update", { id: r.id, tag: items[i] });
           upsertLocal(res.item, old);
           back();
         } catch (e) {
-          note(t("要联网才能改：{error}", { error: e.message }));
+          note(e.code ? e.message : t("要联网才能改：{error}", { error: e.message }));
         }
       } },
       { type: "text", text: t("标签在宿主面板“应用 › 收据夹 › 设置”里改。") },
@@ -544,12 +562,12 @@ function askRemove(r) {
         { text: t("取消"), onTap() { redraw(); } },
         { text: t("删除"), primary: true, async onTap() {
           try {
-            await remote.call("remove", { id: r.id });
+            await call("remove", { id: r.id });
             applyRemoved([{ id: r.id, ym: ymOf(r.at) }]);
             note(t("删掉了"));
             back();
           } catch (e) {
-            note(t("要联网才能删：{error}", { error: e.message }));
+            note(e.code ? e.message : t("要联网才能删：{error}", { error: e.message }));
             redraw();
           }
         } },
@@ -570,7 +588,7 @@ async function exportMany(list, label) {
   for (const r of list) {
     if (job.stop) break;
     try {
-      const res = await remote.call("image", { id: r.id });
+      const res = await call("image", { id: r.id });
       let name = res.name.replace(/\.jpg$/, "");
       let path = OUT_DIR + "/" + name + ".jpg";
       for (let k = 2; fs.stat(path); k++) path = OUT_DIR + "/" + name + " (" + k + ").jpg";
@@ -664,6 +682,44 @@ function pair() {
 
 let statsData = null;
 
+// “更多”页正在问的事：clear 清空普通缓存，resync 全部重新同步。/ What the More page is asking: clear (empty the
+// normal cache) or resync (sync everything again).
+let moreAsk = "";
+
+function moreDialog() {
+  const no = { text: t("取消"), onTap() { moreAsk = ""; more(); } };
+  if (moreAsk === "clear") {
+    return {
+      title: t("清空普通缓存？"),
+      text: t("设备上缓存的收据图都删掉（收藏的不动），以后看的时候要联网重新取。"),
+      buttons: [no, { text: t("清空"), primary: true, onTap() {
+        moreAsk = "";
+        for (const id of Object.keys(imgs)) if (!favs[id]) dropCache(id);
+        note(t("清好了，收藏的没动"));
+        more();
+      } }],
+    };
+  }
+  if (moreAsk === "resync") {
+    return {
+      title: t("全部重新同步？"),
+      text: t("设备上的收据列表清掉，从宿主重新拉一遍；宿主上的收据不动。"),
+      buttons: [no, { text: t("重新同步"), primary: true, onTap() {
+        moreAsk = "";
+        for (const m of sortedMonths()) fs.remove("data:m" + m + ".json");
+        months = {};
+        favs = {};
+        seq = 0;
+        storage.set("months", months);
+        storage.set("seq", 0);
+        back();
+        sync(true);
+      } }],
+    };
+  }
+  return undefined;
+}
+
 function more() {
   const c = cacheBytes();
   const ms = sortedMonths();
@@ -698,25 +754,20 @@ function more() {
   body.push({ type: "section", text: t("缓存") });
   body.push({ type: "row", text: t("普通缓存"), sub: t("最多 200 MB，满了先删最久没看的"), value: mb(c.normal) });
   body.push({ type: "row", text: t("收藏"), sub: t("{n} 张，不会被清", { n: Object.keys(favs).length }), value: mb(c.fav) });
-  body.push({ type: "button", text: t("清空普通缓存"), onTap() {
-    for (const id of Object.keys(imgs)) if (!favs[id]) dropCache(id);
-    note(t("清好了，收藏的没动"));
-    more();
-  } });
   body.push({ type: "section", text: t("同步") });
   body.push({ type: "row", text: t("上次同步"), value: lastSync ? stamp(lastSync) : t("还没有") });
   if (pend.length) body.push({ type: "row", text: t("等着交给宿主的收藏"), value: t("{n} 条", { n: pend.length }) });
-  body.push({ type: "button", text: t("全部重新同步"), onTap() {
-    for (const m of sortedMonths()) fs.remove("data:m" + m + ".json");
-    months = {};
-    favs = {};
-    seq = 0;
-    storage.set("months", months);
-    storage.set("seq", 0);
-    back();
-    sync(true);
-  } });
-  ui.render({ title: t("更多"), back: true, body }, { keepPage: "more" });
+  // 两个操作放底栏，都先问一句。/ Both actions sit in the dock and ask first.
+  ui.render({
+    title: t("更多"),
+    back: true,
+    body,
+    dialog: moreDialog(),
+    dock: [
+      { text: t("全部重新同步"), icon: "refresh", disabled: syncing, onTap() { moreAsk = "resync"; more(); } },
+      { text: t("清空普通缓存"), icon: "trash", onTap() { moreAsk = "clear"; more(); } },
+    ],
+  }, { keepPage: "more" });
   if (!more.asked && online !== false) {
     more.asked = true;
     remote.call("stats", { year }).then((r) => {

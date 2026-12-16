@@ -3,6 +3,7 @@
  "收藏": "Favorites",
  "相册": "Albums",
  "正在取照片…": "Loading photos…",
+ "连不上宿主，显示的是上次取到的列表": "Can't reach the host; showing the last list",
  "没取到：{msg}": "Couldn't load: {msg}",
  "正在取相册…": "Loading albums…",
  "正在打开…": "Opening…",

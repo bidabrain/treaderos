@@ -40,12 +40,45 @@ function save() {
   storage.set("read", read);
 }
 
+// 0.0.25 以前的固件整条卡上路径最多 160 字节（之后约 400）：只在老固件上把名字按字节截短，新固件上的名字照旧，已经下好的
+// 文件对得上。/ Firmware before 0.0.25 allows 160 bytes for a whole card path (about 400 after): only there are names cut
+// by bytes, so names on newer firmware stay as before and match files already downloaded.
+const shortPaths = (() => {
+  const v = String((os.info() || {}).version || "0").split(".").map(Number);
+  return !(v[0] > 0 || v[1] > 0 || (v[2] || 0) >= 25);
+})();
+function cutBytes(s, max) {
+  let out = "", n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0);
+    const b = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    if (n + b > max) break;
+    out += ch;
+    n += b;
+  }
+  return out;
+}
+
+// 老固件上最长的是 /sdcard/comics/<作品>/第0012话 <话名>.cbz：作品名、话名各留 64 字节，加起来放得进 160 字节。/ On
+// old firmware the longest path is /sdcard/comics/<series>/第0012话 <episode>.cbz: 64 bytes each for the series and
+// episode names keeps it within 160.
+function clean(s) {
+  const t = String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim().slice(0, 60);
+  return (shortPaths ? cutBytes(t, 64).trim() : t) || "comic";
+}
+
+// 作品文件夹名。点开头的文件夹是隐藏的，去掉开头的点；卡上已经有老版本建的点开头文件夹就照旧用它。
+// Series folder name. Folders starting with a dot are hidden, so leading dots go; a dotted folder an older version
+// already made on the card is kept.
 function safe(s) {
-  return String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim().slice(0, 60) || "comic";
+  const old = clean(s);
+  if (old[0] !== "." || (old !== ".covers" && fs.stat("comics:" + old))) return old;
+  return clean(String(s).replace(/^[.\s]+/, ""));
 }
 
 function epFile(no, title) {
-  return "第" + String(no).padStart(4, "0") + "话 " + safe(title).slice(0, 30) + ".cbz";
+  const t = clean(title).slice(0, 30);
+  return "第" + String(no).padStart(4, "0") + "话 " + (shortPaths ? cutBytes(t, 64).trim() : t) + ".cbz";
 }
 
 function subOf(id) {
@@ -357,9 +390,9 @@ function minePage() {
     back: true,
     body,
     dock: [
+      { text: working ? t("下载中") : t("检查更新"), icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       { text: t("发现"), icon: "store", onTap: openStorePage },
       { text: t("搜索"), icon: "search", onTap: doSearch },
-      { text: working ? t("下载中") : t("检查更新"), icon: "refresh", onTap() { if (!working) checkUpdates(); } },
       viewButton(),
     ],
   });
@@ -449,7 +482,6 @@ function titlePage() {
     const s = subOf(d.id);
     if (s) {
       body.push({ type: "row", text: t("订阅"), value: t("已订阅，下载到第 {n} 话", { n: s.last || 0 }) });
-      body.push({ type: "button", text: t("取消订阅"), onTap() { confirm = "unsub"; draw(); } });
     } else {
       body.push({ type: "section", text: t("订阅") });
       body.push({ type: "button", text: t("从最新一话开始"), primary: true, onTap() { subscribe("latest"); } });
@@ -465,7 +497,9 @@ function titlePage() {
       { text: t("取消订阅"), primary: true, onTap() { subs = subs.filter((x) => x.id !== d.id); save(); confirm = null; note = t("已取消订阅"); draw(); } },
     ],
   };
-  ui.render({ title: d ? d.title : t("作品"), back: true, body, dialog });
+  // 取消订阅在底栏，先确认。/ Unsubscribing is in the dock, after a confirmation.
+  const dock = d && subOf(d.id) ? [{ text: t("取消订阅"), icon: "heart", onTap() { confirm = "unsub"; draw(); } }] : undefined;
+  ui.render({ title: d ? d.title : t("作品"), back: true, body, dialog, dock });
 }
 
 function seriesPage() {
@@ -495,6 +529,32 @@ function draw() {
   else minePage();
 }
 
+// 看到第几页的记录要有上限：卡上已经没有的系列丢掉，每个系列只留最近 READ_KEEP 话。/ The pages-reached records are
+// capped: series no longer on the card are dropped, and each series keeps its latest READ_KEEP episodes.
+const READ_KEEP = 60;
+function pruneRead() {
+  const local = new Set(localSeries());
+  const keep = new Set(subs.map((x) => safe(x.title)));
+  const bySeries = {};
+  for (const k of Object.keys(read)) {
+    const i = k.indexOf("/");
+    if (i < 0) continue;
+    (bySeries[k.slice(0, i)] = bySeries[k.slice(0, i)] || new Set()).add(k.slice(i + 1).replace(/#done$/, ""));
+  }
+  let changed = false;
+  for (const [name, files] of Object.entries(bySeries)) {
+    // 卡上一个系列都列不出来时（卡没读出来）不按“不在卡上”删。/ When no series lists at all (the card may have failed
+    // to read), nothing is dropped for being missing.
+    const drop = local.size && !local.has(name) && !keep.has(name) ? [...files] : [...files].sort().slice(0, Math.max(0, files.size - READ_KEEP));
+    for (const f of drop) {
+      delete read[name + "/" + f];
+      delete read[name + "/" + f + "#done"];
+      changed = true;
+    }
+  }
+  if (changed) save();
+}
+
 app.onBack(() => {
   if (confirm) confirm = null;
   else if (page === "title") page = storeData ? "store" : "mine";
@@ -504,4 +564,5 @@ app.onBack(() => {
   draw();
 });
 
+pruneRead();
 draw();

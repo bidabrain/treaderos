@@ -2,6 +2,9 @@
  "第 {n} 手 · 白方走": "Move {n} · White to play",
  "第 {n} 手 · 黑方走": "Move {n} · Black to play",
  "画布棋盘": "Canvas Board",
- "撤销": "Undo",
- "清空": "Clear"
+ "清空棋盘？": "Clear the board?",
+ "这 {n} 手棋都会去掉，不能撤销。": "All {n} moves will be removed. This cannot be undone.",
+ "取消": "Cancel",
+ "清空": "Clear",
+ "撤销": "Undo"
 }

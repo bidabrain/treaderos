@@ -299,7 +299,7 @@ function rowOf(it) {
   return {
     type: "row",
     text: it.title,
-    sub: (it.boardCount || 0) + " " + t("个榜单"),
+    sub: t("{n} 个榜单", { n: it.boardCount || 0 }),
     chevron: true,
     onTap() { goCat(it.route, it.title); },
   };

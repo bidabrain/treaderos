@@ -522,7 +522,8 @@ async function bodyOf(ctx, id) {
   }
 }
 
-const row = (ctx, id, it) => ({ id, title: it.title || tr(ctx, "（无标题）"), updated: it.updated, todo: it.todo, done: it.done, snippet: it.snippet || "", pics: it.pics || 0 });
+// 索引里的摘要用中文“[图]”占位，发给设备时换成设备语言 / Snippets in the index mark pictures with "[图]"; swap in the device language here
+const row = (ctx, id, it) => ({ id, title: it.title || tr(ctx, "（无标题）"), updated: it.updated, todo: it.todo, done: it.done, snippet: (it.snippet || "").split("[图]").join(tr(ctx, "[图]")), pics: it.pics || 0 });
 
 // 笔记列表：folder 给某个笔记本的，不给就是全部（最近更新的在前）；q 搜标题和正文。/ Note list: one notebook's with
 // folder, all of them otherwise (latest first); q searches titles and bodies.
@@ -546,6 +547,20 @@ export async function notes(ctx, { folder = "", q = "", page = 1 } = {}) {
 }
 
 /* ---- 打开笔记 / Opening a note ---- */
+
+// epub.js 里自己写的字，按调用方的语言翻好传过去。/ epub.js's own text, translated to the caller's language.
+function epubWords(ctx) {
+  return {
+    pic: tr(ctx, "[图]"),
+    attach: (name) => tr(ctx, "[附件：{name}]", { name }),
+    file: tr(ctx, "[附件]"),
+    picMissing: tr(ctx, "[图没取到]"),
+    morePics: (n) => tr(ctx, "[还有 {n} 张图没放进来，请在 Joplin 里查看]", { n }),
+    untitled: tr(ctx, "（无标题）"),
+    note: tr(ctx, "笔记"),
+    locale: { en: "en-US", ja: "ja-JP", ko: "ko-KR" }[ctx.lang] || "zh-CN",
+  };
+}
 
 async function resource(ctx, id) {
   const c = cfg(ctx);
@@ -578,7 +593,7 @@ export async function note(ctx, { id } = {}) {
   if (!/^[0-9a-f]{32}$/.test(id) || !it || it.type !== T.NOTE) throw fail(tr(ctx, "笔记不在了，刷新一下"), 404);
   const body = await bodyOf(ctx, id);
   if (!it.pics && body.length <= TEXT_MAX) {
-    return { state: "done", text: true, title: it.title, updated: it.updated, todo: it.todo, done: it.done, body: plainParagraphs(body) };
+    return { state: "done", text: true, title: it.title, updated: it.updated, todo: it.todo, done: it.done, body: plainParagraphs(body, epubWords(ctx)) };
   }
   await sweep(ctx);
   const key = "note:" + id;
@@ -595,7 +610,7 @@ export async function note(ctx, { id } = {}) {
   ctx.background(key, async () => {
     try {
       if (!keys.size && index.e2ee) await loadKeys(ctx, cfg(ctx), target(ctx, cfg(ctx)));
-      const epub = await buildNote(ctx, { id, title: it.title, updated: it.updated, body }, { get: (rid) => resource(ctx, rid), mime: (rid) => index.items[rid]?.mime || "" });
+      const epub = await buildNote(ctx, { id, title: it.title, updated: it.updated, body }, { get: (rid) => resource(ctx, rid), mime: (rid) => index.items[rid]?.mime || "", words: epubWords(ctx) });
       const blob = await ctx.blob.put(epub, "application/epub+zip");
       const all = (await ctx.kv.get("ready")) || {};
       if (all[id]) await ctx.blob.remove(all[id].blob).catch(() => {});

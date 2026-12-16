@@ -74,6 +74,7 @@ function nextData(html) {
 // c_<key>.json in the app folder (not in kv, so kv stays small).
 async function cached(ctx, key, ttlMs, fresh, make) {
   const name = "c_" + key + ".json";
+  await sweepCache(ctx);
   let old = null;
   try {
     old = JSON.parse((await ctx.files.read(name)).toString("utf8"));
@@ -84,7 +85,35 @@ async function cached(ctx, key, ttlMs, fresh, make) {
   if (old && (age < (fresh ? 60e3 : ttlMs))) return { ...old.v, at: old.t };
   const v = await make();
   await ctx.files.write(name, JSON.stringify({ t: Date.now(), v }));
+  const idx = (await ctx.kv.get("cacheIdx")) || {};
+  idx[name] = Date.now();
+  await ctx.kv.set("cacheIdx", idx);
   return { ...v, at: Date.now() };
+}
+
+// c_*.json 每多看一页就多一个：最多每十分钟清一次，一天没更新的删掉，最多留 CACHE_MAX 个（最旧的先删）。每个文件的写入
+// 时间记在 kv 的 cacheIdx 里，不用一个个打开看；老版本留下、没记过的文件从第一次清理时算起。/ Every page viewed adds a
+// c_*.json: at most every ten minutes, files not rewritten for a day go and at most CACHE_MAX stay (oldest out first).
+// Write times live in kv's cacheIdx, so no file has to be opened; files left by older versions count from the first
+// sweep.
+const CACHE_TTL = 86400e3;
+const CACHE_MAX = 300;
+let sweptAt = 0;
+async function sweepCache(ctx) {
+  if (Date.now() - sweptAt < 10 * 60e3) return;
+  sweptAt = Date.now();
+  const idx = (await ctx.kv.get("cacheIdx")) || {};
+  const files = new Set();
+  for (const f of await ctx.files.list()) if (/^c_[^/\\]*\.json$/.test(String(f))) files.add(String(f));
+  for (const f of files) if (!idx[f]) idx[f] = Date.now();
+  const names = Object.keys(idx).sort((a, b) => idx[b] - idx[a]);
+  names.forEach((f, i) => {
+    if (!files.has(f)) return delete idx[f];
+    if (i < CACHE_MAX && Date.now() - idx[f] < CACHE_TTL) return;
+    ctx.files.remove(f).catch(() => {});
+    delete idx[f];
+  });
+  await ctx.kv.set("cacheIdx", idx);
 }
 
 /* ---- 列表 / Lists ---- */
@@ -325,7 +354,30 @@ async function takeError(ctx, id) {
     delete errs[id];
     await ctx.kv.set("errors", errs);
   }
-  return e;
+  // 老版本存的是字符串。/ Older versions stored a plain string.
+  return typeof e === "string" ? e : e.msg || "";
+}
+
+// 后台报错存成一句人话，只留最近 20 条、一天后作废。/ Background errors are kept as one plain sentence, only the latest
+// 20 and for a day.
+function plainError(e) {
+  const msg = String((e && e.message) || e || "");
+  // 自己用 fail() 抛的已经是给人看的话。/ What fail() throws is already meant for people.
+  if (e && typeof e.code === "number") return msg.slice(0, 120);
+  if (/timeout|timed out/i.test(msg)) return "虎扑太久没响应，过会儿再试";
+  if (/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket|network/i.test(msg)) return "宿主连不上虎扑，看看宿主的网络";
+  return "宿主做这个帖子时出错（" + msg.slice(0, 80) + "）";
+}
+
+async function putError(ctx, id, e) {
+  const errs = (await ctx.kv.get("errors")) || {};
+  errs[id] = { msg: plainError(e), t: Date.now() };
+  const now = Date.now();
+  const keep = Object.entries(errs)
+    .filter(([, v]) => v && typeof v === "object" && now - v.t < 86400e3)
+    .sort((a, b) => b[1].t - a[1].t)
+    .slice(0, 20);
+  await ctx.kv.set("errors", Object.fromEntries(keep));
 }
 
 // 设备每隔几秒调一次：working 还在做，done 给 blob（设备存好后调 release），纯文字的主帖 done 直接带 body（段落）和
@@ -363,9 +415,7 @@ export async function post(ctx, { id, fresh = false } = {}) {
     } catch (e) {
       // 原因写进面板日志，设备上也会显示。/ The reason goes to the panel log and is shown on the device too.
       ctx.warn("帖子 " + id + " 没做成：" + String((e && e.stack) || e).slice(0, 300));
-      const errs = (await ctx.kv.get("errors")) || {};
-      errs[id] = String(e.message || e).slice(0, 120);
-      await ctx.kv.set("errors", errs);
+      await putError(ctx, id, e);
     }
   });
   return { state: "working" };
@@ -591,6 +641,7 @@ export async function clearCache(ctx) {
     await ctx.files.remove("r_" + id + ".json").catch(() => {});
   }
   for (const f of await ctx.files.list()) if (/^c_.*\.json$/.test(String(f))) await ctx.files.remove(String(f)).catch(() => {});
+  await ctx.kv.set("cacheIdx", {});
   await ctx.kv.set("posts", {});
   return { ok: true, message: "已清空" };
 }

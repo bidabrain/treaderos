@@ -526,10 +526,9 @@ function listPage() {
     else body.push({ type: "button", text: "加载更早的", onTap: loadOlder });
   }
   // 点进帖子再返回停在刚才那页。/ Back from a post lands on the same page.
-  // 刷新在标题栏右边（刷新图标，正在刷新时变灰）；老固件不认图标，照样显示“刷新”两个字。/ Refresh sits at the right
-  // of the title bar (a refresh icon, grayed while busy); older firmware ignores the icon and shows the word.
-  const actions = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: refresh }];
-  ui.render({ title: APP.title, back: true, body, actions }, { keepPage: "list-" + seg });
+  // 刷新在底栏第一个（刷新图标，正在刷新时变灰）。/ Refresh is the first dock button (a refresh icon, grayed while busy).
+  const dock = [{ text: "刷新", icon: "refresh", disabled: !!busy, onTap: refresh }];
+  ui.render({ title: APP.title, back: true, body, dock }, { keepPage: "list-" + seg });
 }
 
 function postPage() {

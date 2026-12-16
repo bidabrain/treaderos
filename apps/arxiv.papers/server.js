@@ -360,7 +360,7 @@ export async function panel(ctx) {
   blocks.push({ type: "section", text: tr(ctx, "订阅的分类（{n}）", { n: list.length }) });
   if (!list.length) blocks.push({ type: "text", muted: true, text: tr(ctx, "还没有。在下面一步步选，设备上的“今日新论文”就是这些分类每天的新论文。") });
   for (const code of list) {
-    blocks.push({ type: "row", text: code, sub: catName(ctx, groups, code), buttons: [{ text: tr(ctx, "删除"), danger: true, fn: "removeSub", args: { code } }] });
+    blocks.push({ type: "row", text: code, sub: catName(ctx, groups, code), buttons: [{ text: tr(ctx, "删除"), danger: true, fn: "removeSub", args: { code }, confirm: tr(ctx, "不再订阅 {code}？", { code }) }] });
   }
   if (!groups.length) return { blocks };
   blocks.push({ type: "divider" });
@@ -404,9 +404,11 @@ export async function addSub(ctx, { values = {} } = {}) {
   return { message: tr(ctx, "已订阅 {code}，设备上点刷新就能看到", { code }) };
 }
 
-export async function removeSub(ctx, { args = {} } = {}) {
-  await ctx.kv.set("subs", (await subs(ctx)).filter((c) => c !== args.code));
-  return { message: tr(ctx, "已删除 {code}", { code: str(args.code) }) };
+// 面板按钮的 args 摊平在第一层传进来（{...args, values}），不是 {args}。/ A panel button's args arrive flattened
+// ({...args, values}), not as {args}.
+export async function removeSub(ctx, { code } = {}) {
+  await ctx.kv.set("subs", (await subs(ctx)).filter((c) => c !== code));
+  return { message: tr(ctx, "已删除 {code}", { code: str(code) }) };
 }
 
 export async function reloadTaxonomy(ctx) {
@@ -579,12 +581,35 @@ export async function fulltext(ctx, { id, size = 1, w, h } = {}) {
   return { state: "working", step: tr(ctx, (jobs.get(key) || {}).step || N_("开始")) };
 }
 
-// 取第 i 屏：存成 10 分钟的短期 blob 给设备下。/ Screen i, as a ten-minute blob for the device to download.
+// 取第 i 屏：存成 10 分钟的短期 blob 给设备下。排版缓存被清掉了（超了上限、面板清空）就重新排，告诉设备过一会儿再取，
+// 不把读 zip 的原始错误交给设备。/ Screen i, as a ten-minute blob for the device to download. When the layout cache
+// was cleared (over the cap, or emptied in the panel) lay it out again and tell the device to try shortly, instead of
+// handing it the raw zip error.
 export async function screen(ctx, { id, size = 1, i = 0, w, h } = {}) {
   const name = shotsFile(String(id), Number(size), screenDim(w, h).dim);
-  const z = ctx.unzipFile(name);
+  if (!(await exists(ctx, name))) {
+    const r = await fulltext(ctx, { id, size, w, h });
+    if (r.state === "failed") throw new Error(tr(ctx, "宿主的排版缓存清掉了，重新排没成功：{e}", { e: r.error }));
+    if (r.state !== "done") throw new Error(tr(ctx, "宿主的排版缓存清掉了，正在重新排，过半分钟再试"));
+  }
+  let z;
   try {
-    const body = z.read(String(Number(i)).padStart(3, "0") + ".tfrm");
+    z = ctx.unzipFile(name);
+  } catch (e) {
+    // 缓存坏了：删掉重新排。/ A damaged cache: remove it and lay out again.
+    ctx.warn("arxiv " + id + " screen " + i + ": " + e.message);
+    await ctx.files.remove(name).catch(() => {});
+    await fulltext(ctx, { id, size, w, h }).catch(() => {});
+    throw new Error(tr(ctx, "宿主的排版缓存坏了，正在重新排，过半分钟再试"));
+  }
+  try {
+    let body;
+    try {
+      body = z.read(String(Number(i)).padStart(3, "0") + ".tfrm");
+    } catch (e) {
+      ctx.warn("arxiv " + id + " screen " + i + ": " + e.message);
+      throw new Error(tr(ctx, "宿主上没有第 {n} 屏（这篇可能换了版本）。在工具条里换个字号再换回来，整篇重新下", { n: Number(i) + 1 }));
+    }
     return { blob: await ctx.blob.put(body, "application/x-tfrm", { ttl: 600 }) };
   } finally {
     z.close();
