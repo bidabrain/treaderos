@@ -41,7 +41,7 @@
       "key": "key",
       "type": "secret",
       "label": "API key",
-      "help": "在 whatshot.top 登录后到「API & MCP」页创建，只显示一次。每天 50 次。"
+      "help": "在 https://whatshot.top/account/developer 登录后创建，只显示一次。每天 50 次，和 AI 助手共用。"
     },
     {
       "key": "limit",

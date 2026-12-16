@@ -169,7 +169,7 @@ export async function read(ctx, { site, boardKey, force } = {}) {
     const hit = await ctx.kv.get(key);
     if (hit && Date.now() - (hit.at || 0) < CFG.readTtl * 60000) return hit.data;
   }
-  if (!CFG.key) throw fail("没填 API key，请在宿主面板 › 应用 › 设置里填", 401);
+  if (!CFG.key) throw fail("没填 API key，请在宿主面板 › 应用 › 设置里填（key 在 https://whatshot.top/account/developer 创建）", 401);
   const r = await ctx.fetch(API + "/current", {
     method: "POST",
     headers: {
