@@ -33,9 +33,9 @@ Every block and API an app can use, in one table; details follow in the sections
 | --- | --- | --- | --- |
 | 设备页面 | `title`、`back` | 标题、左上角返回箭头 | 3.1 |
 | 设备页面 | `fullscreen` | 全屏：不画状态栏和标题栏、不留翻页条，底栏照留（固件 0.0.16 起，配 `frame` 用） | 3.1 |
-| 设备页面 | `dock` | 贴底的底栏，最多 5 个 `{text, icon, onTap, disabled}`（`disabled` 变灰不能点，固件 0.0.15 起）；**应用的操作按钮都放这里**。固件 0.0.22 起底栏按钮只画图标（右边固定是翻页键），`text` 只在没有图标时显示，所以每个按钮都配一个图标 | 3.1 |
+| 设备页面 | `dock` | 贴底的底栏，最多 5 个 `{text, icon, onTap, disabled}`（`disabled` 变灰不能点，固件 0.0.15 起）；**应用的操作按钮都放这里**，有刷新时刷新放第一个（`refresh` 图标）。固件 0.0.22 起底栏按钮只画图标（右边固定是翻页键），`text` 只在没有图标时显示，所以每个按钮都配一个图标 | 2.4、3.1 |
 | 设备页面 | `dialog` | 确认框，最多 3 个按钮 | 3.1 |
-| 设备页面 | `actions` | 右上角按钮：文字，或写 `icon` 只画图形、`disabled` 变灰（固件 0.0.17 起），刷新这类放这里；常用操作还是放 `dock` | 3.1 |
+| 设备页面 | `actions` | 右上角按钮。**新应用不要用**：固件为了兼容老应用仍然支持，操作按钮一律放 `dock` | 3.1 |
 | 设备积木 | `section` | 小标题 | 3.2 |
 | 设备积木 | `text` | 正文段落，自动折行、跨页 | 3.2 |
 | 设备积木 | `row` | 列表行（标题、小字、右边的值、箭头、勾选） | 3.2 |
@@ -114,7 +114,7 @@ apps/my.hello/
 | `author` | 可选。作者名（40 字以内），应用商店里显示；社区应用建议写上 |
 | `version` | 版本号。同一个 id 内容变了就要升版本（宿主和设备按内容哈希识别，但人看版本号） |
 | `icon` | 内置图形名（见 2.3）或包里的图片路径（如 `assets/icon.png`，会裁成圆）；不写就是通用图标 |
-| `runtime` | 应用要的运行时版本：`1` 是普通积木；用了 `canvas` 写 `2`（固件 0.0.12 起支持）；用了 `frame`、`fullscreen`、`app.onKey` 写 `3`（固件 0.0.16 起支持）。设备支持不了更高的版本就不装 |
+| `runtime` | 应用要的运行时版本：`1` 是普通积木；用了 `canvas` 写 `2`（固件 0.0.12 起支持）；用了 `frame`、`fullscreen`、`app.onKey` 写 `3`（固件 0.0.16 起支持）。设备支持不了更高的版本就不装。只有个别页面用到、其余功能在老固件上也想能用的，可以写低一点的 `runtime`，用之前先判断接口在不在（`typeof ui.frameCaps === "function"`、`typeof app.onKey === "function"`），没有就不进那个页面（参考 `apps/arxiv.papers`） |
 | `permissions` | 见第 4 节 |
 | `memory` | JS 堆大小，如 `"1M"`、`"1.5M"`、`"768K"`；不写是 1.5 MB。一般 1M 够用 |
 | `remote.functions` | `server.js` 里允许设备调用的函数名（不在列表里的调不到） |
@@ -148,7 +148,7 @@ check fails without it); `author` is optional. Icons show as on the device: buil
 
 ### 2.3 内置图标名
 
-`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格）；设置类分组用的 `server`（服务器）、`display`（显示器）、`lock`（锁）、`info`（信息）、`clock`（时钟）（固件 0.0.15 起），也可以用上面任意一个。图标是单色 Material 风格的浅灰圆角方块加黑色扁平图形（`x`、`xhs`、`weread` 是黑底白图形，固件 0.0.17 起；以前是圆形深灰图块）；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
+`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格）；设置类分组用的 `server`（服务器）、`display`（显示器）、`lock`（锁）、`info`（信息）、`clock`（时钟）（固件 0.0.15 起），地图、路线用的 `globe`（地球，固件 0.0.28 起），也可以用上面任意一个。图标是单色 Material 风格的浅灰圆角方块加黑色扁平图形（`x`、`xhs`、`weread` 是黑底白图形，固件 0.0.17 起；以前是圆形深灰图块）；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
 
 ### 2.4 最小的 app.js（官方样板）
 
@@ -200,9 +200,10 @@ draw();
 
 样板的规矩，所有官方应用都照这个来：
 
-- **操作按钮放底栏 `dock`**（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传、书城 / 发现），最多 5 个，每个配一个图标；标题栏只留返回和标题，右上角不放按钮。
+- **操作按钮放底栏 `dock`**（搜索、刷新、检查更新、封面 / 列表、管理、Wi-Fi 传、书城 / 发现），最多 5 个，每个配一个图标；标题栏只留返回和标题，右上角不放按钮（不用 `actions`）。
+- **刷新放底栏第一个**：刷新、同步、检查更新这类用 `refresh` 图标，放在 `dock` 最前面。底栏前几个是切页按钮（每页都一样，比如“本地书架 / 在线书架 / 书城”）时，刷新放在它们后面第一个，免得切页按钮在不同页面上错位。底栏放不下时，先把不常用的切换挪进“管理”这类模式，或者改成进页面自动刷新，不要退回右上角。
 - **正文只放内容**：列表、网格、选项。确认用 `dialog`，详情页的主要动作（下载、阅读）用一个 `primary` 按钮。
-- **一屏放不下系统会翻页**：`text`、列表、`grid`、`tabs` 排不下都会自动分页，底部那条（底栏按钮和翻页键）每页都在。不要自己截断（比如只显示前 6 个标签）。
+- **一屏放不下系统会翻页**：`text`、列表、`grid`、`tabs` 排不下都会自动分页，底部那条（底栏按钮和翻页键）每页都在。不要按固定数目把内容丢掉（比如只显示前 6 个标签）。条目很多（几百张 `post` 卡片，一次全画要一两秒）时可以分批画：先画一批，末尾放一个“显示更多”按钮，后面的一点就能看到。
 - **三档显示大小都要排得下**（设置 › 显示大小 100% / 115% / 130%）：长度都由系统按显示大小放大，应用不写像素；短标签、短按钮文字在 130% 也放得下。用 2.6 的电脑测试在三档各截一次图看看。
 - 返回键先退出“管理”这类模式，再退出应用。
 
@@ -245,12 +246,16 @@ docker run --rm -v "$PWD:/w" -w /w -v "$PWD/sdcard/ime:/sdcard/ime:ro" gcc:14 ba
 ui.render({
   title: "标题",            // 空字符串且没有 back / actions 的页面（比如桌面）只留状态栏
   back: true,               // 左上角返回箭头（触发 app.onBack）
-  actions: [{ text: "刷新", icon: "refresh", disabled, onTap }],   // 右上角按钮，最多 3 个；写了内置图标名只画图形，disabled 变灰不能点（都是 0.0.17 起，老固件照样画文字、能点）
   body: [ /* 积木 */ ],
   dialog: { title, text, buttons: [{ text, primary, onTap }] },   // 确认框，最多 3 个按钮；出现时只有它能点
-  dock: [{ text, icon, onTap, disabled }], // 贴底的底栏，最多 5 个（桌面那种），应用的常用操作都放这里；disabled 变灰不能点（0.0.15 起）
+  dock: [                   // 贴底的底栏，最多 5 个（桌面那种），应用的操作都放这里；disabled 变灰不能点（0.0.15 起）
+    { text: "刷新", icon: "refresh", disabled: busy, onTap: refresh },   // 刷新放第一个（见 2.4）
+    { text: "搜索", icon: "search", onTap: search },
+  ],
 });
 ```
+
+`actions`（右上角按钮，最多 3 个，`{text, icon, disabled, onTap}`）只为兼容老应用保留，新应用不要用，按钮都放 `dock`。
 
 `fullscreen: true`（固件 0.0.16 起）：整页给内容用，不画状态栏和标题栏，不留翻页条（这种页面要一页放得下），也没有左上角返回，退出靠屏下返回键（`app.onBack`）；底栏照常可以放。配 `frame` 做游戏、远程画面。
 
@@ -285,7 +290,7 @@ ui.page();   // → {page, pages, at: {block, offset}}：at 是这一页最上�
 | 积木 | 属性 | 说明 |
 | --- | --- | --- |
 | `section` | `text` | 灰色小标题 |
-| `text` | `text`、`style` | 正文段落，自动折行、跨页。`style: "heading"`（固件 0.0.36 起）当章名、小节名：粗体、正文的 1.3 倍、跟着正文字号和页面的 `text.size` 走，不会单独落在页底；老固件当普通正文画。一个页面最多 32 块 `text`（0.0.36 以前是 16 块），多了的不画 |
+| `text` | `text`、`style` | 正文段落，自动折行、跨页。`style: "heading"`（固件 0.0.36 起）当章名、小节名：粗体、正文的 1.3 倍、跟着正文字号和页面的 `text.size` 走，不会单独落在页底；老固件当普通正文画。文字里的 `\n` 换行，`\n\n` 空一行。**一个页面最多 32 块 `text`（0.0.36 以前是 16 块），多了的不画**：长正文（文章、帖子、笔记）按几千字合成一块、段落之间用 `\n\n`，不要一段一块 |
 | `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边黑色图形（照官方配色的图标画成它的小图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
 | `button` | `text`、`primary`、`disabled`、`onTap` | 按钮，`primary` 是实心 |
 | `toggle` | `text`、`value`、`onChange(v)` | 开关行 |
@@ -392,10 +397,10 @@ send({ type: "refresh" });
 | 属性 | 说明 |
 | --- | --- |
 | `id` | 必填。同一个 `id` 跨多次 `render` 是同一个 frame，缓冲留着；一页最多 4 个 frame |
-| `width`、`height` | 屏幕上的大小（像素），最大到整屏宽、页面剩下的高度（不受 `canvas` 那种 620×850 的限制）；页面放不下时超出的部分裁掉 |
+| `width`、`height` | 屏幕上的大小（像素），最大到整屏宽、页面剩下的高度（不受 `canvas` 那种宽约 620、高一页正文的限制）；页面放不下时超出的部分裁掉 |
 | `scale` | 整数放大 1～4。逻辑尺寸是 `width/scale × height/scale`，TFRM 帧按逻辑尺寸画；像素风内容用 2，数据量约少四分之三 |
 | `bg` | 还没数据时的底色 0～15，默认 15 |
-| `src` | 数据来源，变了才去拿（和上次一样什么都不做）：`{blob: "<sha>"}` 是 `server.js` 存的 blob（`ctx.frame.commit` 返回的 `blob`，`{$blob}` 那种引用也行），设备在 C 里直接下载；字符串是卡上或包里的 `.tfrm`（`data:`、`app:` 等，见 3.6），离线内容、启动画面、调试回放用 |
+| `src` | 数据来源，变了才去拿（和上次一样什么都不做）：`{blob: "<sha>"}` 是 `server.js` 存的 blob（`ctx.frame.commit` 返回的 `blob`，`{$blob}` 那种引用也行），设备在 C 里直接下载；字符串是卡上或包里的 `.tfrm`（`data:`、`app:` 等，见 3.6），离线内容、启动画面、调试回放用；只认普通文件，不认打包缓存的 `.pack#key` |
 | `gestures` | 要哪些手势：`"tap"`、`"long"`（按住 0.5 秒），默认只有 `tap`。开了 `long` 以后长按不再给 `tap` |
 | `feedback` | 手指按下时设备自己马上画的反馈（不等宿主）：`"invert"`（默认，按下点周围一小块反成黑白）、`"box"`（一圈框）、`"none"`；松手恢复 |
 | `busy` | `true` 时右上角画忙碌标记（只刷那一小块） |
@@ -410,7 +415,9 @@ send({ type: "refresh" });
 - **确认框、键盘、阅读页盖着时**收到的帧只贴进缓冲，盖着的东西关掉时整页重画就带上了，不重新拉数据；中键长按的整屏刷新也一样。
 - **在 frame 上滑不翻页**，触摸都给 frame。
 - 帧数据一次最多 512 KB（`ui.frameCaps().maxBytes`）。换应用时缓冲全部放掉。
-- **要在清单里写 `"runtime": 3`**，老固件不认 `frame`，会拒绝安装。
+- **要在清单里写 `"runtime": 3`**，老固件不认 `frame`，会拒绝安装（只有个别页面用 `frame` 时的写法见 2.2 的 `runtime`）。
+- **卡上的帧文件**：固件 0.0.16、0.0.17 读卡上的 `.tfrm` 要一整块 512 KB 内存，内存零碎时常常打不开（0.0.18 修好）。`src` 用卡上路径的应用先用 `os.info().version` 判断是 0.0.18 起，老固件当作不能用。
+- **一屏一个文件的长内容**（论文、PDF 这类一屏存一个 `.tfrm`）：帧文件进不了打包缓存，只能一屏一个文件。每篇放进自己的子目录，按篇数和总大小设上限，删的时候整个目录一起删（6.1 的第 2、3 条）。
 
 `ui.frameCaps()` 同步返回设备能力，原样交给宿主（`ctx.frame.commit` 的 `caps`），宿主按它选编码：
 
@@ -445,6 +452,7 @@ send({ type: "refresh" });
 - 看漫画：`rtl: true` 从右往左翻；`prev` / `next` 为真时工具条的“‹ 上一话 / 下一话 ›”才亮，点了 Promise 带 `action: "prev" | "next"` 结束，应用接着打开相邻那话；`saveTo`（如 `"pictures:我的应用"`）给了就有“存图”。
 - 看 `pictures/` 里的图时长按：系统自己弹“删除 / 设为壁纸”。
 - `onProgress(pos)` 在换章或每翻几页时调一次，用来随时存进度（应用可能随时被切走）。
+- 路径本身不合规（有 `..`、太长、没有对应权限）时 `ui.read` 直接抛 `TypeError`（`bad path`），不会交回 `{error}`；`{error}` 是文件打不开、格式不对这类。用 `try` / `catch` 接住，给用户说原因。
 
 **`ui.transfer({title, folders, network})` → `Promise<{count}>`**：系统的 Wi-Fi 传文件页。
 
@@ -487,7 +495,9 @@ const list = storage.get("list", []);   // 没有时给默认值 / default when 
 storage.set("list", list);              // 这次回调结束时写卡 / written to the card when this callback ends
 ```
 
-整个 `storage` 是一个 JSON 文件（`Apps/<id>/data/store.json`），适合放设置、列表、进度这类**小而结构化**的数据（几十 KB 以内）。大东西（下载的书、图包、缓存）放文件（3.5）。一次回调（启动、点按、定时器、一个 Promise 接着跑）里不管 `set` 几次，结束时只整份写一次卡，写卡的时间不算进 2 秒限制；文件超过 1 MB 下次打开读不出来。
+整个 `storage` 是一个 JSON 文件（`Apps/<id>/data/store.json`），适合放设置、列表、进度这类**小而结构化**的数据。大东西（下载的书、图包、缓存）放文件（3.5）。一次回调（启动、点按、定时器、一个 Promise 接着跑）里不管 `set` 几次，结束时只整份写一次卡，写卡的时间不算进 2 秒限制；**文件超过 1 MB 下次打开读不出来**，应用会从空的开始。
+
+多大合适：整份 `store.json` 控制在 **200 KB 以内**（每次打开都要整份读进 JS 堆，每次回调结束都整份写卡）。离线列表（第 7 节）每段限条数（比如最多 200 条），只存画列表要用的字段（标题、作者、时间、缩略图的 key），正文、评论这类放 `fs.writeText` 写的 `data:` 文件或打包缓存。按条目记的东西（每话进度、看过的 id）也要有上限，旧的先丢。
 
 ### 3.5 文件：`fs`
 
@@ -502,7 +512,7 @@ await fs.removeTree("card:old", { onProgress })      // 删文件或整个文件
 fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封面缓存 → 是否做成
 ```
 
-`fs.copy` / `fs.removeTree` 在系统后台一点点做，不卡界面，同一时间只能有一个；`fs.makeCover` 同步执行，可能几百毫秒，最好用 `setTimeout` 一本一本做。
+`fs.copy` / `fs.removeTree` 在系统后台一点点做，不卡界面，同一时间只能有一个；`fs.makeCover` 同步执行，可能几百毫秒，最好用 `setTimeout` 一本一本做。`fs.readText` / `fs.writeText` 和打包缓存在所有发布过的固件里都有；超过 256 KB 的文件 `readText` 读不了、返回 `null`，提示用户时说清是文件太大。
 
 ### 3.6 路径前缀和权限
 
@@ -515,7 +525,27 @@ fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封�
 | `card:` | 整张卡（文件管理器用） | `files` |
 | `app:` | 应用自己包里的文件（只读，只给积木的图片用，固件 0.0.11 起） | 无 |
 
-路径里不许有 `..`、`\` 和空段。
+路径里不许有 `..`、`\` 和空段。卡上路径整条（连卡的根目录一起算）最长约 400 字节（UTF-8，一个汉字 3 字节；0.0.25 以前是 160 字节，约 50 个汉字），超了 `fs`、`remote.save`、`ui.read` 都报 `bad path`。
+
+**用网站给的标题做文件名**（书名、漫画名、话名）时先整理一遍：
+- 换掉 `/ \ : * ? " < > |` 和控制字符（卡是 FAT 格式，这些字符存不了）；
+- 去掉开头的 `.`（`.` 开头的文件 `fs.list` 不列，书架等应用看不到，见 6.1）和首尾空格；
+- 按**字节**截断，不要按字符数：留出目录、扩展名和 `.covers/<名>.jpg` 这类封面路径的长度，名字本身一般截到 120 字节以内，截的时候别切开一个字；
+- 截完是空的就用一个默认名，重名时加上作品编号。
+
+```js
+// 文件名：换掉卡上存不了的字符，按字节截断。/ A file name: replace what the card cannot store, cut by bytes.
+function safeName(s, maxBytes = 120) {
+  let out = "", n = 0;
+  for (const ch of String(s || "").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+|\s+$/g, "")) {
+    const b = ch.codePointAt(0) < 0x80 ? 1 : ch.codePointAt(0) < 0x800 ? 2 : ch.codePointAt(0) < 0x10000 ? 3 : 4;
+    if (n + b > maxBytes) break;
+    out += ch;
+    n += b;
+  }
+  return out.trim() || "untitled";
+}
+```
 
 **应用自带的图片：`app:`（固件 0.0.11 起）**。积木里的图片（`grid` 格子、`post` 卡片的 `image`）可以直接用应用包里的文件，写成 `app:` 加包里的路径，比如 `image: "app:assets/sun.png"`。图片随 `.tpk` 一起装到卡上，不用联网、不用先复制进 `data:`，适合天气图标、固定插图这类不变的东西。
 - 只读，只给积木的图片用；`fs`、`remote.save`、`ui.read` 不认 `app:`。
@@ -551,8 +581,8 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 - 应用被结束（切到别的应用、锁屏深睡）时，它还没做完的请求全部作废：正在下的停下、临时文件删掉，网络马上让给下一个应用。下次打开要重新下。（固件 0.0.7 起）
 
 - 设备和宿主之间的地址、配对令牌由系统管，应用不用也拿不到。
-- 离线、没配对、宿主出错时 Promise 拒绝，`e.message` 是一句能给人看的中文；`remote.cache` 里的函数离线时用上次的结果（结果上带 `$cachedAt`）。
-- 一次调用最多等约 60 秒（Cloudflare 隧道约 100 秒断开）。慢活儿要拆：先调一个函数开始（`server.js` 里用 `ctx.background`），再每隔几秒调另一个函数查进度，好了再取结果。
+- 离线、没配对、宿主出错时 Promise 拒绝，`e.message` 是一句能给人看的话（系统的报错跟着系统语言；`server.js` 自己抛的照 3.9 用 `tr()` 翻译）。别直接把 `ctx.fetch`、浏览器这类英文原始错误抛给设备，先换成一句说清楚哪里出错的话；`remote.cache` 里的函数离线时用上次的结果（结果上带 `$cachedAt`）。
+- 一次调用最多等约 60 秒（Cloudflare 隧道约 100 秒断开）。慢活儿要拆：先调一个函数开始（`server.js` 里用 `ctx.background`），再每隔几秒调另一个函数查进度，好了再取结果。**时长跟着数量涨的调用也算慢活儿**：逐本检查更新、逐个拉订阅这类，一本等一秒，几十本就超时了，同样要拆成“开始 / 查进度”，或者让设备分批调（一次十本）。只查了一部分时要告诉用户，别说“都是最新的”。
 - 同一时间最多 8 个请求在路上。
 
 ### 3.8 其它
@@ -575,7 +605,6 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `os.sound.beep(hz, ms)` | 响一声，默认 2000 Hz、120 ms，马上返回 |
 | `os.sound.play([[hz, ms], ...])` | 在后台按顺序放，`hz` 为 0 是休止；最多 64 个音，每个最长 2000 ms；新的会顶掉正在放的 |
 | `os.sound.stop()` | 停下。应用退出、锁屏时系统也会停 |
-
 | `os.audio.available()` | 能不能放音频（MP3 / WAV）：板子能放 PCM 才是真。固件 0.0.38 起（老固件没有 `os.audio`，先判断 `os.audio &&`） |
 | `os.audio.play(src, {start, onEnd, onError})` | 不带界面在后台放卡上的文件，`start` 是从第几毫秒开始；马上返回 `true`（没有音频是 `false`），打不开、格式不对在 `onError` 里报 |
 | `os.audio.pause()` / `resume()` / `stop()` | 暂停（功放断电）/ 接着放（放完了的从头放）/ 停下 |
@@ -630,7 +659,7 @@ Bluetooth (firmware after 0.0.26): remotes and page turners belong to the system
 pages like a swipe, with no app code. Apps can only read the state through `os.bt.supported()`, `os.bt.state()` and
 `os.bt.bonds()`; the rest is for Settings and launcher only. Older firmware has no `os.bt`, so check `os.bt &&`.
 
-`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。例外：`os.display.scale()`、`os.display.textSize()`（0.0.36 起）只读，哪个应用都能调，返回显示大小 `100`、`115` 或 `130`；画布不跟显示大小缩放，应用可以按它挑画布尺寸，好和按钮排在一页里（见 `apps/tools.tvremote`）。
+`os.host`、`os.wifi`、`os.display`、`os.wallpaper`、`os.time`（固件 0.0.15 起）、`os.power`、`os.install`、`os.uninstall`、`os.recent` 这些只有桌面能用。例外：`os.display.scale()`、`os.display.textSize()`（0.0.36 起）只读，哪个应用都能调；`os.wallpaper.get()` 也是只读、哪个应用都能调，返回锁屏壁纸在 `pictures/` 下的相对路径（`""` 是没设）。`os.display.scale()` 返回显示大小 `100`、`115` 或 `130`；画布不跟显示大小缩放，应用可以按它挑画布尺寸，好和按钮排在一页里（见 `apps/tools.tvremote`）。
 
 另一个例外是 `os.wallpaper.refresh()`（0.0.36 起，要 `pictures` 权限）：锁屏画的是设壁纸时做好的整屏缓存，应用覆盖了用户设成壁纸的那张图以后，调一次它，系统按 `config.json` 里已经设好的那张重做缓存，下次锁屏就是新图（不调要到下次开机才换）。不收路径，换不了用户选的是哪张；没设壁纸、没卡或图解不开返回 `false`。重做要解一次整图，内容变了再调，别每秒都调。做法：应用先往自己的 `pictures:<应用名>/` 里写一张固定名字的 JPEG，让用户在看图时长按设成壁纸一次，以后每次换内容都覆盖这同一张再调 `refresh()`；`os.wallpaper.get()` 返回的路径和自己那张一样，才说明用户设的是它。老固件没有这个函数，先判断 `os.wallpaper.refresh`。
 
@@ -648,10 +677,18 @@ Another exception is `os.wallpaper.refresh()` (from 0.0.36, needs the `pictures`
 > - Keep the file **small** (a couple of hundred KB at most): the whole file is read into memory before decoding, so a picture of several MB needs a large block just to load; over 8 MB is not decoded at all.
 > - On failure `refresh()` returns `false`. If the picture was already overwritten and the cache could not be rebuilt, the lock screen falls back to the default face (or the old picture when size and mtime happen to match) until a later rebuild succeeds. Tell the user when it returns `false`, or retry with a smaller picture.
 
-前光为可选新增能力：`os.frontlight.get()` 返回 `{available, enabled, brightness, warmth}`，亮度和暖色比例均为 0..100。
-只有桌面能调用 `os.frontlight.set({enabled?, brightness?, warmth?})`；省略字段保留原值，成功返回 true，
-不支持或硬件/配置写入失败返回 false，非法类型/范围抛错。旧固件可能没有 `os.frontlight`，先判断接口是否存在；
-没有前光的板型返回 `available:false`。偏好存于 TF 卡 `TreaderOS/config.json`，睡眠临时关灯不改偏好。
+前光（固件 0.0.21 起，Metalio 有前光，小纸没有）：
+
+| 接口 | 说明 |
+| --- | --- |
+| `os.frontlight.get()` | `{available, enabled, brightness, warmth}`：`available` 板子有前光，`enabled` 开着，亮度 `brightness` 和暖色比例 `warmth` 都是 0～100。哪个应用都能调；没有前光的板子 `available` 是 `false` |
+| `os.frontlight.set({enabled?, brightness?, warmth?})` | 只有桌面能调（设置页、下拉开关用）。不写的字段保留原值；成功返回 `true`，不支持或写设置失败返回 `false`，类型、范围不对抛错 |
+
+老固件没有 `os.frontlight`，先判断 `os.frontlight &&`。设置存在卡上 `TreaderOS/config.json`；睡眠时系统临时关灯，不改设置。
+
+Front light (firmware 0.0.21+, Metalio only): `os.frontlight.get()` returns `{available, enabled, brightness, warmth}`
+(0–100) to any app; `os.frontlight.set({enabled?, brightness?, warmth?})` is for the launcher only. Older firmware has
+no `os.frontlight`, so check first.
 
 4G 上网（固件 0.0.38 起，Metalio 国内版的 4G 模块，只做上网、不能打电话发短信）：应用联网照旧用 `remote` / `os.host`，
 不用管走的是 Wi-Fi 还是 4G，系统按设置选；和官方固件一样两者二选一，切换要重启。`os.cellular.get()` 返回
@@ -677,7 +714,7 @@ requests go to the configured host address, which must then be reachable from th
 
 From firmware 0.0.28 the system language is chosen in Settings › Language (Chinese, English, Japanese, Korean). The system UI switches at once; apps show their own text in the system language from their next opening. Apps without translations keep showing Chinese.
 
-**做法**：界面文字照旧写中文，用 `t()` 包起来；翻译放在包里的 `i18n/en.json`、`i18n/ja.json`、`i18n/ko.json`，内容是 `{"中文原文": "译文"}`。查不到时依次退回：这个语言 → 系统表 → 英文 → 中文原文。
+**做法**：界面文字照旧写中文，用 `t()` 包起来；翻译放在包里的 `i18n/en.json`、`i18n/ja.json`、`i18n/ko.json`，内容是 `{"中文原文": "译文"}`。查不到时依次退回：这个语言 → 系统表 → 英文 → 中文原文。译文是空串（工具生成的还没翻的条目）算查不到，照样往下退，不会显示成空白；设备和宿主都是这样。
 
 ```js
 // 老固件没有 os.t：原样显示中文（不用提高 runtime，老设备照样能装）。
@@ -736,6 +773,8 @@ Key points: wrap your own UI text in `t()` (Chinese stays the key) and ship `i18
 | `pictures` | `pictures:`（存图、壁纸用）、`os.wallpaper.refresh()`（0.0.36 起） |
 | `files` | `card:`（整张卡；只给文件管理器这类应用） |
 | `bluetooth` | `os.bt.remote`（当蓝牙遥控器，0.0.26 之后的固件） |
+
+权限按实际用到的接口如实声明，不多要也不少要（`storage` 目前固件不强制检查，也请照样声明）。
 
 没有任何接口能读到 Wi-Fi 密码、配对令牌、别的应用的数据或系统设置。设备不提供通用的 `fetch`：访问外网一律写在 `server.js` 里，受 `server.hosts` 限制（见 4.1）。
 
@@ -848,7 +887,11 @@ export async function search(ctx, { q }) {
 
 ### 5.2 面板页 / Panel page
 
-应用可以在宿主面板上有自己的一页（面板“应用”里这个应用的“面板”按钮），放登录、关注列表、用量、备份这类要在电脑上做的事。`server.js` 导出 `panel(ctx)` 返回 `{blocks: [...]}`；按钮写 `fn`（要在 `manifest.panel.functions` 里），点了宿主调这个函数，参数是按钮的 `args` 加上 `values`（这一页所有输入框的值，按 `key`）。函数返回 `{message}` 显示在页面上方，然后整页重新取一次。
+应用可以在宿主面板上有自己的一页（面板“应用”里这个应用的“面板”按钮），放登录、关注列表、用量、备份这类要在电脑上做的事。`server.js` 导出 `panel(ctx)` 返回 `{blocks: [...]}`；按钮写 `fn`（要在 `manifest.panel.functions` 里），点了宿主调这个函数。函数返回 `{message}` 显示在页面上方，然后整页重新取一次。
+
+**参数的形状**：按钮 `args` 里的字段**摊平放在第一层**，再加一个 `values`（这一页所有输入框的值，按 `key`），也就是 `fn(ctx, {...args, values})`，**不是** `{args, values}`。按钮写 `args: { uid: "123" }`，函数里取 `uid` 用 `({ uid, values })`，写成 `({ args })` 会拿到 `undefined`。
+
+删数据、清缓存这类找不回来的按钮要写 `confirm`。
 
 ```js
 export async function panel(ctx) {
@@ -863,7 +906,8 @@ export async function panel(ctx) {
     ],
   };
 }
-export async function addFollow(ctx, { values }) { /* values.uid */ return { message: "已添加" }; }
+export async function addFollow(ctx, { values }) { /* values.uid：输入框 */ return { message: "已添加" }; }
+export async function removeFollow(ctx, { uid }) { /* uid：按钮的 args 摊平过来 */ return { message: "已删除" }; }
 ```
 
 ```json
@@ -1049,14 +1093,19 @@ data/                        ← compose 里挂进容器的 /data
 └── host/                    ← 宿主自己的：配对的设备、签名密钥、隧道设置、日志
 ```
 
-宿主上同样要有上限：抓下来的数据保留条数有上限，blob 取走就删、没取走的定时过期（参考小红书 6 小时）。
+宿主上同样要有上限：抓下来的数据保留条数有上限，blob 取走就删、没取走的定时过期（参考小红书 6 小时；能用 `ctx.blob.put(…, {ttl})` 的就带上 `ttl`，宿主到期自己删）。
+
+- **按请求存的短时缓存**（比如按“分类 + 页码”“搜索词”“帖子 + 页码”存的 `c_<key>.json`）也算数据：每多看一页就多一个文件，要按时间（过期的删）或总数（最旧的先删）定期清，不能只靠面板上的“清空缓存”。
+- **清理要自己会跑**：放进定时任务（5.3），或者在常用的函数里顺手做（比如每次 `list` 时清一次过期的）。只在打开面板页（`panel`）时清理不够，用户可能几个月都不开面板。
+- 后台任务的报错存起来给设备看时，换成人看得懂的一句话，并且只留最近几条。
 
 ---
 
 ## 7. 常见做法 / Patterns
 
-- **离线列表**：联网拿到的列表存进 `storage`，打开时先画存着的，再在后台刷新；刷新失败只写一行提示。
-- **长任务**：设备调 `start` → 宿主 `ctx.background` 干活 → 设备每 3 秒调 `status` → 好了交回 blob → 设备 `remote.save` → 调 `release` 删宿主那份。用户离开应用就停止查询（应用已经停了），下次打开接着查。
+- **离线列表**：联网拿到的列表存进 `storage`，打开时先画存着的，再在后台刷新；刷新失败只写一行提示。每段限条数、只存画列表要的字段，整份 `store.json` 控制在 200 KB 以内（见 3.4）。
+- **长任务**：设备调 `start` → 宿主 `ctx.background` 干活 → 设备每 3 秒调 `status` → 好了交回 blob → 设备 `remote.save` → 调 `release` 删宿主那份。用户离开应用就停止查询（应用已经停了），下次打开接着查。逐本检查更新这种时长跟着数量涨的活儿也照这样拆（见 3.7）。
+- **长正文直接显示**（帖子、文章、笔记不做成 EPUB、直接放进页面时）：一页最多 32 块 `text`（老固件 16 块），多了的不画。宿主切好段落后，设备按几千字合成一块，段落之间用 `\n\n`，别一段一块。
 - **图片**：宿主一律转成屏幕大小的灰度基准 JPEG（`ctx.image.gray`），设备解得快、省内存。设备看图解码时能用的内存有限，渐进式 JPEG、大 PNG 尽量别直接交给设备。
 - **进度**：看书看漫画用 `onProgress` 随时存，不要只在返回时存（应用随时可能被切走）。
 - **删东西要确认**：删书、删漫画、卸载都先弹 `dialog`，说清楚删了找不回来。
@@ -1081,7 +1130,7 @@ data/                        ← compose 里挂进容器的 /data
 
 做法：
 
-1. **窗口**：页面里放的是一个“窗口”——读到的地方前面一点（往回翻用，几千字就够）加后面一些（往后读用，多些）。整页正文控制在三四万字以内，排版快。内容按段（几千字一段）存在打包缓存里（`data:<名字>.pack#<键>`，见 3.6），窗口从缓存里拼。
+1. **窗口**：页面里放的是一个“窗口”——读到的地方前面一点（往回翻用，几千字就够）加后面一些（往后读用，多些）。整页正文控制在三四万字以内，排版快；一段一块 `text`，加上章名，整页别超过 32 块（3.2）。内容按段（几千字一段）存在打包缓存里（`data:<名字>.pack#<键>`，见 3.6），窗口从缓存里拼。
 2. **打开**：把读到的那段在**段落开头**处切成两块 `text`，前一块放前面的文字，`openAt` 指后一块；`keepPage` 用一个新名字（比如 `"rd-" + win`，每开一次新窗口 `win` 加一）。这一页就从读到的段落开始，往回翻能看到前面那块。
 3. **往后接**：每秒看一次 `ui.page()`，快到最后几页时把下一段接在后面，用**同一个** `keepPage` 名字重画，停在原处；缓存里没有就向宿主要（一次一个请求，宿主还没下好就过几秒再问）。
 4. **记进度**：`ui.page().at` 的 `block` 对回你记下的“这块是哪一段从第几个字起”，加上 `offset` 就是读到的字。自己给段落加了缩进之类的，换算时减掉。进度随时存，不要只在离开时存。
