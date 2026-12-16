@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.39
+
+- 修复附近有中文名字的 Wi-Fi（很多路由器用 GBK 编码）时，搜索 Wi-Fi 只显示“扫描失败”、一个网络都列不出来：这类名字现在转成中文显示，认不出的字显示成 �，也能正常连接。
+
 ## 0.0.38
 
 - 修复小纸开着蓝牙时 Wi-Fi 搜不到网络、连不上（显示“扫描失败”）：开机后多留出约 35 KB 内部内存给 Wi-Fi，蓝牙、Wi-Fi、复制文件都照常。Wi-Fi 搜索或连接失败时，提示里写明是哪一步、什么原因。

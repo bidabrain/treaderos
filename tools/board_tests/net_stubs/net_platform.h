@@ -89,8 +89,14 @@ static inline esp_err_t esp_wifi_set_config(int iface, const wifi_config_t* conf
 static inline esp_err_t esp_wifi_set_ps(int mode) { return ESP_OK; }
 static inline esp_err_t esp_wifi_get_mac(int iface, uint8_t* mac) { memset(mac, 0, 6); return ESP_OK; }
 static inline esp_err_t esp_wifi_scan_start(const wifi_scan_config_t* config, bool blocking) { return ESP_OK; }
-static inline esp_err_t esp_wifi_scan_get_ap_num(uint16_t* count) { *count=0; return ESP_OK; }
-static inline esp_err_t esp_wifi_scan_get_ap_records(uint16_t* count, wifi_ap_record_t* records) { *count=0; return ESP_OK; }
+// 测试可以放假的扫描结果。/ Tests can supply fake scan results.
+extern wifi_ap_record_t g_scan_recs[8];
+extern uint16_t g_scan_n;
+static inline esp_err_t esp_wifi_scan_get_ap_num(uint16_t* count) { *count=g_scan_n; return ESP_OK; }
+static inline esp_err_t esp_wifi_scan_get_ap_records(uint16_t* count, wifi_ap_record_t* records) {
+    if (*count>g_scan_n) *count=g_scan_n;
+    memcpy(records,g_scan_recs,*count*sizeof(*records)); return ESP_OK;
+}
 static inline esp_err_t esp_wifi_clear_ap_list(void) { return ESP_OK; }
 
 typedef unsigned nvs_handle_t;

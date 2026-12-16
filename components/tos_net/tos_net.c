@@ -21,6 +21,8 @@
 #include "tos_time.h"
 #include "tos_frontlight_config.h"
 #include "tos_cell.h"
+#include "gbk.h"
+#include "esp_attr.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -686,6 +688,70 @@ static void radio_off_unless_online(void) {
     if (s_activity) s_activity(false);
 }
 
+// Wi-Fi 名字（SSID）只是 32 个字节，不一定是 UTF-8：国内不少路由器的中文名是 GBK。以前原样写进扫描结果的 JSON，
+// 一个不合法的 UTF-8 名字就让整份结果解析失败，页面只显示“扫描失败”。现在不是 UTF-8 的名字按 GBK 转成中文显示（转不了
+// 的字节换成 �），并记下显示名对应的原始字节，连接时换回去。/ A Wi-Fi name (SSID) is just 32 bytes and need not be
+// UTF-8: many routers in China use GBK for Chinese names. Written into the scan JSON as is, one invalid UTF-8 name made
+// the whole result fail to parse and the page showed only "scan failed". Names that are not UTF-8 are now shown as GBK
+// (bytes that do not convert become �), and the original bytes behind each shown name are kept for joining.
+static bool utf8_valid(const uint8_t* s, size_t n) {
+    for (size_t i = 0; i < n;) {
+        const uint8_t c = s[i];
+        size_t len;
+        uint32_t cp;
+        if (c < 0x80) {
+            i++;
+            continue;
+        } else if (c >= 0xC2 && c <= 0xDF) {
+            len = 2;
+            cp = c & 0x1F;
+        } else if (c >= 0xE0 && c <= 0xEF) {
+            len = 3;
+            cp = c & 0x0F;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            len = 4;
+            cp = c & 0x07;
+        } else {
+            return false;
+        }
+        if (i + len > n) return false;
+        for (size_t k = 1; k < len; k++) {
+            if ((s[i + k] & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (s[i + k] & 0x3F);
+        }
+        if ((len == 3 && cp < 0x800) || (len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF))
+            return false;
+        i += len;
+    }
+    return true;
+}
+
+#define SSID_SHOWN_MAX 100   // 32 字节最多变成 32 个 �（每个 3 字节）/ 32 bytes become at most 32 � (3 bytes each)
+typedef struct {
+    char shown[SSID_SHOWN_MAX];
+    uint8_t raw[33];
+} ssid_map_t;
+EXT_RAM_BSS_ATTR static ssid_map_t s_ssid_map[16];   // 最近一次扫描里不是 UTF-8 的名字 / Non-UTF-8 names from the last scan
+static int s_ssid_map_n;
+
+// 显示用的名字；不是 UTF-8 时转过并返回 true。/ The name to show; true when it had to be converted.
+static bool ssid_shown(const uint8_t* raw, char* out, size_t cap) {
+    const size_t n = strnlen((const char*)raw, 32);
+    if (utf8_valid(raw, n)) {
+        snprintf(out, cap, "%.*s", (int)n, (const char*)raw);
+        return false;
+    }
+    gbk_to_utf8((const char*)raw, n, out, cap);
+    return true;
+}
+
+// 显示名对应的原始字节（没有就是显示名本身）。/ The original bytes behind a shown name (the name itself if none).
+static const char* ssid_raw(const char* shown) {
+    for (int i = 0; i < s_ssid_map_n; i++)
+        if (!strcmp(s_ssid_map[i].shown, shown)) return (const char*)s_ssid_map[i].raw;
+    return shown;
+}
+
 // 扫描附近的网络，结果交给调用方释放；失败时 why（可以为空）写原因。扫描没开始就等半秒再试一次（射频刚开或者上一次
 // 连接还在收尾时会被拒）。/ Scan nearby networks; the caller frees the records. On failure why (may be NULL) gets the
 // reason. A scan that does not start is retried once after half a second (it is refused while the radio is just up or
@@ -718,6 +784,14 @@ static wifi_ap_record_t* scan(uint16_t* count, char* why, size_t cap) {
         return NULL;
     }
     esp_wifi_scan_get_ap_records(&n, recs);
+    s_ssid_map_n = 0;
+    for (int i = 0; i < n && s_ssid_map_n < (int)(sizeof(s_ssid_map) / sizeof(s_ssid_map[0])); i++) {
+        ssid_map_t* m = &s_ssid_map[s_ssid_map_n];
+        if (!ssid_shown(recs[i].ssid, m->shown, sizeof(m->shown))) continue;
+        memcpy(m->raw, recs[i].ssid, 32);
+        m->raw[32] = 0;
+        s_ssid_map_n++;
+    }
     *count = n;
     return recs;
 }
@@ -727,7 +801,8 @@ static bool try_join(const char* ssid) {
     char pass[65];
     if (!tos_wifi_password(ssid, pass)) return false;
     wifi_config_t wc = {0};
-    memcpy(wc.sta.ssid, ssid, strnlen(ssid, sizeof(wc.sta.ssid)));
+    const char* raw = ssid_raw(ssid);   // 保存的是显示名，连接用原始字节 / Saved by shown name, joined by original bytes
+    memcpy(wc.sta.ssid, raw, strnlen(raw, sizeof(wc.sta.ssid)));
     memcpy(wc.sta.password, pass, strnlen(pass, sizeof(wc.sta.password)));
     memset(pass, 0, sizeof(pass));
     wc.sta.threshold.authmode = wc.sta.password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
@@ -765,7 +840,11 @@ static esp_err_t wifi_up(void) {
         return err;
     }
     bool in_range[24] = {false};
-    if (n > 1) {
+    // 名字带非 ASCII 字节时也先扫描：可能是 GBK 名字，要从扫描结果里拿原始字节。/ Also scan first when the name has
+    // non-ASCII bytes: it may be a GBK name whose original bytes come from the scan.
+    bool ascii = true;
+    for (const char* p = k[0].ssid; *p && ascii; p++) ascii = (unsigned char)*p < 0x80;
+    if (n > 1 || !ascii) {
         // 扫描会漏：开着蓝牙时射频要让给蓝牙一部分，一次扫描可能一个保存的网络都没看到。没看到就再扫一次，还没看到就
         // 直接试保存列表里的第一个（连接时驱动自己会找；只试一个，真不在范围时不多等）。/ Scans miss: with Bluetooth on
         // the radio is shared and one scan may see none of the saved networks. Scan once more, and if still none, try the
@@ -775,9 +854,12 @@ static esp_err_t wifi_up(void) {
         for (int pass = 0; pass < 2 && !any; pass++) {
             uint16_t cnt = 0;
             wifi_ap_record_t* recs = scan(&cnt, NULL, 0);
-            for (int i = 0; i < n; i++)
-                for (int j = 0; j < cnt; j++)
-                    if (!strcmp((const char*)recs[j].ssid, k[i].ssid)) in_range[i] = any = true;
+            char shown[SSID_SHOWN_MAX];
+            for (int j = 0; j < cnt; j++) {
+                ssid_shown(recs[j].ssid, shown, sizeof(shown));
+                for (int i = 0; i < n; i++)
+                    if (!strcmp(shown, k[i].ssid)) in_range[i] = any = true;
+            }
             heap_caps_free(recs);
             ESP_LOGI(TAG, "wifi scan %d: %u networks, saved in range: %s", pass + 1, (unsigned)cnt, any ? "yes" : "no");
         }
@@ -954,7 +1036,9 @@ static void run_scan(tos_net_result_t* r) {
         else snprintf(r->error, sizeof(r->error), "%s", T("扫描失败"));
         return;
     }
-    char* out = heap_caps_malloc((size_t)cnt * 120 + 4, PSRAM);
+    // 每条最多：名字 100 字节转义后翻倍，加上 rssi、secure。/ Per entry at most: a 100-byte name doubled by escaping,
+    // plus rssi and secure.
+    char* out = heap_caps_malloc((size_t)cnt * (2 * SSID_SHOWN_MAX + 64) + 4, PSRAM);
     if (!out) {
         heap_caps_free(recs);
         r->err = ESP_ERR_NO_MEM;
@@ -965,13 +1049,16 @@ static void run_scan(tos_net_result_t* r) {
     int shown = 0;
     // 记录已经按信号从强到弱排好。/ Records come strongest first.
     for (int i = 0; i < cnt; i++) {
-        const char* ssid = (const char*)recs[i].ssid;
-        if (!ssid[0]) continue;
+        if (!recs[i].ssid[0]) continue;
         bool dup = false;
-        for (int j = 0; j < i && !dup; j++) dup = !strcmp(ssid, (const char*)recs[j].ssid);
+        for (int j = 0; j < i && !dup; j++) dup = !strcmp((const char*)recs[i].ssid, (const char*)recs[j].ssid);
         if (dup) continue;
+        // 显示名一定是合法的 UTF-8（见 ssid_shown）。/ The shown name is always valid UTF-8 (see ssid_shown).
+        char name[SSID_SHOWN_MAX];
+        ssid_shown(recs[i].ssid, name, sizeof(name));
+        if (!name[0]) continue;
         len += sprintf(out + len, "%s{\"ssid\":\"", shown++ ? "," : "");
-        for (const char* p = ssid; *p; p++) {
+        for (const char* p = name; *p; p++) {
             if (*p == '"' || *p == '\\') out[len++] = '\\';
             if ((unsigned char)*p >= 0x20) out[len++] = *p;
         }

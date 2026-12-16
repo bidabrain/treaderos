@@ -22,11 +22,14 @@
 #endif
 #include "../../components/tos_i18n/tos_i18n.c"
 #include "../../components/tos_i18n/tos_i18n_table.c"
+#include "../../components/tos_book/gbk.c"
 #include "../../components/tos_net/tos_net.c"
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
 
+wifi_ap_record_t g_scan_recs[8];
+uint16_t g_scan_n;
 static int64_t clock_us = 1000000;
 int64_t esp_timer_get_time(void) { return clock_us; }
 void vTaskDelay(TickType_t ticks) { clock_us += (int64_t)ticks * 1000; }
@@ -286,6 +289,32 @@ static void worker_capacity(void) {
     while (tos_net_take(&r)) tos_net_free(&r);
     vQueueDelete(s_jobs); vQueueDelete(s_done); s_jobs=s_done=NULL;
 }
+// 扫描结果里有 GBK 名字、不合法的字节和要转义的字符时，JSON 仍然是合法的 UTF-8；GBK 名字转成中文显示，连接时换回原始
+// 字节。/ With a GBK name, invalid bytes and characters needing escapes in the scan, the JSON stays valid UTF-8; the GBK
+// name is shown in Chinese and joining maps it back to the original bytes.
+static void scan_names(void) {
+    memset(g_scan_recs,0,sizeof(g_scan_recs));
+    strcpy((char*)g_scan_recs[0].ssid,"Home \"5G\"");
+    const uint8_t gbk[]={0xD6,0xD0,0xCE,0xC4,'-','A',0};   // “中文-A” in GBK
+    memcpy(g_scan_recs[1].ssid,gbk,sizeof(gbk));
+    const uint8_t bad[]={'x',0xFF,0x80,'y',0};
+    memcpy(g_scan_recs[2].ssid,bad,sizeof(bad));
+    strcpy((char*)g_scan_recs[3].ssid,"咖啡店");                 // already UTF-8
+    memset(g_scan_recs[4].ssid,0xFF,32);                           // 32 bytes that all fail
+    g_scan_n=5;
+    tos_net_result_t r={0};
+    run_scan(&r);
+    assert(r.status==200 && r.body);
+    assert(utf8_valid((const uint8_t*)r.body,r.len));
+    assert(strstr(r.body,"\"ssid\":\"Home \\\"5G\\\"\""));
+    assert(strstr(r.body,"\"ssid\":\"中文-A\""));
+    assert(strstr(r.body,"\"ssid\":\"咖啡店\""));
+    assert(strstr(r.body,"x\xEF\xBF\xBD"));                       // bad bytes became U+FFFD
+    assert(!strcmp(ssid_raw("中文-A"),(const char*)gbk));
+    assert(!strcmp(ssid_raw("咖啡店"),"咖啡店"));
+    tos_net_free(&r);
+    g_scan_n=0;
+}
 static void link_session_gating(void) {
     assert(tos_net_start(NULL)==ESP_OK);
     s_ap=false; s_hold=false;
@@ -343,6 +372,7 @@ int main(int argc,char** argv) {
     if (!strcmp(test,"all") || !strcmp(test,"release_open")) release_cancel(HTTP_OPEN,true);
     if (!strcmp(test,"all") || !strcmp(test,"release_wifi")) release_cancel(WIFI_WAIT,true);
     if (!strcmp(test,"all") || !strcmp(test,"release_app")) release_cancel(HTTP_OPEN,false);
+    if (!strcmp(test,"all") || !strcmp(test,"scan_names")) scan_names();
     if (!strcmp(test,"all")) isolated_startup_and_capacity();
     if (!strcmp(test,"capacity")) worker_capacity();
     if (!strcmp(test,"link_session")) link_session_gating();
