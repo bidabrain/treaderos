@@ -6,7 +6,7 @@ A quote from [hitokoto](https://hitokoto.cn), typeset by the host into a portrai
 
 ## 需要宿主 / Needs a host
 
-要。设备自己不能访问外网，也不能把文字画成图片：取句子和排版都在宿主的 `server.js` 里做——排版用的是宿主自带的共享浏览器（镜像里已装好 Chromium 和思源字体），不需要安装任何依赖。装的时候在宿主面板上传 `.tpk`，设备上“应用”页底栏点“从宿主同步应用”。
+要。设备自己不能访问外网，也不能把文字画成图片：取句子和排版都在宿主的 `server.js` 里做——排版用的是宿主自带的共享浏览器（镜像里已装好 Chromium 和思源字体），截图再用 `ctx.image.gray` 转成屏幕大小的灰度基准 JPEG，不需要安装任何依赖。装的时候在宿主面板上传 `.tpk`，设备上“应用”页底栏点“从宿主同步应用”。
 
 Yes. The device has no network of its own and cannot turn text into a picture: fetching and typesetting run in the host's `server.js`, which uses the host image's built-in browser (Chromium with the Noto fonts already installed) — nothing extra to install. Upload the `.tpk` in the host panel, then sync apps on the device.
 
@@ -14,7 +14,7 @@ Yes. The device has no network of its own and cannot turn text into a picture: f
 
 1. 打开应用，等它取来第一句（没连过网会显示缓存）。
 2. 点底栏“设为壁纸”：宿主画好图、设备存进 `pictures/一言/`，并打开系统看图页——**按住图片**，在弹出菜单里选“设为壁纸”。
-3. 以后打开应用或点“换一句”拿到新句子时，会自动重画、覆盖那张图并刷新锁屏缓存，下一次锁屏就是新句子。
+3. 以后打开应用或点“换一句”拿到新句子时，只要锁屏用的就是这张图（新固件用 `os.wallpaper.get()` 判断；老固件看有没有点过“设为壁纸”），就会自动重画、覆盖那张图并刷新锁屏缓存，下一次锁屏就是新句子。锁屏用的是别的图时不动它。
 
 ## 设置（宿主面板 › 应用 › 设置）/ Settings
 

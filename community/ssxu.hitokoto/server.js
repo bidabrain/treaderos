@@ -12,10 +12,8 @@
 // The host keeps just the newest picture (one file overwritten in ctx.files); blobs the device takes expire in 25 hours.
 
 const BASE_DEFAULT = "https://v1.hitokoto.cn";
-const TTL_MS = 10 * 60 * 1000;      // 内存里同样设置的句子留十分钟 / in-memory quote stays ten minutes
 const KEEP_FILE = "hitokoto.jpg";   // 预建图在 ctx.files 里的文件名 / the pre-rendered picture kept in ctx.files
 const BLOB_TTL = 25 * 3600;         // 给设备取的 blob 放 25 小时 / blobs for the device live 25 hours
-let cache = { key: "", at: 0, data: null };
 
 // 每次都从默认值算起：面板里把某项清空就回到默认。/ Start from the defaults each time, so clearing a setting in the
 // panel falls back to its default.
@@ -41,7 +39,7 @@ function buildUrl(cfg) {
   return cfg.base + "/?" + q.toString();
 }
 
-// 真取一句，不走缓存。/ Fetch a quote for real, skipping the cache.
+// 从一言接口取一句。/ Fetch one quote from the hitokoto API.
 async function fetchQuote(ctx) {
   const r = await ctx.fetch(buildUrl(useSettings(ctx)));
   if (!r.ok) throw new Error("一言接口回了一个错误（" + r.status + "）");
@@ -67,19 +65,14 @@ async function fetchQuote(ctx) {
 const text_head = (s) => String(s || "").slice(0, 24);
 const type_head = (ts) => (ts.length ? ts.join(",") : "随机");
 
-// 设备现场取一句（换一句用，或刚装好宿主还没跑过定时任务时）。/ Fetch a quote on the device's request (for "next",
-// or before the scheduled job has ever run).
-export async function next(ctx, args = {}) {
+// 设备现场取一句（换一句用，或刚装好还没备货时）。每次都真取。/ Fetch a quote on the device's request (for "next",
+// or before anything is stocked). Always a fresh fetch.
+export async function next(ctx) {
   const cfg = useSettings(ctx);
-  const key = cfg.base + "|" + cfg.types.join(",") + "|" + cfg.maxLen;
-  const now = Date.now();
-  if (!args.force && cache.key === key && cache.data && now - cache.at < TTL_MS)
-    return { ...cache.data, cached: true };
   const data = await fetchQuote(ctx);
-  cache = { key, at: now, data };
   await ctx.kv.set("latest", data).catch(() => {});
   ctx.log("next:", text_head(data.text), type_head(cfg.types));
-  return { ...data, cached: false };
+  return data;
 }
 
 // 被取走一张就补一张：后台取一句、画好存起来，备着下次。/ Replenish after each take: in the background, fetch a
@@ -87,8 +80,10 @@ export async function next(ctx, args = {}) {
 async function replenish(ctx) {
   const data = await fetchQuote(ctx);
   const buf = await renderBlob(ctx, data);
+  // 先写图再记句子，记下图的大小：ready 读到的图大小对不上就说明正写到一半，当没货。/ Write the picture first, then
+  // the quote with the picture's size: a size mismatch in ready means a write in progress, treated as nothing ready.
   await ctx.files.write(KEEP_FILE, buf);
-  await ctx.kv.set("ready", data);
+  await ctx.kv.set("ready", { ...data, size: buf.length });
   ctx.log("replenish:", text_head(data.text), (buf.length / 1024).toFixed(1) + "KB");
 }
 
@@ -105,13 +100,14 @@ function trigger(ctx) {
 export async function ready(ctx) {
   const saved = await ctx.kv.get("ready");
   const buf = saved && saved.text ? await ctx.files.read(KEEP_FILE).catch(() => null) : null;
-  if (!saved || !saved.text || !buf || !buf.length) {
+  if (!saved || !saved.text || !buf || !buf.length || (saved.size && saved.size !== buf.length)) {
     trigger(ctx);   // 没存货也先补一张 / nothing ready: draw one anyway
     return null;
   }
   const blob = await ctx.blob.put(buf, "image/jpeg", { ttl: BLOB_TTL });
   trigger(ctx);     // 取走了，补一张 / taken; draw the next one
-  return { ...saved, blob };
+  const { size, ...quote } = saved;
+  return { ...quote, blob };
 }
 
 // 设备把图存好了，删掉短期 blob。/ The device has the picture; drop the short-lived blob.
@@ -120,7 +116,12 @@ export async function release(ctx, args = {}) {
   return true;
 }
 
-// 把一句子用共享浏览器排成 JPEG 字节。/ Typeset a quote into JPEG bytes with the shared browser.
+// 把一句子用共享浏览器排版、截图，再转成屏幕大小的单通道灰度基准 JPEG（ctx.image.gray）：浏览器截图的像素尺寸跟着
+// 设备像素比走（安卓宿主的 WebView 常是 2～3 倍），也是彩色的；不转的话图可能比屏幕大，锁屏重建缓存会因为内存失败。
+// Typeset a quote with the shared browser, screenshot it, then turn it into a screen-sized single-channel baseline
+// gray JPEG (ctx.image.gray): a browser screenshot's pixel size follows the device pixel ratio (often 2-3x in the
+// Android host's WebView) and is in colour; unconverted it may exceed the screen and the lock cache rebuild may run out
+// of memory.
 async function renderBlob(ctx, s) {
   const attr = s.from && s.who ? `── 《${s.from}》 · ${s.who}` : s.from ? `── 《${s.from}》` : s.who ? `── ${s.who}` : "";
   const d = new Date();   // 宿主当地日期 / the host's local date
@@ -130,11 +131,11 @@ async function renderBlob(ctx, s) {
     await page.setViewportSize({ width: W, height: H });
     await page.setContent(pageHtml(s.text, attr, day), { waitUntil: "load" });
     await page.waitForFunction(() => window.__fitted === true, null, { timeout: 15000 }).catch(() => {});
-    return (await page.screenshot({ type: "jpeg", quality: 90 })).toString("base64");
+    return (await page.screenshot({ type: "png" })).toString("base64");
   }, { timeoutMs: 55000 });
-  const buf = Buffer.from(String(b64 || ""), "base64");
-  if (!buf.length) throw new Error("锁屏图没画出来");
-  return buf;
+  const png = Buffer.from(String(b64 || ""), "base64");
+  if (!png.length) throw new Error("锁屏图没画出来");
+  return ctx.image.gray(png, { width: W, height: H, fit: "cover", quality: 85 });
 }
 
 // 设备现场要一张图（换一句后现画）。/ Render a picture on the device's request (after picking a new quote).

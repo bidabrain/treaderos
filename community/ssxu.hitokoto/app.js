@@ -46,9 +46,31 @@ function quoteLine(it) {
   return "";
 }
 
-// 让系统按 config.json 里已设好的那张壁纸重做锁屏缓存（新固件）；老固件没这个接口，返回 "old"。/ Ask the system to
-// rebuild the lock cache for the wallpaper already set (newer firmware); older ones lack it and answer "old".
+// 锁屏用的是不是这张图：os.wallpaper.get() 返回 pictures/ 下的相对路径。true / false；老固件没有 get，返回 null
+// （不知道，退回“点过设为壁纸”的记录）。/ Whether the lock wallpaper is this picture: os.wallpaper.get() gives the
+// path relative to pictures/. true / false; older firmware lacks get and answers null (unknown: fall back to whether
+// "set as wallpaper" was ever tapped).
+function isMine() {
+  if (!os.wallpaper || typeof os.wallpaper.get !== "function") return null;
+  try {
+    return os.wallpaper.get() === PIC_REL;
+  } catch (e) {
+    return null;
+  }
+}
+
+// 要不要在换句子时自动重画锁屏图。/ Whether a new quote should redraw the lock picture.
+function wantAuto() {
+  if (!autoWall) return false;
+  const mine = isMine();
+  return mine === null ? guided : mine;
+}
+
+// 让系统按 config.json 里已设好的那张壁纸重做锁屏缓存（新固件）；老固件没这个接口，返回 "old"；锁屏用的是别的图就不重做，
+// 返回 "other"。/ Ask the system to rebuild the lock cache for the wallpaper already set (newer firmware); older ones
+// lack it and answer "old"; when the wallpaper is another picture nothing is rebuilt and the answer is "other".
 function refreshLock() {
+  if (isMine() === false) return "other";
   if (!os.wallpaper || typeof os.wallpaper.refresh !== "function") return "old";
   try {
     return os.wallpaper.refresh() ? "yes" : "no";
@@ -60,6 +82,7 @@ function refreshLock() {
 // 画完图后按固件的能力给一句提示。/ Say what the firmware did with the fresh picture.
 function wallNote() {
   const r = refreshLock();
+  if (r === "other") return t("锁屏图已画好：在看图页按住它，选“设为壁纸”");
   if (r === "yes") return t("锁屏图已更新，下次锁屏就是新句子");
   if (r === "old") return t("锁屏图已更新（这个固件要重启后才换锁屏）");
   return storage.get("guided", false) ? t("锁屏图已更新") : t("锁屏图已画好：在看图页按住它，选“设为壁纸”");
@@ -121,17 +144,20 @@ async function updateWallQuiet(s) {
 // 拿到一句（不管来自预拉还是现场）后更新页面和图片。/ Once a quote is in hand (prepared or fetched now), show it and
 // refresh the picture.
 async function applyQuote(r) {
-  const offline = !!r.$cachedAt;
-  delete r.$cachedAt;
-  item = { ...r, offline };
+  const { $cachedAt, blob, cached, ...quote } = r;   // blob、cached 不用存 / no need to keep blob or cached
+  item = { ...quote, offline: !!$cachedAt };
   storage.set("item", item);
   note = "";
   const drawn = storage.get("wallFor", "");
   // 还没画过（或图不在了）：先画一张，打开应用 pictures/ 里就有图；之后按开关自动更新。/ No picture yet (or it was
   // deleted): draw one first so pictures/ has it as soon as the app opens; after that the toggle drives updates.
-  if (!fs.stat(PIC_PATH)) await updateWallQuiet(r);
-  else if (r.text !== drawn && autoWall && guided) await updateWallQuiet(r);
+  const redraw = !fs.stat(PIC_PATH) || (r.text !== drawn && wantAuto());
+  if (redraw) await updateWallQuiet(r);
   else if (r.text === drawn) note = t("这次抽到的还是图上那句");
+  // 宿主备好的图这次用不上：让它删掉短期 blob。/ The host's prepared picture is not needed this time: drop its blob.
+  if (!redraw && blob) {
+    try { await remote.call("release", { blob }); } catch (e) {}
+  }
 }
 
 async function refresh(force) {
@@ -146,8 +172,8 @@ async function refresh(force) {
     draw();
   }, 75000);
   try {
-    // 先取宿主提前备好的那句和图；没有（刚装好、定时还没跑）再现场取一句。/ Take the quote and picture the host
-    // prepared ahead of time; only when there is none, fetch a quote now.
+    // 先取宿主提前备好的那句和图；没有（刚装好、还没备货）再现场取一句。/ Take the quote and picture the host
+    // prepared ahead of time; only when there is none (just installed, nothing stocked yet), fetch a quote now.
     let r = null;
     if (!force) {
       try {
@@ -177,8 +203,9 @@ async function setWall() {
     guided = true; storage.set("guided", true);
     busy = ""; note = t("已存进 pictures/一言/，按提示按住图片设成锁屏壁纸"); draw();
     await ui.read({ src: PIC_PATH });   // 打开看图页：按住图片会弹出系统的“设为壁纸”菜单 / the viewer's hold menu sets it
-    refreshLock();                      // 用户长按设好后立刻重建锁屏缓存（新固件）/ rebuild the cache at once once set
-    note = ""; draw();
+    // 用户长按设好后立刻重建锁屏缓存（新固件）；锁屏用的不是这张就不重建，提示一句。/ Rebuild the cache at once once
+    // set (newer firmware); when the wallpaper is another picture, skip it and say so.
+    note = refreshLock() === "other" ? t("锁屏图已画好：在看图页按住它，选“设为壁纸”") : ""; draw();
   } catch (e) {
     console.log("hitokoto setWall:", e.message);
     busy = ""; note = t("锁屏图没做成：{error}", { error: e.message || "" }); draw();

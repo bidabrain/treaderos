@@ -9,7 +9,7 @@
     "en": "Fetches a hitokoto quote and typesets it as a portrait grayscale picture; set it as the lock wallpaper with a long press. Categories are multi-selected in the host panel."
   },
   "author": "ssxu",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "icon": "quote",
   "runtime": 1,
   "permissions": [
@@ -41,39 +41,39 @@
     {
       "key": "s1",
       "type": "section",
-      "label": "句子类型（可多选，全不勾=随机全部）"
+      "label": { "zh": "句子类型（可多选，全不勾=随机全部）", "en": "Quote categories (pick any; none means all at random)" }
     },
-    { "key": "useA", "type": "bool", "label": "动画" },
-    { "key": "useB", "type": "bool", "label": "漫画" },
-    { "key": "useC", "type": "bool", "label": "游戏" },
-    { "key": "useD", "type": "bool", "label": "文学" },
-    { "key": "useE", "type": "bool", "label": "原创" },
-    { "key": "useF", "type": "bool", "label": "来自网络" },
-    { "key": "useG", "type": "bool", "label": "其他" },
-    { "key": "useH", "type": "bool", "label": "影视" },
-    { "key": "useI", "type": "bool", "label": "诗词" },
-    { "key": "useK", "type": "bool", "label": "哲学" },
-    { "key": "useL", "type": "bool", "label": "抖机灵" },
+    { "key": "useA", "type": "bool", "label": { "zh": "动画", "en": "Anime" } },
+    { "key": "useB", "type": "bool", "label": { "zh": "漫画", "en": "Comics" } },
+    { "key": "useC", "type": "bool", "label": { "zh": "游戏", "en": "Games" } },
+    { "key": "useD", "type": "bool", "label": { "zh": "文学", "en": "Literature" } },
+    { "key": "useE", "type": "bool", "label": { "zh": "原创", "en": "Original" } },
+    { "key": "useF", "type": "bool", "label": { "zh": "来自网络", "en": "From the web" } },
+    { "key": "useG", "type": "bool", "label": { "zh": "其他", "en": "Other" } },
+    { "key": "useH", "type": "bool", "label": { "zh": "影视", "en": "Film & TV" } },
+    { "key": "useI", "type": "bool", "label": { "zh": "诗词", "en": "Poetry" } },
+    { "key": "useK", "type": "bool", "label": { "zh": "哲学", "en": "Philosophy" } },
+    { "key": "useL", "type": "bool", "label": { "zh": "抖机灵", "en": "Witty" } },
     {
       "key": "s2",
       "type": "section",
-      "label": "接口"
+      "label": { "zh": "接口", "en": "API" }
     },
     {
       "key": "apiBase",
       "type": "string",
-      "label": "一言接口地址",
+      "label": { "zh": "一言接口地址", "en": "Hitokoto API address" },
       "default": "https://v1.hitokoto.cn",
-      "help": "默认是官方地址；填自己部署的实例也行，它的主机名会自动放行。"
+      "help": { "zh": "默认是官方地址；填自己部署的实例也行，它的主机名会自动放行。", "en": "The official address by default; your own instance works too, and its host name is allowed automatically." }
     },
     {
       "key": "maxLen",
       "type": "number",
-      "label": "句子最长字数",
+      "label": { "zh": "句子最长字数", "en": "Longest quote (characters)" },
       "default": 40,
       "min": 10,
       "max": 120,
-      "help": "太长的句子在锁屏图上会缩小字号。"
+      "help": { "zh": "太长的句子在锁屏图上会缩小字号。", "en": "Long quotes are set in a smaller size on the lock picture." }
     }
   ]
 }
