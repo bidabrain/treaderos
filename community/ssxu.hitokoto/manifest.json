@@ -9,7 +9,7 @@
     "en": "Fetches a hitokoto quote and typesets it as a portrait grayscale picture; set it as the lock wallpaper with a long press. Categories are multi-selected in the host panel."
   },
   "author": "ssxu",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "icon": "quote",
   "runtime": 1,
   "permissions": [
@@ -29,16 +29,6 @@
       "next": "6h"
     }
   },
-  "schedule": [
-    {
-      "fn": "pull",
-      "args": {},
-      "label": "提前拉一句并画好锁屏图",
-      "every": { "min": 60, "max": 120 },
-      "on": "autoPull",
-      "sleep": { "on": "sleepOn", "start": "sleepStart", "end": "sleepEnd" }
-    }
-  ],
   "server": {
     "hosts": [
       "hitokoto.cn"
@@ -84,36 +74,6 @@
       "min": 10,
       "max": 120,
       "help": "太长的句子在锁屏图上会缩小字号。"
-    },
-    {
-      "key": "s3",
-      "type": "section",
-      "label": "提前准备"
-    },
-    {
-      "key": "autoPull",
-      "type": "bool",
-      "label": "宿主按时提前拉句子并画好图",
-      "default": true,
-      "help": "开着宿主就每小时上下备好一句，设备打开应用能立刻取到，不用等取句和排版。"
-    },
-    {
-      "key": "sleepOn",
-      "type": "bool",
-      "label": "夜里不提前拉",
-      "default": true
-    },
-    {
-      "key": "sleepStart",
-      "type": "time",
-      "label": "夜里从",
-      "default": "23:00"
-    },
-    {
-      "key": "sleepEnd",
-      "type": "time",
-      "label": "到",
-      "default": "07:00"
     }
   ]
 }

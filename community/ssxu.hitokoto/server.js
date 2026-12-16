@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Treader contributors
 // SPDX-License-Identifier: Apache-2.0
-// 一言锁屏（宿主部分）：只读，不登录。宿主打两份工：
-// 1. 定时任务 pull 提前取一句、排成竖屏灰度 JPEG（684×1216，正好屏幕尺寸）存好，设备一打开就能取现成的，不用等；
-// 2. 设备端的即时请求（next 换一句、wallpaper 现画）照旧保留，刚装好或网络差时兜底。
-// 取句子很省：定时任务每小时上下跑一次（一言 QPS 限制 2，个人用绰绰有余）；排版用宿主自带的浏览器（镜像里已装好
-// Chromium 和思源字体），不装任何依赖。图在宿主上只留最新一张（ctx.files 一个文件覆盖），设备取走的 blob 25 小时到期。
-// Hitokoto Lock (host half): read only, no sign-in. The host works ahead of the device: a scheduled job (pull) fetches a
-// quote and typesets it into a portrait grayscale JPEG (684×1216, exactly the screen size), so opening the app finds one
-// ready instead of waiting; the device's own immediate calls (next, wallpaper) stay for a fresh quote or a slow first
-// run. Polite: the scheduled job runs about once an hour (hitokoto allows 2 requests per second, plenty for one
-// device). Typesetting uses the host's own browser (Chromium and Noto fonts ship in the image) with nothing to install.
+// 一言锁屏（宿主部分）：只读，不登录。触发制备货：设备每取走一张现成的句子和图，宿主就在后台再取一句、再画一张
+// 备着（排给它的图是 684×1216 竖屏灰度 JPEG，正好屏幕尺寸），所以打开应用总是取现成的、不用等取句和排版；设备点
+// “换一句”或刚装好没存货时，才现场取一句、现场画，作为兜底。排版用宿主自带的浏览器（镜像里已装好 Chromium 和思源
+// 字体），不装任何依赖。图在宿主上只留最新一张（ctx.files 一个文件覆盖），设备取走的 blob 25 小时到期。
+// Hitokoto Lock (host half): read only, no sign-in. It restocks on demand: each time the device takes a prepared quote
+// and its picture (a 684×1216 portrait grayscale JPEG, exactly the screen size), the host fetches and typesets the next
+// one in the background, so opening the app always takes something ready instead of waiting. The device's own calls
+// ("next" for a fresh quote, or the first run before anything is ready) still fetch and render on the spot as a
+// fallback. Typesetting uses the host's own browser (Chromium and Noto fonts ship in the image) with nothing to install.
 // The host keeps just the newest picture (one file overwritten in ctx.files); blobs the device takes expire in 25 hours.
 
 const BASE_DEFAULT = "https://v1.hitokoto.cn";
@@ -83,25 +82,35 @@ export async function next(ctx, args = {}) {
   return { ...data, cached: false };
 }
 
-// 定时任务：提前取一句并画好存起来，设备打开就有现成的。/ The scheduled job: fetch a quote and typeset it ahead of
-// time so the device finds one ready when it opens.
-export async function pull(ctx) {
+// 被取走一张就补一张：后台取一句、画好存起来，备着下次。/ Replenish after each take: in the background, fetch a
+// quote and typeset it for next time.
+async function replenish(ctx) {
   const data = await fetchQuote(ctx);
   const buf = await renderBlob(ctx, data);
   await ctx.files.write(KEEP_FILE, buf);
   await ctx.kv.set("ready", data);
-  ctx.log("pull:", text_head(data.text), (buf.length / 1024).toFixed(1) + "KB");
-  return { text: data.text };
+  ctx.log("replenish:", text_head(data.text), (buf.length / 1024).toFixed(1) + "KB");
 }
 
-// 设备来取预建好的那句和图（图现做成一个 25 小时的 blob）。/ What the device picks up: the ready quote and its picture
-// as a fresh 25-hour blob.
+// 同一个补充任务只跑一个：正在跑就不再排。/ One replenish at a time; skip while one is running.
+function trigger(ctx) {
+  try {
+    if (ctx.isRunning && ctx.isRunning("replenish")) return;
+    ctx.background("replenish", () => replenish(ctx));
+  } catch (e) {}
+}
+
+// 设备来取备好的那句和图（图现做成一个 25 小时的 blob）；取走了就补下一张。/ What the device picks up: the ready
+// quote and its picture as a fresh 25-hour blob. Taking one triggers the next.
 export async function ready(ctx) {
   const saved = await ctx.kv.get("ready");
-  if (!saved || !saved.text) return null;
-  const buf = await ctx.files.read(KEEP_FILE).catch(() => null);
-  if (!buf || !buf.length) return null;
+  const buf = saved && saved.text ? await ctx.files.read(KEEP_FILE).catch(() => null) : null;
+  if (!saved || !saved.text || !buf || !buf.length) {
+    trigger(ctx);   // 没存货也先补一张 / nothing ready: draw one anyway
+    return null;
+  }
   const blob = await ctx.blob.put(buf, "image/jpeg", { ttl: BLOB_TTL });
+  trigger(ctx);     // 取走了，补一张 / taken; draw the next one
   return { ...saved, blob };
 }
 

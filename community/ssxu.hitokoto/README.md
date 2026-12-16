@@ -21,15 +21,14 @@ Yes. The device has no network of its own and cannot turn text into a picture: f
 - **句子类型**：动画 / 漫画 / 游戏 / 文学 / 原创 / 来自网络 / 其他 / 影视 / 诗词 / 哲学 / 抖机灵，可多选；全不勾就是所有类型随机。（`j` 网易云类型官方已停用。）
 - **一言接口地址**：默认官方 `https://v1.hitokoto.cn`，可以换成自己部署的实例（填的地址主机名会自动放行）；海外可以填 `https://international.v1.hitokoto.cn`。
 - **句子最长字数**：默认 40，太长的句子在图上会缩小字号。
-- **提前准备**：默认开着——宿主每小时上下（60～120 分钟随机）提前取一句并画好图，设备打开应用直接取现成的，不用等取句和排版；可以在这里关掉，也能设“夜里不提前拉”的时段（默认 23:00～07:00）。设备点“换一句”仍是现场取一句。
 
 设备上还有一行开关“换句子时自动更新锁屏图”（存在设备的应用数据里），关掉后就只在点“设为壁纸”时才画图。
 
 ## 请求节奏 / Politeness
 
-宿主定时任务每小时上下拉一次（夜里不拉），设备打开应用走的是现成结果；一言的 QPS 限制是 2，正常用不会碰到。
+宿主是触发制备货：设备每取走一张现成的句子和图，宿主就在后台取一句、画一张备着（同一个补充任务不重叠）。所以打开应用总是取现成的；点“换一句”或刚装好还没存货时才会现场取一句。一言的 QPS 限制是 2，这种频率正常用不会碰到。
 
-The host's scheduled job pulls about once an hour (not at night), and opening the app takes the prepared result; hitokoto allows 2 requests per second, which normal use never reaches.
+The host restocks on demand: each time the device takes a prepared quote and picture, the host fetches and typesets the next one in the background (one replenish at a time). So opening the app takes something ready; only "next" or the very first run fetch on the spot. hitokoto allows 2 requests per second, which this rate never reaches.
 
 ## 文件 / Files
 
