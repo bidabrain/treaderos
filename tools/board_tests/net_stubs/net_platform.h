@@ -57,6 +57,10 @@ static inline esp_netif_t* esp_netif_get_handle_from_ifkey(const char* key) { re
 esp_err_t esp_netif_get_ip_info(esp_netif_t* iface, esp_netif_ip_info_t* info);
 esp_err_t esp_netif_str_to_ip4(const char* text, esp_ip4_addr_t* ip);
 uint32_t esp_ip4addr_aton(const char* text);
+char* esp_ip4addr_ntoa(const esp_ip4_addr_t* addr, char* buf, int buflen);
+#ifndef CONFIG_LWIP_DNS_MAX_HOST_IP
+#define CONFIG_LWIP_DNS_MAX_HOST_IP 4
+#endif
 static inline esp_err_t esp_netif_set_dns_info(esp_netif_t* iface, int kind, const esp_netif_dns_info_t* info) { return ESP_OK; }
 
 typedef struct { int unused; } wifi_init_config_t;
@@ -127,6 +131,7 @@ typedef struct {
     void* crt_bundle_attach;
     const char* cert_pem;
     bool skip_cert_common_name_check;
+    const char* common_name;
     int buffer_size, buffer_size_tx;
     const char* user_agent;
     bool disable_auto_redirect, save_client_session;

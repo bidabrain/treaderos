@@ -61,6 +61,27 @@ esp_err_t esp_netif_str_to_ip4(const char* text, esp_ip4_addr_t* ip) {
     return inet_pton(AF_INET,text,&ip->addr)==1 ? ESP_OK : ESP_FAIL;
 }
 uint32_t esp_ip4addr_aton(const char* text) { return inet_addr(text); }
+char* esp_ip4addr_ntoa(const esp_ip4_addr_t* addr, char* buf, int buflen) {
+    return inet_ntop(AF_INET,&addr->addr,buf,(socklen_t)buflen) ? buf : NULL;
+}
+// 宿主域名解析出的 IP（按顺序）和连不上的地址。/ The IPs the host name resolves to (in order) and the dead addresses.
+static const char* dns_ips[4];
+static const char* dead[3];
+static char last_host_header[200];
+int net_test_getaddrinfo(const char* name,const char* service,const struct addrinfo* hints,struct addrinfo** res) {
+    assert(!strcmp(name,"host.example") && hints->ai_family==AF_INET);
+    struct addrinfo* head=NULL; struct addrinfo** tail=&head;
+    for (int i=0;i<4 && dns_ips[i];i++) {
+        struct addrinfo* a=calloc(1,sizeof(*a)+sizeof(struct sockaddr_in)); assert(a);
+        struct sockaddr_in* sa=(struct sockaddr_in*)(a+1);
+        sa->sin_family=AF_INET; sa->sin_addr.s_addr=inet_addr(dns_ips[i]);
+        a->ai_family=AF_INET; a->ai_addr=(struct sockaddr*)sa; *tail=a; tail=&a->ai_next;
+    }
+    *res=head; return head ? 0 : EAI_FAIL;
+}
+void net_test_freeaddrinfo(struct addrinfo* res) {
+    while (res) { struct addrinfo* n=res->ai_next; free(res); res=n; }
+}
 static int sta_creates;
 esp_netif_t* esp_netif_create_default_wifi_sta(void) { ++sta_creates; return (esp_netif_t*)1; }
 
@@ -96,7 +117,10 @@ esp_err_t esp_http_client_set_url(esp_http_client_handle_t c,const char* url) {
 }
 esp_err_t esp_http_client_set_method(esp_http_client_handle_t c,esp_http_client_method_t method) { c->method=method; return ESP_OK; }
 esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t c,int timeout) { return ESP_OK; }
-esp_err_t esp_http_client_set_header(esp_http_client_handle_t c,const char* name,const char* value) { return ESP_OK; }
+esp_err_t esp_http_client_set_header(esp_http_client_handle_t c,const char* name,const char* value) {
+    if (!strcmp(name,"Host")) snprintf(last_host_header,sizeof(last_host_header),"%s",value);
+    return ESP_OK;
+}
 esp_err_t esp_http_client_delete_header(esp_http_client_handle_t c,const char* name) { return ESP_OK; }
 esp_err_t esp_http_client_open(esp_http_client_handle_t c,int len) {
     ++opens; c->offset=0;
@@ -105,6 +129,9 @@ esp_err_t esp_http_client_open(esp_http_client_handle_t c,int len) {
     else ++business_opens;
     boundary(HTTP_OPEN,c->url);
     if (fail_opens) { --fail_opens; return ESP_FAIL; }
+    for (int i=0;i<3 && dead[i];i++)
+        if (strstr(c->url,dead[i])) { tls_error=ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT; return ESP_FAIL; }
+    tls_error=ESP_OK;
     return ESP_OK;
 }
 esp_err_t esp_http_client_get_and_clear_last_tls_error(esp_http_client_handle_t c,int* code,int* flags) { return tls_error; }
@@ -167,6 +194,7 @@ static job_t begin_job(void) {
     strcpy(s_host,"https://host.example"); strcpy(s_token,"token");
     opens=writes=header_reads=lan_opens=ping_opens=business_opens=reads=0;
     fail_opens=0; fail_headers=false; tls_error=ESP_OK;
+    memset(dns_ips,0,sizeof(dns_ips)); memset(dead,0,sizeof(dead)); last_host_header[0]=0;
     trigger=NONE; trigger_path=NULL; trigger_sleep=false; triggered=false;
     job_t j={.method="POST",.path="/v1/action",.body="{change}",.cancellable=true};
     assert(tos_net_jobs_acquire(&j.gen,false)); return j;
@@ -197,13 +225,48 @@ static void transport_cancel(boundary_t point,bool sleep,bool stale,bool dns,boo
     if (dns || (point==HTTP_OPEN && header_fail)) fail_opens=1;
     tls_error=dns ? ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME : ESP_OK;
     fail_headers=header_fail && point==HTTP_HEADERS;
-    run_http(&j,&r,NULL,NULL,20000);
+    run_http(&j,&r,NULL,NULL,NULL,20000);
     assert(stale || triggered);
     if (stale || point==WIFI_WAIT) assert(opens==0 && writes==0);
     if (point==HTTP_OPEN) assert(opens==1 && writes==0 && header_reads==0);
     if (point==HTTP_WRITE) assert(opens==1 && writes==1 && header_reads==0);
     if (point==HTTP_HEADERS) assert(opens==1 && writes==1 && header_reads==1 && reads==0);
     assert(r.err==ESP_ERR_INVALID_STATE && !strcmp(r.error,"已取消"));
+    end_job(&r);
+}
+// 宿主域名第一个 IP 不通：试下一个、记住它、以后直接连；它也不通就忘掉；换网络也忘掉。宿主写成 IP 时不换。
+// The host name's first IP is dead: the next is tried, kept and used directly; forgotten once it fails too and on a
+// network change. A host given as an IP is not switched.
+static void host_ip_fallback(void) {
+    job_t j=begin_job(); tos_net_result_t r;
+    s_lan_next_us=clock_us+LAN_RECHECK_US;                  // 不走局域网直连 / no LAN direct here
+    dns_ips[0]="10.0.0.1"; dns_ips[1]="10.0.0.2";
+    dead[0]="//host.example/"; dead[1]="//10.0.0.1/";
+    run(&j,&r);
+    assert(r.err==ESP_OK && r.status==200);
+    assert(business_opens==2);                              // 按域名一次（满超时不再重试）、10.0.0.2 一次 / name once, then 10.0.0.2
+    assert(s_pin && s_pin->ip==inet_addr("10.0.0.2"));
+    assert(!strcmp(last_host_header,"host.example"));
+    tos_net_free(&r);
+    business_opens=0;
+    run(&j,&r);                                             // 记住的 IP 直接连 / straight to the kept IP
+    assert(r.err==ESP_OK && business_opens==1);
+    tos_net_free(&r);
+    dead[2]="//10.0.0.2/"; business_opens=0;
+    run(&j,&r);                                             // 都不通：报超时，忘掉 / all dead: timeout, forgotten
+    assert(r.err!=ESP_OK && !strcmp(r.error,"连接宿主超时"));
+    // 留着的连接断了先照旧重连一次，再按域名、再 10.0.0.2。/ The kept connection is reopened once as before, then the
+    // name, then 10.0.0.2.
+    assert(business_opens==4 && s_pin->ip==0);
+    tos_net_free(&r);
+    dead[2]=NULL; run(&j,&r); tos_net_free(&r);
+    assert(s_pin->ip==inet_addr("10.0.0.2"));
+    lan_reset();                                            // 换 Wi-Fi 或宿主 / new Wi-Fi or host
+    assert(s_pin->ip==0);
+    strcpy(s_host,"https://10.0.0.1"); dead[0]="//10.0.0.1/"; dead[1]=NULL; business_opens=0;
+    s_lan_next_us=clock_us+LAN_RECHECK_US;
+    run(&j,&r);                                             // 地址本来是 IP：只连一次（短失败照旧重试一次不算）/ an IP host
+    assert(r.err!=ESP_OK && business_opens==1 && s_pin->ip==0);
     end_job(&r);
 }
 static void sleep_during_lan(bool ping) {
@@ -367,6 +430,7 @@ int main(int argc,char** argv) {
     if (!strcmp(test,"all") || !strcmp(test,"write")) transport_cancel(HTTP_WRITE,false,false,false,false,false);
     if (!strcmp(test,"all") || !strcmp(test,"headers")) transport_cancel(HTTP_HEADERS,false,false,false,false,false);
     if (!strcmp(test,"all") || !strcmp(test,"headers_retry")) transport_cancel(HTTP_HEADERS,false,false,false,true,true);
+    if (!strcmp(test,"all") || !strcmp(test,"host_ip")) host_ip_fallback();
     if (!strcmp(test,"all") || !strcmp(test,"sleep_lan")) sleep_during_lan(false);
     if (!strcmp(test,"all") || !strcmp(test,"sleep_ping")) sleep_during_lan(true);
     if (!strcmp(test,"all") || !strcmp(test,"release_open")) release_cancel(HTTP_OPEN,true);
