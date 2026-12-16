@@ -31,6 +31,15 @@ static int64_t clock_us = 1000000;
 int64_t esp_timer_get_time(void) { return clock_us; }
 void vTaskDelay(TickType_t ticks) { clock_us += (int64_t)ticks * 1000; }
 int tos_time_zone_count(void) { return 15; }
+// 4G：这里的板子没有模块。/ 4G: the board here has no module.
+bool tos_cell_supported(void) { return false; }
+int tos_cell_probe(void) { return 0; }
+esp_err_t tos_cell_up(int sim_slot, unsigned timeout_ms) { return ESP_ERR_NOT_SUPPORTED; }
+void tos_cell_down(bool radio_off) {}
+void tos_cell_abort(void) {}
+void tos_cell_sample(void) {}
+esp_netif_t* tos_cell_netif(void) { return NULL; }
+void tos_cell_info(tos_cell_info_t* out) { memset(out, 0, sizeof(*out)); }
 void tos_time_apply(int zone, bool auto_sync) {}
 void tos_time_sync_online(int wait_ms) {}
 esp_err_t tos_config_file_read(const char* path, char** out, bool* clean) {

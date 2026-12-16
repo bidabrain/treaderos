@@ -15,8 +15,13 @@
 
 #include "tos_net.h"
 
-static tos_net_status_t s_st = {.lock_idle = 2, .text_size = 1, .time_auto = true, .sound = true, .volume = 2,
+static tos_net_status_t s_st = {.desktop_fade = 1, .lock_idle = 2, .text_size = 1, .time_auto = true, .sound = true, .volume = 2,
                               .frontlight_brightness=50, .frontlight_warmth=50};
+
+// 测试用：4G 的状态（默认全 0，像小纸那样没有 4G）。/ For tests: the 4G state (all zero by default, no 4G as on
+// Read Pico).
+tos_net_cell_t g_net_cell;
+void tos_net_cell(tos_net_cell_t* out) { *out = g_net_cell; }
 
 static int s_seq, s_ready[16], s_n, s_scan_job, s_link_job[16], s_link_mode[16], s_link_n;
 static char s_path[16][160];   // 排着的请求的路径 / Paths of the queued requests
@@ -104,6 +109,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     }
     if (c->scale) s_st.scale = c->scale;
     if (c->wallpaper) snprintf(s_st.wallpaper, sizeof(s_st.wallpaper), "%s", c->wallpaper);
+    if (c->desktop) snprintf(s_st.desktop, sizeof(s_st.desktop), "%s", c->desktop);
+    if (c->desktop_fade > 0) s_st.desktop_fade = c->desktop_fade - 1;
     if (c->font) snprintf(s_st.font, sizeof(s_st.font), "%s", c->font);
     if (c->lock_idle >= 0) s_st.lock_idle = c->lock_idle;
     if (c->lock_mode >= 0) s_st.lock_mode = c->lock_mode;
@@ -116,6 +123,8 @@ esp_err_t tos_net_configure(const tos_net_config_t* c) {
     if (c->sound > 0) s_st.sound = c->sound == 2;
     if (c->touch_sound > 0) s_st.touch_sound = c->touch_sound == 2;
     if (c->volume >= 1 && c->volume <= 3) s_st.volume = c->volume;
+    if (c->cellular > 0) g_net_cell.wanted = c->cellular == 2;
+    if (c->sim_slot > 0) g_net_cell.sim_slot = c->sim_slot - 1;
     if (c->clear_wifi) {
         s_st.has_wifi = false;
         s_st.ssid[0] = 0;

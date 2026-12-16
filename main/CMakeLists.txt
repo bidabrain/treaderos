@@ -22,6 +22,7 @@ idf_component_register(
         tos_book
         tos_font
         tos_board
+        tos_audio
         tos_bt
         board
         epdiy

@@ -35,6 +35,7 @@ static void (*worker)(void*);
 static jmp_buf scheduler;
 static bool fail_write_once,mode_ack=true;
 static TickType_t waiting;
+static int32_t last_written;
 static int64_t pause_at,stop_at,first_audible;
 int64_t esp_timer_get_time(void) { return ticks*1000; }
 void vTaskDelay(TickType_t t) {
@@ -96,6 +97,7 @@ esp_err_t i2s_channel_write(i2s_chan_handle_t h,const void* data,size_t n,size_t
     assert(ms<=50);
     if(fail_write_once) { fail_write_once=false;*out=0;return ESP_FAIL; }
     const int32_t* samples=data;
+    last_written=samples[0];
     for(size_t i=0;i<n/sizeof(*samples);i++) if(samples[i]) {
         assert(pa);
         if(first_audible<0) first_audible=ticks;
@@ -139,6 +141,7 @@ static void reset_test(void) {
     ticks=0;notifications=commands=pa_starts=channel_creations=replace_on_open=0;worker=NULL;
     fail_write_once=false;mode_ack=true;pause_at=stop_at=0;first_audible=-1;waiting=0;reply="";
     fail_release_once=enqueue_on_delete=fail_restore=false;
+    s_pcm=s_pcm_io=false;s_pcm_gen=0;last_written=0;
 }
 int main(void) {
     reset_test();
@@ -273,5 +276,32 @@ int main(void) {
     assert(metalio_sound_init(pa_set)==ESP_OK);
     run_worker();assert(s_queue.paused && !tos_board_sound_ready() && !commands && !pa);
     metalio_sound_resume();run_worker();assert(tos_board_sound_ready());
+    // PCM（tos_board_pcm_*）：开流预热后功放开着；采样放在 32 位声道的高 16 位；期间提示音不响、os.sound.stop 不动它；
+    // 同时只能开一个；close 关功放放掉流；锁屏打断后写入报错、close 照样干净。/ PCM: after the warm-up the amplifier
+    // is on; samples go to the top 16 bits of each 32-bit slot; notes stay silent and os.sound.stop leaves it alone;
+    // one session at a time; close mutes and releases; after locking interrupts, writes fail and close stays clean.
+    reset_test();factory_reply="";
+    assert(tos_board_pcm_rate()==0);
+    assert(metalio_sound_init(pa_set)==ESP_OK && tos_board_pcm_rate()==16000);
+    assert(tos_board_pcm_open()==ESP_ERR_NOT_SUPPORTED); // before the module handshake
+    run_worker();
+    assert(tos_board_pcm_open()==ESP_OK && pa && s_tx && channel_creations==1);
+    int16_t pcm[400];
+    for(int i=0;i<400;i++) pcm[i]=(int16_t)(i*50-10000);
+    assert(tos_board_pcm_write(pcm,400)==ESP_OK);
+    assert(last_written==(int32_t)pcm[320]*65536); // 400 = 160 + 160 + 80
+    const tos_note_t click={1000,8};
+    assert(tos_board_sound_play(&click,1)==ESP_ERR_INVALID_STATE);
+    tos_board_sound_stop();assert(pa && s_tx);
+    assert(tos_board_pcm_open()==ESP_ERR_INVALID_STATE);
+    tos_board_pcm_close();assert(!pa && !s_tx && tos_board_sound_ready());
+    assert(tos_board_sound_play(&click,1)==ESP_OK);run_worker();tos_board_sound_stop();
+    assert(tos_board_pcm_open()==ESP_OK);
+    assert(metalio_sound_suspend()==ESP_OK && !pa && !s_tx);
+    assert(tos_board_pcm_write(pcm,400)==ESP_ERR_INVALID_STATE);
+    tos_board_pcm_close();assert(!pa && !s_tx);
+    assert(tos_board_pcm_open()==ESP_ERR_INVALID_STATE); // still locked
+    metalio_sound_resume();run_worker();
+    assert(tos_board_pcm_open()==ESP_OK && pa);tos_board_pcm_close();assert(!pa && tos_board_sound_ready());
     puts("Async audio init, warm clicks, bounded cleanup, failure recovery and UART ownership passed");
 }

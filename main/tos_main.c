@@ -49,6 +49,7 @@
 #include "tos_pkg.h"
 #include "tos_crash.h"
 #include "tos_startup.h"
+#include "tos_audio.h"
 #include "tos_board.h"
 #include "tos_bt.h"
 #include "tos_i18n.h"
@@ -79,14 +80,14 @@ extern const uint8_t launcher_bc_start[] asm("_binary_launcher_bc_start");
 extern const uint8_t launcher_bc_end[] asm("_binary_launcher_bc_end");
 #endif
 
-// 桌面的 JS 堆：壁纸页最重（约 450 KB），加了蓝牙设置页以后首次编译又多二十几 KB，给 640 KB 留余量；它和别的应用
-// 不同时跑，用的是同一块应用区。/ The launcher's JS heap: the wallpaper page is the heaviest (about 450 KB) and the
-// Bluetooth pages add a couple dozen KB to the first compile, so 640 KB leaves headroom; it never runs alongside
-// another app and uses the same app area.
+// 桌面的 JS 堆：壁纸页最重（约 450 KB），蓝牙设置页、4G（0.0.38 起）又各多十几二十 KB，640 KB 已经贴边，给 768 KB；
+// 它和别的应用不同时跑，用的是同一块应用区（普通应用 1.5 MB）。/ The launcher's JS heap: the wallpaper page is the
+// heaviest (about 450 KB) and the Bluetooth and 4G (0.0.38+) pages add a dozen or two KB each, which left 640 KB at the
+// edge, so 768 KB; it never runs alongside another app and uses the same app area (1.5 MB for ordinary apps).
 // 字节码地址开机时填（两个符号相减不是编译期常量）。/ The bytecode is filled in at boot (the difference of two
 // symbols is not a compile-time constant).
 static tos_js_app_t APPS[] = {
-    {"os.launcher", N_("桌面"), launcher_js, 640 * 1024, NULL, NULL, 0},
+    {"os.launcher", N_("桌面"), launcher_js, 768 * 1024, NULL, NULL, 0},
 };
 
 static EpdiyHighlevelState s_hl;
@@ -161,14 +162,16 @@ static tos_status_t read_status(void) {
 // buffers in PSRAM compete with presenting, so give the refresh more margin (as in Treader).
 static void on_net(bool online) { display_set_bulk_io(online); }
 
-#if CONFIG_IDF_TARGET_ESP32S31
-// S31：第一次初始化 Wi-Fi 内部内存不够时，蓝牙先让出开机预留的控制器内存。蓝牙的开关都在主循环里做，联网任务只提
-// 请求、等主循环做完（最多 5 秒）；Wi-Fi 启动后再请主循环按设置把蓝牙开回来（这时现申请，内存不够就报错）。小纸不用：
-// 它的 Wi-Fi 固定缓冲已经收小，开机预留以后两边都放得下。/ S31: when the first Wi-Fi init runs out of internal memory,
+// 第一次初始化 Wi-Fi 内部内存不够时，蓝牙先让出开机预留的控制器内存。蓝牙的开关都在主循环里做，联网任务只提请求、
+// 等主循环做完（最多 5 秒）；Wi-Fi 启动后再请主循环按设置把蓝牙开回来（这时现申请，内存不够就报错）。原来只有 S31
+// 用；小纸收小了 Wi-Fi 固定缓冲，本来两边都放得下，但蓝牙开着时实测只剩 42 KB（最大块 30 KB），Wi-Fi 的 8 块固定接收
+// 缓冲只拿到 7 块、初始化失败（“扫描失败”），所以两块板都用。/ When the first Wi-Fi init runs out of internal memory,
 // Bluetooth gives back the controller memory reserved at boot. Bluetooth is switched only in the main loop, so the
 // network task asks and waits for the main loop (at most 5 s); once Wi-Fi has started it asks the main loop to bring
-// Bluetooth back per Settings (allocating on the spot, reporting an error if memory is short). Read Pico does not need
-// this: its smaller fixed Wi-Fi buffers leave room for both after the boot reservation.
+// Bluetooth back per Settings (allocating on the spot, reporting an error if memory is short). This used to be S31
+// only; Read Pico's smaller fixed Wi-Fi buffers were meant to leave room for both, but with Bluetooth on it measured
+// 42 KB free (largest block 30 KB), Wi-Fi got 7 of its 8 fixed RX buffers and init failed ("scan failed"), so both
+// boards use it.
 static volatile bool s_bt_yield_ask, s_bt_yield_done, s_bt_yield_ok, s_bt_restore_ask;
 
 static bool bt_yield_for_wifi(void) {
@@ -193,9 +196,6 @@ static void bt_wifi_requests(void) {
         tos_bt_resume();
     }
 }
-#else
-static void bt_wifi_requests(void) {}
-#endif
 
 static bool frontlight_get(bool* enabled, int* brightness, int* warmth) {
     tos_frontlight_t state;
@@ -257,6 +257,9 @@ static void pump(int force) {
     // transfer page.
     tos_xfer_view_t xv;
     if (tos_js_take_xfer(&xv)) present(tos_ui_xfer_show(&xv));
+    // 应用开着 ui.play：画（或更新）系统播放页。/ An app has ui.play open: draw (or update) the system player page.
+    tos_player_view_t pv;
+    if (tos_js_take_player(&pv)) present(tos_ui_player_show(&pv));
     // frame 贴完数据：刷变了的那块。/ A frame applied data: present the changed area.
     tos_present_t fp;
     while (tos_js_take_present(&fp)) present(fp);
@@ -334,6 +337,11 @@ static const tos_bt_storage_t BT_STORE = {bt_store_load, bt_store_save};
 // Go to the launcher (Home) or the recent apps: first let the current app wind down (the reading page closes and
 // hands it the position, the keyboard cancels), then open the launcher.
 static void to_launcher(const char* page) {
+    if (tos_ui_player_active()) {
+        tos_ui_player_close();
+        tos_js_event((tos_event_t){.handler = TOS_H_PLAYER, .index = TOS_PLAYER_HIT_BACK});
+        tos_js_tick();
+    }
     if (tos_ui_xfer_active()) {
         tos_ui_xfer_close();
         tos_js_event((tos_event_t){.handler = TOS_H_XFER_STOP, .index = 0});
@@ -364,13 +372,20 @@ static void on_key(int k) {
     // 应用用 app.onKey 接了左右键（比如 frame 游戏）：先交给它。阅读页、键盘、传文件开着时照旧。/ An app that took the
     // left and right keys with app.onKey (a frame game, say) gets them first; not while the reader, keyboard or
     // transfer is open.
-    if (!tos_ui_read_active() && !tos_ui_kbd_active() && !tos_ui_xfer_active() &&
+    if (!tos_ui_read_active() && !tos_ui_kbd_active() && !tos_ui_xfer_active() && !tos_ui_player_active() &&
         (k == TOS_KEY_BACK || k == TOS_KEY_RECENT) && tos_js_key(k == TOS_KEY_BACK ? "key1" : "key3")) {
         pump(-1);
         return;
     }
     if (k == TOS_KEY_BACK && tos_ui_xfer_active()) {
         xfer_stop();
+        return;
+    }
+    // 播放页：返回键和点左上返回一样。/ The player page: Back works like tapping back at the top left.
+    if (k == TOS_KEY_BACK && tos_ui_player_active()) {
+        present(tos_ui_player_close());
+        tos_js_event((tos_event_t){.handler = TOS_H_PLAYER, .index = TOS_PLAYER_HIT_BACK});
+        pump(-1);
         return;
     }
     if (k == TOS_KEY_BACK) {
@@ -546,15 +561,19 @@ static bool wake_face_take(uint8_t* dst) {
 #define HOME_FACE_MAX (256 * 1024)
 static uint8_t* s_home_face;
 static size_t s_home_face_len;
+// 铺了桌面背景的首页和背景按位异或后再压：只剩图标、文字那些点，和白底的页面一样小。/ A home page over the desktop
+// background is XORed with the background before packing: only the icons and text remain, as small as a white page.
+static bool s_home_face_xor;
+static int s_home_face_gen;
 
 // 游程：每段两个字节，长度（1–255）和值；dst 为空时只算长度。/ Runs of two bytes each, length (1–255) and value;
 // with dst NULL only the length is counted.
-static size_t rle_pack(const uint8_t* src, size_t n, uint8_t* dst) {
+static size_t rle_pack(const uint8_t* src, const uint8_t* base, size_t n, uint8_t* dst) {
     size_t o = 0;
     for (size_t i = 0; i < n;) {
-        const uint8_t v = src[i];
+        const uint8_t v = base ? (uint8_t)(src[i] ^ base[i]) : src[i];
         size_t run = 1;
-        while (i + run < n && run < 255 && src[i + run] == v) run++;
+        while (i + run < n && run < 255 && (base ? (uint8_t)(src[i + run] ^ base[i + run]) : src[i + run]) == v) run++;
         if (dst) {
             dst[o] = (uint8_t)run;
             dst[o + 1] = v;
@@ -565,11 +584,18 @@ static size_t rle_pack(const uint8_t* src, size_t n, uint8_t* dst) {
     return o;
 }
 
-static bool rle_unpack(const uint8_t* src, size_t len, uint8_t* dst, size_t n) {
+// on_bg 为真时 dst 里已经是背景，解出来的和它按位异或。/ With on_bg, dst already holds the background and the unpacked
+// bytes are XORed onto it.
+static bool rle_unpack(const uint8_t* src, size_t len, bool on_bg, uint8_t* dst, size_t n) {
     size_t o = 0;
     for (size_t i = 0; i + 1 < len; i += 2) {
         if (o + src[i] > n) return false;
-        memset(dst + o, src[i + 1], src[i]);
+        if (on_bg) {
+            if (src[i + 1])
+                for (size_t k = 0; k < src[i]; k++) dst[o + k] ^= src[i + 1];
+        } else {
+            memset(dst + o, src[i + 1], src[i]);
+        }
         o += src[i];
     }
     return o == n;
@@ -583,7 +609,9 @@ static void home_face_drop(void) {
 
 static void home_face_save(void) {
     if (tos_ui_has_dialog()) return;
-    const size_t len = rle_pack(s_hl.back_fb, fb_bytes(), NULL);
+    int gen = 0;
+    const uint8_t* base = tos_ui_desktop_shown() ? tos_ui_desktop_fb(&gen) : NULL;
+    const size_t len = rle_pack(s_hl.back_fb, base, fb_bytes(), NULL);
     home_face_drop();
     if (len > HOME_FACE_MAX) {
         ESP_LOGI(TAG, "home face not kept: %u KB packed", (unsigned)(len / 1024));
@@ -591,13 +619,26 @@ static void home_face_save(void) {
     }
     s_home_face = heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_home_face) return;
-    s_home_face_len = rle_pack(s_hl.back_fb, fb_bytes(), s_home_face);
+    s_home_face_len = rle_pack(s_hl.back_fb, base, fb_bytes(), s_home_face);
+    s_home_face_xor = base != NULL;
+    s_home_face_gen = gen;
     ESP_LOGI(TAG, "home face kept: %u KB", (unsigned)(len / 1024));
 }
 
 static void home_face_show(void) {
     if (!s_home_face) return;
-    if (!rle_unpack(s_home_face, s_home_face_len, s_hl.front_fb, fb_bytes())) {
+    // 按背景压的：背景跟着桌面的原生区已经放掉了，先从卡上读回来铺好再异或上去；背景换过了这份就不能用。
+    // Packed against the background: that went with the launcher's native area, so read it back from the card first
+    // and XOR onto it; a background changed since makes this one unusable.
+    if (s_home_face_xor) {
+        int gen = 0;
+        tos_ui_desktop_fb(&gen);
+        if (gen != s_home_face_gen || !tos_ui_desktop_load_into(s_hl.front_fb)) {
+            home_face_drop();
+            return;
+        }
+    }
+    if (!rle_unpack(s_home_face, s_home_face_len, s_home_face_xor, s_hl.front_fb, fb_bytes())) {
         home_face_drop();
         return;
     }
@@ -616,6 +657,15 @@ static bool js_sound_play(const uint16_t* hz_ms, int count) {
     if (count > 64) count = 64;
     for (int i = 0; i < count; i++) notes[i] = (tos_note_t){.hz = hz_ms[2 * i], .ms = hz_ms[2 * i + 1]};
     return tos_board_sound_play(notes, count) == ESP_OK;
+}
+
+// os.audio / ui.play 接到 tos_audio。/ os.audio and ui.play go to tos_audio.
+static bool js_audio_play(const char* path, uint32_t start_ms) { return tos_audio_play(path, start_ms) == ESP_OK; }
+static void js_audio_status(tos_js_audio_status_t* out) {
+    tos_audio_status_t st;
+    tos_audio_status(&st);
+    *out = (tos_js_audio_status_t){.state = st.state, .error = st.error, .pos_ms = st.pos_ms, .dur_ms = st.dur_ms,
+                                   .volume = st.volume, .seq = st.seq};
 }
 
 // 触摸音：手指一按下就“嗒”一声，全局（应用里也响）。应用正在放声音时不打断它。/ Touch click: a tick as soon as a
@@ -716,6 +766,9 @@ static void lock_and_sleep(void) {
     ESP_LOGI(TAG, "lock");
     // 锁屏会关 Wi-Fi，传文件先停掉。/ Locking turns Wi-Fi off, so stop a transfer first.
     xfer_stop();
+    // 正在放的音频暂停（睡着时喇叭不响），醒来停在暂停。/ Audio playing pauses (the speaker is silent asleep) and
+    // stays paused on waking.
+    tos_audio_pause();
     app_touch_pause();
     tos_crash_note_stage("light lock face");
     draw_lock_face(false);
@@ -820,9 +873,7 @@ static void ui_run(void) {
     // 联网服务先起来（只建队列和任务，不连网），状态栏要读它的状态。/ Start the network service first (queues and
     // the task only, no connection); the status bar reads its state.
     if (tos_net_start(on_net) != ESP_OK) ESP_LOGE(TAG, "network service did not start");
-#if CONFIG_IDF_TARGET_ESP32S31
     tos_net_set_memory_yield(bt_yield_for_wifi, bt_restore_after_wifi);
-#endif
     tos_mem_internal_log("boot");
     // 有蓝牙的板子：趁还没联网、内存是整的，先把蓝牙要的内部内存拿到（不管设置开没开），之后随时开关都不看碎片的运气。
     // 这份内存由收小的 Wi-Fi 固定缓冲腾出来（boards/read-pico/sdkconfig.defaults）。/ Boards with Bluetooth: take its
@@ -904,8 +955,20 @@ static void ui_run(void) {
     // 整张解的大图（渐进式 JPEG 等）公共 PSRAM 不够时，借应用区里空着的那段，解完就还。/ Whole-image decodes
     // (progressive JPEG and the like) borrow the app area's idle part when common PSRAM runs short, and give it back.
     book_image_set_borrow(tos_js_native_calloc, tos_js_native_free, tos_js_native_free_bytes);
+    // 桌面背景（0.0.37 起）只在桌面运行时用，放进桌面的原生区，不占公共 PSRAM。/ The desktop background (firmware 0.0.37+) is
+    // only used while the launcher runs, so it lives in the launcher's native area, not common PSRAM.
+    tos_ui_set_desktop_alloc(tos_js_native_calloc, tos_js_native_free);
     // 应用的 os.sound 经板级接口发声。/ Apps' os.sound goes through the board interface.
     tos_js_set_sound(tos_board_sound_ready, js_sound_play, tos_board_sound_stop, tos_board_sound_set_volume);
+    // 能放 PCM 的板子（Metalio）才有系统音频播放；小纸上 os.audio.available() 为 false。/ Only boards that can play
+    // PCM (Metalio) get system audio playback; on the Pico os.audio.available() is false.
+    if (tos_board_pcm_rate() > 0) {
+        const tos_audio_output_t out = {.rate = tos_board_pcm_rate(), .open = tos_board_pcm_open,
+                                        .write = tos_board_pcm_write, .close = tos_board_pcm_close};
+        static const tos_js_audio_t js_audio = {js_audio_play, tos_audio_pause, tos_audio_resume, tos_audio_stop,
+                                                tos_audio_seek, tos_audio_set_volume, js_audio_status};
+        if (tos_audio_init(&out)) tos_js_set_audio(&js_audio);
+    }
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
@@ -934,6 +997,19 @@ static void ui_run(void) {
             draw_lock_face(true);
             memcpy(s_hl.back_fb, s_hl.front_fb, fb_bytes());
         }
+    }
+    {
+        // 桌面背景（0.0.37 起）：缓存不在就现在补做，再交给界面；桌面首页画的时候才读进内存。/ Desktop background
+        // (firmware 0.0.37+): build a missing cache now and hand it to the UI; it is read into memory when the launcher home
+        // is drawn.
+        tos_net_status_t ns;
+        tos_net_status(&ns);
+        char dp[260] = "";
+        if (ns.desktop[0] && card_ready()) {
+            snprintf(dp, sizeof(dp), "/sdcard/pictures/%s", ns.desktop);
+            tos_ui_desktop_build(dp);
+        }
+        tos_ui_set_desktop(dp, ns.desktop_fade);
     }
     launch(&APPS[0], true);
     mark("launcher shown");
@@ -986,7 +1062,7 @@ static void ui_run(void) {
             last_power_cfg_ms = now;
             tos_net_status(&power);
         }
-        if (down || tos_ui_xfer_active() || tos_js_busy()) last_input_ms = now;
+        if (down || tos_ui_xfer_active() || tos_js_busy() || tos_audio_active()) last_input_ms = now;
         if (power.lock_idle > 0 && now - last_input_ms >= (int64_t)power.lock_idle * 60000) {
             ESP_LOGI(TAG, "auto-lock after %d min idle", power.lock_idle);
             lock_or_off(power.lock_mode);

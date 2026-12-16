@@ -73,6 +73,27 @@ void tos_js_set_frontlight(bool (*get)(bool* enabled, int* brightness, int* warm
 void tos_js_set_sound(bool (*ready)(void), bool (*play)(const uint16_t* hz_ms, int count), void (*stop)(void),
                       void (*volume)(int level));
 
+/// 系统音频播放（os.audio、ui.play，0.0.38 起），由 main 接到 tos_audio。state 和 error 用 tos_audio 的值。不设（板子
+/// 不能放 PCM）就是没有：os.audio.available() 为 false，ui.play 交回 false。/ System audio playback (os.audio and
+/// ui.play, firmware 0.0.38+), wired by main to tos_audio. state and error take tos_audio's values. Unset (a board
+/// without PCM) means none: os.audio.available() is false and ui.play resolves false.
+typedef struct {
+    int state, error;
+    uint32_t pos_ms, dur_ms;
+    int volume;
+    uint32_t seq;
+} tos_js_audio_status_t;
+typedef struct {
+    bool (*play)(const char* path, uint32_t start_ms);
+    void (*pause)(void);
+    void (*resume)(void);
+    void (*stop)(void);
+    void (*seek)(uint32_t ms);
+    void (*set_volume)(int volume);
+    void (*status)(tos_js_audio_status_t* out);
+} tos_js_audio_t;
+void tos_js_set_audio(const tos_js_audio_t* audio);
+
 /// ui.keyboard 请求打开键盘时的参数；主循环取走后用 tos_ui_kbd_open 打开。/ Options of a ui.keyboard request; the
 /// main loop takes them and opens the keyboard with tos_ui_kbd_open.
 typedef struct {
@@ -124,6 +145,9 @@ bool tos_js_start_page_home(void);
 /// 传文件页要画的内容（ui.transfer 开着、有变化时返回 true）；主循环拿去 tos_ui_xfer_show。/ What the transfer page
 /// should show (true while ui.transfer is open and something changed); the loop passes it to tos_ui_xfer_show.
 bool tos_js_take_xfer(tos_xfer_view_t* out);
+/// 播放页要画的内容（ui.play 开着、有变化时返回 true）；主循环拿去 tos_ui_player_show。/ What the player page should
+/// show (true while ui.play is open and something changed); the loop passes it to tos_ui_player_show.
+bool tos_js_take_player(tos_player_view_t* out);
 /// frame 贴完数据要刷的区域（有就返回 true，主循环拿去刷）。/ An area to present after a frame applied data (true
 /// when there is one; the loop presents it).
 bool tos_js_take_present(tos_present_t* out);

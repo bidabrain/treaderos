@@ -241,6 +241,17 @@ static const prim_t G_LIGHT[] = {
 static const prim_t G_LIGHT_ON[] = {
     DISC(0.00f, -0.22f, 0.57f), QUAD(1, -0.31f, 0.16f, 0.31f, 0.16f, 0.27f, 0.48f, -0.27f, 0.48f), BULB_BASE,
 };
+// 移动数据（4G）：一上一下两个箭头（照手机上的移动数据图标）；没在用 4G 时加一道斜杠，斜杠两边先擦出空隙。
+// Mobile data (4G): an up and a down arrow (after the phone mobile-data icon); when 4G is not in use a slash crosses
+// them, with a gap cleared on both sides first.
+#define CELL_ARROWS                                                                                              \
+    SEG(0.30f, 0.58f, 0.30f, -0.70f, 0.17f), SEG(0.30f, -0.74f, 0.04f, -0.46f, 0.17f),                         \
+        SEG(0.30f, -0.74f, 0.56f, -0.46f, 0.17f), SEG(-0.30f, -0.58f, -0.30f, 0.70f, 0.17f),                   \
+        SEG(-0.30f, 0.74f, -0.56f, 0.46f, 0.17f), SEG(-0.30f, 0.74f, -0.04f, 0.46f, 0.17f)
+static const prim_t G_CELL[] = {
+    CELL_ARROWS, CUT(-0.74f, -0.74f, 0.74f, 0.74f, 0.36f), SEG(-0.74f, -0.74f, 0.74f, 0.74f, 0.17f),
+};
+static const prim_t G_CELL_ON[] = {CELL_ARROWS};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
     RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
@@ -277,7 +288,7 @@ static const struct {
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
     G("clock", G_CLOCK),      G("globe", G_GLOBE),
     G("sound", G_SOUND),     G("bluetooth", G_BT),
-    G("light", G_LIGHT),     G("light_on", G_LIGHT_ON),
+    G("light", G_LIGHT),     G("light_on", G_LIGHT_ON), G("cellular", G_CELL), G("cellular_on", G_CELL_ON),
     GT("x", G_X, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weread", G_WEREAD, 0x00, 0x00, 0xFF, 0xFF, NULL),
     GT("weibo", G_WEIBO, 0xE4, 0xE4, 0x00, 0x80, NULL),
@@ -538,6 +549,20 @@ static void blit_nib(const uint8_t* src, int w, int h, int x0, int y0) {
 
 static void blit(const uint8_t* px, int size, int x0, int y0) { blit_nib(px, size, size, x0, y0); }
 
+// 铺了背景时：圆角方块外面的点（中心不在形状里的）不画，露出背景。/ Over a background: dots outside the rounded square
+// (centre not in the shape) are skipped so the background shows.
+static void blit_rounded(const uint8_t* px, int size, int x0, int y0) {
+    const float c = size / 2.0f, half = size * 0.44f, rad = size * 0.26f;
+    uint8_t* fb = tui_fb();
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            const float dx = x + 0.5f - c, dy = y + 0.5f - c;
+            const float ax = fabsf(dx) - (half - rad), ay = fabsf(dy) - (half - rad);
+            if (fabsf(dx) > half || fabsf(dy) > half || (ax > 0 && ay > 0 && ax * ax + ay * ay > rad * rad)) continue;
+            epd_draw_pixel(x0 + x, y0 + y, nib_get(px, (size_t)y * size + x), fb);
+        }
+}
+
 // 图片图标：解成正方形（短边铺满）。/ Picture icon: decoded into a square (the short side fills it).
 static uint8_t* load_square(const char* path, int size, int* w, int* h) {
     FILE* f = fopen(path, "rb");
@@ -579,7 +604,10 @@ void ticon_tile(int x0, int y0, int size, const char* icon, const char* name) {
         ESP_LOGI("tos_icons", "tile %s %d computed in %lld ms", key, size, (long long)((esp_timer_get_time() - t0) / 1000));
         disk_save(t, key, glyph, file);
     }
-    if (t) blit(t->px, size, x0, y0);
+    if (t) {
+        if (tui_backdrop()) blit_rounded(t->px, size, x0, y0);
+        else blit(t->px, size, x0, y0);
+    }
     // 官方图标就是字的（小红书）：在图块上用粗体写。/ Official icons that are wordmarks (Xiaohongshu): bold type on the
     // tile.
     const char* word = file ? NULL : GLYPHS[glyph].tone.word;

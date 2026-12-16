@@ -82,6 +82,11 @@ typedef enum {
                              ///< section heading, bold and larger than the body (firmware 0.0.36+)
 #define TOS_F_FULL 0x200     ///< 页面：全屏，不画标题栏和状态栏，不留翻页条 / Page: full screen, no header, status bar or
                              ///< pager space
+#define TOS_F_LOCKED 0x1000  ///< 开关：画成灰的（现在开不了），点了照样交给 onChange，由应用说明原因（0.0.37 起）/ Toggle:
+                             ///< drawn gray (cannot be turned on now) but taps still reach onChange so the app can explain
+                             ///< (firmware 0.0.37+)
+#define TOS_F_BACKDROP 0x800 ///< 页面：铺桌面背景（只有桌面能用，0.0.37 起）/ Page: draw the desktop background (launcher
+                             ///< only, firmware 0.0.37+)
 
 /// 画布的一条绘制指令。/ One canvas draw op.
 typedef enum {
@@ -296,6 +301,11 @@ tos_present_t tos_ui_turn(int dir);
                                    ///< "设为壁纸"; read the path with tos_ui_read_picture
 #define TOS_H_XFER_STOP (-9)       ///< 传文件页点了“停止”（或“关闭”），页面已经关了 / "停止" (or "关闭") on the
                                    ///< transfer page; the page is already closed
+#define TOS_H_READ_DESKTOP (-10)   ///< 看图时长按选了“设为桌面”（0.0.37 起），路径用 tos_ui_read_picture 取 / A long
+                                   ///< press chose "设为桌面" (firmware 0.0.37+); read the path with tos_ui_read_picture
+#define TOS_H_PLAYER (-11)         ///< 播放页上点了什么（0.0.38 起）：index 是 tos_player_hit_t，跳转时 x 是毫秒；点返回时
+                                   ///< 页面已经关了 / Something tapped on the player page (firmware 0.0.38+): index is a
+                                   ///< tos_player_hit_t, x the milliseconds for a seek; on back the page is already closed
 #define TOS_H_READ_DELETED (-8)    ///< 看图时长按删了一张，阅读页还开着 / A long press deleted a picture; the page
                                    ///< stays open
 #define TOS_H_KBD (-3)    ///< 键盘按了确定，文字用 tos_ui_kbd_text 取 / Keyboard Go; read the text with tos_ui_kbd_text
@@ -423,6 +433,41 @@ tos_present_t tos_ui_xfer_show(const tos_xfer_view_t* v);
 tos_present_t tos_ui_xfer_close(void);
 bool tos_ui_xfer_active(void);
 
+/// 系统播放页（ui.play，0.0.38 起）：state 用 tos_audio_state_t 的值。第一次调用打开，之后再调只重画变了的（进度、
+/// 时间、状态只刷进度那块）。/ The system player page (ui.play, firmware 0.0.38+): state takes tos_audio_state_t
+/// values. The first call opens it; later calls redraw what changed (progress, times and status refresh just their
+/// block).
+typedef enum {
+    TOS_PLAYER_STOPPED = 0,
+    TOS_PLAYER_LOADING,
+    TOS_PLAYER_PLAYING,
+    TOS_PLAYER_PAUSED,
+    TOS_PLAYER_ENDED,
+    TOS_PLAYER_ERROR,
+} tos_player_state_t;
+typedef struct {
+    int state;
+    uint32_t pos_ms, dur_ms;
+    int volume;           ///< 0..100
+    char title[96];
+    char subtitle[96];
+    char error[96];       ///< 出错时的说明 / What went wrong, when it did
+} tos_player_view_t;
+typedef enum {
+    TOS_PLAYER_HIT_NONE = 0,
+    TOS_PLAYER_HIT_BACK,
+    TOS_PLAYER_HIT_TOGGLE,
+    TOS_PLAYER_HIT_BACK15,
+    TOS_PLAYER_HIT_FWD15,
+    TOS_PLAYER_HIT_VOL_DOWN,
+    TOS_PLAYER_HIT_VOL_UP,
+    TOS_PLAYER_HIT_SEEK,
+} tos_player_hit_t;
+tos_present_t tos_ui_player_show(const tos_player_view_t* v);
+/// 关掉播放页，画回下面的页面。/ Close the player page and draw what is underneath again.
+tos_present_t tos_ui_player_close(void);
+bool tos_ui_player_active(void);
+
 /// 把一张 JPEG / PNG 铺满整屏画进 fb（锁屏壁纸）；解不开返回 false，fb 已经刷白。调用方自己推屏。
 /// / Draw a JPEG / PNG filling the screen into the fb (lock wallpaper); false when it cannot be decoded, with the fb
 /// already white. The caller presents.
@@ -441,6 +486,34 @@ bool tos_ui_draw_wallpaper(const char* path);
 /// 刚画的壁纸在这块区域的平均亮度（0 黑到 255 白）；没画壁纸返回 -1。/ Average brightness (0 black to 255 white) of
 /// the wallpaper just drawn over this area; -1 when no wallpaper was drawn.
 int tos_ui_wallpaper_lum(int x0, int y0, int x1, int y1);
+
+/// 桌面背景（0.0.37 起）：和锁屏壁纸同一种整屏缓存，另存成 TreaderOS/desktop.tws。/ Desktop background (firmware 0.0.37+): the
+/// same full-screen cache as the lock wallpaper, kept as TreaderOS/desktop.tws.
+bool tos_ui_desktop_build(const char* path);
+bool tos_ui_desktop_rebuild(const char* path);
+/// 把桌面背景缓存画进给的整屏缓冲区（帧缓冲的排布）；缓存没有或过时返回 false。/ Draw the desktop background cache
+/// into the given full-screen buffer (framebuffer layout); false when the cache is missing or stale.
+bool tos_ui_desktop_draw_into(const char* path, uint8_t* fb);
+/// 设桌面背景：path 是卡上原图（NULL 或 "" 不用），fade 0 不淡化、1 淡一些、2 很淡。下次画带 backdrop 的页面时才读缓存；
+/// 读进来的常驻 PSRAM（约 406 KB）。/ Set the desktop background: path is the source picture on the card (NULL or ""
+/// for none), fade 0 none, 1 lighter, 2 much lighter. The cache is read on the next draw of a page with backdrop and
+/// then stays in PSRAM (about 406 KB).
+void tos_ui_set_desktop(const char* path, int fade);
+/// 背景用的内存从哪来：桌面运行时应用区里空着的原生区（tos_js_native_calloc / free）。没设就用公共 PSRAM。
+/// / Where the background's memory comes from: the idle native area of the app area while the launcher runs
+/// (tos_js_native_calloc / free). Common PSRAM when unset.
+void tos_ui_set_desktop_alloc(void* (*alloc)(size_t), void (*release)(void*));
+/// 应用要停了（原生区要作废）：放掉内存里的背景，下次画桌面再从卡上读。/ The app is stopping (its native area is
+/// about to go): drop the background in memory; the next launcher draw reads it from the card again.
+void tos_ui_desktop_release(void);
+/// 把桌面背景（带淡化）从卡上读进给的整屏缓冲区；没设背景或读不出返回 false。/ Read the desktop background (faded)
+/// from the card into the given full-screen buffer; false when none is set or it cannot be read.
+bool tos_ui_desktop_load_into(uint8_t* fb);
+/// 屏上那一页铺了桌面背景吗。/ Whether the page on screen has the desktop background.
+bool tos_ui_desktop_shown(void);
+/// 读进内存的桌面背景（帧缓冲排布），没有是 NULL；gen 每换一次背景变一次。/ The desktop background in memory
+/// (framebuffer layout), NULL when none; gen changes on every background change.
+const uint8_t* tos_ui_desktop_fb(int* gen);
 /// 同上，图在内存里（编进固件的开机画面）。/ The same with the picture in memory (the boot splash in the firmware).
 bool tos_ui_draw_picture_mem(const uint8_t* data, size_t len);
 

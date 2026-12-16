@@ -60,7 +60,10 @@ bool tos_net_jobs_cancelled(tos_net_epoch_t generation,bool cancellable) {
 void tos_net_cancel_all(void) {
     portENTER_CRITICAL(&s_gate);++s_generation;portEXIT_CRITICAL(&s_gate);
 }
+static void (*s_suspend_hook)(void);
+void tos_net_jobs_set_suspend_hook(void (*hook)(void)) { s_suspend_hook = hook; }
 bool tos_net_suspend(unsigned timeout_ms) {
+    if (s_suspend_hook) s_suspend_hook();
     portENTER_CRITICAL(&s_gate);
     if(!s_paused) ++s_sleep_generation;
     s_paused=true;

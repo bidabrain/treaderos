@@ -40,6 +40,7 @@ let btHostForget = null;    // 等确认要忘记的被遥控设备 / Controlled
 let btTimer = 0;            // 蓝牙页每秒看一次状态 / The Bluetooth pages check the state every second
 let btSig = "";             // 上次画的蓝牙状态 / The Bluetooth state last drawn
 let btLearning = 0;         // 正在设的翻页键方向 / The page key direction being set
+let cellAsk = null;         // 等确认的上网方式切换：true 切到 4G，false 切到 Wi-Fi / Pending network switch: true to 4G, false to Wi-Fi
 
 const IDLE_MIN = [1, 2, 5, 10, 0];
 // 锁屏三选一，照 Treader。/ The three lock choices, after Treader.
@@ -60,6 +61,8 @@ function badge(a) {
 function go(p) {
   page = p;
   note = "";
+  picCache = null;   // 换页面就重新扫图 / A page change rescans the pictures
+  picFolder = null;
   draw();
 }
 
@@ -76,12 +79,48 @@ function greeting() {
   return h >= 5 && h < 11 ? t("早上好") : h >= 11 && h < 13 ? t("中午好") : h >= 13 && h < 18 ? t("下午好") : t("晚上好");
 }
 
+// 桌面今日塔罗和桌面背景不能同时开（塔罗横条让翻页时图标错位、残影很重）：有背景就算关，存的开关也跟着关掉
+// （图库长按设的背景不经过桌面，这里补上）。新装默认关。/ The launcher tarot and the desktop background cannot both be
+// on (the tarot strip shifts icons between pages and ghosts badly): with a background it counts as off and the saved
+// switch is turned off too (a background set by a long press in the gallery bypasses the launcher, so it is caught
+// here). Off by default on a fresh install.
+function deskName() { return os.wallpaper.desktop ? os.wallpaper.desktop().name : ""; }
+function homeTarotOn() {
+  if (!storage.get("homeTarot", false)) return false;
+  if (!deskName()) return true;
+  storage.set("homeTarot", false);
+  return false;
+}
+let clash = "";   // 想同时打开时弹的说明："tarot" 在开塔罗、"desk" 刚设背景关掉了塔罗 / The clash note to show
+
+function clashDialog() {
+  if (!clash) return undefined;
+  return {
+    title: clash === "desk" ? t("已关掉桌面今日塔罗") : t("不能同时打开"),
+    text: clash === "desk"
+      ? t("桌面背景和桌面今日塔罗不能同时打开，设了背景就把塔罗关了。要用塔罗，先在“桌面背景”里选“不用背景”。")
+      : t("桌面背景和桌面今日塔罗不能同时打开：塔罗横条会让翻页时图标错位、残影很重。要打开塔罗，先在“桌面背景”里选“不用背景”。"),
+    buttons: [{ text: t("知道了"), primary: true, onTap() { clash = ""; draw(); } }],
+  };
+}
+
+// 设桌面背景：塔罗开着就关掉，并弹窗说明。/ Set the desktop background: turn the tarot off if on, and say so.
+function setDesk(name) {
+  const tarot = storage.get("homeTarot", false);
+  const ok = os.wallpaper.setDesktop(name);
+  if (ok && name && tarot) {
+    storage.set("homeTarot", false);
+    clash = "desk";
+  }
+  return ok;
+}
+
 function homePage() {
   const apps = orderedApps();
   const body = [];
   // 今日塔罗横条（设置 › 显示里可以关）；没抽过牌时系统不画。/ The daily tarot strip (switchable in Settings ›
   // Display); the system draws nothing when there is no card.
-  if (storage.get("homeTarot", true)) body.push({ type: "tarot" });
+  if (homeTarotOn()) body.push({ type: "tarot" });
   if (!apps.length) {
     body.push({ type: "text", text: t("还没有应用。在“设置”里配对宿主后从宿主同步，或者把 .tpk 包放进 TF 卡的 Apps/.inbox 文件夹，再回到桌面就会自动安装。") });
   }
@@ -94,12 +133,14 @@ function homePage() {
       onTap: () => os.open(a.id),
     })),
   });
-  const dialog = results.length && {
+  const dialog = (results.length && {
     title: t("刚才安装"),
     text: results.map((r) => (r.ok ? t("{id} {version} 装好了", { id: r.id, version: r.version }) : t("{file} 没装上：{error}", { file: r.file, error: r.error }))).join("\n"),
     buttons: [{ text: t("知道了"), primary: true, onTap() { results = []; draw(); } }],
-  };
-  ui.render({ title: greeting(), body, dock: dock(), dialog });
+  }) || cellDialog();
+  // backdrop：铺设置里选的桌面背景（0.0.37 起），没选就照旧白底。/ backdrop: the desktop background picked in
+  // Settings (firmware 0.0.37+); plain white when none.
+  ui.render({ title: greeting(), body, dock: dock(), dialog, backdrop: true });
 }
 
 // 底栏：Wi-Fi、前光（板子有前光才有）、应用、设置。前光点一下开关，灯泡空心是关、实心是开；亮度是 0 时开灯先调到
@@ -107,7 +148,15 @@ function homePage() {
 // toggles on a tap, a hollow bulb when off and a solid one when on; turning it on at 0% brightness goes to 25% so it
 // actually lights.
 function dock() {
-  const items = [{ text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } }];
+  const items = [];
+  // 4G（固件 0.0.38 起）：探测到模块才有，放在 Wi-Fi 左边；两个箭头是用着 4G，加斜杠是用着 Wi-Fi。点一下问要不要切换
+  // （要重启）。/ 4G (firmware 0.0.38+): only when the module was found, left of Wi-Fi; the two arrows mean 4G is in
+  // use, with a slash Wi-Fi is. A tap asks whether to switch (it takes a restart).
+  const cell = os.cellular && os.cellular.get();
+  if (cell && cell.available) {
+    items.push({ text: "4G", icon: cell.active ? "cellular_on" : "cellular", onTap() { cellAsk = !cell.active; draw(); } });
+  }
+  items.push({ text: "Wi-Fi", icon: "wifi", onTap() { go("wifi"); } });
   const fl = os.frontlight && os.frontlight.get();
   if (fl && fl.available) {
     items.push({
@@ -448,7 +497,99 @@ function settingsPage() {
       onTap() { go("set_bt"); },
     });
   }
-  ui.render({ title: t("设置"), back: true, body });
+  // 移动网络：探测到 4G 模块才显示。/ Mobile network: shown only when the 4G module was found.
+  const cell = os.cellular && os.cellular.get();
+  if (cell && cell.available) {
+    body.splice(body.length - 1, 0, {
+      type: "row",
+      icon: "cellular_on",
+      text: t("移动网络"),
+      sub: cell.active ? cellStateText(cell) : t("没在用（现在用 Wi-Fi 上网）"),
+      chevron: true,
+      onTap() { go("set_cell"); },
+    });
+  }
+  ui.render({ title: t("设置"), back: true, body, dialog: cellDialog() });
+}
+
+/* ---- 移动网络 / Mobile network ---- */
+
+// 4G 的状态一句话。/ The 4G state in one line.
+function cellStateText(cell) {
+  if (cell.state === "starting") return t("正在启动 4G 模块…");
+  if (cell.state === "registering") return t("正在找移动网络…");
+  if (cell.state === "online") {
+    const s = cell.signal;
+    const level = s < 0 ? "" : s < 10 ? t("信号弱") : s < 20 ? t("信号中") : t("信号强");
+    return [t("已连接"), cell.operator, level].filter((x) => x).join(" · ");
+  }
+  if (cell.state === "error" && cell.error) return t("上次没连上：{error}", { error: cell.error });
+  return t("没连着（有网络请求时才连）");
+}
+
+// 切换上网方式要重启：先问。/ Switching the network takes a restart: ask first.
+function cellDialog() {
+  if (cellAsk === null) return undefined;
+  return {
+    title: cellAsk ? t("改用 4G 上网") : t("改用 Wi-Fi 上网"),
+    text: cellAsk
+      ? t("要重启才生效。之后应用和系统上网都走 4G，用 SIM 卡的流量；手机传文件、Wi-Fi 安装应用照旧临时用 Wi-Fi。现在重启吗？")
+      : t("要重启才生效，之后上网都走 Wi-Fi。现在重启吗？"),
+    buttons: [
+      { text: t("取消"), onTap() { cellAsk = null; draw(); } },
+      {
+        text: t("重启"),
+        primary: true,
+        onTap() {
+          const want = cellAsk;
+          cellAsk = null;
+          if (os.cellular.set({ wanted: want })) os.restart();
+          else { if (ui.note) ui.note(t("没保存上，请检查 TF 卡")); draw(); }
+        },
+      },
+    ],
+  };
+}
+
+// 移动网络页：用不用 4G（切换要重启）、现在的状态、SIM 卡槽。只做上网。/ The mobile network page: whether to use 4G
+// (switching restarts), the current state and the SIM slot. Data only.
+function cellPage() {
+  const cell = os.cellular.get();
+  const body = [];
+  body.push({
+    type: "toggle",
+    text: t("用 4G 上网"),
+    sub: t("切换要重启；关着时用 Wi-Fi 上网"),
+    value: cell.active,
+    onChange() { cellAsk = !cell.active; draw(); },
+  });
+  if (cell.wanted !== cell.active) {
+    body.push({ type: "text", text: cell.wanted ? t("已选好用 4G，重启后生效。") : t("已选好用 Wi-Fi，重启后生效。") });
+    body.push({ type: "button", text: t("现在重启"), primary: true, onTap() { os.restart(); } });
+  }
+  if (cell.active) body.push({ type: "text", text: cellStateText(cell) });
+  body.push({ type: "text", text: t("SIM 卡") });
+  [[0, t("外置 SIM 卡")], [1, t("内置 SIM 卡")]].forEach(([n, name]) => {
+    body.push({
+      type: "row",
+      text: name,
+      check: cell.sim === n,
+      onTap() {
+        if (cell.sim === n) return;
+        note = os.cellular.set({ sim: n }) ? t("下次连 4G 时换到这个卡槽") : t("没保存上，请检查 TF 卡");
+        draw();
+      },
+    });
+  });
+  if (note) body.push({ type: "text", text: note });
+  body.push({ type: "text", text: t("只用来上网，不能打电话、发短信。") });
+  ui.render({
+    title: t("移动网络"),
+    back: true,
+    body,
+    dialog: cellDialog(),
+    actions: [{ text: t("刷新"), icon: "refresh", onTap() { draw(); } }],
+  });
 }
 
 // 语言：四选一，选了马上生效（系统界面立刻换，打开的应用下次打开时换）。/ Language: one of four, effective at once
@@ -752,6 +893,10 @@ function displayPage() {
     body.push({ type: "row", text: t("字体"), value: f.want === "builtin" ? t("内置") : fontName(f.want), chevron: true, onTap() { go("font"); } });
   }
   body.push({ type: "row", text: t("锁屏壁纸"), value: wp ? wp.split("/").pop() : t("不用"), chevron: true, onTap() { go("wallpaper"); } });
+  if (os.wallpaper.desktop) {
+    const dk = os.wallpaper.desktop().name;
+    body.push({ type: "row", text: t("桌面背景"), value: dk ? dk.split("/").pop() : t("不用"), chevron: true, onTap() { go("desk"); } });
+  }
   // 今日塔罗（照 Treader）：锁屏上显示今天的牌，按日期每天一张。/ Daily tarot (after Treader): the lock screen shows
   // today's card, one a day by date.
   const tarot = os.display.tarot();
@@ -764,16 +909,24 @@ function displayPage() {
   });
   // 桌面顶上的今日塔罗横条，和锁屏同一张牌，开关存在桌面自己的数据里。/ The daily tarot strip at the top of the
   // launcher, the same card as the lock screen; the switch lives in the launcher's own data.
-  const homeTarot = storage.get("homeTarot", true);
+  // 用了桌面背景时开关锁住（灰的、开不了），点了弹窗说明。/ With a desktop background the switch is locked (gray,
+  // cannot turn on) and a tap explains why.
+  const desk = deskName();
+  const homeTarot = homeTarotOn();
   body.push({
     type: "toggle",
     text: t("桌面今日塔罗"),
-    sub: t("桌面顶上显示今天的牌，和锁屏同一张"),
+    sub: desk ? t("用了桌面背景时不能打开") : t("桌面顶上显示今天的牌，和锁屏同一张"),
     value: homeTarot,
-    onChange() { storage.set("homeTarot", !homeTarot); draw(); },
+    locked: !!desk,
+    onChange() {
+      if (deskName()) clash = "tarot";
+      else storage.set("homeTarot", !homeTarot);
+      draw();
+    },
   });
   body.push({ type: "row", text: t("桌面排列"), value: t("{n} 个应用", { n: orderedApps().length }), chevron: true, onTap() { go("order"); } });
-  ui.render({ title: t("显示"), back: true, body });
+  ui.render({ title: t("显示"), back: true, body, dialog: clashDialog() });
 }
 
 // 声音：应用提示音（os.sound 的总开关）、触摸音（全局，系统放）、音量三档。打开开关或换音量时响一声试听。
@@ -1239,7 +1392,43 @@ const PIC = /\.(jpe?g|png)$/i;
 
 // 卡上 pictures/ 里的图：根上的和下一层文件夹里的（应用存图各用一个文件夹）。/ Pictures in pictures/ on the card: at
 // the top and one folder down (each app saves into its own folder).
+// 进页面扫一次就记住，点格子、换淡化不再重扫；上传、删除后作废。/ Scanned once per page visit and kept, so taps and
+// fade changes do not rescan; uploads and deletes drop it.
+let picCache = null;
+// 图多时先选文件夹：null 是文件夹列表（或图少时全部），"" 是直接放在 pictures 里的，其余是文件夹名。/ With many
+// pictures a folder is picked first: null is the folder list (or everything when few), "" the ones directly in
+// pictures, anything else a folder name.
+let picFolder = null;
+const PIC_FOLDERS_AT = 120;
+
 function pictures() {
+  if (!picCache) picCache = scanPictures();
+  return picCache;
+}
+
+function picDir(name) {
+  const i = name.lastIndexOf("/");
+  return i < 0 ? "" : name.slice(0, i);
+}
+
+// 图少时整个网格；图多时没选文件夹就列文件夹（带张数），选了只建这个文件夹的格子，JS 里不会一次堆上千个格子。
+// Few pictures: one grid. Many: without a folder picked, list the folders (with counts); with one, build cells for
+// that folder only, so the JS heap never holds thousands of cells at once.
+function pictureChoices(body, cell) {
+  const list = pictures();
+  if (list.length > PIC_FOLDERS_AT && picFolder === null) {
+    const counts = new Map();
+    for (const n of list) counts.set(picDir(n), (counts.get(picDir(n)) || 0) + 1);
+    body.push({ type: "text", text: t("一共 {n} 张图，先选文件夹。", { n: list.length }) });
+    for (const [dir, n] of [...counts].sort((a, b) => (a[0] === "" ? 1 : b[0] === "" ? -1 : a[0] < b[0] ? -1 : 1)))
+      body.push({ type: "row", text: dir || t("其它"), value: t("{n} 张", { n }), chevron: true, onTap() { picFolder = dir; draw(); } });
+    return;
+  }
+  const shown = picFolder === null ? list : list.filter((n) => picDir(n) === picFolder);
+  body.push({ type: "grid", cells: shown.map(cell) });
+}
+
+function scanPictures() {
   const out = [];
   for (const e of fs.list("pictures:")) {
     if (e.dir) {
@@ -1259,6 +1448,7 @@ let delArm = false;   // 删除点过一次，等确认 / Delete tapped once, wa
 async function uploadPictures() {
   const r = await ui.transfer({ title: t("手机上传壁纸"), folders: [{ path: "pictures:", label: t("图片"), exts: [".jpg", ".jpeg", ".png"] }] });
   note = r.count ? t("收到 {n} 张图，点一张设为壁纸", { n: r.count }) : "";
+  picCache = null;
   draw();
 }
 
@@ -1267,6 +1457,10 @@ function deletePicture(name) {
   if (!fs.remove("pictures:" + name)) note = t("删不掉（图不在了，或者卡写不进）");
   else if (wasCurrent) note = os.wallpaper.set("") ? t("已删除，锁屏改回 TreaderOS") : t("已删除");
   else note = t("已删除");
+  // 删的是桌面背景：桌面改回白底。/ The desktop background was deleted: back to white.
+  if (name === deskName()) os.wallpaper.setDesktop("");
+  picCache = null;
+  if (picFolder !== null && !pictures().some((n) => picDir(n) === picFolder)) picFolder = null;
 }
 
 function wallpaperPage() {
@@ -1288,15 +1482,12 @@ function wallpaperPage() {
   if (!list.length)
     body.push({ type: "text", text: t("卡上的 pictures 文件夹里还没有图。点下面“手机上传”用手机浏览器传上来；也可以在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。竖的、和屏幕一样大（684×1216）的图最合适。") });
   else
-    body.push({
-      type: "grid",
-      cells: list.map((name) => ({
-        text: name.split("/").pop().replace(PIC, ""),
-        badge: name === cur ? t("当前") : undefined,
-        image: "pictures:" + name,
-        onTap() { picking = name; delArm = false; draw(); },
-      })),
-    });
+    pictureChoices(body, (name) => ({
+      text: name.split("/").pop().replace(PIC, ""),
+      badge: name === cur ? t("当前") : undefined,
+      image: "pictures:" + name,
+      onTap() { picking = name; delArm = false; draw(); },
+    }));
   const dialog = picking && {
     title: picking.split("/").pop(),
     text: (picking === cur ? t("这是现在的锁屏壁纸。") : "") +
@@ -1324,6 +1515,48 @@ function wallpaperPage() {
   ui.render({ title: t("锁屏壁纸"), back: true, body, dialog, dock: [{ text: t("手机上传"), icon: "wifi", onTap: uploadPictures }] });
 }
 
+/* ---- 桌面背景（0.0.37 起）/ Desktop background (firmware 0.0.37+) ---- */
+
+const FADE_NAMES = [N_("不淡化"), N_("淡一些"), N_("很淡")];
+
+// 上面是当前背景和“不用背景”、淡化程度，下面是 pictures 里的图，点一张直接设上。/ The current background with "no
+// background" and the fade on top, then the pictures; a tap sets one straight away.
+function deskPage() {
+  const d = os.wallpaper.desktop();
+  const list = pictures();
+  const body = [];
+  body.push({
+    type: "row",
+    text: t("当前背景"),
+    sub: d.name ? d.name.split("/").pop() : t("不用背景（白底）"),
+    pill: d.name ? t("不用背景") : undefined,
+    onTap() {
+      if (!d.name) return;
+      note = os.wallpaper.setDesktop("") ? t("桌面改回白底了") : t("写不进 TF 卡");
+      draw();
+    },
+  });
+  body.push({ type: "section", text: t("淡化") });
+  body.push({
+    type: "tabs",
+    items: FADE_NAMES.map((s) => t(s)),
+    value: d.fade,
+    onChange(i) { os.wallpaper.setDesktop(undefined, i); draw(); },
+  });
+  body.push({ type: "text", text: t("背景只铺在桌面首页，状态栏和底栏留白；淡一些图标和名字更清楚。") });
+  if (note) body.push({ type: "text", text: note });
+  if (!list.length)
+    body.push({ type: "text", text: t("卡上的 pictures 文件夹里还没有图。点下面“手机上传”用手机浏览器传上来；也可以在小红书、微博、X 看图时点“存图”，或者用电脑把 JPEG、PNG 拷进去。竖的、和屏幕一样大（684×1216）的图最合适。") });
+  else
+    pictureChoices(body, (name) => ({
+      text: name.split("/").pop().replace(PIC, ""),
+      badge: name === d.name ? t("当前") : undefined,
+      image: "pictures:" + name,
+      onTap() { note = setDesk(name) ? t("桌面背景已换好") : t("没设上（图不在了，或者卡写不进）"); draw(); },
+    }));
+  ui.render({ title: t("桌面背景"), back: true, body, dialog: clashDialog(), dock: [{ text: t("手机上传"), icon: "wifi", onTap: uploadPictures }] });
+}
+
 function draw() {
   // 离开蓝牙的两页就不再盯状态；离开搜索页就停止搜索。/ Leaving the two Bluetooth pages stops watching; leaving the
   // search page stops searching.
@@ -1340,6 +1573,7 @@ function draw() {
   else if (page === "set_sleep") sleepPage();
   else if (page === "set_sound") soundPage();
   else if (page === "set_bt") btPage();
+  else if (page === "set_cell") cellPage();
   else if (page === "bt_scan") btScanPage();
   else if (page === "bt_dev") btDevPage();
   else if (page === "set_about") aboutPage();
@@ -1349,6 +1583,7 @@ function draw() {
   else if (page === "wifi") wifiPage();
   else if (page === "update") updatePage();
   else if (page === "wallpaper") wallpaperPage();
+  else if (page === "desk") deskPage();
   else if (page === "font") fontPage();
   else if (page === "order") orderPage();
   else if (page === "recents") recentsPage();
@@ -1356,18 +1591,21 @@ function draw() {
 }
 
 app.onBack(() => {
-  if (wiping) wiping = false;
+  if (cellAsk !== null) cellAsk = null;
+  else if (wiping) wiping = false;
   else if (confirming) confirming = null;
   else if (netPick) netPick = null;
   else if (forgetting) forgetting = null;
   else if (picking) { picking = null; delArm = false; }
+  else if (clash) clash = "";
+  else if ((page === "wallpaper" || page === "desk") && picFolder !== null) picFolder = null;
   else if (moving) moving = null;
   else if (pairing) stopPairing();
   else if (btForget) btForget = null;
   else if (btHostForget) btHostForget = null;
   else if ((page === "set_bt" || page === "bt_dev") && os.bt.state().learning) { btLearning = 0; os.bt.learn(0); }
   else if (page === "bt_scan" || page === "bt_dev") { page = "set_bt"; btPick = null; }
-  else if (page === "wallpaper" || page === "font" || page === "order" || page === "frontlight") page = "set_display";
+  else if (page === "wallpaper" || page === "desk" || page === "font" || page === "order" || page === "frontlight") page = "set_display";
   else if (page === "update") page = "set_about";
   else if (page === "set_tz" || page === "set_tset") page = "set_time";
   else if (page.startsWith("set_")) page = "settings";

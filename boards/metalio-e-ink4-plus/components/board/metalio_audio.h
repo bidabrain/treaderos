@@ -33,6 +33,12 @@ metalio_audio_result_t metalio_audio_play(const metalio_audio_stream_t* io, cons
 // Cancellation/error always mutes and closes, including partial initialization.
 metalio_audio_result_t metalio_audio_play_session(const metalio_audio_stream_t* io, const tos_note_t* notes, int count, int volume, bool warm);
 
+// PCM 会话：begin 开流（失败也要 end）；write 写单声道 16 位；end 关功放、放掉流，干净返回 true。/ PCM session: begin
+// opens the stream (call end even after a failure); write sends mono 16-bit; end mutes and releases, true when clean.
+metalio_audio_result_t metalio_audio_pcm_begin(const metalio_audio_stream_t* io);
+metalio_audio_result_t metalio_audio_pcm_write(const metalio_audio_stream_t* io,const int16_t* mono,size_t frames);
+bool metalio_audio_pcm_end(const metalio_audio_stream_t* io);
+
 typedef struct { tos_note_t notes[METALIO_AUDIO_NOTES]; int count; uint32_t generation; } metalio_audio_job_t;
 // All queue access is serialized by the adapter's short critical section.
 typedef struct {
