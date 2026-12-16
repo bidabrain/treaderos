@@ -10,7 +10,7 @@
   },
   "version": "0.1.4",
   "author": "ssxu",
-  "icon": "scroll",
+  "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": [
     "storage",
