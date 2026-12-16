@@ -40,6 +40,7 @@
 #include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "lwip/netdb.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/queue.h"
@@ -1260,11 +1261,27 @@ static char* s_lan_cert;      // 宿主的证书（PEM，PSRAM）/ The host's ce
 static int64_t s_lan_next_us;
 static bool s_conn_failed;    // 上一个请求连都没连上 / The last request never connected
 
-static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char* cert, int timeout_ms);
+static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char* cert, const char* sni,
+                     int timeout_ms);
+static void run_public(job_t* j, tos_net_result_t* r, int timeout_ms);
+
+// 宿主域名有好几个 IP 时记住连得上的那个（见下面的 run_public）。用到才在 PSRAM 里建，不放掉：留着的连接句柄
+// 指着这里的 name 当证书名和 SNI。/ The IP that answers when the host name has several (see run_public below). Made in
+// PSRAM on first use and never freed: a kept connection handle points at name for its certificate name and SNI.
+typedef struct {
+    uint32_t ip;     // 记住的 IP（网络字节序），0 是没有 / The kept IP (network order); 0: none
+    char name[160];  // 宿主域名 / The host name
+    char hdr[168];   // Host 头：域名加端口 / Host header: name plus port
+    char base[160];  // 正在连的 https://IP…，放这里不占网络任务的栈 / The https://IP… being tried, here rather than on
+                     // the network task's stack
+} pin_t;
+static pin_t* s_pin;
 
 static void lan_reset(void) {
     s_lan_base[0] = 0;
     s_lan_next_us = 0;
+    // 换了 Wi-Fi 或宿主，哪个 IP 通要重新看。/ A new Wi-Fi or host: which IP answers is found again.
+    if (s_pin) s_pin->ip = 0;
 }
 
 static void lan_forget(void) {
@@ -1286,7 +1303,7 @@ static void lan_check(const job_t* parent) {
     esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (!sta || esp_netif_get_ip_info(sta, &me) != ESP_OK || !me.ip.addr) return;
     tos_net_result_t res = {0};
-    run_http(&q, &res, NULL, NULL, HTTP_TIMEOUT_MS);
+    run_public(&q, &res, HTTP_TIMEOUT_MS);
     if (job_cancelled(&q)) { tos_net_free(&res); return; }
     char addrs[96] = "";
     char* cert = heap_caps_malloc(2048, PSRAM);
@@ -1313,7 +1330,7 @@ static void lan_check(const job_t* parent) {
         char ping[20] = "/v1/lan/ping";
         job_t pq = {.method = "GET", .path = ping, .max_body = 1024, .gen = parent->gen};
         tos_net_result_t pr = {0};
-        run_http(&pq, &pr, base, s_lan_cert, LAN_PROBE_MS);
+        run_http(&pq, &pr, base, s_lan_cert, NULL, LAN_PROBE_MS);
         const bool good = pr.err == ESP_OK && pr.status == 200;
         tos_net_free(&pr);
         if (job_cancelled(&pq)) return;
@@ -1324,6 +1341,12 @@ static void lan_check(const job_t* parent) {
         }
     }
     ESP_LOGI(TAG, "LAN direct: no host address reachable on this network");
+}
+
+static void result_reset(const job_t* j, tos_net_result_t* r) {
+    tos_net_free(r);
+    memset(r, 0, sizeof(*r));
+    r->job = j->job;
 }
 
 static void run(job_t* j, tos_net_result_t* r) {
@@ -1350,21 +1373,122 @@ static void run(job_t* j, tos_net_result_t* r) {
     char lan[sizeof(s_lan_base)];
     snprintf(lan, sizeof(lan), "%s", s_lan_base);
     if (lan[0]) {
-        run_http(j, r, lan, s_lan_cert, HTTP_TIMEOUT_MS);
+        run_http(j, r, lan, s_lan_cert, NULL, HTTP_TIMEOUT_MS);
         if (!s_conn_failed || cancelled(j)) return;
         ESP_LOGW(TAG, "LAN %s unreachable, back to the public address", lan);
         lan_forget();
-        tos_net_free(r);
-        memset(r, 0, sizeof(*r));
-        r->job = j->job;
+        result_reset(j, r);
     }
-    run_http(j, r, NULL, NULL, HTTP_TIMEOUT_MS);
+    run_public(j, r, HTTP_TIMEOUT_MS);
+}
+
+/* ---- 宿主有好几个 IP / Hosts with several IPs ---- */
+
+// 宿主地址经 Tailscale Funnel、Cloudflare 时，域名解析出好几个中转 IP，有时其中一个不通（ping 得通、443 不应）。
+// 连接库只连第一个，所以：先照常按域名连；连都没连上，就挨个试其余的 IP，证书和 SNI 仍按域名，通了就记住，以后直接
+// 连它，它也不通了再回到按域名。宿主地址本来就是 IP、或者只有一个 IP 时和原来一样。
+// A host behind Tailscale Funnel or Cloudflare resolves to several relay IPs, and one of them sometimes does not
+// answer (it pings, port 443 stays silent). The client library tries only the first, so: connect by name as usual;
+// when that never connects, try the other IPs in turn with the certificate and SNI still checked against the name,
+// keep the one that answers and go straight to it from then on, back to the name once it fails too. A host given as
+// an IP, or with a single IP, behaves as before.
+
+// 宿主地址里域名之后的部分（端口、路径前缀）；name 收域名。地址本来就是 IP、或拆不开时返回 NULL。h 是 s_host 的副本。
+// The part of the host address after the name (port, path prefix); name receives the name. NULL when the address is
+// already an IP or does not split. h is a copy of s_host.
+static const char* host_rest(const char* h, char* name, size_t cap) {
+    const char* p = strstr(h, "://");
+    if (!p) return NULL;
+    p += 3;
+    const size_t n = strcspn(p, ":/");
+    if (!n || n >= cap || *p == '[') return NULL;
+    memcpy(name, p, n);
+    name[n] = 0;
+    esp_ip4_addr_t ip;
+    if (esp_netif_str_to_ip4(name, &ip) == ESP_OK) return NULL;
+    return p + n;
+}
+
+// 把宿主地址里的域名换成 ip，写进 s_pin->base。/ The host address with its name replaced by ip, into s_pin->base.
+static bool pin_base(uint32_t ip) {
+    char h[sizeof(s_host)], name[sizeof(((pin_t*)0)->name)];
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(h, s_host, sizeof(h));
+    xSemaphoreGive(s_lock);
+    const char* rest = host_rest(h, name, sizeof(name));
+    if (!rest || !s_pin || strcmp(name, s_pin->name)) return false;
+    char ips[16];
+    const esp_ip4_addr_t a = {.addr = ip};
+    esp_ip4addr_ntoa(&a, ips, sizeof(ips));
+    const int w = snprintf(s_pin->base, sizeof(s_pin->base), "%.*s%s%s", (int)(strstr(h, "://") + 3 - h), h, ips, rest);
+    return w > 0 && (size_t)w < sizeof(s_pin->base);
+}
+
+// 准备好 s_pin 的域名和 Host 头；宿主换了域名时先放掉留着的连接（它指着旧的 name）。/ Fill s_pin's name and Host
+// header; when the host name changed, drop the kept connection first (it points at the old name).
+static bool pin_prepare(void) {
+    char h[sizeof(s_host)], name[sizeof(((pin_t*)0)->name)];
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(h, s_host, sizeof(h));
+    xSemaphoreGive(s_lock);
+    const char* rest = host_rest(h, name, sizeof(name));
+    if (!rest) return false;
+    if (!s_pin) {
+        s_pin = heap_caps_calloc(1, sizeof(*s_pin), PSRAM);
+        if (!s_pin) return false;
+    }
+    if (strcmp(name, s_pin->name)) {
+        keep_drop();
+        s_pin->ip = 0;
+        memcpy(s_pin->name, name, sizeof(name));
+    }
+    snprintf(s_pin->hdr, sizeof(s_pin->hdr), "%s%.*s", name, (int)strcspn(rest, "/"), rest);
+    return true;
+}
+
+static void run_public(job_t* j, tos_net_result_t* r, int timeout_ms) {
+    if (s_pin && s_pin->ip) {
+        if (pin_base(s_pin->ip)) {
+            run_http(j, r, s_pin->base, NULL, s_pin->name, timeout_ms);
+            if (!s_conn_failed || cancelled(j)) return;
+            ESP_LOGW(TAG, "host IP %s stopped answering, back to the name", s_pin->base);
+            result_reset(j, r);
+        }
+        s_pin->ip = 0;
+    }
+    run_http(j, r, NULL, NULL, NULL, timeout_ms);
+    if (!s_conn_failed || cancelled(j) || !pin_prepare()) return;
+    // 解析结果的第一个就是刚才连不上的那个（同一条 DNS 缓存）。/ The first result is the one that just failed (same
+    // DNS cache entry).
+    const struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
+    struct addrinfo* res = NULL;
+    if (getaddrinfo(s_pin->name, NULL, &hints, &res) != 0 || !res) return;
+    uint32_t ips[CONFIG_LWIP_DNS_MAX_HOST_IP];
+    int n = 0;
+    for (const struct addrinfo* a = res; a && n < CONFIG_LWIP_DNS_MAX_HOST_IP; a = a->ai_next)
+        ips[n++] = ((const struct sockaddr_in*)a->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(res);
+    for (int i = 1; i < n; i++) {
+        if (cancelled(j) || !pin_base(ips[i])) return;
+        ESP_LOGW(TAG, "host name did not connect, trying %s", s_pin->base);
+        result_reset(j, r);
+        run_http(j, r, s_pin->base, NULL, s_pin->name, timeout_ms);
+        if (cancelled(j)) return;
+        if (!s_conn_failed) {
+            s_pin->ip = ips[i];
+            ESP_LOGI(TAG, "host reached at %s, kept", s_pin->base);
+            return;
+        }
+    }
 }
 
 // 一个宿主请求。base 给了就连它（局域网地址，cert 是只认的那张证书），否则连设置里的宿主地址（公网证书库）。
 // One host request. With base, connect there (a LAN address, cert being the only certificate trusted); otherwise the
 // host address from the settings (the public certificate bundle).
-static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char* cert, int timeout_ms) {
+// sni 给了（s_pin->name）就是按 IP 连宿主域名：证书名、SNI 和 Host 头都用域名。/ With sni (s_pin->name) the host
+// name is reached by IP: certificate name, SNI and Host header all use the name.
+static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char* cert, const char* sni,
+                     int timeout_ms) {
     s_conn_failed = false;
     if (cancelled_result(j, r)) return;
     // 开着热点时连不了外网。/ No internet while the hotspot is on.
@@ -1417,6 +1541,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
             .crt_bundle_attach = cert ? NULL : esp_crt_bundle_attach,
             .cert_pem = cert,
             .skip_cert_common_name_check = cert != NULL,
+            .common_name = sni,
             .buffer_size = 4096,
             .buffer_size_tx = 1536,
             .disable_auto_redirect = true,
@@ -1440,6 +1565,7 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
     set_header(c, "X-App-Hash", j->app_hash);
     set_header(c, "If-None-Match", j->inm);
     esp_http_client_set_header(c, "X-Device-Lang", tos_lang_code(tos_lang()));
+    if (sni) esp_http_client_set_header(c, "Host", s_pin->hdr);
     const int body_len = j->body ? (int)strlen(j->body) : 0;
     set_header(c, "Content-Type", j->body ? "application/json" : NULL);
     esp_err_t err = ESP_FAIL, tls_err = ESP_OK;
@@ -1465,6 +1591,9 @@ static void run_http(job_t* j, tos_net_result_t* r, const char* base, const char
         // The server closed the kept idle connection, or a new one never opened (Wi-Fi just joined, weak signal):
         // one more try (as Treader).
         if (!connect_failed && !reused) break;
+        // 整整等满超时才失败的，同一个 IP 再等一遍多半也不通，交给上面换 IP。/ A failure after the full timeout will
+        // most likely fail again on the same IP; leave it to the caller to try another.
+        if (connect_failed && !reused && tls_err == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT) break;
         reused = false;
     }
     if (err != ESP_OK) {

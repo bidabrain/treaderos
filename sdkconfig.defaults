@@ -45,6 +45,12 @@ CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 # not internal memory.
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+# 一个域名最多记 4 个 IP（默认 1 个）：宿主地址经 Funnel、Cloudflare 有好几个中转，其中一个不通时 tos_net 换下一个
+# 试（见 tos_net.c 的 run_public）。DNS 表在 PSRAM（上面的 EXT_RAM_BSS），4 条多占约 0.3 KB，不占内部内存。
+# Up to four IPs per name (default one): a host behind Funnel or Cloudflare has several relays, and tos_net tries the
+# next when one does not answer (run_public in tos_net.c). The DNS table is in PSRAM (EXT_RAM_BSS below), so four
+# entries cost about 0.3 KB there and no internal memory.
+CONFIG_LWIP_DNS_MAX_HOST_IP=4
 
 # Treader：允许把大的静态数组放进 PSRAM（EXT_RAM_BSS_ATTR），给 Wi-Fi 和 TLS 留出内部 RAM。
 # Treader: allow large static arrays in PSRAM (EXT_RAM_BSS_ATTR) to keep internal RAM for Wi-Fi and TLS.
