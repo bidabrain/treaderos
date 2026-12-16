@@ -641,9 +641,27 @@ static esp_err_t wifi_init_once(void) {
     return ESP_OK;
 }
 
+// 射频打不开的原因（哪一步、错误码、内部内存），给扫描和连接的出错提示用，也记进日志。/ Why the radio did not come
+// up (which step, the error code, internal memory), for the scan and join messages, and logged too.
+static char s_radio_why[112];
+
+static void radio_failed(bool init, esp_err_t err) {
+    const unsigned free_kb = (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+    const unsigned big_kb = (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024);
+    ESP_LOGE(TAG, "wifi %s failed: %s (internal free %u KB, largest block %u KB)", init ? "init" : "start",
+             esp_err_to_name(err), free_kb, big_kb);
+    snprintf(s_radio_why, sizeof(s_radio_why), init ? T("Wi-Fi 驱动起不来（%s，内部内存剩 %u KB）") : T("Wi-Fi 射频开不了（%s，内部内存剩 %u KB）"),
+             esp_err_to_name(err), free_kb);
+    set_error(s_radio_why);
+}
+
 static esp_err_t radio_on(void) {
     esp_err_t err = wifi_init_once();
-    if (err == ESP_OK && !s_wifi_started) {
+    if (err != ESP_OK) {
+        radio_failed(true, err);
+        return err;
+    }
+    if (!s_wifi_started) {
         if (s_activity) s_activity(true);
         // 启动前就关省电，扫描、连接时也不进省电（照 Metalio 官方固件；连上后原来就是关的）。/ Power save off
         // before starting, so scanning and joining run without it too (after the Metalio vendor firmware; it was
@@ -652,7 +670,10 @@ static esp_err_t radio_on(void) {
         err = esp_wifi_start();
         mem_restore_if_pending();
         if (err == ESP_OK) s_wifi_started = true;
-        else if (s_activity) s_activity(false);
+        else {
+            if (s_activity) s_activity(false);
+            radio_failed(false, err);
+        }
     }
     return err;
 }
@@ -665,18 +686,35 @@ static void radio_off_unless_online(void) {
     if (s_activity) s_activity(false);
 }
 
-// 扫描附近的网络，结果交给调用方释放。/ Scan nearby networks; the caller frees the records.
-static wifi_ap_record_t* scan(uint16_t* count) {
+// 扫描附近的网络，结果交给调用方释放；失败时 why（可以为空）写原因。扫描没开始就等半秒再试一次（射频刚开或者上一次
+// 连接还在收尾时会被拒）。/ Scan nearby networks; the caller frees the records. On failure why (may be NULL) gets the
+// reason. A scan that does not start is retried once after half a second (it is refused while the radio is just up or
+// a previous join is still winding down).
+static wifi_ap_record_t* scan(uint16_t* count, char* why, size_t cap) {
     *count = 0;
-    if (radio_on() != ESP_OK) return NULL;
+    if (radio_on() != ESP_OK) {
+        if (why) snprintf(why, cap, "%s", s_radio_why);
+        return NULL;
+    }
     wifi_scan_config_t sc = {.show_hidden = false};
-    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return NULL;
+    esp_err_t err = esp_wifi_scan_start(&sc, true);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "wifi scan did not start: %s, retrying", esp_err_to_name(err));
+        vTaskDelay(pdMS_TO_TICKS(500));
+        err = esp_wifi_scan_start(&sc, true);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "wifi scan failed: %s", esp_err_to_name(err));
+        if (why) snprintf(why, cap, T("搜索没开始（%s）"), esp_err_to_name(err));
+        return NULL;
+    }
     uint16_t n = 0;
     esp_wifi_scan_get_ap_num(&n);
     if (n > 40) n = 40;
     wifi_ap_record_t* recs = heap_caps_calloc(n ? n : 1, sizeof(*recs), PSRAM);
     if (!recs) {
         esp_wifi_clear_ap_list();
+        if (why) snprintf(why, cap, "%s", T("内存不够"));
         return NULL;
     }
     esp_wifi_scan_get_ap_records(&n, recs);
@@ -736,7 +774,7 @@ static esp_err_t wifi_up(void) {
         bool any = false;
         for (int pass = 0; pass < 2 && !any; pass++) {
             uint16_t cnt = 0;
-            wifi_ap_record_t* recs = scan(&cnt);
+            wifi_ap_record_t* recs = scan(&cnt, NULL, 0);
             for (int i = 0; i < n; i++)
                 for (int j = 0; j < cnt; j++)
                     if (!strcmp((const char*)recs[j].ssid, k[i].ssid)) in_range[i] = any = true;
@@ -907,11 +945,13 @@ static void run_link(int mode, tos_net_result_t* r) {
 // 扫描任务：结果写成 JSON 数组，同名只留最强的。/ The scan job: results as a JSON array, strongest per name.
 static void run_scan(tos_net_result_t* r) {
     uint16_t cnt = 0;
-    wifi_ap_record_t* recs = scan(&cnt);
+    char why[112] = "";
+    wifi_ap_record_t* recs = scan(&cnt, why, sizeof(why));
     radio_off_unless_online();
     if (!recs) {
         r->err = ESP_FAIL;
-        snprintf(r->error, sizeof(r->error), "%s", T("扫描失败"));
+        if (why[0]) snprintf(r->error, sizeof(r->error), T("扫描失败：%s"), why);
+        else snprintf(r->error, sizeof(r->error), "%s", T("扫描失败"));
         return;
     }
     char* out = heap_caps_malloc((size_t)cnt * 120 + 4, PSRAM);

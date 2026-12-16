@@ -46,6 +46,8 @@ const tos_i18n_entry_t TOS_I18N_TABLE[] = {
     {"Wi-Fi 安装", {"Wi-Fi install", "Wi-Fiインストール", "Wi-Fi 설치"}},
     {"Wi-Fi 安装应用", {"Install apps over Wi-Fi", "Wi-Fiでアプリをインストール", "Wi-Fi로 앱 설치"}},
     {"Wi-Fi 密码", {"Wi-Fi password", "Wi-Fi パスワード", "Wi-Fi 비밀번호"}},
+    {"Wi-Fi 射频开不了（%s，内部内存剩 %u KB）", {"Cannot turn the Wi-Fi radio on (%s, %u KB internal memory left)", "Wi-Fiの無線をオンにできません（%s、内部メモリ残り %u KB）", "Wi-Fi 무선을 켤 수 없습니다(%s, 내부 메모리 %u KB 남음)"}},
+    {"Wi-Fi 驱动起不来（%s，内部内存剩 %u KB）", {"Wi-Fi driver failed to start (%s, %u KB internal memory left)", "Wi-Fiドライバーを起動できません（%s、内部メモリ残り %u KB）", "Wi-Fi 드라이버를 시작할 수 없습니다(%s, 내부 메모리 %u KB 남음)"}},
     {"config.json 里写的", {"From config.json", "config.json の設定", "config.json 설정"}},
     {"manifest 里的 id 不对（只能用小写字母、数字和 . _ -，3 到 64 个字符）", {"Invalid id in manifest (lowercase letters, digits and . _ - only, 3 to 64 characters)", "manifestのidが不正です（小文字・数字・. _ -のみ、3〜64文字）", "manifest의 id가 잘못됐어요 (소문자, 숫자, . _ -만, 3~64자)"}},
     {"manifest.json 读不出来", {"Can't read manifest.json", "manifest.jsonを読み込めません", "manifest.json을 읽을 수 없어요"}},
@@ -492,6 +494,7 @@ const tos_i18n_entry_t TOS_I18N_TABLE[] = {
     {"打开宿主面板的“设备”页，核对配对码一致后点“批准”。批准后这里会自动完成。", {"Open the Devices page on the host panel, check the code matches, then tap “Approve”. This finishes automatically once approved.", "ホストパネルの「デバイス」ページを開き、コードが一致することを確認して「承認」を押してください。承認後、自動的に完了します。", "호스트 패널의 “기기” 페이지를 열고 코드가 같은지 확인한 뒤 “승인”을 누르세요. 승인하면 자동으로 완료돼요."}},
     {"打开网页", {"Open page", "ページを開く", "페이지 열기"}},
     {"扫描失败", {"Scan failed", "スキャンに失敗しました", "검색에 실패했어요"}},
+    {"扫描失败：%s", {"Scan failed: %s", "スキャン失敗：%s", "검색 실패: %s"}},
     {"找不到移动网络（信号太弱或者卡停用了）", {"No mobile network found (weak signal or the card is suspended)", "モバイルネットワークが見つかりません（電波が弱いかカードが停止中）", "모바일 네트워크를 찾을 수 없습니다(신호가 약하거나 카드가 정지됨)"}},
     {"找不到这张图", {"Image not found", "画像が見つかりません", "이미지를 찾을 수 없어요"}},
     {"找人倾诉。", {"Talk to someone.", "誰かに話を聞いてもらいましょう。", "누군가에게 털어놓아요."}},
@@ -525,6 +528,7 @@ const tos_i18n_entry_t TOS_I18N_TABLE[] = {
     {"握得太紧，反而失去。", {"Hold too tight and you'll lose it.", "強く握りすぎると、かえって失います。", "너무 꽉 쥐면 오히려 잃어요."}},
     {"搜索", {"Search", "検索", "검색"}},
     {"搜索失败：{error}", {"Search failed: {error}", "検索に失敗しました：{error}", "검색 실패: {error}"}},
+    {"搜索没开始（%s）", {"the scan did not start (%s)", "検索を開始できません（%s）", "검색을 시작하지 못했습니다(%s)"}},
     {"搜索蓝牙设备", {"Search Bluetooth devices", "Bluetooth 機器を検索", "Bluetooth 기기 검색"}},
     {"搜索设备", {"Search devices", "機器を検索", "기기 검색"}},
     {"收到 {n} 张图，点一张设为壁纸", {"Received {n} images. Tap one to set as wallpaper", "{n} 枚の画像を受信しました。タップして壁紙に設定", "이미지 {n}장을 받았어요. 하나를 눌러 배경으로 설정하세요"}},
@@ -951,4 +955,4 @@ const tos_i18n_entry_t TOS_I18N_TABLE[] = {
     {"，渐进式 JPEG", {", progressive JPEG", "、プログレッシブJPEG", ", 프로그레시브 JPEG"}},
     {"；{names} 要先更新固件才能装", {"; {names} need a firmware update first", "。{names} はファームウェアの更新が必要です", "; {names}은(는) 펌웨어를 먼저 업데이트해야 해요"}},
 };
-const int TOS_I18N_COUNT = 940;
+const int TOS_I18N_COUNT = 944;
