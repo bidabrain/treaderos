@@ -98,14 +98,40 @@ function draw() {
 
 async function updateWallQuiet(s) {
   try {
-    const r = await remote.call("wallpaper", { text: s.text, from: s.from, who: s.who });
-    await remote.save(r.blob, PIC_PATH);
+    let ref = null;
+    if (s.blob) {
+      ref = s.blob;   // 宿主提前画好的，直接取 / pre-rendered by the host: just take it
+      await remote.save(ref, PIC_PATH);
+    } else {
+      const r = await remote.call("wallpaper", { text: s.text, from: s.from, who: s.who });
+      ref = r.blob;
+      await remote.save(ref, PIC_PATH);
+    }
     storage.set("wallFor", s.text);
     note = wallNote();
+    if (ref) {
+      try { await remote.call("release", { blob: ref }); } catch (e) {}   // 取好了就让宿主删掉短期 blob / drop the short-lived blob
+    }
   } catch (e) {
     console.log("hitokoto wall:", e.message);
     note = t("锁屏图没更新：{error}", { error: e.message || "" });
   }
+}
+
+// 拿到一句（不管来自预拉还是现场）后更新页面和图片。/ Once a quote is in hand (prepared or fetched now), show it and
+// refresh the picture.
+async function applyQuote(r) {
+  const offline = !!r.$cachedAt;
+  delete r.$cachedAt;
+  item = { ...r, offline };
+  storage.set("item", item);
+  note = "";
+  const drawn = storage.get("wallFor", "");
+  // 还没画过（或图不在了）：先画一张，打开应用 pictures/ 里就有图；之后按开关自动更新。/ No picture yet (or it was
+  // deleted): draw one first so pictures/ has it as soon as the app opens; after that the toggle drives updates.
+  if (!fs.stat(PIC_PATH)) await updateWallQuiet(r);
+  else if (r.text !== drawn && autoWall && guided) await updateWallQuiet(r);
+  else if (r.text === drawn) note = t("这次抽到的还是图上那句");
 }
 
 async function refresh(force) {
@@ -120,20 +146,18 @@ async function refresh(force) {
     draw();
   }, 75000);
   try {
-    // 每次都真取一句新的：命中缓存拿到同一句就不会重画，看起来像“图不更新”。/ Always fetch for real: a cached,
-    // identical quote would skip the redraw and look like "the picture never updates".
-    const r = await remote.call("next", { force: true });
-    const offline = !!r.$cachedAt;
-    delete r.$cachedAt;
-    item = { ...r, offline };
-    storage.set("item", item);
-    note = "";
-    const drawn = storage.get("wallFor", "");
-    // 还没画过（或图不在了）：先画一张，打开应用 pictures/ 里就有图；之后按开关自动更新。/ No picture yet (or it was
-    // deleted): draw one first so pictures/ has it as soon as the app opens; after that the toggle drives updates.
-    if (!fs.stat(PIC_PATH)) await updateWallQuiet(r);
-    else if (r.text !== drawn && autoWall && guided) await updateWallQuiet(r);
-    else if (r.text === drawn) note = t("这次抽到的还是图上那句");
+    // 先取宿主提前备好的那句和图；没有（刚装好、定时还没跑）再现场取一句。/ Take the quote and picture the host
+    // prepared ahead of time; only when there is none, fetch a quote now.
+    let r = null;
+    if (!force) {
+      try {
+        r = await remote.call("ready", {});
+      } catch (e) {
+        r = null;
+      }
+    }
+    if (!r || !r.text) r = await remote.call("next", { force: true });
+    await applyQuote(r);
   } catch (e) {
     console.log("hitokoto:", e.message);
     if (item) item = { ...item, offline: true };
