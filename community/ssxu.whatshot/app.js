@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // 什么火了（设备部分）：热点、热榜、快讯三个标签，一层层点进去，最后一层是一整榜内容，用系统看书页往下读。
 // - 目录（分类、站点、榜单名单）免费，由宿主缓存；设备再存进打包缓存 data:nav.pack，点开就有，不重复请求。
-// - 内容要 key，按次数收费：只在点某个榜单时取一次，一次取一整榜（宿主默认 200 条，接口单次上限），拼成一篇 TXT
-//   存到卡上 data:read_<哈希>.txt，30 分钟内再点同一榜直接读卡上的，不请求。卡上最多留 20 篇，旧的先删。
+// - 内容要 key，按次数收费：只在点某个榜单时取一次，一次取一整榜（宿主默认 200 条，接口单次上限），宿主拼成一篇 TXT
+//   交 blob，设备 remote.save 直接存到卡上 data:read_<哈希>.txt（不经过 JS 内存）；30 分钟内再点同一榜直接读卡上的，
+//   不请求。卡上最多留 20 篇，旧的先删，打开时顺手删掉不在记录里的。
 // - 看书页记着每榜读到哪儿（字节偏移），下次接着读；换字号行距后系统会自己重排，进度可能差一点。
 // WhatsHot (device half): three tabs — hot, rank, flash — drilled down one level at a time, and the last level is a
 // whole board read in the system reader.
 // - The catalog (categories, sites, boards) is free and cached by the host; the device keeps it in the pack cache
 //   data:nav.pack so opening a level shows something at once without another request.
 // - Content needs a key and is metered: it is fetched once per board, one whole board at a time (200 items by default,
-//   the API's per-call cap), stitched into one TXT kept at data:read_<hash>.txt. Reopening the same board within 30
-//   minutes reads the card and makes no request. At most 20 are kept, oldest out first.
+//   the API's per-call cap), stitched into one TXT by the host and handed over as a blob that remote.save writes
+//   straight to data:read_<hash>.txt (never through JS memory). Reopening the same board within 30 minutes reads the
+//   card and makes no request. At most 20 are kept, oldest out first; strays not in the record go on start.
 // - The reader remembers where each board was left (byte offset) and continues there next time.
 
 const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
@@ -58,7 +60,7 @@ async function call(fn, args, ms = 30000) {
     return await Promise.race([
       remote.call(fn, args),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(t("宿主响应超时（" + Math.round(ms / 1000) + " 秒）"))), ms);
+        timer = setTimeout(() => reject(new Error(t("宿主响应超时（{n} 秒）", { n: Math.round(ms / 1000) }))), ms);
       }),
     ]);
   } finally {
@@ -141,7 +143,7 @@ async function loadNav(force) {
 }
 
 function switchTab(k) {
-  if (k === tab) return;
+  if (k === tab || busy) return;
   tab = k;
   cat = "";
   catTitle = "";
@@ -155,6 +157,7 @@ function switchTab(k) {
 }
 
 function goCat(route, title) {
+  if (busy) return;
   cat = route;
   catTitle = title || "";
   site = "";
@@ -166,6 +169,7 @@ function goCat(route, title) {
 }
 
 function goSite(slug, title) {
+  if (busy) return;
   site = slug;
   siteName = title || "";
   list = [];
@@ -178,32 +182,7 @@ function refresh() {
   loadNav(true);
 }
 
-/* ---- 拼成一篇 / Stitching one board into a page ---- */
-
-function fmtTime(s) {
-  const x = String(s || "");
-  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(x);
-  return m ? m[1] + "-" + m[2] + "-" + m[3] + " " + m[4] + ":" + m[5] : x;
-}
-
-function buildText(b, d) {
-  const out = [];
-  out.push((b.title || d.title || t("榜单")).trim());
-  if (d.updateTime) out.push(t("更新") + " " + fmtTime(d.updateTime));
-  out.push("");
-  const items = d.items || [];
-  if (!items.length) out.push(t("这个榜单现在是空的。"));
-  items.forEach((it, i) => {
-    out.push((it.rank || i + 1) + ". " + (it.title || ""));
-    const m = [];
-    if (it.hot !== null && it.hot !== undefined && it.hot !== "") m.push(t("热度") + " " + it.hot);
-    if (it.publishedAt) m.push(fmtTime(it.publishedAt));
-    if (m.length) out.push(m.join(" · "));
-    if (it.description) out.push(it.description);
-    out.push("");
-  });
-  return out.join("\n");
-}
+/* ---- 卡上的榜单 / Boards on the card ---- */
 
 function remember(key, title, file) {
   reads = reads.filter((r) => r.key !== key);
@@ -220,9 +199,24 @@ function remember(key, title, file) {
   save();
 }
 
+// 卡上不在记录里的 read_*.txt（记录丢了、删的时候出错）顺手删掉。/ Remove read_*.txt on the card that the record no
+// longer knows (a lost record, a failed delete).
+function sweep() {
+  if (!fs.list) return;
+  try {
+    const keep = new Set(reads.map((r) => String(r.file || "").replace(/^data:/, "")));
+    for (const e of fs.list("data:") || []) {
+      if (!e.dir && /^read_[0-9a-z]+\.txt$/.test(e.name) && !keep.has(e.name)) fs.remove("data:" + e.name);
+    }
+  } catch (e) {
+    console.log("sweep: " + e.message);
+  }
+}
+
 /* ---- 看板 / Reading a board ---- */
 
 async function openBoard(b) {
+  if (busy) return;   // 正在取：别的点按先不理，免得多花付费次数 / busy: ignore taps so no paid call is doubled
   const key = b.site + "|" + b.boardKey;
   const file = readPath(key);
   note = "";
@@ -233,8 +227,9 @@ async function openBoard(b) {
     note = "";
     draw();
     try {
-      const d = await call("read", { site: b.site, boardKey: b.boardKey }, 45000);
-      fs.writeText(file, buildText(b, d));
+      const d = await call("read", { site: b.site, boardKey: b.boardKey, title: b.title }, 45000);
+      if (!d || !d.blob) throw new Error(t("宿主没有给出内容"));
+      await remote.save(d.blob, file);   // 宿主拼好的 TXT 直接存卡 / the host's TXT goes straight to the card
       remember(key, b.title, file);
       pos[key] = null;
       save();
@@ -323,12 +318,12 @@ function draw() {
   body.push({ type: "section", text: here ? crumb + " › " + here : crumb });
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
-  if (!list.length && !busy) body.push({ type: "text", text: t("还没有内容，点右上角刷新。") });
+  if (!list.length && !busy) body.push({ type: "text", text: t("还没有内容，点底栏的刷新。") });
   for (const it of list) body.push(rowOf(it));
   ui.render({
     title: t("什么火了"),
     body,
-    actions: [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap() { refresh(); } }],
+    dock: [{ text: t("刷新"), icon: "refresh", disabled: !!busy, onTap() { refresh(); } }],
   });
 }
 
@@ -354,5 +349,6 @@ app.onBack(() => {
   app.exit();
 });
 
+sweep();
 draw();
 loadNav(false);

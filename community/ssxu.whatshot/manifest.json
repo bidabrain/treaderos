@@ -5,10 +5,10 @@
     "en": "WhatsHot"
   },
   "description": {
-    "zh": "什么火了：热点事件、各平台热榜和 7×24 快讯，一次取一整榜，像看书一样往下读。需要宿主和 API key。",
-    "en": "WhatsHot: trending events, platform hot lists and newsflashes, fetched whole and read like a book. Needs a host and an API key."
+    "zh": "什么火了：热点事件、各平台热榜和 7×24 快讯，一次取一整榜，像看书一样往下读。需要宿主，以及在 whatshot.top 免费申请的 API key（每天 50 次）。",
+    "en": "WhatsHot: trending events, platform hot lists and newsflashes, fetched whole and read like a book. Needs a host and a free API key from whatshot.top (50 calls a day)."
   },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": "ssxu",
   "icon": "scroll",
   "runtime": 1,
@@ -35,27 +35,27 @@
     {
       "key": "s1",
       "type": "section",
-      "label": "接口"
+      "label": { "zh": "接口", "en": "API" }
     },
     {
       "key": "key",
       "type": "secret",
-      "label": "API key",
-      "help": "在 https://whatshot.top/account/developer 登录后创建，只显示一次。每天 50 次，和 AI 助手共用。"
+      "label": { "zh": "API key", "en": "API key" },
+      "help": { "zh": "在 https://whatshot.top/account/developer 登录后创建，只显示一次。每天 50 次，和 AI 助手共用。", "en": "Create one at https://whatshot.top/account/developer after signing in; it is shown only once. 50 calls a day, shared with the AI assistant." }
     },
     {
       "key": "limit",
       "type": "number",
-      "label": "一次取几条",
+      "label": { "zh": "一次取几条", "en": "Items per fetch" },
       "default": 200,
       "min": 20,
       "max": 200,
-      "help": "接口单次最多 200 条。取得多，请求次数就省。"
+      "help": { "zh": "接口单次最多 200 条。取得多，请求次数就省。", "en": "The API gives at most 200 per call. More per call saves calls." }
     },
     {
       "key": "readTtl",
       "type": "number",
-      "label": "榜单在宿主上缓存几分钟",
+      "label": { "zh": "榜单在宿主上缓存几分钟", "en": "Minutes to cache a list on the host" },
       "default": 15,
       "min": 1,
       "max": 120
@@ -63,11 +63,11 @@
     {
       "key": "navTtl",
       "type": "number",
-      "label": "目录在宿主上缓存几分钟",
+      "label": { "zh": "目录在宿主上缓存几分钟", "en": "Minutes to cache the catalog on the host" },
       "default": 1440,
       "min": 60,
       "max": 10080,
-      "help": "分类、站点、榜单名单，免费接口，不占 API 次数。"
+      "help": { "zh": "分类、站点、榜单名单，免费接口，不占 API 次数。", "en": "Categories, sites and list names come from a free endpoint that does not count against the quota." }
     }
   ]
 }
