@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.0.38
+
+- 修复小纸开着蓝牙时 Wi-Fi 搜不到网络、连不上（显示“扫描失败”）：开机后多留出约 35 KB 内部内存给 Wi-Fi，蓝牙、Wi-Fi、复制文件都照常。Wi-Fi 搜索或连接失败时，提示里写明是哪一步、什么原因。
+- Metalio：系统音频播放（MP3、WAV），应用可以打开系统播放页（进度条、快退快进 15 秒、暂停、音量）或在后台放；锁屏时暂停。暂时还没有应用用上，也还没在实机上验证。
+- Metalio 国内版（带 4G 模块）：可以用 4G 上网（只上网，不能打电话、发短信）。开机探测到模块后，底栏 Wi-Fi 左边多一个 4G 按钮，设置里多一页“移动网络”（状态、信号、运营商、外置或内置 SIM 卡）；和官方固件一样 Wi-Fi、4G 二选一，切换要重启；手机传文件、Wi-Fi 安装应用照旧临时用 Wi-Fi。还没在实机上验证。
+
 ## 0.0.37
 
 - 桌面背景：设置 › 显示 › 桌面背景，从 `pictures/` 里点一张就铺在桌面放图标的那一屏（每一页都有），可以选不淡化、淡一些（默认）、很淡；状态栏和底栏留白，问候语和图标名字垫白底。设置页、其他应用照旧白底。背景只在桌面运行时放在内存里，不多占看图、解码的内存。
