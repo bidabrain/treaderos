@@ -106,7 +106,8 @@ TreaderOS 站在这些项目的肩膀上 / TreaderOS builds on:
 - [ESP-IDF](https://github.com/espressif/esp-idf)、[epdiy](https://github.com/vroland/epdiy)（墨水屏驱动）、
   [QuickJS-ng](https://github.com/quickjs-ng/quickjs)（JS 引擎）
 - [stb](https://github.com/nothings/stb)（stb_image、stb_truetype）、[TJpgDec](http://elm-chan.org/fsw/tjpgd/)、
-  [JPEGDEC](https://github.com/bitbank2/JPEGDEC)、[QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)
+  [JPEGDEC](https://github.com/bitbank2/JPEGDEC)、[QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)、
+  [minimp3](https://github.com/lieff/minimp3)（CC0，MP3 解码）
 - [XH View OS For Pico](https://github.com/XHFO/XH-View-OS-For-Pico)（拼音输入法算法）、[jieba](https://github.com/fxsjy/jieba)、
   [pypinyin](https://github.com/mozillazg/python-pinyin)（词库数据）、思源宋体 Noto Serif CJK SC（SIL OFL，内置常用字版本）
 - 宿主：[Node.js](https://nodejs.org/)、[sharp](https://github.com/lovell/sharp)、[Playwright](https://github.com/microsoft/playwright)、

@@ -96,3 +96,18 @@ void tos_board_sound_set_volume(int level) {
     if (level > 3) level = 3;
     s_duty = VOLUME_DUTY[level - 1];
 }
+
+// 小纸只有蜂鸣器，放不了 PCM。/ The Pico has only a buzzer and cannot play PCM.
+int tos_board_pcm_rate(void) { return 0; }
+// 小纸没有 4G。/ Read Pico has no 4G.
+bool tos_board_cell(tos_board_cell_t* out) {
+    (void)out;
+    return false;
+}
+esp_err_t tos_board_pcm_open(void) { return ESP_ERR_NOT_SUPPORTED; }
+esp_err_t tos_board_pcm_write(const int16_t* pcm, size_t frames) {
+    (void)pcm;
+    (void)frames;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+void tos_board_pcm_close(void) {}

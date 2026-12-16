@@ -175,7 +175,7 @@ Device and host get the same package, but the device unpacks only its own files:
 | `remote.functions` | `server.js` 导出、允许设备调用的函数 |
 | `remote.cache` | 哪些函数的结果可以缓存、缓存多久 |
 | `sync` | 系统后台同步时代调的函数和频率（§9.5） |
-| `server.hosts` | `server.js` 能访问的外部域名白名单 |
+| `server.hosts` | `server.js` 能访问的外部域名白名单；`"*"` 是任何网站（只给事先不知道网站的应用，如用户导入书源的阅读类应用） |
 | `memory` | 申请的 JS 堆大小，不超过系统上限 |
 | `migrate` | 数据格式升级脚本，换版本后第一次运行时执行 |
 
@@ -395,6 +395,15 @@ from the site's own tab interface (only its next-page addresses accepted), artic
 `articleContent` (pictures make an EPUB, text-only bodies go to the device as paragraphs), comments as text without IP
 location. The host cache is a short stopover.
 
+**少数派**（`apps/sspai.posts`）照懂球帝做：顶上固定几栏（首页推荐、Matrix 社区、派早报、应用推荐、效率工具、生活方式、游戏、硬件），文章卡片（灰度题图、作者、时间、评论和赞数，Matrix 标出来）和“加载更多”。全用少数派网页自己用的 JSON 接口（`sspai.com/api/v1/…`），普通请求，不登录、不用浏览器：列表按 offset 翻页，会员文章不列；正文取 `article/info/get` 的 `body`，派早报这类分条文章的 `body` 是空的、每条在 `body_extends` 里，读成小标题加正文；带图的做成 EPUB（图片在七牛上，加 `imageView2` 先缩到 640 宽再取），纯文字的直接给段落；不登录只拿得到热门评论，评论页说明。缓存同懂球帝。
+
+sspai (`apps/sspai.posts`) follows Dongqiudi: fixed tabs (home picks, Matrix, the morning brief and a few tags),
+article cards and "load more", all from the JSON interfaces the site uses itself, with plain requests and no sign-in
+or browser. Lists page by offset and leave out member-only articles; bodies come from `article/info/get`, itemised
+articles such as the morning brief from `body_extends` as subheadings plus text; pictures (on Qiniu, fetched shrunk
+to 640 wide with `imageView2`) make an EPUB, text-only bodies go as paragraphs; signed out only hot comments are
+available, which the comments page says. Caching as Dongqiudi.
+
 ### 7.8.4 天气 / Weather
 
 `apps/weather.now`，独立的 tpk。宿主用 Open-Meteo（免费、不用密钥）查地名（中文，最多 10 个，带省份和国家）和天气（当前、接下来 12 小时、未来 7 天），只在设备要时查，同一地点 10 分钟内不重复请求；WMO 天气代码换成图名和中文（夜里的晴和少云用月亮版），风速换成风向和风力等级。设备上保存最多 12 个地点，每个地点的天气存在 `storage` 里，没联网也能看上次的，打开时超过一小时就顺手更新；底栏“搜索 | 更新 | 切换”。13 种天气图（3:4 灰度 PNG）放在应用包 `assets/` 里，用 `app:` 路径直接显示（固件 0.0.11 起），不用联网；老固件不认 `app:`，按 `os.info().version` 换成纯文字的写法。
@@ -556,7 +565,7 @@ decides the starting page.
 - 传漫画（漫画 1.1.0）：一页两种传法。经宿主优化：设备调 `uploadStart` 拿一次性上传链接（`ctx.upload.create`，30 分钟、只收 `.cbz` / `.zip`、默认最大 1 GB），把 `ctx.device.base` 加路径做成二维码；手机打开宿主给的上传页传一本，宿主存进应用的 `files/uploads/`、调 `uploaded` 排队，后台一本本转：自然顺序读包里的图（`ctx.unzipFile` 按需读，跳过 `__MACOSX` 和隐藏文件），竖长条按屏切（`stripPager`），其余用 `ctx.image.comicPages` 转灰度、切白边、双页图按设置拆成两页（默认先左后右）、缩进 684×1216，打成一个 CBZ。设备点“查看宿主上做好的漫画”才去问（做的时候每 4 秒看一次进度），点一本下载到 `comics/<书名>.cbz`（固件 0.0.7 起显示进度；切走就停，回来重新点），下好调 `done` 让宿主删掉。清理：原文件转完就删，做好没取走的 24 小时后删，失败记录 24 小时后删，做好的总量超过上限（默认 2 GB）先删最旧的。老固件上切走后下载会在后台下完，下次看列表时文件在就告诉宿主删掉。直接传：系统 `ui.transfer` 原样传进 `comics/`。
 - 两个都用 `ui.read` 打开系统阅读页；和番茄书库、微信读书、WEBTOON 各自的进度互不相通（各存各的应用数据）。
 - 照 Treader 补齐（1.0.2）：书架默认封面网格（可切列表）；封面放在 `books/.covers/<文件名>.jpg`（番茄书库、微信读书下载时由宿主取图、转成 300×400 灰度基准 JPEG 带来）或 `.cov`（EPUB 自带的封面，书架用 `fs.makeCover` 在后台一本本做）；都没有就画文字封面；删书连封面一起删。漫画是封面网格（系列用第一话第一页，存在 `comics/.covers/`），按最近 / 名字排；系列页有“接着看”、按系列记的翻页方向（从左往右 / 从右往左）、清除进度、删除系列（先确认）；阅读时工具条“‹ 上一话 / 下一话 ›”直接接着看相邻那一话，翻过最后一页会打开工具条。
-- 图库（`apps/library.pictures`）：看共享图片 `pictures/`。首页是相册（每个子文件夹一个，直接放在 `pictures/` 里的算“其它”），带封面缩略图和张数；点进去是缩略图网格；点一张用阅读页整屏看，左右翻同一相册（`ui.read` 的 `src` 给文件夹，`offset` 是第几张）；按住一张 0.6 秒，阅读页自己弹出菜单“取消 / 删除 / 设为壁纸”：“设为壁纸”由系统存进 `config.json`；“删除”再确认一次，删掉卡上文件后接着看下一张（删光了或只开了一张就关掉阅读页），删的要是当前壁纸，壁纸改成不用；只认 `pictures/` 里的单张图，漫画包里的页没有这个菜单；应用不经手，看完重新列一遍相册。
+- 图库（`apps/library.pictures`）：看共享图片 `pictures/`。首页是相册（每个子文件夹一个，直接放在 `pictures/` 里的算“其它”），带封面缩略图和张数；点进去是缩略图网格；点一张用阅读页整屏看，左右翻同一相册（`ui.read` 的 `src` 给文件夹，`offset` 是第几张）；按住一张 0.6 秒，阅读页自己弹出菜单“取消 / 删除 / 设为锁屏 / 设为桌面”：“设为锁屏”“设为桌面”由系统存进 `config.json`（锁屏壁纸、桌面背景，0.0.37 起有“设为桌面”）；“删除”再确认一次，删掉卡上文件后接着看下一张（删光了或只开了一张就关掉阅读页），删的要是当前锁屏壁纸或桌面背景，跟着改成不用；只认 `pictures/` 里的单张图，漫画包里的页没有这个菜单；应用不经手，看完重新列一遍相册。
 - Gallery (`apps/library.pictures`) browses `pictures/` by album with thumbnails, views pictures full screen turning through the album, and a 0.6 s hold on a picture opens a menu in the reading page: set as wallpaper (saved by the system) or delete (confirmed, then the next picture shows; a deleted wallpaper is cleared); pictures/ files only.
 
 Comics 1.1.0 adds an optional `server.js` for its upload page: a phone scans a one-time link, the host grays, trims,
@@ -577,7 +586,9 @@ separate from the Tomato, WeRead and WEBTOON apps.
 
 **回桌面**（0.0.22 起）：桌面每次从首页启动画好后，把屏上画面游程压缩存在 PSRAM（有对话框时不存，压缩后超过 256 KB 不存）；按 Home 回桌面首页时先把它解开、画上现在的状态栏、整页 GL16 刷上去，再启动桌面脚本，脚本画出的第一张和屏上逐字节一样就不刷，不一样照常整页 GL16（只有变了的点会动）并丢掉期间按存图点的触摸。桌面脚本（内置、源码在固件里）在编固件时用同一份 QuickJS 预编译成字节码（`tools/qjs_bytecode.c`，由 `main/CMakeLists.txt` 调用），和固件一起烧进 flash，运行时只读，开机直接载入，不占常驻内存；编固件的电脑上没有 C 编译器时只嵌源码，开机后第一次启动时现场编译并把字节码留在 PSRAM（CI 必须带编译器，发布的固件都是前一种）。卡上的应用第一次打开时编译，字节码存成 `Apps/<id>/code/app.bc`（和版本目录同级，每个应用一份，换版本、退回上一版都覆盖它，卸载随 `code/` 删掉），之后直接载入；文件头记版本目录名和 `app.js` 长度，对不上就重编。QuickJS 载入字节码几乎不做检查，而卡可能被改过，所以整份带 HMAC-SHA256，钥匙由设备钥匙（NVS）和这份固件的 ELF 哈希派生（`tos_secret_build_key`），校验不过当没有缓存、重编覆盖；换固件钥匙随之变，旧缓存自然作废。点了会换应用时（比如在桌面点应用图标），松手不再单独刷一次擦掉按下态，由新应用的整页刷盖掉。深睡唤醒同一套思路：深睡前把锁屏画面和画好的桌面首页存到卡上，醒来锁屏读进 back（屏上现状）、桌面读进 front 先刷出来。
 
-**锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。设壁纸时做好整屏缓存（TF 卡 `TreaderOS/wallpaper.tws`），锁屏只画缓存；开机发现原图大小或修改时间变了会补做。带 `pictures` 权限的应用覆盖了那张图后可以调 `os.wallpaper.refresh()`（0.0.36 起）按已经设好的那张重做，不能换图。
+**锁屏壁纸**：列出共享图片 `pictures/` 里（根上和下一层文件夹）的 JPEG / PNG，点一张可以先整屏“看一下”（阅读页打开单张图），再“设为壁纸”；也可以选“不用壁纸”。按电源键锁屏时壁纸等比铺满整屏（和看漫画同一种画法），没设、图删了或解不开就显示 TreaderOS。竖的、和屏幕一样大（684×1216）的灰度图最合适。JS 接口（只有桌面）：`os.wallpaper.get()`、`os.wallpaper.set(name)`，`name` 是 `pictures/` 下的相对路径，`""` 是不用。设壁纸时做好整屏缓存（TF 卡 `TreaderOS/wallpaper.tws`），锁屏只画缓存；开机发现原图大小或修改时间变了会补做。带 `pictures` 权限的应用覆盖了那张图后可以调 `os.wallpaper.refresh()`（0.0.36 起）按已经设好的那张重做，不能换图。选图页（锁屏壁纸、桌面背景同一种）进页面只扫一次 `pictures/`；超过 120 张时先列文件夹和张数，点进去才建那个文件夹的网格，免得桌面的 JS 堆（0.0.38 起 768 KB）一次放上千个格子（0.0.37 起）。
+
+**桌面背景**（0.0.37 起）：设置 › 显示 › 桌面背景，或图库长按“设为桌面”，选 `pictures/` 里的一张，存进 `config.json` 的 `desktop`，淡化存 `desktop_fade`（0 不淡、1 淡一些（默认，留六成深浅）、2 很淡（留三成五））。设的时候做一份和锁屏壁纸同样的整屏缓存（误差扩散抖动 16 级灰度，`TreaderOS/desktop.tws`，约 406 KB），开机发现缓存不在或原图变了补做。只有桌面首页（`ui.render` 的 `backdrop: true`，只认桌面）铺背景：画的时候把缓存读进桌面应用区里 JS 堆后面空着的原生区（不占公共 PSRAM），淡化在读进来时做，桌面停了跟着放掉，下次画首页再从卡上读。铺背景的页面状态栏和底栏留白条（照旧黑白，时间、电量还能 DU 单独刷），标题和图标名字垫白底胶囊，图标圆角外面露出背景；背景出现、消失或换了时整屏 GL16 刷。回桌面先显示的那份首页存档和背景按位异或后再游程压缩（只剩图标、文字），显示时先从卡上读回背景再异或上去，背景换过就作废。桌面背景和桌面今日塔罗不能同时开：塔罗横条让翻页时图标错位、残影重，设背景时塔罗自动关并弹窗说明，有背景时塔罗开关用 `locked`（灰的，点了照样交给 `onChange`）锁住、点了弹窗说明。JS 接口（只有桌面）：`os.wallpaper.desktop()` → `{name, fade}`、`os.wallpaper.setDesktop(name, fade)`（`name` 给 `undefined` 只改淡化，`""` 不用）。
 Lock wallpaper: Settings lists the JPEG / PNG files in `pictures/` (top level and one folder down); a tap offers a full-screen preview and "set as wallpaper", or "no wallpaper". Locking draws it filling the screen like a comic page, falling back to TreaderOS when unset, missing or undecodable. Launcher-only JS: `os.wallpaper.get()` and `os.wallpaper.set(name)` with `name` relative to `pictures/`, `""` for none. Setting it builds a full-screen cache (`TreaderOS/wallpaper.tws` on the TF card) that locking only draws; a boot that finds the source size or mtime changed rebuilds it. An app with the `pictures` permission that overwrote that picture can call `os.wallpaper.refresh()` (from 0.0.36) to rebuild from the wallpaper already set; it cannot pick another.
 
 **Wi-Fi 照 Treader 的做法存多个**：列表加密放在卡上 `TreaderOS/wifi.bin`（`read_pico_wifi_vault`，AES-256-GCM），钥匙是 NVS `tos/wkey` 里的 32 字节随机数，单拿卡或单看 NVS 都拿不到密码。联网时按顺序试：TreaderOS 保存的（最近连上的在前）、`config.json` 里手写的、Treader 当前的网络（`rp_wifi/credentials`，只读）、Treader 卡上保存的（`treader/wifi/known.bin`，用 Treader 的 `rp_wifi/card_key` 只读）。保存了不止一个时先扫描，只连在范围里的，最多试 3 个。Wi-Fi 页可以搜索附近的网络、点一下输密码保存（`ui.keyboard`）；点一个保存的网络可以“优先使用”（排到最前，下次联网先用它，正连着别的网络时下个请求前断开换过来；`config.json` 和 Treader 的网络会连密码一起存进自己的列表，原处不动）或忘记自己保存的。JS 接口：`os.wifi.known()`、`os.wifi.scan()`、`os.wifi.save(ssid, password)`、`os.wifi.prefer(ssid)`、`os.wifi.forget(ssid)`，密码只进不出（固件 0.0.9 起有 `prefer`）。
@@ -640,9 +651,36 @@ Files (`files` permission) browses the card from its root, opens books, comics a
 
 Any app can call `ui.transfer`: the system shows a full-screen page with QR codes and the address, a phone uploads into the given folders (permission checked like file access; `inbox:` and `fonts:` for the launcher only) with the given extensions, and "停止" resolves with the count. Saved Wi-Fi first, the device hotspot as a fallback; no power saving, idle disconnect or power-key lock while it runs.
 
+### 7.15 音频播放 / Audio playback
+
+系统接口（固件 0.0.38 起，只有能放 PCM 的板子；现在是 Metalio，还没在实机上验证）：`os.audio.play / pause / resume / stop / seek / status / setVolume` 不带界面在后台放卡上一个 MP3 或 WAV；`ui.play({src, title, subtitle, start, background, onProgress, onEnd, onError})` 再盖上系统播放页（返回、标题、进度条点哪跳哪、时间、±15 秒、播放暂停、音量），点返回 Promise 交回状态，默认停下（`background: true` 接着放）。
+
+- 照 Metalio 官方固件的做法：MP3 用 minimp3（CC0，`components/tos_audio/vendor/minimp3`，原样，只编 Layer III、不用 SIMD），输出转成 16 kHz 单声道。WAV 收 PCM 8/16 位、单声道或立体声。8–48 kHz 都收。
+- `components/tos_audio`：`tos_audio_dec.c` 边读卡边解（MP3 每次读 16 KB；跳过 ID3v2、末尾 ID3v1；时长看 Xing/Info 头的帧数，没有就按码率估；跳转用 Xing 目录或按码率算字节位置），混成单声道，再用加窗 sinc 多相滤波（24 抽头、32 相、Hann 窗，降采样截止在输出奈奎斯特的 0.9）转到板子的采样率。`tos_audio.c` 两个任务：解码任务（36 KB 栈在 PSRAM，minimp3 一帧要十几 KB 栈）填 1 秒的环形缓冲，输出任务（4 KB 内部栈，I2S 驱动要求）取出来乘音量（平方律，0–100，默认 60）写给板子。开始、跳转、停下换一个段号，旧段的采样对不上就丢。内存都从公共 PSRAM 取（不占应用区）：常驻的解码栈和缓冲约 70 KB，放着一首歌时解码器再占约 47 KB，另有 4 KB 内部栈。任务和缓冲放的时候才建；停下、放完、出错或暂停超过一分钟，两个任务自己退出，最后退的放掉缓冲，暂停久了再接着放就从原位置重开文件。
+- 板级接口 `tos_board_pcm_rate / open / write / close`（见 `docs/BOARDS.md`）：Metalio 和提示音共用 I2S0，开流先关着功放送静音、再开功放垫 300 ms 静音（和提示音一样防爆音）；放 PCM 时 `os.sound` 不响；锁屏前板子打断写入。小纸 rate 为 0，系统不启用，`os.audio.available()` 为假。
+- 锁屏暂停（醒来停在暂停），放的时候不自动锁屏，应用退出时停；页面播放时位置每 5 秒 DU 刷一次，按钮和音量变了刷下半屏。
+- 测试：`tools/board_tests/test_audio_decode.c`（生成的 WAV 转采样率、混声道、跳转；手工拼的静音 MP3 帧带 ID3 和 Xing 头；坏文件），`test_audio_native.c`（Metalio PCM 会话：功放、提示音让路、锁屏打断），渲染测试用假的音频接口点播放页的每个按钮。
+
+System audio (firmware 0.0.38+, boards that can play PCM; Metalio for now, not yet verified on hardware): `os.audio` plays one MP3 / WAV from the card in the background, `ui.play` adds the system player page. Following Metalio's stock firmware, MP3 is decoded by minimp3 (CC0, unmodified) and output is 16 kHz mono; `tos_audio` decodes on a PSRAM-stack task into a one-second ring buffer through an independently written windowed-sinc resampler, and an internal-stack task writes it to the board's `tos_board_pcm_*` output. It pauses on lock, keeps the device awake while playing and stops when the app exits.
+
+### 7.16 4G 上网 / 4G data
+
+固件 0.0.38 起，Metalio 国内版装的 NT26 模块（还没在实机上验证）。只做上网，不做电话、短信。
+
+- 和官方固件一样二选一：底栏 Wi-Fi 左边的“4G”按钮（探测到模块才有；两个箭头是用着 4G，加斜杠是用着 Wi-Fi）或“设置 › 移动网络”里切换，先弹窗确认，存进 `config.json` 的 `cellular` 后重启；这次开机用哪个在开机时定。4G 模式下应用和系统的请求都走 4G，Wi-Fi 驱动不启动；手机传文件、Wi-Fi 安装应用要和手机在一个网里，照旧临时开 Wi-Fi（先断 4G）。局域网直连宿主在 4G 上跳过。
+- 模块有没有：开机后在联网任务里探一次（等开机满 3 秒，2 Mbaud、3 Mbaud 各发两次带帧的 `AT`），结果存 NVS `tos/cell_hw`（1 有、0 没有；没测成留 -1 下次再测）。
+- 协议（照官方固件的线上格式自己写，没抄代码，`components/tos_cell`）：串口 2 Mbaud 8N1、无流控；以太网帧和 AT 都包成帧（4 字节头：长度、4 位序号、类型、头校验），整帧最多 1600 字节；MRDY / SRDY 低有效，发前拉低 MRDY 等 SRDY（100 ms），每帧等模块在 SRDY 上回执（100 ms，等不到只记一笔），每收一帧 MRDY 高 50 µs 当回执，闲半秒放开 MRDY 让模块睡。帧格式和 AT 解析在 `tos_cell_proto.c`，电脑上测。
+- 连接：有请求才开（同 Wi-Fi），流程是探波特率 → 必要时开 NAT 网卡模式、改 2 Mbaud 并重启模块 → 选 SIM 卡槽（`sim_slot`，外置 0、内置 1，换了就 CFUN=0 再换）→ `AT+CFUN=1` → 等 SIM → 等注册（最多 60 秒）→ 开网卡并握手 → `AT+ECSCLKEX=1,3,30` → 建以太网接口，DHCP 拿到地址才算连上。APN 由模块自己处理。出错原因（没插卡、卡被拒、找不到网络……）写进设置页。
+- 断开：闲 2 分钟断（注册慢，不像 Wi-Fi 30 秒），只放掉接口、任务和串口，模块留着注册、自己睡，下次很快；锁屏前另发 `AT+CFUN=0` 关射频，醒来下次请求再开。锁屏时正在连的会被叫停。
+- 内存：只在连着时占，内部 RAM 约 8 KB 串口接收环形缓冲、两个任务栈 7 KB、1.6 KB 收帧缓冲和收发的帧；Wi-Fi 驱动在 4G 模式下不初始化。
+- 实机要调的：2 Mbaud 用普通串口驱动收不收得过来（不行就改 UHCI DMA）、模块回执的样子、P12 复位和触摸共用（触摸复位会不会把模块也复位）、Wi-Fi 模式下装了卡的模块是不是一直注册着耗电。
+- 测试：`tools/board_tests/test_cell_proto.c`（规格里的帧头例子、拆开粘连和垃圾里收帧、AT 回复解析），渲染测试用假的状态点底栏按钮、确认框、移动网络页（状态、换卡槽、出错原因、切回 Wi-Fi）。
+
+4G data (firmware 0.0.38+, the NT26 module on domestic Metalio units; not yet verified on hardware), data only. As in the vendor firmware the device uses either Wi-Fi or 4G, chosen with the dock's 4G button (shown only when the module was found) or Settings › Mobile network, confirmed, saved as `cellular` in `config.json` and applied by a restart. `components/tos_cell` speaks the module's framed UART protocol (written independently from the vendor firmware's wire format): Ethernet frames and AT commands share a 2 Mbaud UART with MRDY/SRDY handshaking, the module does NAT and DHCP, and the link comes up on demand, drops after two idle minutes (the module stays registered) and has its radio turned off with `AT+CFUN=0` before locking. Transfers still use Wi-Fi briefly.
+
 ### 7.11 桌面和图标 / Launcher and icons
 
-桌面（0.0.17 起照单色 Material 风格）：标题是按钟点的问候（早上好、下午好……），下面一条今日塔罗横条（和锁屏同一张牌，“设置 › 显示 › 桌面今日塔罗”可以关，开关存在桌面自己的数据里），再下面应用排成一行 4 个的圆角方块图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑）翻页。底栏是贴底的一整条，带图标的按钮：Wi-Fi（保存和搜索网络，已经从设置里分出来）；板子有前光时接着是前光开关（点一下开或关，灯泡空心是关、实心是开，亮度是 0 时开灯先调到 25%，调亮度和冷暖还在“设置 › 显示 › 前光”）；然后是应用管理（卸载、重新检查收件箱；卸载时选“卸载”只删应用、数据留着，选“删除数据”再确认一次后连 `Apps/<id>/` 整个删掉）、设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。
+桌面（0.0.17 起照单色 Material 风格）：标题是按钟点的问候（早上好、下午好……），下面一条今日塔罗横条（和锁屏同一张牌，“设置 › 显示 › 桌面今日塔罗”开关，存在桌面自己的数据里；0.0.37 起新装默认关，用了桌面背景时不能开），再下面应用排成一行 4 个的圆角方块图标，名字在下面，一页排不下用底栏上方的翻页条（也可以左右滑）翻页。底栏是贴底的一整条，带图标的按钮：Wi-Fi（保存和搜索网络，已经从设置里分出来）；板子有前光时接着是前光开关（点一下开或关，灯泡空心是关、实心是开，亮度是 0 时开灯先调到 25%，调亮度和冷暖还在“设置 › 显示 › 前光”）；然后是应用管理（卸载、重新检查收件箱；卸载时选“卸载”只删应用、数据留着，选“删除数据”再确认一次后连 `Apps/<id>/` 整个删掉）、设置。顺序在“设置 › 桌面排列”里改：点一个应用往前 / 往后挪，“恢复按名字排”清掉；顺序存在桌面自己的数据里（`Apps/os.launcher/data/`），新装的应用按名字排在后面。刚装好的应用用确认框报一下。
 
 图标风格（0.0.17 起）：浅灰圆角方块，中间一个黑色扁平图形，没有渐变和阴影，墨量少、切页残影少；以前是 Firefox OS 式的深灰圆形图块。manifest 的 `icon` 可以是内置图形名（`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`），或照官方图标做的 `weread`（摊开的书，黑底）、`weibo`（眼睛和信号弧，浅底深图）、`xhs`（“小红书”字标，黑底，官方图标本身就是字）、`x`（黑底）；也可以是包里的图片路径（如 `assets/icon.png`，裁成圆角方块）；都没有就是通用的 `app` 图形，图块上不写字。画好的图块按图标和边长缓存在 PSRAM。底栏按钮只画深色图形。
 
@@ -731,7 +769,7 @@ manifest 声明了 `sync` 时，系统在后台联网时段（和固件更新检
 
 ### 10.3 服务器端
 
-`server.js` 在宿主里以 worker 运行，按约定只用宿主给的 `ctx`（§11.2），外网请求走 `ctx.fetch`、受 `server.hosts` 限制。但 worker 不是安全沙箱：`server.js` 技术上能直接用 Node 自带的网络和文件功能，`ctx.python`、`ctx.browser` 也不受 `server.hosts` 限制。所以**宿主只运行宿主管理员自己装、信得过的应用**，这一点写进部署说明和应用开发指南 4.1。
+`server.js` 在宿主里以 worker 运行，按约定只用宿主给的 `ctx`（§11.2），外网请求走 `ctx.fetch`、受 `server.hosts` 限制（写了 `"*"` 的应用不限网站，商店和面板标“任何网站”；这类应用要跑的第三方规则或脚本自己放进隔离环境）。但 worker 不是安全沙箱：`server.js` 技术上能直接用 Node 自带的网络和文件功能，`ctx.python`、`ctx.browser` 也不受 `server.hosts` 限制。所以**宿主只运行宿主管理员自己装、信得过的应用**，这一点写进部署说明和应用开发指南 4.1。
 
 ---
 
@@ -773,7 +811,7 @@ export async function sync(ctx) {
 
 | 接口 | 说明 |
 | --- | --- |
-| `ctx.fetch` | 只能访问 `server.hosts` 里的域名 |
+| `ctx.fetch` | 只能访问 `server.hosts` 里的域名（`"*"` 时任何网站） |
 | `ctx.kv` | 本应用的键值存储（按设备或全局） |
 | `ctx.files` | 本应用的文件目录 |
 | `ctx.blob.put / ctx.image.toGray(...)` | 存资源；图片缩放、灰度、切屏 |

@@ -56,6 +56,8 @@ typedef struct {
     char last_error[160];   ///< 最近一次联网失败的原因（给人看）/ Last network failure (for people)
     int scale;              ///< config.json 里的显示大小，0 没设 / Display size in config.json, 0 when unset
     char wallpaper[200];    ///< 锁屏壁纸，pictures/ 下的相对路径，空是不用 / Lock wallpaper under pictures/, empty for none
+    char desktop[200];      ///< 桌面背景（0.0.37 起），pictures/ 下的相对路径，空是不用 / Desktop background (firmware 0.0.37+)
+    int desktop_fade;       ///< 桌面背景淡化：0 不淡、1 淡一些、2 很淡（默认 1）/ Background fade: 0 none, 1 lighter, 2 much lighter
     char font[160];         ///< 设置里选的字体：空是没选过（用 fonts/ 里排第一的），"builtin" 内置，否则卡上路径 /
                             ///< The font picked in Settings: empty when never picked (the first in fonts/), "builtin",
                             ///< or a card path
@@ -90,6 +92,8 @@ typedef struct {
     bool clear_wifi;
     int scale;   ///< 显示大小百分比，0 不改 / Display size percent, 0 to keep
     const char* wallpaper;   ///< 锁屏壁纸（pictures/ 下的相对路径），NULL 不改，"" 不用 / Lock wallpaper under pictures/; NULL keeps, "" clears
+    const char* desktop;     ///< 桌面背景，NULL 不改，"" 不用 / Desktop background; NULL keeps, "" clears
+    int desktop_fade;        ///< 桌面背景淡化：0 不改，n 存成 n-1（0～2）/ Background fade: 0 keeps, n stores n-1 (0-2)
     const char* font;        ///< 字体："builtin" 或卡上路径，NULL 不改，重启生效 / Font: "builtin" or a card path; NULL keeps; applies on restart
     int lock_idle;           ///< 自动锁屏分钟数：-1 不改，0 从不 / Auto-lock minutes: -1 keeps, 0 never
     int lock_mode;           ///< 锁屏：-1 不改，0 浅睡，1 关机，2 深睡 / Locking: -1 keeps, 0 light, 1 off, 2 deep
@@ -108,8 +112,24 @@ typedef struct {
     int frontlight_enabled;   ///< 0 keeps, 1 off, 2 on
     int frontlight_brightness, frontlight_warmth; ///< 0 keeps, n stores n-1 (1..101)
     const char* lang;        ///< 系统语言 "zh"、"en"、"ja"、"ko"，NULL 不改 / System language, NULL keeps
+    int cellular;            ///< 用 4G 上网（重启生效）：0 不改，1 关，2 开 / Use 4G (after a restart): 0 keeps, 1 off, 2 on
+    int sim_slot;            ///< SIM 卡槽：0 不改，1 外置，2 内置 / SIM slot: 0 keeps, 1 external, 2 internal
 } tos_net_config_t;
 esp_err_t tos_net_configure(const tos_net_config_t* c);
+
+/// 4G（固件 0.0.38 起）。板子不可能有模块时全是 0。/ 4G (firmware 0.0.38+). All zero when the board cannot carry the
+/// module.
+typedef struct {
+    int hardware;     ///< 模块：-1 还在探测，0 没有，1 有 / Module: -1 still probing, 0 absent, 1 present
+    bool active;      ///< 这次开机用 4G 上网 / This boot uses 4G
+    bool wanted;      ///< 设置里选了 4G（和 active 不同时要重启）/ 4G is chosen in Settings (restart when it differs from active)
+    int sim_slot;     ///< 0 外置卡，1 内置卡 / 0 external card, 1 internal
+    int state;        ///< tos_cell_state_t：0 没开，1 启动，2 找网络，3 连着，4 出错 / 0 off, 1 starting, 2 registering, 3 online, 4 error
+    int csq;          ///< 信号 0..31，-1 或 99 不知道 / Signal 0..31, -1 or 99 unknown
+    char oper[40];    ///< 运营商 / Operator
+    char error[96];   ///< 上次没连上的原因 / Why the last attempt failed
+} tos_net_cell_t;
+void tos_net_cell(tos_net_cell_t* out);
 
 /// 保存的 Wi-Fi（不含密码），来源见 TOS_WIFI_*。/ A saved Wi-Fi network (no password); see TOS_WIFI_* for sources.
 #define TOS_WIFI_OWN 0       ///< TreaderOS 自己保存的（卡上加密文件）/ Saved by TreaderOS (encrypted card file)

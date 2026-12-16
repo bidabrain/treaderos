@@ -17,4 +17,7 @@ bool tos_net_jobs_acquire_setup(tos_net_epoch_t* generation);
 void tos_net_jobs_rollback(bool cleanup);
 void tos_net_jobs_reap(bool cleanup);
 void tos_net_jobs_finish(void);
+// 暂停（锁屏前）时先调一下，让正在慢慢连的 4G 放弃。/ Called first on suspend (before locking) so a slow 4G bring-up
+// gives up.
+void tos_net_jobs_set_suspend_hook(void (*hook)(void));
 bool tos_net_jobs_cancelled(tos_net_epoch_t generation, bool cancellable);

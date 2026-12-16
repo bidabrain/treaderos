@@ -44,6 +44,11 @@ static bool (*s_amplifier)(bool);
 // Worker-owned during playback; init and gated idle cleanup may also touch them.
 static i2s_chan_handle_t s_tx;
 static bool s_enabled;
+// PCM 会话（tos_board_pcm_*）：开着时提示音不响；s_pcm_io 是正在开流或写的那一小段，锁屏收尾要等它出来。
+// PCM session (tos_board_pcm_*): notes stay silent while it is open; s_pcm_io covers the short stretch of opening or
+// writing, which locking waits for.
+static bool s_pcm,s_pcm_io;
+static uint32_t s_pcm_gen;
 static bool cancelled(void* context) {
     const uint32_t generation=*(const uint32_t*)context;
     portENTER_CRITICAL(&s_lock);
@@ -322,7 +327,7 @@ esp_err_t tos_board_sound_play(const tos_note_t* notes,int count) {
     if(!s_control) return ESP_ERR_NOT_SUPPORTED;
     xSemaphoreTake(s_control,portMAX_DELAY);
     portENTER_CRITICAL(&s_lock);
-    esp_err_t err=!s_ready ? ESP_ERR_NOT_SUPPORTED : s_queue.paused ? ESP_ERR_INVALID_STATE : ESP_OK;
+    esp_err_t err=!s_ready ? ESP_ERR_NOT_SUPPORTED : s_queue.paused || s_pcm ? ESP_ERR_INVALID_STATE : ESP_OK;
     if(err==ESP_OK && !metalio_audio_enqueue(&s_queue,notes,count)) err=ESP_ERR_INVALID_ARG;
     portEXIT_CRITICAL(&s_lock);
     if(err==ESP_OK) xTaskNotifyGive(s_task);
@@ -341,7 +346,7 @@ static esp_err_t stop_locked(bool suspending) {
     const int64_t deadline=now(NULL)+500;
     bool active,closed,muted;
     do {
-        portENTER_CRITICAL(&s_lock);active=s_worker_busy || s_queue.active;portEXIT_CRITICAL(&s_lock);
+        portENTER_CRITICAL(&s_lock);active=s_worker_busy || s_queue.active || s_pcm_io;portEXIT_CRITICAL(&s_lock);
         if(!active) break;
         delay(NULL,5);
     } while(now(NULL)<deadline);
@@ -362,7 +367,10 @@ static esp_err_t stop_locked(bool suspending) {
 void tos_board_sound_stop(void) {
     if(!s_amplifier) return;
     if(s_control) xSemaphoreTake(s_control,portMAX_DELAY);
-    (void)stop_locked(false);
+    // 放 PCM 时没有提示音在响，别把 PCM 也停了（它由 tos_board_pcm_close 收）。/ While PCM plays no note is
+    // sounding; leave the PCM alone (tos_board_pcm_close ends it).
+    portENTER_CRITICAL(&s_lock);const bool pcm=s_pcm;portEXIT_CRITICAL(&s_lock);
+    if(!pcm) (void)stop_locked(false);
     if(s_control) xSemaphoreGive(s_control);
 }
 void tos_board_sound_set_volume(int level) {
@@ -395,5 +403,66 @@ void metalio_sound_resume(void) {
     if(!s_ready && restored && s_task) { s_need_init=true;s_init_retries=0; }
     portEXIT_CRITICAL(&s_lock);
     if(s_task) xTaskNotifyGive(s_task);
+    xSemaphoreGive(s_control);
+}
+
+/* ---- PCM（tos_board_pcm_*）/ PCM ---- */
+
+static const metalio_audio_stream_t PCM_IO={&s_pcm_gen,open_stream,write_pcm,amplifier,close_stream,cancelled};
+
+// 进入一次开流或写：没被锁屏打断才标上 s_pcm_io，锁屏收尾等它出来。/ Enter one open or write: s_pcm_io is set only
+// when locking has not interrupted, and locking waits for it to clear.
+static bool pcm_enter(void) {
+    portENTER_CRITICAL(&s_lock);
+    const bool ok=s_pcm && !s_queue.paused && s_pcm_gen==s_queue.generation;
+    if(ok) s_pcm_io=true;
+    portEXIT_CRITICAL(&s_lock);
+    return ok;
+}
+static void pcm_leave(void) { portENTER_CRITICAL(&s_lock);s_pcm_io=false;portEXIT_CRITICAL(&s_lock); }
+
+int tos_board_pcm_rate(void) { return s_control ? METALIO_AUDIO_RATE : 0; }
+
+esp_err_t tos_board_pcm_open(void) {
+    if(!s_control) return ESP_ERR_NOT_SUPPORTED;
+    xSemaphoreTake(s_control,portMAX_DELAY);
+    portENTER_CRITICAL(&s_lock);
+    esp_err_t err=!s_ready ? ESP_ERR_NOT_SUPPORTED : s_queue.paused || s_pcm ? ESP_ERR_INVALID_STATE : ESP_OK;
+    portEXIT_CRITICAL(&s_lock);
+    // 先停掉提示音和还热着的流。/ First stop any note and a still-warm stream.
+    if(err==ESP_OK && stop_locked(false)!=ESP_OK) err=ESP_FAIL;
+    if(err==ESP_OK) {
+        portENTER_CRITICAL(&s_lock);s_pcm=true;s_pcm_gen=s_queue.generation;portEXIT_CRITICAL(&s_lock);
+    }
+    xSemaphoreGive(s_control);
+    if(err!=ESP_OK) return err;
+    if(!pcm_enter()) return ESP_ERR_INVALID_STATE;
+    const metalio_audio_result_t result=metalio_audio_pcm_begin(&PCM_IO);
+    pcm_leave();
+    if(result!=METALIO_AUDIO_OK) ESP_LOGW(TAG,"PCM open %s",result==METALIO_AUDIO_CANCELLED ? "interrupted" : "failed");
+    return result==METALIO_AUDIO_OK ? ESP_OK : result==METALIO_AUDIO_CANCELLED ? ESP_ERR_INVALID_STATE : ESP_FAIL;
+}
+
+esp_err_t tos_board_pcm_write(const int16_t* pcm,size_t frames) {
+    if(!pcm || !frames) return ESP_OK;
+    if(!pcm_enter()) return ESP_ERR_INVALID_STATE;
+    const metalio_audio_result_t result=metalio_audio_pcm_write(&PCM_IO,pcm,frames);
+    pcm_leave();
+    return result==METALIO_AUDIO_OK ? ESP_OK : result==METALIO_AUDIO_CANCELLED ? ESP_ERR_INVALID_STATE : ESP_FAIL;
+}
+
+void tos_board_pcm_close(void) {
+    if(!s_control) return;
+    xSemaphoreTake(s_control,portMAX_DELAY);
+    portENTER_CRITICAL(&s_lock);const bool open=s_pcm;portEXIT_CRITICAL(&s_lock);
+    if(open) {
+        // 锁屏收尾可能已经关过；再关一遍没关系。/ Locking may have closed it already; closing again is harmless.
+        const bool ok=metalio_audio_pcm_end(&PCM_IO);
+        portENTER_CRITICAL(&s_lock);
+        s_pcm=false;
+        if(!ok) s_ready=false;
+        portEXIT_CRITICAL(&s_lock);
+        if(!ok) ESP_LOGE(TAG,"PCM close incomplete; sound disabled until the next wake");
+    }
     xSemaphoreGive(s_control);
 }

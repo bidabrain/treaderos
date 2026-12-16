@@ -140,6 +140,8 @@ static bool heap_open(size_t bytes) {
     return true;
 }
 static void heap_close(void) {
+    // 桌面背景放在原生区里，原生区要作废了。/ The desktop background lives in the native area, which is about to go.
+    tos_ui_desktop_release();
     s_native = NULL;
     if (s_block != s_arena) heap_caps_free(s_block);
     s_block = NULL;
@@ -200,7 +202,10 @@ static bool heap_open(size_t bytes) {
     s_used = s_peak = 0;
     return true;
 }
-static void heap_close(void) { s_heap_size = 0; }
+static void heap_close(void) {
+    tos_ui_desktop_release();
+    s_heap_size = 0;
+}
 // 电脑上系统组件直接用 calloc。/ On the host, system components use calloc directly.
 void* tos_js_native_calloc(size_t n) { return calloc(n ? n : 1, 1); }
 void tos_js_native_free(void* p) { free(p); }
@@ -1041,6 +1046,7 @@ static void build_block(build_t* b, tos_node_t* parent, JSValueConst o) {
         break;
     case TOS_TOGGLE:
         n->num = prop_bool(o, "value");
+        if (prop_bool(o, "locked")) n->flags |= TOS_F_LOCKED;
         n->on_tap = prop_fn(o, "onChange", HK_TOGGLE, n->num);
         break;
     case TOS_PROGRESS: n->num = prop_int(o, "value", 0); break;
@@ -1131,6 +1137,8 @@ static JSValue js_render(JSContext* c, JSValueConst this_val, int argc, JSValueC
     // fullscreen：不要标题栏和状态栏（frame 这类整屏内容），底栏照留。/ fullscreen: no header or status bar (for
     // full-screen content such as a frame); the dock stays.
     if (prop_bool(page, "fullscreen")) root->flags |= TOS_F_FULL;
+    // backdrop：铺桌面背景（只有桌面能用，0.0.37 起）。/ backdrop: draw the desktop background (launcher only, firmware 0.0.37+).
+    if (prop_bool(page, "backdrop") && is_launcher()) root->flags |= TOS_F_BACKDROP;
     JSValue actions = JS_GetPropertyStr(c, page, "actions");
     if (JS_IsArray(actions)) {
         int64_t n = 0;
@@ -3230,6 +3238,62 @@ static JSValue js_wallpaper_set(JSContext* c, JSValueConst t, int argc, JSValueC
     return JS_NewBool(c, ok);
 }
 
+// os.wallpaper.desktop() → {name, fade}：桌面背景（0.0.37 起；pictures/ 下的相对路径，"" 是不用；fade 0 不淡、1 淡一些、
+// 2 很淡）；os.wallpaper.setDesktop(name, fade) 改并存进 config.json，name 给 undefined 不改图。只有桌面能用。
+// os.wallpaper.desktop() → {name, fade}: the desktop background (firmware 0.0.37+; relative to pictures/, "" for none; fade
+// 0 none, 1 lighter, 2 much lighter); os.wallpaper.setDesktop(name, fade) changes and saves them, an undefined name
+// keeps the picture. Launcher only.
+static void desktop_apply(void) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    char path[260] = "";
+    if (st.desktop[0]) snprintf(path, sizeof(path), "/sdcard/pictures/%s", st.desktop);
+    tos_ui_set_desktop(path, st.desktop_fade);
+}
+static JSValue js_desktop_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_net_status_t st;
+    tos_net_status(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "name", JS_NewString(c, st.desktop));
+    JS_SetPropertyStr(c, o, "fade", JS_NewInt32(c, st.desktop_fade));
+    return o;
+}
+static JSValue js_desktop_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    int32_t fade = -1;
+    if (argc > 1 && !JS_IsUndefined(argv[1]) && JS_ToInt32(c, &fade, argv[1])) return JS_EXCEPTION;
+    const char* name = argc > 0 && !JS_IsUndefined(argv[0]) ? JS_ToCString(c, argv[0]) : NULL;
+    if (argc > 0 && !JS_IsUndefined(argv[0]) && !name) return JS_EXCEPTION;
+    char in[220], path[400] = "";
+    bool ok = !name || !name[0];
+    if (!ok) {
+        snprintf(in, sizeof(in), "pictures:%s", name);
+        const char* dot = strrchr(name, '.');
+        struct stat st;
+        ok = strlen(name) < 200 && dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png"))
+             && card_path(c, in, path, sizeof(path)) && stat(path, &st) == 0 && !S_ISDIR(st.st_mode);
+        if (JS_HasException(c)) {
+            JS_FreeCString(c, name);
+            return JS_EXCEPTION;
+        }
+    }
+    if (ok) {
+        const tos_net_config_t cfg = {.desktop = name, .desktop_fade = fade >= 0 && fade <= 2 ? fade + 1 : 0,
+                                      .lock_idle = -1, .lock_mode = -1};
+        ok = tos_net_configure(&cfg) == ESP_OK;
+        // 设的时候就做好整屏缓存（解大图可能要几秒，不算进应用的执行时间）。/ Build the full-screen cache now
+        // (decoding a large picture may take seconds and does not count against the app).
+        if (ok && name && name[0]) {
+            const io_pause_t p = io_pause();
+            ok = tos_ui_desktop_build(path);
+            io_resume(p);
+        }
+        desktop_apply();
+    }
+    if (name) JS_FreeCString(c, name);
+    return JS_NewBool(c, ok);
+}
+
 // os.wallpaper.refresh() → bool：按 config.json 里已经设好的那张壁纸重做锁屏缓存，给覆盖了这张图的应用用（不然要到
 // 下次开机才换）。不收路径、改不了选的是哪张；要 pictures 权限（桌面也能用）。没设壁纸、没卡或图解不开返回 false。
 // os.wallpaper.refresh() → bool: rebuild the lock cache from the wallpaper already set in config.json, for an app
@@ -3299,6 +3363,52 @@ static JSValue js_frontlight_set(JSContext* c, JSValueConst t, int argc, JSValue
         } else JS_FreeValue(c,v);
     }
     return JS_NewBool(c,s_light_set(enabled,brightness,warmth));
+}
+// 4G（固件 0.0.38 起）：get 查状态；set 改设置里的“用 4G 上网”（重启生效）和 SIM 卡槽（下次连接生效），只有桌面能改。
+// 4G (firmware 0.0.38+): get reads the state; set changes the "use 4G" setting (after a restart) and the SIM slot (from
+// the next connection); only the launcher may change them.
+static JSValue js_cell_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    static const char* const STATES[] = {"off", "starting", "registering", "online", "error"};
+    tos_net_cell_t st;
+    tos_net_cell(&st);
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "available", JS_NewBool(c, st.hardware == 1));
+    JS_SetPropertyStr(c, o, "detecting", JS_NewBool(c, st.hardware < 0));
+    JS_SetPropertyStr(c, o, "active", JS_NewBool(c, st.active));
+    JS_SetPropertyStr(c, o, "wanted", JS_NewBool(c, st.wanted));
+    JS_SetPropertyStr(c, o, "sim", JS_NewInt32(c, st.sim_slot));
+    JS_SetPropertyStr(c, o, "state", JS_NewString(c, STATES[st.state >= 0 && st.state <= 4 ? st.state : 0]));
+    JS_SetPropertyStr(c, o, "signal", JS_NewInt32(c, st.csq >= 0 && st.csq <= 31 ? st.csq : -1));
+    JS_SetPropertyStr(c, o, "operator", JS_NewString(c, st.oper));
+    JS_SetPropertyStr(c, o, "error", JS_NewString(c, st.error));
+    return o;
+}
+static JSValue js_cell_set(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "os.cellular.set({wanted, sim})");
+    tos_net_cell_t st;
+    tos_net_cell(&st);
+    if (st.hardware != 1) return JS_FALSE;
+    tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1};
+    JSValue v = JS_GetPropertyStr(c, argv[0], "wanted");
+    if (JS_IsException(v)) return JS_EXCEPTION;
+    if (JS_IsBool(v)) cfg.cellular = JS_ToBool(c, v) ? 2 : 1;
+    else if (!JS_IsUndefined(v)) {
+        JS_FreeValue(c, v);
+        return JS_ThrowTypeError(c, "wanted must be boolean");
+    }
+    JS_FreeValue(c, v);
+    v = JS_GetPropertyStr(c, argv[0], "sim");
+    if (JS_IsException(v)) return JS_EXCEPTION;
+    if (!JS_IsUndefined(v)) {
+        int32_t n = -1;
+        const bool ok = JS_IsNumber(v) && !JS_ToInt32(c, &n, v) && (n == 0 || n == 1);
+        JS_FreeValue(c, v);
+        if (!ok) return JS_ThrowRangeError(c, "sim must be 0 (external) or 1 (internal)");
+        cfg.sim_slot = n + 1;
+    }
+    if (!cfg.cellular && !cfg.sim_slot) return JS_TRUE;
+    return JS_NewBool(c, tos_net_configure(&cfg) == ESP_OK);
 }
 static JSValue js_power_get(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     tos_net_status_t st;
@@ -3812,6 +3922,8 @@ static struct {
     char part[480], name[256];
     JSValue resolve, reject, progress;
     int64_t last_report;
+    uint8_t* buf;   // 复制用的缓冲，复制时才拿 / The copy buffer, taken only while copying
+    size_t buf_size;
 } F;
 
 static void fj_free(void) {
@@ -3827,8 +3939,31 @@ static void fj_free(void) {
     }
     heap_caps_free(F.items);
     F.items = NULL;
+    heap_caps_free(F.buf);
+    F.buf = NULL;
+    F.buf_size = 0;
     F.n = F.at = 0;
     F.on = false;
+}
+
+// 复制缓冲：以前是 32 KB 的静态数组，开机就一直占着内部内存（小纸上蓝牙开着时 Wi-Fi 初始化就差这一点）；现在复制时才拿，
+// 用完放掉。先要内部 DMA 内存（读写 TF 卡最快），不够就要小一点的，再不行用 PSRAM（慢些，但照样能复制）。
+// The copy buffer: it used to be a 32 KB static array holding internal RAM from boot (on Read Pico with Bluetooth on,
+// Wi-Fi init came up just short); now it is taken while copying and released after. Internal DMA memory first (fastest
+// for the TF card), a smaller block if that fails, then PSRAM (slower, but copying still works).
+static bool fj_buffer(void) {
+    if (F.buf) return true;
+    static const size_t SIZES[] = {32 * 1024, 8 * 1024};
+    for (size_t i = 0; i < sizeof(SIZES) / sizeof(SIZES[0]) && !F.buf; i++) {
+        F.buf = heap_caps_malloc(SIZES[i], MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+        F.buf_size = SIZES[i];
+    }
+    if (!F.buf) {
+        F.buf = heap_caps_malloc(32 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        F.buf_size = 32 * 1024;
+    }
+    if (!F.buf) F.buf_size = 0;
+    return F.buf != NULL;
 }
 
 static bool fj_add(const char* src, const char* dst, bool dir) {
@@ -3913,14 +4048,14 @@ static void fj_report(void) {
 static void fj_tick(void) {
     if (!F.on || !s_ctx) return;
     const int64_t until = now_ms() + 40;
-    static uint8_t buf[32 * 1024];
+    if (F.copy && !fj_buffer()) return fj_settle(false, T("内存不够"));
     while (F.on && now_ms() < until) {
         if (F.copy) {
             if (F.out) {
-                const size_t n = fread(buf, 1, sizeof(buf), F.in);
-                if (n && fwrite(buf, 1, n, F.out) != n) return fj_settle(false, T("写不进 TF 卡（空间不够？）"));
+                const size_t n = fread(F.buf, 1, F.buf_size, F.in);
+                if (n && fwrite(F.buf, 1, n, F.out) != n) return fj_settle(false, T("写不进 TF 卡（空间不够？）"));
                 F.bytes += n;
-                if (n == sizeof(buf)) continue;
+                if (n == F.buf_size) continue;
                 fclose(F.in);
                 F.in = NULL;
                 const bool closed = fclose(F.out) == 0;
@@ -4318,6 +4453,345 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
     return p;
 }
 
+/* ---- 系统音频（os.audio、ui.play，0.0.38 起）/ System audio (os.audio, ui.play, firmware 0.0.38+) ---- */
+
+// os.audio 在后台放卡上的 MP3 / WAV（同一时间一个）；ui.play 再加一个系统播放页。都属于调用的应用：应用退出时停，
+// 锁屏时暂停（main 做）。/ os.audio plays an MP3 / WAV from the card in the background (one at a time); ui.play adds
+// the system player page on top. Both belong to the calling app: they stop when it exits and pause on lock (main
+// does that).
+static tos_js_audio_t s_au;
+static bool s_au_set;
+
+static struct {
+    bool owned;          // 这个应用开始放过 / This app started playback
+    char src[400];       // 应用给的路径 / The path as the app gave it
+    JSValue on_end, on_error;
+    uint32_t seq;
+    int state;
+    // 播放页 / The player page
+    bool page, background, dirty;
+    tos_player_view_t view;
+    JSValue resolve, progress;
+    int64_t shown_ms, report_ms;
+} AU = {.on_end = JS_UNDEFINED, .on_error = JS_UNDEFINED, .resolve = JS_UNDEFINED, .progress = JS_UNDEFINED};
+
+void tos_js_set_audio(const tos_js_audio_t* audio) {
+    s_au_set = audio && audio->play && audio->pause && audio->resume && audio->stop && audio->seek &&
+               audio->set_volume && audio->status;
+    if (s_au_set) s_au = *audio;
+}
+
+static const char* au_state_name(int st) {
+    static const char* const names[] = {"stopped", "loading", "playing", "paused", "ended", "error"};
+    return st >= 0 && st < 6 ? names[st] : "stopped";
+}
+
+static const char* au_error_name(int e) {
+    static const char* const names[] = {"", "file", "format", "memory", "output"};
+    return e >= 0 && e < 5 ? names[e] : "";
+}
+
+static const char* au_error_text(int e) {
+    switch (e) {
+    case 1: return T("打不开这个文件");
+    case 2: return T("不支持这种格式（只放 MP3 和 WAV）");
+    case 3: return T("内存不够");
+    case 4: return T("喇叭打不开");
+    default: return "";
+    }
+}
+
+// 截短不切断汉字。/ Truncate without splitting a multi-byte character.
+static void au_copy(char* out, size_t cap, const char* in) {
+    size_t n = strlen(in);
+    if (n >= cap) {
+        n = cap - 1;
+        while (n && ((unsigned char)in[n] & 0xC0) == 0x80) n--;
+    }
+    memcpy(out, in, n);
+    out[n] = 0;
+}
+
+static void au_free_callbacks(void) {
+    if (!s_ctx) return;
+    JS_FreeValue(s_ctx, AU.on_end);
+    JS_FreeValue(s_ctx, AU.on_error);
+    AU.on_end = AU.on_error = JS_UNDEFINED;
+}
+
+static JSValue au_status_value(JSContext* c, const tos_js_audio_status_t* st) {
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "state", JS_NewString(c, au_state_name(st->state)));
+    JS_SetPropertyStr(c, o, "position", JS_NewInt64(c, st->pos_ms));
+    JS_SetPropertyStr(c, o, "duration", JS_NewInt64(c, st->dur_ms));
+    JS_SetPropertyStr(c, o, "volume", JS_NewInt32(c, st->volume));
+    JS_SetPropertyStr(c, o, "src", JS_NewString(c, AU.owned && st->state ? AU.src : ""));
+    JS_SetPropertyStr(c, o, "error", JS_NewString(c, au_error_name(st->error)));
+    return o;
+}
+
+// 开始放：路径查权限，onEnd / onError 换成新的。/ Start playing: the path is permission-checked and onEnd / onError
+// replaced.
+static bool au_start(JSContext* c, const char* src, uint32_t start, JSValueConst opts) {
+    char path[400];
+    if (!card_path(c, src, path, sizeof(path))) return false;
+    au_free_callbacks();
+    if (JS_IsObject(opts)) {
+        AU.on_end = JS_GetPropertyStr(c, opts, "onEnd");
+        AU.on_error = JS_GetPropertyStr(c, opts, "onError");
+    }
+    au_copy(AU.src, sizeof(AU.src), src);
+    AU.owned = true;
+    if (!s_au.play(path, start)) {
+        JS_ThrowInternalError(c, "audio could not start");
+        return false;
+    }
+    tos_js_audio_status_t st;
+    s_au.status(&st);
+    AU.seq = st.seq;
+    AU.state = st.state;
+    return true;
+}
+
+static JSValue js_audio_available(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return JS_NewBool(c, s_au_set);
+}
+
+// os.audio.play(src, {start, onEnd, onError}) → true / false（没有音频输出）。/ → true, or false without audio output.
+static JSValue js_audio_play(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!s_au_set) return JS_FALSE;
+    const char* src = argc > 0 ? JS_ToCString(c, argv[0]) : NULL;
+    if (!src) return JS_ThrowTypeError(c, "os.audio.play(src)");
+    const JSValueConst opts = argc > 1 ? argv[1] : JS_UNDEFINED;
+    const int start = JS_IsObject(opts) ? prop_int_or(c, opts, "start", 0) : 0;
+    const bool ok = au_start(c, src, start > 0 ? (uint32_t)start : 0, opts);
+    JS_FreeCString(c, src);
+    if (!ok) return JS_EXCEPTION;
+    AU.dirty = AU.page;
+    return JS_TRUE;
+}
+
+static JSValue js_audio_pause(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (s_au_set && AU.owned) s_au.pause();
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_resume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (s_au_set && AU.owned) s_au.resume();
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_stop(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (s_au_set && AU.owned) s_au.stop();
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_seek(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    int64_t ms = 0;
+    if (argc < 1 || JS_ToInt64(c, &ms, argv[0]) != 0) return JS_EXCEPTION;
+    if (s_au_set && AU.owned) s_au.seek(ms < 0 ? 0 : (uint32_t)ms);
+    return JS_UNDEFINED;
+}
+static JSValue js_audio_status(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_js_audio_status_t st = {0};
+    if (s_au_set) s_au.status(&st);
+    if (!AU.owned) st = (tos_js_audio_status_t){.volume = st.volume};
+    return au_status_value(c, &st);
+}
+static JSValue js_audio_volume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    tos_js_audio_status_t st = {0};
+    if (s_au_set) s_au.status(&st);
+    return JS_NewInt32(c, st.volume);
+}
+static JSValue js_audio_set_volume(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    int32_t v = 0;
+    if (argc < 1 || JS_ToInt32(c, &v, argv[0]) != 0) return JS_EXCEPTION;
+    if (v < 0 || v > 100) return JS_ThrowRangeError(c, "volume is 0..100");
+    if (s_au_set) s_au.set_volume(v);
+    AU.dirty = AU.page;
+    return JS_UNDEFINED;
+}
+
+static void au_view_update(const tos_js_audio_status_t* st, bool force);
+
+// ui.play({src, title, subtitle, start, background, onProgress, onEnd, onError}) 打开系统播放页；不给 src 就给正在
+// 放的开页面。点返回时兑现 {position, duration, state}；background 为真时返回后接着在后台放，不然停下。
+// / ui.play({...}) opens the system player page; without src it opens the page for what is already playing. Back
+// resolves {position, duration, state}; with background the audio keeps playing after back, otherwise it stops.
+static JSValue js_play(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "ui.play({src, title})");
+    if (!s_au_set) {
+        // 没有音频输出：马上兑现 false。/ No audio output: resolve false at once.
+        JSValue fns[2];
+        JSValue p = JS_NewPromiseCapability(c, fns);
+        if (JS_IsException(p)) return p;
+        JSValue no = JS_FALSE;
+        JS_FreeValue(c, JS_Call(c, fns[0], JS_UNDEFINED, 1, &no));
+        JS_FreeValue(c, fns[0]);
+        JS_FreeValue(c, fns[1]);
+        return p;
+    }
+    if (AU.page) return JS_ThrowTypeError(c, "the player is already open");
+    if (X.on) return JS_ThrowTypeError(c, "the transfer page is open");
+    const char* src = prop_cstr(c, argv[0], "src");
+    if (src) {
+        const int start = prop_int_or(c, argv[0], "start", 0);
+        const bool ok = au_start(c, src, start > 0 ? (uint32_t)start : 0, argv[0]);
+        JS_FreeCString(c, src);
+        if (!ok) return JS_EXCEPTION;
+    } else if (!AU.owned) {
+        return JS_ThrowTypeError(c, "ui.play needs src when nothing is playing");
+    }
+    memset(&AU.view, 0, sizeof(AU.view));
+    const char* title = prop_cstr(c, argv[0], "title");
+    const char* sub = prop_cstr(c, argv[0], "subtitle");
+    if (title && title[0]) {
+        au_copy(AU.view.title, sizeof(AU.view.title), title);
+    } else {
+        // 没给标题：用文件名（去掉目录和扩展名）。/ No title: the file name without folder and extension.
+        const char* slash = strrchr(AU.src, '/');
+        const char* colon = strchr(AU.src, ':');
+        const char* name = slash ? slash + 1 : colon ? colon + 1 : AU.src;
+        au_copy(AU.view.title, sizeof(AU.view.title), name);
+        char* dot = strrchr(AU.view.title, '.');
+        if (dot && dot != AU.view.title) *dot = 0;
+    }
+    if (sub) au_copy(AU.view.subtitle, sizeof(AU.view.subtitle), sub);
+    if (title) JS_FreeCString(c, title);
+    if (sub) JS_FreeCString(c, sub);
+    AU.background = prop_bool(argv[0], "background");
+    JS_FreeValue(c, AU.progress);
+    AU.progress = JS_GetPropertyStr(c, argv[0], "onProgress");
+    JSValue fns[2];
+    JSValue p = JS_NewPromiseCapability(c, fns);
+    if (JS_IsException(p)) return p;
+    AU.resolve = fns[0];
+    JS_FreeValue(c, fns[1]);
+    AU.page = true;
+    AU.shown_ms = AU.report_ms = 0;
+    // 第一次画就照现在的状态。/ The first draw already shows the current status.
+    tos_js_audio_status_t st;
+    s_au.status(&st);
+    au_view_update(&st, true);
+    return p;
+}
+
+// 播放页的内容照现在的状态填；播放时位置五秒才更新一次（墨水屏少刷）。/ Fill the page from the current status;
+// while playing the position moves only every five seconds (fewer e-ink refreshes).
+static void au_view_update(const tos_js_audio_status_t* st, bool force) {
+    tos_player_view_t* v = &AU.view;
+    const int64_t now = now_ms();
+    const bool changed = force || st->state != v->state || st->volume != v->volume || st->dur_ms != v->dur_ms;
+    const bool tick = st->state == 2 ? now - AU.shown_ms >= 5000 : st->pos_ms / 1000 != v->pos_ms / 1000;
+    if (!changed && !tick) return;
+    v->state = st->state;
+    v->pos_ms = st->pos_ms;
+    v->dur_ms = st->dur_ms;
+    v->volume = st->volume;
+    au_copy(v->error, sizeof(v->error), st->state == 5 ? au_error_text(st->error) : "");
+    AU.shown_ms = now;
+    AU.dirty = true;
+}
+
+static void au_report(const tos_js_audio_status_t* st) {
+    if (!s_ctx || !JS_IsFunction(s_ctx, AU.progress)) return;
+    JSValue arg = au_status_value(s_ctx, st);
+    call0(AU.progress, 1, &arg);
+    if (s_ctx) JS_FreeValue(s_ctx, arg);
+}
+
+// 关页面（点了返回）：交回位置；没说后台放就停下。/ Close the page (back tapped): hand back the position; stop unless
+// background was asked for.
+static void au_page_finish(void) {
+    if (!AU.page) return;
+    AU.page = false;
+    tos_js_audio_status_t st = {0};
+    s_au.status(&st);
+    if (!AU.background && AU.owned) s_au.stop();
+    if (!s_ctx) return;
+    JSValue res = AU.resolve;
+    AU.resolve = JS_UNDEFINED;
+    JS_FreeValue(s_ctx, AU.progress);
+    AU.progress = JS_UNDEFINED;
+    JSValue arg = au_status_value(s_ctx, &st);
+    call0(res, 1, &arg);
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, arg);
+        JS_FreeValue(s_ctx, res);
+    }
+}
+
+static void au_hit(int hit, uint32_t seek_ms) {
+    tos_js_audio_status_t st = {0};
+    s_au.status(&st);
+    switch (hit) {
+    case TOS_PLAYER_HIT_BACK: au_page_finish(); return;
+    case TOS_PLAYER_HIT_TOGGLE:
+        if (st.state == 2 || st.state == 1) s_au.pause();
+        else s_au.resume();
+        break;
+    case TOS_PLAYER_HIT_BACK15: s_au.seek(st.pos_ms > 15000 ? st.pos_ms - 15000 : 0); break;
+    case TOS_PLAYER_HIT_FWD15: s_au.seek(st.pos_ms + 15000); break;
+    case TOS_PLAYER_HIT_VOL_DOWN: s_au.set_volume(st.volume > 10 ? st.volume - 10 : 0); break;
+    case TOS_PLAYER_HIT_VOL_UP: s_au.set_volume(st.volume < 90 ? st.volume + 10 : 100); break;
+    case TOS_PLAYER_HIT_SEEK: s_au.seek(seek_ms); break;
+    default: return;
+    }
+    s_au.status(&st);
+    au_view_update(&st, true);
+}
+
+// 每轮看一下：状态变了叫 onEnd / onError，更新播放页，五秒报一次进度。/ Each round: call onEnd / onError on a
+// state change, update the page, report progress every five seconds.
+static void au_poll(void) {
+    if (!s_au_set || !AU.owned) return;
+    tos_js_audio_status_t st;
+    s_au.status(&st);
+    if (st.seq != AU.seq) {
+        const int was = AU.state;
+        AU.seq = st.seq;
+        AU.state = st.state;
+        if (st.state == 4 && was != 4 && JS_IsFunction(s_ctx, AU.on_end)) {
+            JSValue arg = au_status_value(s_ctx, &st);
+            call0(AU.on_end, 1, &arg);
+            if (s_ctx) JS_FreeValue(s_ctx, arg);
+        } else if (st.state == 5 && was != 5 && JS_IsFunction(s_ctx, AU.on_error)) {
+            JSValue arg = au_status_value(s_ctx, &st);
+            call0(AU.on_error, 1, &arg);
+            if (s_ctx) JS_FreeValue(s_ctx, arg);
+        }
+        if (!s_ctx) return;
+    }
+    if (!AU.page) return;
+    au_view_update(&st, false);
+    const int64_t now = now_ms();
+    if (st.state == 2 && now - AU.report_ms >= 5000) {
+        AU.report_ms = now;
+        au_report(&st);
+    }
+}
+
+bool tos_js_take_player(tos_player_view_t* out) {
+    if (!AU.page || !AU.dirty) return false;
+    AU.dirty = false;
+    *out = AU.view;
+    return true;
+}
+
+// 应用退出：停下、关页面、放掉回调。/ The app exits: stop, close the page, release the callbacks.
+static void au_app_stop(void) {
+    if (s_au_set && AU.owned) s_au.stop();
+    if (AU.page) {
+        AU.page = false;
+        tos_ui_player_close();
+    }
+    au_free_callbacks();
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, AU.resolve);
+        JS_FreeValue(s_ctx, AU.progress);
+    }
+    AU.resolve = AU.progress = JS_UNDEFINED;
+    AU.owned = AU.dirty = false;
+    AU.src[0] = 0;
+}
+
 static void install_api(void) {
     JSValue g = JS_GetGlobalObject(s_ctx);
     JSValue ui = JS_NewObject(s_ctx);
@@ -4328,6 +4802,7 @@ static void install_api(void) {
     put_fn(ui, "note", js_note, 1);
     put_fn(ui, "page", js_page, 0);
     put_fn(ui, "transfer", js_transfer, 1);
+    put_fn(ui, "play", js_play, 1);
     JS_SetPropertyStr(s_ctx, g, "ui", ui);
     put_fn(g, "setTimeout", js_set_timeout, 2);
     put_fn(g, "setInterval", js_set_interval, 2);
@@ -4385,6 +4860,17 @@ static void install_api(void) {
     put_fn(sound, "volume", js_sound_volume, 0);
     put_fn(sound, "setVolume", js_sound_set_volume, 1);
     JS_SetPropertyStr(s_ctx, os, "sound", sound);
+    JSValue audio = JS_NewObject(s_ctx);
+    put_fn(audio, "available", js_audio_available, 0);
+    put_fn(audio, "play", js_audio_play, 2);
+    put_fn(audio, "pause", js_audio_pause, 0);
+    put_fn(audio, "resume", js_audio_resume, 0);
+    put_fn(audio, "stop", js_audio_stop, 0);
+    put_fn(audio, "seek", js_audio_seek, 1);
+    put_fn(audio, "status", js_audio_status, 0);
+    put_fn(audio, "volume", js_audio_volume, 0);
+    put_fn(audio, "setVolume", js_audio_set_volume, 1);
+    JS_SetPropertyStr(s_ctx, os, "audio", audio);
     // 没有蓝牙的固件也有 os.bt（supported() 为 false）。/ Firmware without Bluetooth has os.bt too (supported() false).
     JSValue bt = JS_NewObject(s_ctx);
     put_fn(bt, "supported", js_bt_supported, 0);
@@ -4422,10 +4908,16 @@ static void install_api(void) {
     put_fn(light,"get",js_frontlight_get,0);
     put_fn(light,"set",js_frontlight_set,1);
     JS_SetPropertyStr(s_ctx,os,"frontlight",light);
+    JSValue cell = JS_NewObject(s_ctx);
+    put_fn(cell, "get", js_cell_get, 0);
+    put_fn(cell, "set", js_cell_set, 1);
+    JS_SetPropertyStr(s_ctx, os, "cellular", cell);
     JSValue wallpaper = JS_NewObject(s_ctx);
     put_fn(wallpaper, "get", js_wallpaper_get, 0);
     put_fn(wallpaper, "set", js_wallpaper_set, 1);
     put_fn(wallpaper, "refresh", js_wallpaper_refresh, 0);
+    put_fn(wallpaper, "desktop", js_desktop_get, 0);
+    put_fn(wallpaper, "setDesktop", js_desktop_set, 2);
     JS_SetPropertyStr(s_ctx, os, "wallpaper", wallpaper);
     put_fn(host, "request", js_host_request, 2);
     put_fn(host, "download", js_host_download, 2);
@@ -4752,6 +5244,8 @@ void tos_js_stop(void) {
     }
     // 应用放的声音跟着停。/ The app's sound stops with it.
     if (s_snd_stop) s_snd_stop();
+    // 应用放的音频和播放页也是。/ So do the app's audio and player page.
+    au_app_stop();
     // 应用开的“当遥控器”也跟着停。/ Acting as a remote, if the app started it, stops with it too.
     tos_bt_remote_stop();
     // 键盘和词库在应用区里，先关掉。/ The keyboard and lexicon live in the app area; close them first.
@@ -4801,6 +5295,18 @@ void tos_js_stop(void) {
 static void wallpaper_check(void) {
     tos_net_status_t st;
     tos_net_status(&st);
+    if (st.desktop[0]) {
+        // 桌面背景那张也删了：改回白底。/ The desktop background was deleted too: back to white.
+        char d[260];
+        struct stat db;
+        snprintf(d, sizeof(d), "/sdcard/pictures/%s", st.desktop);
+        if (stat(d, &db) != 0) {
+            const tos_net_config_t cfg = {.desktop = "", .lock_idle = -1, .lock_mode = -1};
+            ESP_LOGI(TAG, "desktop background %s is gone, cleared", st.desktop);
+            tos_net_configure(&cfg);
+            desktop_apply();
+        }
+    }
     if (!st.wallpaper[0]) return;
     char p[260];
     struct stat sb;
@@ -4817,6 +5323,10 @@ void tos_js_event(tos_event_t ev) {
     // that opened it.
     // 阅读页：报进度给 onProgress；退出（或打不开，index 为 1）时兑现 ui.read 的 Promise。/ The reading page: report
     // progress to onProgress; on exit (or a failed open, index 1) settle the ui.read Promise.
+    if (ev.handler == TOS_H_PLAYER) {
+        if (s_au_set && AU.page) au_hit(ev.index, ev.x > 0 ? (uint32_t)ev.x : 0);
+        return;
+    }
     if (ev.handler == TOS_H_XFER_STOP) {
         stat_forget();   // 传进来的书和文件 / Books and files that came in
         xfer_finish(true);
@@ -4836,6 +5346,19 @@ void tos_js_event(tos_event_t ev) {
             const bool saved = tos_net_configure(&cfg) == ESP_OK;
             ESP_LOGI(TAG, "wallpaper %s: %s", p + 17, saved ? "saved" : "not saved");
             if (saved) tos_ui_wallpaper_build(p);
+        }
+        return;
+    }
+    // 看图时长按设桌面背景（0.0.37 起）：同样由系统存、做好缓存。/ Long-press desktop background while viewing (firmware
+    // 0.0.37+): saved and cached by the system as well.
+    if (ev.handler == TOS_H_READ_DESKTOP) {
+        char p[400];
+        if (tos_ui_read_picture(p, sizeof(p)) && !strncmp(p, "/sdcard/pictures/", 17)) {
+            const tos_net_config_t cfg = {.desktop = p + 17, .lock_idle = -1, .lock_mode = -1};
+            const bool saved = tos_net_configure(&cfg) == ESP_OK;
+            ESP_LOGI(TAG, "desktop background %s: %s", p + 17, saved ? "saved" : "not saved");
+            if (saved) tos_ui_desktop_build(p);
+            desktop_apply();
         }
         return;
     }
@@ -4963,6 +5486,8 @@ void tos_js_tick(void) {
     }
     net_tick();
     xfer_poll();
+    au_poll();
+    if (!s_ctx) return;
     fj_tick();
     frame_tick();
     if (!s_ctx) return;

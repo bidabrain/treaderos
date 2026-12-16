@@ -56,6 +56,7 @@ Every block and API an app can use, in one table; details follow in the sections
 | 系统页面 | `ui.keyboard` | 系统键盘（含拼音） | 3.3 |
 | 系统页面 | `ui.read` | 看书、看漫画、看图 | 3.3 |
 | 系统页面 | `ui.transfer` | Wi-Fi 传文件到指定目录 | 3.3 |
+| 系统页面 | `ui.play`、`os.audio` | 放卡上的 MP3 / WAV：系统播放页，或者不带界面在后台放（固件 0.0.38 起，只有能放音频的板子） | 3.3、3.8 |
 | 设备数据 | `storage` | 应用自己的小 JSON | 3.4 |
 | 设备文件 | `fs.list / stat / remove / copy / removeTree / makeCover` | 卡上文件 | 3.5 |
 | 设备联网 | `remote.call / save` | 调自己的 `server.js`、下载它给的文件 | 3.7 |
@@ -118,7 +119,7 @@ apps/my.hello/
 | `memory` | JS 堆大小，如 `"1M"`、`"1.5M"`、`"768K"`；不写是 1.5 MB。一般 1M 够用 |
 | `remote.functions` | `server.js` 里允许设备调用的函数名（不在列表里的调不到） |
 | `remote.cache` | `{"函数名": "7d"}`：这些函数的结果在设备上缓存，离线时 `remote.call` 用缓存回答 |
-| `server.hosts` | `server.js` 能访问的外网域名（含子域名），其它一律拦住；规则、换了图床怎么办、它管不到的地方见 4.1 |
+| `server.hosts` | `server.js` 能访问的外网域名（含子域名），其它一律拦住；写 `"*"` 是任何网站（只给事先不知道要访问哪些网站的应用）；规则、换了图床怎么办、它管不到的地方见 4.1 |
 | `server.settingHosts` | 设置里填地址的键名：那个地址的主机也放行（比如用户自己的下载器地址） |
 | `settings` | 宿主面板“设置”里的字段：`{key, type, label, default, help}`，类型见 5.1 |
 | `panel.functions` | 应用在宿主面板上有自己的一页：`server.js` 导出 `panel(ctx)` 给积木，这里列按钮能调的函数（见 5.2） |
@@ -457,6 +458,28 @@ const r = await ui.transfer({
 
 手机或电脑用浏览器打开设备地址上传；收图片的目录（扩展名里有 `.jpg` `.png` 这类）默认在手机上先把图片缩到屏幕大小、转成灰度基准 JPEG 再传，也收手机相册里的 HEIC 等（`convert: false` 传原图）；不收图片的目录默认不转（0.0.29 及以前的固件对所有目录都默认转，选文件时会被安卓浏览器当成选图片）。网络默认先连保存的 Wi-Fi，连不上开设备热点（`network: "wifi" | "hotspot"` 只用一种）。传的时候不锁屏；应用退出传文件也停。文件名太长会在手机上先截短（保留扩展名）；不事先检查剩余空间，卡写满了就放弃那个文件并报错。目录按第 4 节的权限检查，最多 6 个。
 
+**`ui.play({src, title, subtitle, start, background, onProgress, onEnd, onError})` → `Promise<{state, position, duration, volume, src, error} | false>`**：系统播放页（固件 0.0.38 起）。
+
+```js
+if (os.audio && os.audio.available()) {
+  const r = await ui.play({
+    src: "data:audio/第一章.mp3",
+    title: "第一章",
+    subtitle: "某本有声书",
+    start: storage.get("pos", 0),                 // 从哪里开始放（毫秒）/ where to start (ms)
+    onProgress: (s) => storage.set("pos", s.position),
+  });
+  storage.set("pos", r.position);
+}
+```
+
+- 放卡上的 MP3（MPEG-1/2 Layer III）和 WAV（PCM 8/16 位、单声道或立体声），采样率 8–48 kHz 都行，系统转成板子要的单声道（Metalio 是 16 kHz）。路径和 `fs` 一样按第 4 节的权限检查。
+- 页面上有返回、标题和副标题、进度条（点哪跳哪）、时间、后退 15 秒 / 播放暂停 / 前进 15 秒、音量。播放时位置每 5 秒刷一次（墨水屏少刷）。
+- 点返回（或按返回键、Home）关页面，Promise 交回关的时候的状态；默认同时停下，`background: true` 时接着在后台放（之后用 `os.audio` 控制，不给 `src` 再调 `ui.play` 能重新打开页面）。
+- `onProgress(status)` 播放时每 5 秒调一次，用来存进度；`onEnd` 放完、`onError` 出错时调一次。
+- 不能放音频的板子（小纸只有蜂鸣器）上 `os.audio.available()` 为假，`ui.play` 直接交回 `false`，不开页面。
+- 锁屏时暂停（醒来停在暂停）；放的时候不自动锁屏；应用退出时停下。同一时间只放一个文件，新的顶掉旧的。
+
 ### 3.4 数据：`storage`
 
 ```js
@@ -553,6 +576,13 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `os.sound.play([[hz, ms], ...])` | 在后台按顺序放，`hz` 为 0 是休止；最多 64 个音，每个最长 2000 ms；新的会顶掉正在放的 |
 | `os.sound.stop()` | 停下。应用退出、锁屏时系统也会停 |
 
+| `os.audio.available()` | 能不能放音频（MP3 / WAV）：板子能放 PCM 才是真。固件 0.0.38 起（老固件没有 `os.audio`，先判断 `os.audio &&`） |
+| `os.audio.play(src, {start, onEnd, onError})` | 不带界面在后台放卡上的文件，`start` 是从第几毫秒开始；马上返回 `true`（没有音频是 `false`），打不开、格式不对在 `onError` 里报 |
+| `os.audio.pause()` / `resume()` / `stop()` | 暂停（功放断电）/ 接着放（放完了的从头放）/ 停下 |
+| `os.audio.seek(ms)` | 跳到第几毫秒，暂停的仍然暂停 |
+| `os.audio.status()` | `{state, position, duration, volume, src, error}`：`state` 是 `"stopped"`、`"loading"`、`"playing"`、`"paused"`、`"ended"`、`"error"`；`position` / `duration` 是毫秒（`duration` 为 0 是不知道）；`error` 是 `"file"`、`"format"`、`"memory"`、`"output"` 或空 |
+| `os.audio.volume()` / `setVolume(0..100)` | 音频的音量（和 `os.sound` 的三档提示音音量分开），默认 60，重启回到默认 |
+
 `os.sound` 示例（闹钟到点）/ Example:
 
 ```js
@@ -622,6 +652,22 @@ Another exception is `os.wallpaper.refresh()` (from 0.0.36, needs the `pictures`
 只有桌面能调用 `os.frontlight.set({enabled?, brightness?, warmth?})`；省略字段保留原值，成功返回 true，
 不支持或硬件/配置写入失败返回 false，非法类型/范围抛错。旧固件可能没有 `os.frontlight`，先判断接口是否存在；
 没有前光的板型返回 `available:false`。偏好存于 TF 卡 `TreaderOS/config.json`，睡眠临时关灯不改偏好。
+
+4G 上网（固件 0.0.38 起，Metalio 国内版的 4G 模块，只做上网、不能打电话发短信）：应用联网照旧用 `remote` / `os.host`，
+不用管走的是 Wi-Fi 还是 4G，系统按设置选；和官方固件一样两者二选一，切换要重启。`os.cellular.get()` 返回
+`{available, detecting, active, wanted, sim, state, signal, operator, error}`：`available` 探测到了 4G 模块，`detecting`
+开机后还在探测；`active` 这次开机用 4G 上网，`wanted` 设置里选的（和 `active` 不同就是等重启）；`sim` 是 0 外置卡、1 内置卡；
+`state` 是 `"off"`、`"starting"`、`"registering"`、`"online"`、`"error"`；`signal` 是 0..31（-1 不知道）；`operator`
+运营商名字；`error` 上次没连上的原因。`os.cellular.set({wanted?, sim?})` 只有桌面能调（底栏 4G 按钮和“设置 › 移动网络”用），
+成功返回 true，没有模块或写设置失败返回 false，非法值抛错。旧固件没有 `os.cellular`，先判断接口是否存在。4G 模式下不做局域网直连，
+请求都走设置里的宿主地址；宿主地址本身是局域网地址的话在 4G 上连不到。
+
+4G data (firmware 0.0.38+, the 4G module on domestic Metalio units; data only): apps keep using `remote` / `os.host` and
+do not care whether Wi-Fi or 4G carries it; as in the vendor firmware the device uses one or the other and
+switching restarts. `os.cellular.get()` returns `{available, detecting, active, wanted, sim, state, signal, operator,
+error}`; `os.cellular.set({wanted?, sim?})` is for the launcher only. Older firmware has no `os.cellular`, so check
+first. On 4G the LAN shortcut to the host is skipped and
+requests go to the configured host address, which must then be reachable from the internet.
 
 ---
 
@@ -702,6 +748,13 @@ Key points: wrap your own UI text in `t()` (Chinese stays the key) and ship `i18
 - 重定向由宿主自己跟，最多 5 跳，每一跳都重新检查域名：跳到没声明的域名也会被拦。
 - 只认 `http` 和 `https`。
 
+**事先不知道网站的应用：`"*"`**（宿主 0.4.14、安卓宿主 0.1.19 起）
+
+- 有的应用要访问哪些网站由用户决定，开发时没法列出来，比如用户自己导入书源的阅读类应用：一个书源一个网站，随时会加新的。这种应用写 `"hosts": ["*"]`，`ctx.fetch` 就放行任何网站（仍只认 `http` 和 `https`）。
+- 应用商店和宿主面板会把它标成“任何网站”，社区应用安装前的确认框里也写着。
+- 只在确实列不出来时用。网站固定的应用照样如实列域名，不要图省事写 `"*"`。
+- 写了 `"*"` 不等于什么都不用管：这类应用往往要运行别人写的规则或脚本（比如书源里的 JS）。这些代码要放在应用自己做的隔离环境里跑，只给它规定好的几个函数（取网页、解析、存取变量），不能让它碰到 Node 的文件、网络功能和 `ctx`，否则一个恶意书源就能读到宿主上的数据。
+
 **被拦住时**
 
 `ctx.fetch` 抛错，信息是 `fetch blocked: <域名> is not in manifest.server.hosts`。建议在 `catch` 里用 `ctx.warn` 记下来，再把原因带给设备（比如 `{ blob: null, why: e.message }`），设备上 `console.log` 一下，串口日志里就能直接看到是哪个域名。
@@ -744,7 +797,7 @@ export async function search(ctx, { q }) {
 
 | 接口 | 说明 |
 | --- | --- |
-| `ctx.fetch(url, opts)` | 和 `fetch` 一样，只许 `server.hosts` 和设置地址里的主机；重定向自己跟，每一跳都查（见 4.1） |
+| `ctx.fetch(url, opts)` | 和 `fetch` 一样，只许 `server.hosts` 和设置地址里的主机（`hosts` 里有 `"*"` 时任何网站都行）；重定向自己跟，每一跳都查（见 4.1） |
 | `ctx.settings()` / `ctx.secret(key)` | 面板里填的应用设置 |
 | `ctx.kv.get / set / delete / keys` | 应用自己的小 JSON 存储（`Apps/<id>/data/kv.json`） |
 | `ctx.files.read / write / list / remove` | 应用自己的文件夹 `Apps/<id>/data/files/` |
@@ -755,7 +808,7 @@ export async function search(ctx, { q }) {
 | `ctx.image.comicPages(data, {width, height, split, trim})` | 一张漫画图变成设备页：灰度、切白边（`trim`）、横的双页图拆成两页（`split`：`ltr` 先左后右、`rtl` 先右后左、`none` 不拆）、缩进屏幕；返回 JPEG 数组 |
 | `ctx.zip(files)` | 打一个不压缩的 zip（比如 CBZ） |
 | `ctx.unzipFile(name)` | 按需读 `files/` 下的大 zip：`{entries: [{name, size}], read(条目), close()}`，不整个读进内存 |
-| `ctx.upload.create({fn, minutes, maxMB, exts, title})` | 手机上传链接：一次性口令（默认 30 分钟、1 GB、`.cbz`），返回 `{token, path, expires}`；设备把 `ctx.device.base + path` 做成二维码。手机传完文件在 `files/uploads/<口令><扩展名>`，宿主调 `fn(ctx, {file, name, size})`（`ctx.via` 是 `"upload"`），`fn` 要列在 `manifest.upload.functions`。从 Cloudflare 隧道传一次最多 100 MB |
+| `ctx.upload.create({fn, minutes, maxMB, exts, title, text, check})` | 手机上传链接：一次性口令（默认 30 分钟、1 GB、`.cbz`），返回 `{token, path, expires}`；设备把 `ctx.device.base + path` 做成二维码。手机传完文件在 `files/uploads/<口令><扩展名>`，宿主调 `fn(ctx, {file, name, size})`（`ctx.via` 是 `"upload"`），`fn` 要列在 `manifest.upload.functions`。从 Cloudflare 隧道传一次最多 100 MB。可选 `text: {label, placeholder}`（宿主 0.4.15 起）：上传页上面多一个文本框，手机提交的文字存成 `uploads/<口令>.txt`（最多 1 MB），`fn` 多收到 `text: true`；可选 `check: {label, value}`：多一个勾选框，`fn` 收到 `check: true/false`。两项都不写的页面照旧（只有选文件） |
 | `ctx.background(key, fn)` / `ctx.isRunning(key)` | 后台任务（同一个 key 只跑一个），配合“开始 / 查进度 / 取结果”三步 |
 | `ctx.browser.use(async (page, context) => …)` | 用宿主共享的 Chromium（Playwright 的 page），登录状态一直留着；排队使用，队里按宿主面板上给应用设的优先级（低 / 中 / 高，默认低）先后，同级先来先用，正在用的不打断 |
 | `ctx.browser.needHuman(reason, {loginUrl})` / `done()` | 要人登录、过验证码时在面板“远程画面”上提示 |
