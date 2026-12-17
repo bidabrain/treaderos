@@ -1,0 +1,25 @@
+{
+  "id": "dev.github",
+  "name": { "zh": "GitHub 阅读器", "en": "Reader for GitHub", "ja": "Reader for GitHub", "ko": "Reader for GitHub" },
+  "description": { "zh": "第三方 GitHub 客户端（不是 GitHub 官方的）：通知、我参与的 Issue 和 PR、星标仓库的 README 和文件，墨水屏上只读为主，能标已读、点星；用 GitHub 的设备授权登录", "en": "A third-party GitHub client (not by GitHub): notifications, your issues and pull requests, starred repos' READMEs and files; read-mostly, with mark-as-read and stars; device-flow sign-in" },
+  "author": "Treader contributors",
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "runtime": 1,
+  "permissions": ["storage", "remote"],
+  "memory": "1M",
+  "remote": {
+    "functions": ["status", "login", "loginPoll", "logout", "notifications", "markRead", "search", "issue", "comments", "release", "starred", "repo", "tree", "file", "star"]
+  },
+  "server": {
+    "hosts": ["github.com", "githubusercontent.com"]
+  },
+  "settings": [
+    { "key": "s1", "type": "section", "label": { "zh": "登录", "en": "Sign-in", "ja": "ログイン", "ko": "로그인" } },
+    { "key": "clientId", "type": "string", "label": { "zh": "自己的 OAuth App Client ID（选填）", "en": "Your own OAuth App Client ID (optional)", "ja": "自分の OAuth App の Client ID（任意）", "ko": "내 OAuth App의 Client ID(선택)" }, "help": { "zh": "留空就用 TreaderOS Reader 这个 OAuth App 登录，不用在 GitHub 上建任何东西。想用自己的：在 github.com/settings/applications/new 建一个 OAuth App，勾上 Enable Device Flow，把 Client ID 填在这里（不需要 Client secret），再在设备上重新登录", "en": "Leave empty to sign in through the TreaderOS Reader OAuth App, with nothing to create on GitHub. To use your own, create an OAuth App at github.com/settings/applications/new, tick Enable Device Flow, put its Client ID here (no client secret needed) and sign in again on the device", "ja": "空欄なら TreaderOS Reader という OAuth App でログインし、GitHub で何も作る必要はありません。自分のものを使うなら github.com/settings/applications/new で OAuth App を作り、Enable Device Flow にチェックを入れて Client ID をここに入力し（Client secret は不要）、端末で再ログインしてください", "ko": "비워 두면 TreaderOS Reader라는 OAuth App으로 로그인하고 GitHub에서 아무것도 만들 필요가 없어요. 내 것을 쓰려면 github.com/settings/applications/new에서 OAuth App을 만들고 Enable Device Flow를 체크한 뒤 Client ID를 여기에 넣고(Client secret은 필요 없어요) 기기에서 다시 로그인하세요" }},
+    { "key": "access", "type": "select", "label": { "zh": "登录时要的权限", "en": "Access asked for at sign-in", "ja": "ログイン時に求める権限", "ko": "로그인할 때 요청할 권한" }, "default": "public", "options": [{ "value": "public", "label": { "zh": "公开仓库（通知、点星）", "en": "Public repositories (notifications, stars)", "ja": "公開リポジトリ（通知、スター）", "ko": "공개 저장소(알림, 별표)" } }, { "value": "all", "label": { "zh": "也包括私有仓库", "en": "Private repositories too", "ja": "非公開リポジトリも", "ko": "비공개 저장소도" } }], "help": { "zh": "GitHub 的私有仓库权限（repo）同时包含写权限，这个应用只读（点星除外）。改了以后要在设备上重新登录才生效", "en": "GitHub's private repository scope (repo) includes write access; this app only reads (apart from starring). Sign in again on the device for a change to take effect", "ja": "GitHub の非公開リポジトリ権限（repo）には書き込み権限も含まれますが、このアプリは読むだけです（スターを除く）。変更後は端末で再ログインすると反映されます", "ko": "GitHub의 비공개 저장소 권한(repo)에는 쓰기 권한도 들어 있지만 이 앱은 읽기만 해요(별표 제외). 바꾼 뒤 기기에서 다시 로그인해야 적용돼요" } },
+    { "key": "s2", "type": "section", "label": { "zh": "缓存", "en": "Cache", "ja": "キャッシュ", "ko": "캐시" } },
+    { "key": "listTtl", "type": "number", "label": { "zh": "同一页多少分钟内不再问 GitHub", "en": "Minutes before asking GitHub again for the same page", "ja": "同じページを GitHub に聞き直すまでの分数", "ko": "같은 페이지를 GitHub에 다시 묻기까지의 분" }, "default": 2, "min": 0, "max": 60, "help": { "zh": "过了这个时间再问时带 ETag，没变的不算请求额度。设备上点“刷新”不受这个限制", "en": "After this, requests carry an ETag and unchanged answers cost no quota. Refresh on the device ignores this", "ja": "この時間を過ぎると ETag を付けて聞き直し、変化がなければ回数制限に数えられません。端末の「更新」はこの制限を受けません", "ko": "이 시간이 지나면 ETag를 붙여 다시 묻고, 바뀌지 않았으면 요청 한도에 들어가지 않아요. 기기의 '새로고침'은 이 제한을 받지 않아요" } }
+  ],
+  "panel": { "functions": ["logout", "clearCache"] }
+}

@@ -291,6 +291,38 @@ static const char* dqd_host(const char* path) {
     if (strstr(path, "/call/thumb")) return "{\"result\":{\"blob\":null}}";
     return NULL;
 }
+// GitHub 阅读器用的宿主回答：没登录时给一个登录码；登录后几条通知、一个 Issue 的正文和评论、星标仓库和它的 README。
+// Host answers for Reader for GitHub: a sign-in code while signed out; once signed in a few notifications, an issue's
+// body and comments, a starred repository and its README.
+static const char* github_login_host(const char* path) {
+    if (strstr(path, "/call/status")) return "{\"result\":{\"login\":\"\",\"name\":\"\",\"clientId\":true,\"rate\":null}}";
+    if (strstr(path, "/call/loginPoll")) return "{\"result\":{\"state\":\"pending\",\"interval\":5}}";
+    if (strstr(path, "/call/login"))
+        return "{\"result\":{\"code\":\"WDJB-MJHT\",\"url\":\"https://github.com/login/device\",\"expires\":899,\"interval\":5}}";
+    return NULL;
+}
+static const char* github_host(const char* path) {
+    if (strstr(path, "/call/status"))
+        return "{\"result\":{\"login\":\"octo\",\"name\":\"Octo\",\"clientId\":true,\"rate\":{\"limit\":5000,\"remaining\":4990,\"reset\":0}}}";
+    if (strstr(path, "/call/notifications"))
+        return "{\"result\":{\"items\":[{\"id\":\"101\",\"title\":\"启动时崩溃\",\"type\":\"Issue\",\"repo\":\"acme/tool\",\"reason\":\"mention\","
+               "\"unread\":true,\"time\":\"2026-12-17 16:00\",\"num\":7},{\"id\":\"102\",\"title\":\"v2.0\",\"type\":\"Release\",\"repo\":\"acme/tool\","
+               "\"reason\":\"subscribed\",\"unread\":true,\"time\":\"2026-12-16 16:00\",\"rel\":\"555\"}],\"next\":false}}";
+    if (strstr(path, "/call/markRead")) return "{\"result\":{\"ok\":true}}";
+    if (strstr(path, "/call/issue"))
+        return "{\"result\":{\"repo\":\"acme/tool\",\"number\":7,\"title\":\"启动时崩溃\",\"state\":\"open\",\"author\":\"octo\",\"time\":\"2026-12-10 16:00\","
+               "\"labels\":[\"bug\"],\"comments\":2,\"body\":[\"【复现步骤】\",\"1. 打开应用\\n2. 点设置\",\"〔图：截图〕\"],\"cut\":false}}";
+    if (strstr(path, "/call/comments"))
+        return "{\"result\":{\"list\":[{\"u\":\"amy\",\"t\":\"2026-12-11 17:00\",\"c\":\"我这里也一样，v1.2 上能复现。\"},"
+               "{\"u\":\"octo\",\"t\":\"2026-12-12 09:00\",\"c\":\"已在 v1.3 修好。\"}],\"next\":false}}";
+    if (strstr(path, "/call/starred"))
+        return "{\"result\":{\"items\":[{\"id\":\"acme/tool\",\"repo\":\"acme/tool\",\"desc\":\"测试用的小工具\",\"lang\":\"Go\",\"stars\":42,"
+               "\"time\":\"2026-12-01 08:00\"}],\"next\":false}}";
+    if (strstr(path, "/call/repo"))
+        return "{\"result\":{\"repo\":\"acme/tool\",\"desc\":\"测试用的小工具\",\"lang\":\"Go\",\"stars\":42,\"forks\":3,\"issues\":1,\"branch\":\"main\","
+               "\"time\":\"2026-12-01 08:00\",\"archived\":false,\"private\":false,\"starred\":true,\"readme\":[\"【Tool】\",\"一个测试用的 README。\"],\"cut\":false}}";
+    return NULL;
+}
 // 少数派用的宿主回答：几个分类、一页文章（一篇 Matrix）、一篇纯文字正文和热门评论。/ Host answers for sspai: a few
 // tabs, one page of articles (one from Matrix), a text-only body and hot comments.
 static const char* sspai_host(const char* path) {
@@ -2557,6 +2589,61 @@ int main(int argc, char** argv) {
         pump();
         g_net_answer = NULL;
         check("back from the sources keeps legado", on("legado.books"));
+    }
+
+    // GitHub 阅读器：没登录时的登录页（码和二维码）；登录后通知列表、点开一条进 Issue 详情（标已读）、评论、星标仓库页。
+    // Reader for GitHub: the sign-in page while signed out (code and QR); once signed in the notifications, opening one
+    // into the issue (marked read), its comments, and a starred repository.
+    {
+        int x, y;
+        put_inbox("dev.github-current.tpk");
+        launcher();
+        g_net_answer = github_login_host;
+        open_app("dev.github");
+        settle_net();
+        check("github opens on the sign-in page", on("dev.github") && tos_ui_has_text("登录 GitHub"));
+        tap_text("登录 GitHub");
+        settle_net();
+        shot("github_login");
+        check("the sign-in code and address show", tos_ui_has_text("WDJB-MJHT") && tos_ui_has_text("https://github.com/login/device"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back cancels the sign-in", tos_ui_has_text("登录 GitHub"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        launcher();
+        g_net_answer = github_host;
+        open_app("dev.github");
+        settle_net();
+        settle_net();
+        shot("github_notifs");
+        check("notifications list with the reason", tos_ui_has_text("启动时崩溃") && tos_ui_has_text("Issue · 提到你 · 2026-12-17 16:00"));
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        tap_text("启动时崩溃");
+        settle_net();
+        settle_net();
+        shot("github_issue");
+        check("the issue body shows as text", tos_ui_has_text("【复现步骤】") && tos_ui_has_text("标签：bug") && tos_ui_find_text("评论 2", &x, &y));
+        tap_text("评论 2");
+        settle_net();
+        shot("github_comments");
+        check("comments are listed", tos_ui_has_text("已在 v1.3 修好。"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back returns to the notifications", tos_ui_has_text("v2.0"));
+        tap_text("星标");
+        settle_net();
+        check("starred repositories are listed", tos_ui_has_text("acme/tool"));
+        tap_text("acme/tool");
+        settle_net();
+        settle_net();
+        shot("github_repo");
+        check("the repository page shows its README", tos_ui_has_text("一个测试用的 README。") && tos_ui_has_text("已点星"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
     }
 
     // 少数派：分类、文章卡片（Matrix 标出来）、加载更多、点开一篇纯文字（派早报的小标题）、热门评论的说明、返回。
