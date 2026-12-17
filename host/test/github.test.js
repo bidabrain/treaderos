@@ -64,6 +64,38 @@ function fakeGitHub() {
       ], { headers: { ...rl, etag: f.notifEtag, link: '<https://api.github.com/notifications?page=2>; rel="next"' } });
     }
     if (p === "/notifications/threads/101" && method === "PATCH") return new Response(null, { status: 205, headers: rl });
+    if (p === "/search/issues" && !u.searchParams.get("q").startsWith("involves:")) {
+      assert.equal(u.searchParams.get("q"), "crash 中文 is:issue");
+      return Response.json({ total_count: 1, items: [{ number: 3, title: "Crash", state: "closed", comments: 0, updated_at: "2026-12-01T00:00:00Z", repository_url: "https://api.github.com/repos/other/lib", user: { login: "zed" } }] }, { headers: rl });
+    }
+    if (p === "/search/repositories") {
+      assert.equal(u.searchParams.get("q"), "tool");
+      f.repoSort = u.searchParams.get("sort");
+      return Response.json({ total_count: 1, items: [{ full_name: "acme/tool", description: "A tool", language: "Go", stargazers_count: 42, pushed_at: "2026-12-01T00:00:00Z" }] }, { headers: { ...rl, link: '<https://api.github.com/search/repositories?page=2>; rel="next"' } });
+    }
+    if (p === "/search/users") return Response.json({ items: [{ login: "octo", type: "User" }, { login: "acme", type: "Organization" }, { login: "bad/name", type: "User" }] }, { headers: rl });
+    if (p === "/user/repos") {
+      f.affiliation = u.searchParams.get("affiliation");
+      return Response.json([{ full_name: "octo/secret", private: true, fork: false, stargazers_count: 0, pushed_at: "2026-12-02T00:00:00Z" }, { full_name: "octo/fork", fork: true }], { headers: rl });
+    }
+    if (p === "/user/orgs") return Response.json([{ login: "acme", description: "Acme Inc" }], { headers: rl });
+    if (p === "/users/octo") return Response.json({ login: "octo", name: "Octo Person", type: "User", bio: "Hi", public_repos: 5, followers: 10, following: 2 }, { headers: rl });
+    if (p === "/users/acme") return Response.json({ login: "acme", type: "Organization", public_repos: 30 }, { headers: rl });
+    if (p === "/orgs/acme/repos") return Response.json([{ full_name: "acme/tool" }], { headers: rl });
+    if (p === "/users/octo/repos" || p === "/users/octo/starred") return Response.json([{ full_name: "octo/pub" }], { headers: rl });
+    if (p === "/repos/acme/tool/issues") return Response.json([
+      { number: 7, title: "Crash on start", state: "open", comments: 2, user: { login: "octo" }, updated_at: "2026-12-17T08:00:00Z" },
+      { number: 9, title: "Add feature", state: "open", pull_request: {}, user: { login: "amy" } },
+    ], { headers: rl });
+    if (p === "/repos/acme/tool/pulls") return Response.json([{ number: 9, title: "Add feature", state: "closed", merged_at: "2026-12-12T00:00:00Z", head: {}, user: { login: "amy" } }], { headers: rl });
+    if (p === "/repos/acme/tool/releases") return Response.json([{ id: 555, name: "", tag_name: "v2.0", prerelease: true, published_at: "2026-12-16T08:00:00Z" }], { headers: rl });
+    if (p === "/repos/acme/tool/commits") {
+      f.commitSha = u.searchParams.get("sha");
+      return Response.json([{ sha: "abcdef1234567", author: null, commit: { message: "Fix crash\n\nLonger text", author: { name: "Amy", date: "2026-12-12T00:00:00Z" } } }], { headers: rl });
+    }
+    if (p === "/repos/acme/tool/contributors") return Response.json([{ login: "amy", contributions: 12 }], { headers: rl });
+    if (p === "/repos/acme/empty/contributors") return new Response(null, { status: 204, headers: rl });
+    if (p === "/repos/acme/tool/branches") return Response.json([{ name: "main" }, { name: "feat/x" }], { headers: rl });
     if (p === "/search/issues") {
       const q = u.searchParams.get("q");
       assert.match(q, /^involves:octo is:(issue|pr) is:open archived:false$/);
@@ -88,6 +120,7 @@ function fakeGitHub() {
     if (p === "/repos/acme/tool/readme") return Response.json({ name: "README.md", size: 30, content: b64("# Tool\n\nDoes [things](https://x.y).\n") }, { headers: rl });
     if (p === "/repos/acme/empty/readme") return Response.json({ message: "Not Found" }, { status: 404, headers: rl });
     if (p === "/repos/acme/empty") return Response.json({ full_name: "acme/empty" }, { headers: rl });
+    if (p === "/repos/acme/tool/contents/" && u.searchParams.get("ref") === "feat/x") return Response.json([{ name: "new.txt", path: "new.txt", type: "file", size: 3 }], { headers: rl });
     if (p === "/repos/acme/tool/contents/") return Response.json([
       { name: "src", path: "src", type: "dir", size: 0 }, { name: "README.md", path: "README.md", type: "file", size: 30 }, { name: "a.go", path: "a.go", type: "file", size: 20 },
     ], { headers: rl });
@@ -208,7 +241,7 @@ test("issues and pull requests I am in, details with Markdown as text, comments"
 test("stars, a repository's README, folders and files", async () => {
   const { fake, ctx } = await signedIn();
   const s = await gh.starred(ctx, {});
-  assert.deepEqual(s.items[0], { id: "acme/tool", repo: "acme/tool", desc: "A tool", lang: "Go", stars: 42, time: gh.when("2026-12-01T00:00:00Z") });
+  assert.deepEqual(s.items[0], { id: "acme/tool", repo: "acme/tool", desc: "A tool", lang: "Go", stars: 42, time: gh.when("2026-12-01T00:00:00Z"), priv: false, fork: false });
   const r = await gh.repo(ctx, { repo: "acme/tool" });
   assert.deepEqual(r.readme, ["【Tool】", "Does things."]);
   assert.equal(r.starred, false);
@@ -224,6 +257,52 @@ test("stars, a repository's README, folders and files", async () => {
   await assert.rejects(gh.file(ctx, { repo: "acme/tool", path: "logo.png" }), /二进制/);
   await assert.rejects(gh.file(ctx, { repo: "acme/tool", path: "big.bin" }), /太大/);
   await assert.rejects(gh.file(ctx, { repo: "acme/tool", path: "../x" }), /路径/);
+});
+
+test("my repositories, organisations, users, search, and a repository's lists", async () => {
+  const { fake, ctx } = await signedIn();
+  const mine = await gh.myRepos(ctx, {});
+  assert.equal(fake.affiliation, "owner");
+  assert.deepEqual(mine.items.map((x) => [x.repo, x.priv, x.fork]), [["octo/secret", true, false], ["octo/fork", false, true]]);
+  await gh.myRepos(ctx, { type: "all" });
+  assert.equal(fake.affiliation, "owner,collaborator,organization_member");
+  assert.deepEqual((await gh.orgs(ctx, {})).items, [{ id: "acme", login: "acme", desc: "Acme Inc" }]);
+  const u = await gh.user(ctx, { login: "octo" });
+  assert.equal(u.followers, 10);
+  assert.equal(u.org, false);
+  assert.equal(u.url, "https://github.com/octo");
+  assert.equal((await gh.user(ctx, { login: "acme" })).org, true);
+  await assert.rejects(gh.user(ctx, { login: "../x" }), /用户名/);
+  assert.equal((await gh.userRepos(ctx, { user: "acme", org: true })).items[0].repo, "acme/tool");
+  assert.equal((await gh.userRepos(ctx, { user: "octo" })).items[0].repo, "octo/pub");
+  assert.equal((await gh.userStarred(ctx, { user: "octo" })).items[0].repo, "octo/pub");
+
+  const sr = await gh.searchRepos(ctx, { q: " tool " });
+  assert.equal(sr.items[0].repo, "acme/tool");
+  assert.equal(sr.next, true);
+  assert.equal(fake.repoSort, null, "relevance by default");
+  await gh.searchRepos(ctx, { q: "tool", stars: true });
+  assert.equal(fake.repoSort, "stars");
+  await assert.rejects(gh.searchRepos(ctx, { q: "  " }), /搜索词/);
+  await assert.rejects(gh.searchRepos(ctx, { q: "x".repeat(201) }), /搜索词/);
+  const si = await gh.searchIssues(ctx, { q: "crash  中文", kind: "issue" });
+  assert.deepEqual([si.items[0].id, si.items[0].state, si.total], ["other/lib#3", "closed", 1]);
+  assert.deepEqual((await gh.searchUsers(ctx, { q: "o" })).items, [{ id: "octo", login: "octo", org: false }, { id: "acme", login: "acme", org: true }]);
+
+  const ri = await gh.repoIssues(ctx, { repo: "acme/tool" });
+  assert.deepEqual(ri.items.map((x) => x.number), [7], "pull requests are left out of issues");
+  const rp = await gh.repoIssues(ctx, { repo: "acme/tool", kind: "pr", state: "closed" });
+  assert.deepEqual([rp.items[0].state, rp.items[0].pr, rp.items[0].repo], ["merged", true, "acme/tool"]);
+  assert.deepEqual((await gh.releases(ctx, { repo: "acme/tool" })).items[0], { id: "555", title: "v2.0", tag: "v2.0", pre: true, draft: false, time: gh.when("2026-12-16T08:00:00Z") });
+  const cm = await gh.commits(ctx, { repo: "acme/tool", branch: "feat/x" });
+  assert.equal(fake.commitSha, "feat/x");
+  assert.deepEqual([cm.items[0].sha, cm.items[0].author, cm.items[0].msg], ["abcdef1", "Amy", "Fix crash\n\nLonger text"]);
+  await assert.rejects(gh.commits(ctx, { repo: "acme/tool", branch: "../main" }), /分支/);
+  assert.deepEqual((await gh.contributors(ctx, { repo: "acme/tool" })).items, [{ id: "amy", login: "amy", n: 12 }]);
+  assert.deepEqual((await gh.contributors(ctx, { repo: "acme/empty" })).items, [], "an empty repository has none");
+  assert.deepEqual((await gh.branches(ctx, { repo: "acme/tool" })).items.map((x) => x.name), ["main", "feat/x"]);
+  assert.deepEqual((await gh.tree(ctx, { repo: "acme/tool", ref: "feat/x" })).items.map((x) => x.name), ["new.txt"]);
+  assert.ok(fake.seen.includes("GET api.github.com/repos/acme/tool/contents/?ref=feat%2Fx"));
 });
 
 test("rate limits say when to retry, a revoked token signs out, sign-out clears the cache", async () => {

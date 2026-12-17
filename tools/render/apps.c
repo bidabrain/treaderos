@@ -315,11 +315,23 @@ static const char* github_host(const char* path) {
     if (strstr(path, "/call/comments"))
         return "{\"result\":{\"list\":[{\"u\":\"amy\",\"t\":\"2026-12-11 17:00\",\"c\":\"我这里也一样，v1.2 上能复现。\"},"
                "{\"u\":\"octo\",\"t\":\"2026-12-12 09:00\",\"c\":\"已在 v1.3 修好。\"}],\"next\":false}}";
+    if (strstr(path, "/call/searchRepos"))
+        return "{\"result\":{\"items\":[{\"id\":\"acme/tool\",\"repo\":\"acme/tool\",\"desc\":\"测试用的小工具\",\"lang\":\"Go\",\"stars\":42},"
+               "{\"id\":\"other/toolkit\",\"repo\":\"other/toolkit\",\"desc\":\"另一个工具箱\",\"lang\":\"Rust\",\"stars\":1200,\"fork\":true}],\"next\":false}}";
+    if (strstr(path, "/call/searchUsers"))
+        return "{\"result\":{\"items\":[{\"id\":\"octo\",\"login\":\"octo\",\"org\":false},{\"id\":\"acme\",\"login\":\"acme\",\"org\":true}],\"next\":false}}";
+    if (strstr(path, "/call/userRepos"))
+        return "{\"result\":{\"items\":[{\"id\":\"octo/pub\",\"repo\":\"octo/pub\",\"stars\":5}],\"next\":false}}";
+    if (strstr(path, "/call/user"))
+        return "{\"result\":{\"login\":\"octo\",\"name\":\"Octo Person\",\"org\":false,\"bio\":\"写点小工具。\",\"company\":\"\",\"location\":\"上海\","
+               "\"blog\":\"\",\"repos\":5,\"followers\":10,\"following\":2,\"url\":\"https://github.com/octo\"}}";
+    if (strstr(path, "/call/branches"))
+        return "{\"result\":{\"items\":[{\"id\":\"main\",\"name\":\"main\"},{\"id\":\"feat/x\",\"name\":\"feat/x\"}],\"next\":false}}";
     if (strstr(path, "/call/starred"))
         return "{\"result\":{\"items\":[{\"id\":\"acme/tool\",\"repo\":\"acme/tool\",\"desc\":\"测试用的小工具\",\"lang\":\"Go\",\"stars\":42,"
                "\"time\":\"2026-12-01 08:00\"}],\"next\":false}}";
     if (strstr(path, "/call/repo"))
-        return "{\"result\":{\"repo\":\"acme/tool\",\"desc\":\"测试用的小工具\",\"lang\":\"Go\",\"stars\":42,\"forks\":3,\"issues\":1,\"branch\":\"main\","
+        return "{\"result\":{\"repo\":\"acme/tool\",\"desc\":\"测试用的小工具\",\"lang\":\"Go\",\"stars\":42,\"forks\":3,\"issues\":1,\"watchers\":4,\"license\":\"MIT\",\"owner\":\"acme\",\"ownerOrg\":true,\"url\":\"https://github.com/acme/tool\",\"branch\":\"main\","
                "\"time\":\"2026-12-01 08:00\",\"archived\":false,\"private\":false,\"starred\":true,\"readme\":[\"【Tool】\",\"一个测试用的 README。\"],\"cut\":false}}";
     return NULL;
 }
@@ -2615,6 +2627,10 @@ int main(int argc, char** argv) {
         g_net_answer = github_host;
         open_app("dev.github");
         settle_net();
+        shot("github_home");
+        check("github opens on its home page", tos_ui_has_text("我的仓库") && tos_ui_has_text("组织") && find_any("搜索"));
+        tap_text("通知");
+        settle_net();
         settle_net();
         shot("github_notifs");
         check("notifications list with the reason", tos_ui_has_text("启动时崩溃") && tos_ui_has_text("Issue · 提到你 · 2026-12-17 16:00"));
@@ -2631,6 +2647,7 @@ int main(int argc, char** argv) {
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         check("back returns to the notifications", tos_ui_has_text("v2.0"));
+        tap_text("主页");
         tap_text("星标");
         settle_net();
         check("starred repositories are listed", tos_ui_has_text("acme/tool"));
@@ -2638,7 +2655,38 @@ int main(int argc, char** argv) {
         settle_net();
         settle_net();
         shot("github_repo");
-        check("the repository page shows its README", tos_ui_has_text("一个测试用的 README。") && tos_ui_has_text("已点星"));
+        check("the repository page lists its parts", tos_ui_has_text("已点星") || find_any("已点星"));
+        check("the repository page has issues, branches and the owner", tos_ui_has_text("贡献者") && tos_ui_has_text("分支") && tos_ui_has_text("acme"));
+        while (!tos_ui_has_text("一个测试用的 README。") && tos_ui_page() < 5) tos_ui_turn(1);
+        check("the repository page shows its README", tos_ui_has_text("一个测试用的 README。"));
+        while (tos_ui_page() > 0) tos_ui_turn(-1);
+        tap_text("分支");
+        settle_net();
+        shot("github_branches");
+        check("branches are listed", tos_ui_has_text("feat/x"));
+        tap_text("feat/x");
+        pump();
+        check("choosing a branch returns to the repository", tos_ui_has_text("贡献者"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("the repository shows under recently viewed", tos_ui_has_text("最近看过") && tos_ui_has_text("acme/tool"));
+        tap_text("搜索");
+        tap_text("搜索词");
+        check("the search field opens the keyboard", tos_ui_kbd_active());
+        type_keys("tool\n");
+        settle_net();
+        shot("github_search");
+        check("repository results show", find_any("other/toolkit"));
+        tap_text("用户");
+        settle_net();
+        check("user results show", tos_ui_has_text("octo"));
+        tap_text("octo");
+        settle_net();
+        settle_net();
+        shot("github_user");
+        check("the user page shows the profile", tos_ui_has_text("写点小工具。") && tos_ui_has_text("仓库"));
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         tos_js_event((tos_event_t){TOS_H_BACK, 0});

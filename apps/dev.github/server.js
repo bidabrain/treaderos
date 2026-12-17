@@ -6,6 +6,8 @@
 //   的令牌只存在宿主的 kv 里，不交给设备。
 // - 接口：api.github.com 的 REST 接口，带 Accept: application/vnd.github+json 和 X-GitHub-Api-Version。只读为主，只有
 //   “标已读”（通知）和“点星 / 取消星标”两个一步操作。
+// - 给设备的：通知、我的仓库 / 组织 / 星标、我参与的 Issue 和 PR、搜索（仓库、Issue、PR、用户）、用户主页、仓库首页
+//   （README）、目录和文件（可选分支）、仓库里的 Issue / PR / 新版本 / 提交 / 贡献者 / 分支列表。
 // - 省额度：每个 GET 的回答连同 ETag 存在 files 的 e_<哈希>.json，几分钟内同样的请求直接用存的；过了再问 GitHub 时带
 //   If-None-Match，没变就回 304（不算额度）。这些缓存三天没用的删掉、最多留 300 个，退出登录时全删（里面可能有私有
 //   仓库的内容）。连不上 GitHub 时有存的就用存的。
@@ -19,6 +21,10 @@
 //   host's kv only and never handed to the device.
 // - Interfaces: api.github.com's REST API with Accept: application/vnd.github+json and X-GitHub-Api-Version. Read
 //   mostly, with only two one-step actions: marking a notification read, and starring or unstarring.
+// - For the device: notifications, my repositories / organisations / stars, issues and pull requests I am in, search
+//   (repositories, issues, pull requests, users), user profiles, a repository's front page (README), folders and
+//   files (on a chosen branch), and a repository's issues / pull requests / releases / commits / contributors /
+//   branches.
 // - Saving quota: each GET answer is kept with its ETag in files as e_<hash>.json; the same request within a few
 //   minutes uses it, and after that GitHub is asked with If-None-Match, a 304 for no change costing no quota. These
 //   caches go after three days unused, at most 300 are kept, and all go on sign-out (they may hold private
@@ -362,21 +368,59 @@ export async function search(ctx, { kind = "issue", state = "open", page: p = 1,
   const q = "involves:" + a.login + " is:" + kind + " is:" + state + " archived:false";
   const r = await gh(ctx, "/search/issues?q=" + encodeURIComponent(q) + "&sort=updated&order=desc&per_page=30&page=" + n, { fresh });
   if (!r.data || !Array.isArray(r.data.items)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
-  const items = r.data.items.map((x) => {
-    const repo = repoOf(x.repository_url);
-    return {
-      id: repo + "#" + x.number,
-      repo,
-      number: Number(x.number) || 0,
-      title: str(x.title).slice(0, 200),
-      user: str(x.user && x.user.login),
-      state: x.pull_request && x.pull_request.merged_at ? "merged" : x.draft ? "draft" : str(x.state),
-      comments: Number(x.comments) || 0,
-      time: when(x.updated_at),
-      pr: !!x.pull_request,
-    };
-  });
-  return { items, next: r.next && n < 33 };
+  return { items: r.data.items.map((x) => issueItem(x)), next: r.next && n < 33 };
+}
+
+// 列表里的一个 Issue 或 PR（搜索结果、仓库的 Issue 列表、仓库的 PR 列表都用）。/ One issue or pull request in a list
+// (search results, a repository's issues, a repository's pull requests).
+function issueItem(x, repo) {
+  repo = repo || repoOf(x.repository_url || (x.base && x.base.repo && x.base.repo.url));
+  const pr = !!x.pull_request || !!x.head;
+  const merged = (x.pull_request && x.pull_request.merged_at) || x.merged_at;
+  return {
+    id: repo + "#" + x.number,
+    repo,
+    number: Number(x.number) || 0,
+    title: str(x.title).slice(0, 200),
+    user: str(x.user && x.user.login),
+    state: merged ? "merged" : x.draft && x.state === "open" ? "draft" : str(x.state),
+    comments: Number(x.comments) || 0,
+    time: when(x.updated_at),
+    pr,
+  };
+}
+
+const QMAX = 200;
+function checkQuery(ctx, q) {
+  q = str(q).replace(/\s+/g, " ").trim();
+  if (!q || q.length > QMAX) throw fail(tr(ctx, "搜索词不对（1 到 {n} 个字）", { n: QMAX }), 400);
+  return q;
+}
+
+// 搜任意 Issue 或 PR：按 GitHub 的相关度排。搜索接口每分钟只能调 30 次，结果只短时缓存。/ Search any issue or pull
+// request, in GitHub's relevance order. The search API allows 30 calls a minute; results are cached only briefly.
+export async function searchIssues(ctx, { q, kind = "issue", page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  q = checkQuery(ctx, q);
+  if (!["issue", "pr"].includes(kind)) throw fail(tr(ctx, "分类不对"), 400);
+  const n = Math.min(page(p), 33);
+  const r = await gh(ctx, "/search/issues?q=" + encodeURIComponent(q + " is:" + kind) + "&per_page=30&page=" + n, { fresh });
+  if (!r.data || !Array.isArray(r.data.items)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  return { items: r.data.items.map((x) => issueItem(x)), total: Number(r.data.total_count) || 0, next: r.next && n < 33 };
+}
+
+// 一个仓库的 Issue（去掉 PR）或 PR，最近更新的在前。/ A repository's issues (pull requests left out) or pull requests,
+// latest update first.
+export async function repoIssues(ctx, { repo, kind = "issue", state = "open", page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  repo = checkRepo(ctx, repo);
+  if (!["issue", "pr"].includes(kind) || !["open", "closed"].includes(state)) throw fail(tr(ctx, "分类不对"), 400);
+  const n = page(p);
+  const path = kind === "pr" ? "/pulls" : "/issues";
+  const r = await gh(ctx, "/repos/" + repo + path + "?state=" + state + "&sort=updated&direction=desc&per_page=30&page=" + n, { fresh });
+  if (!Array.isArray(r.data)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  const items = r.data.filter((x) => x && (kind === "pr" || !x.pull_request)).map((x) => issueItem(x, repo));
+  return { items, next: r.next && n < 100 };
 }
 
 const body = (ctx, md) => mdText(md, { img: tr(ctx, "图"), max: TEXT_MAX });
@@ -396,6 +440,7 @@ export async function issue(ctx, { repo, number, fresh = false } = {}) {
     time: when(x.created_at),
     labels: (Array.isArray(x.labels) ? x.labels : []).map((l) => str(l && l.name)).filter(Boolean).slice(0, 12),
     comments: Number(x.comments) || 0,
+    url: "https://github.com/" + repo + (x.pull_request ? "/pull/" : "/issues/") + Number(number),
     body: b.paras,
     cut: b.cut,
   };
@@ -445,16 +490,173 @@ export async function release(ctx, { repo, id, fresh = false } = {}) {
 export async function starred(ctx, { page: p = 1, fresh = false } = {}) {
   useSettings(ctx);
   const n = page(p);
-  const r = await gh(ctx, "/user/starred?per_page=50&page=" + n, { fresh });
-  if (!Array.isArray(r.data)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
-  const items = r.data.filter((x) => x && x.full_name).map((x) => ({
+  return repoList(ctx, "/user/starred?per_page=50&page=" + n, n, fresh);
+}
+
+/* ---- 仓库列表、组织、用户 / Repository lists, organisations, users ---- */
+
+// 列表里的一个仓库。/ One repository in a list.
+function repoItem(x) {
+  return {
     id: str(x.full_name),
     repo: str(x.full_name),
     desc: str(x.description).slice(0, 160),
     lang: str(x.language),
     stars: Number(x.stargazers_count) || 0,
     time: when(x.pushed_at),
-  }));
+    priv: !!x.private,
+    fork: !!x.fork,
+  };
+}
+
+async function repoList(ctx, path, n, fresh) {
+  const r = await gh(ctx, path, { fresh });
+  const list = Array.isArray(r.data) ? r.data : r.data && Array.isArray(r.data.items) ? r.data.items : null;
+  if (!list) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  return { items: list.filter((x) => x && x.full_name).map(repoItem), next: r.next && n < 100 };
+}
+
+const loginOk = (u) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(str(u));
+function checkLogin(ctx, u) {
+  if (!loginOk(u)) throw fail(tr(ctx, "用户名不对"), 400);
+  return str(u);
+}
+
+// 我的仓库：own 是自己名下的，all 还包括协作的和所在组织的。最近推送的在前。/ My repositories: own is those I own; all
+// adds those I collaborate on and my organisations'. Latest push first.
+export async function myRepos(ctx, { type = "own", page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  const n = page(p);
+  const aff = type === "all" ? "owner,collaborator,organization_member" : "owner";
+  return repoList(ctx, "/user/repos?affiliation=" + aff + "&sort=pushed&per_page=50&page=" + n, n, fresh);
+}
+
+// 我加入的组织。/ The organisations I belong to.
+export async function orgs(ctx, { page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  const n = page(p);
+  const r = await gh(ctx, "/user/orgs?per_page=50&page=" + n, { fresh });
+  if (!Array.isArray(r.data)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  const items = r.data.filter((x) => x && loginOk(x.login)).map((x) => ({ id: str(x.login), login: str(x.login), desc: str(x.description).slice(0, 160) }));
+  return { items, next: r.next && n < 100 };
+}
+
+// 一个用户或组织的主页：名字、简介、仓库数、关注人数。/ A user's or organisation's profile: name, bio, repository
+// count, followers.
+export async function user(ctx, { login, fresh = false } = {}) {
+  useSettings(ctx);
+  login = checkLogin(ctx, login);
+  const x = (await gh(ctx, "/users/" + login, { fresh })).data || {};
+  return {
+    login: str(x.login) || login,
+    name: str(x.name),
+    org: x.type === "Organization",
+    bio: str(x.bio).slice(0, 1000),
+    company: str(x.company).slice(0, 100),
+    location: str(x.location).slice(0, 100),
+    blog: str(x.blog).slice(0, 200),
+    repos: Number(x.public_repos) || 0,
+    followers: Number(x.followers) || 0,
+    following: Number(x.following) || 0,
+    url: "https://github.com/" + (str(x.login) || login),
+  };
+}
+
+// 一个用户或组织的仓库（组织的走 /orgs，能看到我有权限的私有仓库）。/ A user's or organisation's repositories
+// (organisations go through /orgs, which includes private ones I can see).
+export async function userRepos(ctx, { user: u, org = false, page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  u = checkLogin(ctx, u);
+  const n = page(p);
+  const path = org ? "/orgs/" + u + "/repos?sort=pushed&per_page=50&page=" : "/users/" + u + "/repos?sort=pushed&per_page=50&page=";
+  return repoList(ctx, path + n, n, fresh);
+}
+
+export async function userStarred(ctx, { user: u, page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  u = checkLogin(ctx, u);
+  const n = page(p);
+  return repoList(ctx, "/users/" + u + "/starred?per_page=50&page=" + n, n, fresh);
+}
+
+// 搜仓库：stars 为真时按星数排，不然按相关度。/ Search repositories: by stars when stars is set, else by relevance.
+export async function searchRepos(ctx, { q, stars = false, page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  q = checkQuery(ctx, q);
+  const n = Math.min(page(p), 33);
+  const r = await repoList(ctx, "/search/repositories?q=" + encodeURIComponent(q) + (stars ? "&sort=stars&order=desc" : "") + "&per_page=30&page=" + n, n, fresh);
+  return { ...r, next: r.next && n < 33 };
+}
+
+export async function searchUsers(ctx, { q, page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  q = checkQuery(ctx, q);
+  const n = Math.min(page(p), 33);
+  const r = await gh(ctx, "/search/users?q=" + encodeURIComponent(q) + "&per_page=30&page=" + n, { fresh });
+  if (!r.data || !Array.isArray(r.data.items)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  const items = r.data.items.filter((x) => x && loginOk(x.login)).map((x) => ({ id: str(x.login), login: str(x.login), org: x.type === "Organization" }));
+  return { items, next: r.next && n < 33 };
+}
+
+/* ---- 仓库里的列表 / Lists inside a repository ---- */
+
+const refOk = (r) => !r || (/^[\w./+-]{1,200}$/.test(r) && !/(^|\/)\.\.?($|\/)/.test(r));
+function checkRef(ctx, ref) {
+  ref = str(ref);
+  if (!refOk(ref)) throw fail(tr(ctx, "分支名不对"), 400);
+  return ref;
+}
+
+export async function releases(ctx, { repo, page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  repo = checkRepo(ctx, repo);
+  const n = page(p);
+  const r = await gh(ctx, "/repos/" + repo + "/releases?per_page=30&page=" + n, { fresh });
+  if (!Array.isArray(r.data)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  const items = r.data.filter((x) => x && x.id).map((x) => ({ id: str(x.id), title: str(x.name || x.tag_name).slice(0, 200), tag: str(x.tag_name), pre: !!x.prerelease, draft: !!x.draft, time: when(x.published_at || x.created_at) }));
+  return { items, next: r.next && n < 100 };
+}
+
+// 提交记录：只给每个提交的说明、作者、时间（不看改动内容）。/ Commit history: each commit's message, author and time
+// only (no diffs).
+export async function commits(ctx, { repo, branch = "", page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  repo = checkRepo(ctx, repo);
+  branch = checkRef(ctx, branch);
+  const n = page(p);
+  const r = await gh(ctx, "/repos/" + repo + "/commits?per_page=30&page=" + n + (branch ? "&sha=" + encodeURIComponent(branch) : ""), { fresh });
+  if (!Array.isArray(r.data)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  const items = r.data.filter((x) => x && x.sha).map((x) => {
+    const c = x.commit || {};
+    return {
+      id: str(x.sha),
+      sha: str(x.sha).slice(0, 7),
+      msg: str(c.message).slice(0, 2000),
+      author: str((x.author && x.author.login) || (c.author && c.author.name)).slice(0, 60),
+      time: when(c.author && c.author.date),
+    };
+  });
+  return { items, next: r.next && n < 100 };
+}
+
+export async function contributors(ctx, { repo, page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  repo = checkRepo(ctx, repo);
+  const n = page(p);
+  const r = await gh(ctx, "/repos/" + repo + "/contributors?per_page=50&page=" + n, { fresh, missing: true });
+  if (r.status === 204 || r.status === 404) return { items: [], next: false };
+  if (!Array.isArray(r.data)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  const items = r.data.filter((x) => x && loginOk(x.login)).map((x) => ({ id: str(x.login), login: str(x.login), n: Number(x.contributions) || 0 }));
+  return { items, next: r.next && n < 100 };
+}
+
+export async function branches(ctx, { repo, page: p = 1, fresh = false } = {}) {
+  useSettings(ctx);
+  repo = checkRepo(ctx, repo);
+  const n = page(p);
+  const r = await gh(ctx, "/repos/" + repo + "/branches?per_page=100&page=" + n, { fresh });
+  if (!Array.isArray(r.data)) throw fail(tr(ctx, "GitHub 的回答看不懂"));
+  const items = r.data.filter((x) => x && refOk(str(x.name))).map((x) => ({ id: str(x.name), name: str(x.name) }));
   return { items, next: r.next && n < 100 };
 }
 
@@ -486,6 +688,13 @@ export async function repo(ctx, { repo, fresh = false } = {}) {
     stars: Number(x.stargazers_count) || 0,
     forks: Number(x.forks_count) || 0,
     issues: Number(x.open_issues_count) || 0,
+    watchers: Number(x.subscribers_count) || 0,
+    license: str(x.license && x.license.spdx_id).replace(/^NOASSERTION$/, ""),
+    homepage: str(x.homepage).slice(0, 200),
+    parent: str(x.parent && x.parent.full_name),
+    owner: str(x.owner && x.owner.login),
+    ownerOrg: !!(x.owner && x.owner.type === "Organization"),
+    url: "https://github.com/" + (str(x.full_name) || repo),
     branch: str(x.default_branch),
     time: when(x.pushed_at),
     archived: !!x.archived,
@@ -505,11 +714,15 @@ function plain(text) {
 }
 
 // 一个目录：文件夹在前，再按名字排。最多 500 项。/ A directory: folders first, then by name; at most 500 entries.
-export async function tree(ctx, { repo, path = "", fresh = false } = {}) {
+const refQ = (ref) => (ref ? "?ref=" + encodeURIComponent(ref) : "");
+
+// 一个目录。ref 是分支（空的是默认分支）。/ A directory; ref is the branch (empty for the default one).
+export async function tree(ctx, { repo, path = "", ref = "", fresh = false } = {}) {
   useSettings(ctx);
   repo = checkRepo(ctx, repo);
   path = checkPath(ctx, path);
-  const r = await gh(ctx, "/repos/" + repo + "/contents/" + encPath(path), { fresh });
+  ref = checkRef(ctx, ref);
+  const r = await gh(ctx, "/repos/" + repo + "/contents/" + encPath(path) + refQ(ref), { fresh });
   if (!Array.isArray(r.data)) throw fail(tr(ctx, "这不是一个目录"), 400);
   const items = r.data
     .filter((x) => x && x.name)
@@ -519,12 +732,13 @@ export async function tree(ctx, { repo, path = "", fresh = false } = {}) {
   return { repo, path, items };
 }
 
-export async function file(ctx, { repo, path, fresh = false } = {}) {
+export async function file(ctx, { repo, path, ref = "", fresh = false } = {}) {
   useSettings(ctx);
   repo = checkRepo(ctx, repo);
   path = checkPath(ctx, path);
+  ref = checkRef(ctx, ref);
   if (!path) throw fail(tr(ctx, "路径不对"), 400);
-  const x = (await gh(ctx, "/repos/" + repo + "/contents/" + encPath(path), { fresh })).data;
+  const x = (await gh(ctx, "/repos/" + repo + "/contents/" + encPath(path) + refQ(ref), { fresh })).data;
   if (!x || Array.isArray(x) || x.type !== "file") throw fail(tr(ctx, "这不是一个文件"), 400);
   const size = Number(x.size) || 0;
   if (size > FILE_MAX || (size && !x.content)) throw fail(tr(ctx, "文件太大（{kb} KB），设备上只看 1 MB 以内的", { kb: Math.round(size / 1024) }), 413);
