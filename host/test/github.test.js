@@ -126,6 +126,7 @@ function fakeGitHub() {
     ], { headers: rl });
     if (p === "/repos/acme/tool/contents/a.go") return Response.json({ type: "file", name: "a.go", size: 20, content: b64("package a\n\tfunc A() {}\n") }, { headers: rl });
     if (p === "/repos/acme/tool/contents/logo.png") return Response.json({ type: "file", name: "logo.png", size: 4, content: b64("\x89PNG\x00\x00") }, { headers: rl });
+    if (p === "/repos/acme/tool/contents/huge.txt") return Response.json({ type: "file", name: "huge.txt", size: 300000, content: b64("z".repeat(300000)) }, { headers: rl });
     if (p === "/repos/acme/tool/contents/big.bin") return Response.json({ type: "file", name: "big.bin", size: 5 * 1048576, content: "" }, { headers: rl });
     return Response.json({ message: "Not Found" }, { status: 404, headers: rl });
   };
@@ -332,6 +333,22 @@ test("the cache is capped and swept", async () => {
   assert.ok(Object.keys(kv.cache).length <= 12, "old entries are dropped");
   assert.ok(!files.has("e_old100.json"));
   assert.ok(files.has("e_old1.json"));
+  const orphan = "e_" + "0".repeat(32) + ".json";
+  files.set(orphan, Buffer.from("{}"));
+  kv.swept = 0;
+  await gh.starred(ctx, { fresh: true });
+  assert.ok(!files.has(orphan), "a cache file the index lost is swept too");
+});
+
+test("answers too big for the cache are not stored", async () => {
+  const { fake, ctx, files } = await signedIn();
+  const before = [...files.keys()].filter((n) => n.startsWith("e_")).length;
+  const f = await gh.file(ctx, { repo: "acme/tool", path: "huge.txt" });
+  assert.equal(f.cut, true);
+  assert.equal([...files.keys()].filter((n) => n.startsWith("e_")).length, before, "not written to disk");
+  const n = fake.seen.length;
+  await gh.file(ctx, { repo: "acme/tool", path: "huge.txt" });
+  assert.equal(fake.seen.length, n + 1, "so it is fetched again");
 });
 
 test("Markdown becomes plain paragraphs", () => {

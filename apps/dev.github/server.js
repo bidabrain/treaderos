@@ -41,6 +41,7 @@ const API_VERSION = "2022-11-28";
 const CFG = { listTtl: 2 };
 const KEEP_CACHE = 300;
 const CACHE_DAYS = 3;
+const CACHE_BYTES = 256 * 1024;  // 比这大的回答（大文件的内容）不存盘 / Answers larger than this (big files) are not stored
 const TEXT_MAX = 60000;          // 正文、README、文件最多给设备这么多字 / The most characters of a body, README or file
 const FILE_MAX = 1024 * 1024;    // 超过 1 MB 的文件不看 / Files over 1 MB are not shown
 // 默认的 OAuth App（TreaderOS Reader）。Client ID 是公开的：设备流程不用 Client secret，写在代码里没有风险。/ The
@@ -233,6 +234,15 @@ async function touch(ctx, name) {
       ctx.files.remove(n).catch(() => {});
       delete idx[n];
     });
+    // 索引里没有的缓存文件也删：同时来的两个请求各自改索引会丢掉一条，宿主在写文件和记索引之间停了也会留下。
+    // Cache files missing from the index go too: two requests at once can each rewrite the index and lose an entry,
+    // and a host stopped between writing a file and noting it leaves one behind.
+    try {
+      for (const f of await ctx.files.list()) {
+        const n = str(f).replace(/\\/g, "/");
+        if (/^e_[0-9a-f]{32}\.json$/.test(n) && !(n in idx) && n !== name) ctx.files.remove(n).catch(() => {});
+      }
+    } catch {}
     await ctx.kv.set("swept", Date.now());
   }
   await ctx.kv.set("cache", idx);
@@ -307,9 +317,16 @@ async function gh(ctx, path, opt = {}) {
   }
   const v = { data, next: /rel="next"/.test(str(r.headers.get("link"))) };
   const etag = r.headers.get("etag");
-  if (name && (etag || ttl > 0)) {
-    await ctx.files.write(name, JSON.stringify({ t: Date.now(), etag: str(etag), v }));
+  const text = name && (etag || ttl > 0) ? JSON.stringify({ t: Date.now(), etag: str(etag), v }) : "";
+  if (text && text.length <= CACHE_BYTES) {
+    await ctx.files.write(name, text);
     await touch(ctx, name);
+  } else if (old) {
+    // 变大了：旧的那份也不留。/ Grown too big: the old copy goes as well.
+    await ctx.files.remove(name).catch(() => {});
+    const idx = (await ctx.kv.get("cache")) || {};
+    delete idx[name];
+    await ctx.kv.set("cache", idx);
   }
   return v;
 }

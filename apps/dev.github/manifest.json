@@ -3,7 +3,7 @@
   "name": { "zh": "GitHub 阅读器", "en": "Reader for GitHub", "ja": "Reader for GitHub", "ko": "Reader for GitHub" },
   "description": { "zh": "第三方 GitHub 客户端（不是 GitHub 官方的）：通知、我的仓库、我参与的 Issue 和 PR、星标，搜索任意仓库和用户，看 README、文件、提交；只读为主，能标已读、点星；用 GitHub 的设备授权登录", "en": "Third-party GitHub client (not by GitHub): notifications, your repos, issues and PRs, stars, search any repo or user; read READMEs, files and commits. Read-mostly, with starring. Device-flow sign-in" },
   "author": "Treader contributors",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],
