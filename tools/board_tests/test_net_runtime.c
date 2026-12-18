@@ -404,6 +404,26 @@ static void link_session_gating(void) {
     while (tos_net_take(&r)) tos_net_free(&r);
     vQueueDelete(s_jobs); vQueueDelete(s_done); s_jobs=s_done=NULL;
 }
+// 连着时被热点踢掉：下个请求前先断开重连；自己断开（ASSOC_LEAVE）、传文件时、本来没连着都不动。
+// Kicked by the hotspot while online: drop and join again before the next request; our own disconnect
+// (ASSOC_LEAVE), a transfer, or not being online leave it alone.
+static void link_drop(void) {
+    s_online=true; s_cell_on=false; s_hold=false; s_link_lost=false;
+    wifi_event_sta_disconnected_t own={.reason=WIFI_REASON_ASSOC_LEAVE};
+    on_event(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,&own);
+    assert(!s_link_lost);
+    wifi_event_sta_disconnected_t kicked={.reason=WIFI_REASON_BEACON_TIMEOUT};
+    on_event(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,&kicked);
+    assert(s_link_lost);
+    s_hold=true; link_check(); assert(s_link_lost && s_online);
+    s_hold=false; link_check(); assert(!s_link_lost && !s_online);
+    // 没连着时断开（连接过程中的失败）不记。/ A disconnect while not online (a failed join) is not recorded.
+    on_event(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,&kicked);
+    assert(!s_link_lost);
+    // 记下后已经被闲置关掉了：只清标记。/ Recorded, then shut by the idle timer: only the flag is cleared.
+    s_online=true; on_event(NULL,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,&kicked); s_online=false;
+    link_check(); assert(!s_link_lost && !s_online);
+}
 static void isolated_startup_and_capacity(void) {
     for (int test=1;test<=5;test++) {
         fflush(NULL);
@@ -437,6 +457,7 @@ int main(int argc,char** argv) {
     if (!strcmp(test,"all") || !strcmp(test,"release_wifi")) release_cancel(WIFI_WAIT,true);
     if (!strcmp(test,"all") || !strcmp(test,"release_app")) release_cancel(HTTP_OPEN,false);
     if (!strcmp(test,"all") || !strcmp(test,"scan_names")) scan_names();
+    if (!strcmp(test,"all") || !strcmp(test,"link_drop")) link_drop();
     if (!strcmp(test,"all")) isolated_startup_and_capacity();
     if (!strcmp(test,"capacity")) worker_capacity();
     if (!strcmp(test,"link_session")) link_session_gating();

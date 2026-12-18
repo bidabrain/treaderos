@@ -31,6 +31,7 @@
 #include "read_pico_pmu.h"
 #include "read_pico_pmu_protocol.h"
 #include "sc7a20h_lab.h"
+#include "tos_net.h"
 
 static const char* TAG = "tos_power";
 
@@ -229,6 +230,15 @@ static bool pickup_arm(sc7a20h_handle_t acc) {
 }
 
 tos_board_wake_t tos_board_light_sleep(bool pickup_wake, tos_board_internal_call_t internal_call) {
+    // 进浅睡前停下网络、关掉 Wi-Fi（同 Metalio）。以前小纸带着连接睡：睡着时射频不应答，手机热点很快把它踢掉，醒来
+    // 还以为连着，请求全失败。醒来后下一个请求会自己重新连。没关完（网络任务正卡在一个请求上）照旧睡，那个请求被叫停后
+    // 网络任务接着把 Wi-Fi 关掉。/ Park the network and turn Wi-Fi off before light sleep (as on Metalio). The Pico used
+    // to sleep still joined: asleep, the radio does not answer, a phone hotspot soon kicks the device, and on waking it
+    // still believed it was joined, so every request failed. The next request after waking joins again. If it did not
+    // finish (the network task is stuck in a request), sleep anyway; once that request is stopped the network task
+    // turns Wi-Fi off.
+    const bool parked = tos_net_suspend(2000);
+    if (!parked || !tos_net_radio_off(3000)) ESP_LOGW(TAG, "wifi did not stop before sleep");
     wait_key_idle(800);
     epd_poweroff();
     ensure_panel_off();
@@ -326,6 +336,7 @@ tos_board_wake_t tos_board_light_sleep(bool pickup_wake, tos_board_internal_call
     }
     periph_resume();
     read_pico_pmu_drain_events();
+    tos_net_resume();
     ESP_LOGI(TAG, "woke%s", lifted ? " (pickup)" : "");
     // 这里的循环至少睡一次才会退出。/ The loop above sleeps at least once before it exits.
     return lifted ? TOS_WAKE_PICKUP : TOS_WAKE_KEY;

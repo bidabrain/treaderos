@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.0
+
+- 修复小纸锁屏后马上解锁，宿主一直连不上（用手机热点时每次都会这样），要不锁屏等半分钟才恢复：小纸锁屏前会先关掉 Wi-Fi，醒来后第一次联网重新连上。
+- Wi-Fi 被热点或路由器断开后（手机热点踢掉不响应的设备、信号丢了），下一次联网会自动重新连上；以前要半分钟不联网才恢复。两块板子都是。
+- 宿主地址经 Tailscale Funnel、Cloudflare 这类中转、域名对应好几个地址时，其中一个连不上会自动换下一个，不再每次都“连接宿主超时”。
+
 ## 0.0.39
 
 - 修复附近有中文名字的 Wi-Fi（很多路由器用 GBK 编码）时，搜索 Wi-Fi 只显示“扫描失败”、一个网络都列不出来：这类名字现在转成中文显示，认不出的字显示成 �，也能正常连接。

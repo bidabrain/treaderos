@@ -96,6 +96,9 @@ static int s_tz;
 static volatile bool s_hold;      // 传文件时一直开着，不按空闲关 / Kept on for a transfer, no idle shutdown
 static volatile bool s_ap;        // 开着设备热点 / The device hotspot is on
 static volatile bool s_reconnect;   // Wi-Fi 设置换了，下个请求前先断开 / Wi-Fi settings changed; drop it before the next request
+// 连着时被对方断开了（热点踢人、信号没了），下个请求前先断开重连 / Dropped by the other side while online (a hotspot
+// kicking the device, signal gone): disconnect and join again before the next request
+static volatile bool s_link_lost;
 static char s_error[160];
 static void (*s_activity)(bool);
 // 4G（固件 0.0.38 起）：s_cell_hw 是开机后探测的结果（NVS tos/cell_hw：-1 还没测、0 没有、1 有），s_cell_mode 是这次开机
@@ -545,7 +548,14 @@ static esp_netif_t* s_ap_netif;
 static bool s_wifi_inited, s_wifi_started;
 
 static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) xEventGroupSetBits(s_bits, BIT_FAIL);
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        xEventGroupSetBits(s_bits, BIT_FAIL);
+        // 连着时断了，又不是自己断的（自己断的原因是 ASSOC_LEAVE）：以前没人管，s_online 一直是真，请求全失败，直到
+        // 闲 30 秒自动断开才恢复。/ Dropped while online and not by us (our own disconnect reports ASSOC_LEAVE): this
+        // used to go unnoticed, s_online stayed true and every request failed until the 30-second idle shutdown.
+        const wifi_event_sta_disconnected_t* d = data;
+        if (s_online && !s_cell_on && (!d || d->reason != WIFI_REASON_ASSOC_LEAVE)) s_link_lost = true;
+    }
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) xEventGroupSetBits(s_bits, BIT_IP);
 }
 
@@ -905,7 +915,18 @@ void tos_net_wifi_changed(void) { s_reconnect = true; }
 // 普通请求要联网：这次开机用 4G 就开 4G，否则连 Wi-Fi；已经连着（包括传文件时连的 Wi-Fi）就直接用。
 // Ordinary requests need the network: 4G when this boot uses it, otherwise Wi-Fi; an existing link (including Wi-Fi
 // held for a transfer) is used as it is.
+// 掉线了就先放掉：下面按没连着重新连。传文件时不动（热点或连着的 Wi-Fi 由传文件管）。/ After a drop, let go first so
+// the code below joins again. Not during a transfer (it owns the hotspot or the held Wi-Fi).
+static void link_check(void) {
+    if (!s_link_lost || s_hold) return;
+    s_link_lost = false;
+    if (!s_online || s_cell_on) return;
+    ESP_LOGW(TAG, "wifi dropped while online, joining again");
+    wifi_down();
+}
+
 static esp_err_t net_up(void) {
+    link_check();
     if (s_online) return ESP_OK;
     if (!s_cell_mode) return wifi_up();
     if (s_activity) s_activity(true);
