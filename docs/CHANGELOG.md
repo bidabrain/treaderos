@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.1
+
+- Metalio：音量键在阅读和看图时照旧翻页，其他时候调音量（放音频时调音频音量，否则调提示音低 / 中 / 高三档）。
+- Metalio：BOOT 键（侧面的 AI 键）短按回桌面，和屏幕下方的主页键一样。
+- 应用可以让设备暂时不自动锁屏（计时器、番茄钟到点能响铃），应用退出就恢复。
+
 ## 0.1.0
 
 - 修复小纸锁屏后马上解锁，宿主一直连不上（用手机热点时每次都会这样），要不锁屏等半分钟才恢复：小纸锁屏前会先关掉 Wi-Fi，醒来后第一次联网重新连上。
