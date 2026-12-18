@@ -600,6 +600,7 @@ await remote.save(r.blob, "books:三体.txt");           // 把 server.js 存的
 | `console.log` | 写到串口日志 |
 | `os.now()` | 开机以来的毫秒数（不是日期，重启归零），适合量时长；要日期、跨重启比新旧用 `Date.now()`（对时之前也不准） |
 | `os.info()` | `{version, font, ime, bt, runtime, device, firmwareUpdates}`：`version` 固件版本，`runtime` 设备支持的应用运行时版本（固件 0.0.12 起有，没有就是 1）；新增 `device` 是设备名，`firmwareUpdates=false` 表示该板尚无正式固件更新通道；`ime` 表示键盘能打拼音（0.0.26 之后的固件看内置词库，0.0.26 及以前只看卡上有没有 `ime/pinyin-v1.bin`，没插卡时会误报 `false`）；`bt` 是设备有的蓝牙能力名数组（`ble-central`、`ble-peripheral`、`hid-ble`、`hid-classic`、`audio-out`、`spp`、`hid-device`），没有蓝牙是 `[]`，0.0.26 及以前的固件没有这一项，用 `os.info().bt \|\| []` |
+| `os.keepAwake(on)` | 固件 0.1.1 起。`true` 是“我在干活，别自动锁屏”（倒计时、番茄钟要到点响铃，浅睡时发不出声），`false` 放开。只挡多久不碰就自动锁屏，用户按电源键照样锁；应用退出自动放开，不用担心忘了关。开着期间设备一直亮着，比较费电，用完就关。老固件没有这个函数，先判断：`if (os.keepAwake) os.keepAwake(true)`，不需要提升 `runtime` |
 | `os.open(id)` | 打开另一个应用 |
 | `os.sound.available()` | 能不能发声：板子有发声硬件、设置里“声音”开着。为假时其它发声调用什么也不做、返回 `false`。固件 0.0.20 起（老固件没有 `os.sound`，先判断 `os.sound &&`） |
 | `os.sound.beep(hz, ms)` | 响一声，默认 2000 Hz、120 ms，马上返回 |

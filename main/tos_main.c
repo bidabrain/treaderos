@@ -1099,7 +1099,7 @@ static void ui_run(void) {
             last_power_cfg_ms = now;
             tos_net_status(&power);
         }
-        if (down || tos_ui_xfer_active() || tos_js_busy() || tos_audio_active()) last_input_ms = now;
+        if (down || tos_ui_xfer_active() || tos_js_busy() || tos_audio_active() || tos_js_keep_awake()) last_input_ms = now;
         if (power.lock_idle > 0 && now - last_input_ms >= (int64_t)power.lock_idle * 60000) {
             ESP_LOGI(TAG, "auto-lock after %d min idle", power.lock_idle);
             lock_or_off(power.lock_mode);

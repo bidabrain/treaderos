@@ -1526,6 +1526,19 @@ static JSValue request_system(JSContext* c, tos_sys_t what) {
 static JSValue js_restart(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     return request_system(c, TOS_SYS_RESTART);
 }
+// os.keepAwake(true / false)：应用说“别自动锁屏”（倒计时、番茄钟要到点响铃）。只挡空闲自动锁屏，电源键照样锁；应用
+// 退出就清掉（tos_js_stop）。/ os.keepAwake(true / false): the app asks for no automatic lock (a countdown or Pomodoro
+// timer must ring on time). It only holds off the idle lock; the power key still locks. Cleared when the app exits
+// (tos_js_stop).
+static bool s_keep_awake;
+static JSValue js_keep_awake(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    const bool on = argc > 0 && JS_ToBool(c, argv[0]);
+    if (on != s_keep_awake) ESP_LOGI(TAG, "keep awake %s", on ? "on" : "off");
+    s_keep_awake = on;
+    return JS_UNDEFINED;
+}
+bool tos_js_keep_awake(void) { return s_keep_awake; }
+
 static JSValue js_power_off(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
     return request_system(c, TOS_SYS_POWER_OFF);
 }
@@ -4824,6 +4837,7 @@ static void install_api(void) {
     put_fn(os, "uninstall", js_uninstall, 2);
     put_fn(os, "restart", js_restart, 0);
     put_fn(os, "powerOff", js_power_off, 0);
+    put_fn(os, "keepAwake", js_keep_awake, 1);
     JSValue host = JS_NewObject(s_ctx);
     put_fn(host, "status", js_host_status, 0);
     put_fn(host, "reload", js_host_reload, 0);
@@ -5228,6 +5242,8 @@ bool tos_js_start(const tos_js_app_t* app) {
 
 void tos_js_stop(void) {
     stat_forget();
+    // 应用要的“别自动锁屏”跟着它走。/ The app's keep-awake request goes with it.
+    s_keep_awake = false;
     if (!s_rt) return;
     // 后台文件操作跟着应用停（复制到一半的删掉）。/ A file job stops with its app (a half copy is removed).
     if (F.on) {

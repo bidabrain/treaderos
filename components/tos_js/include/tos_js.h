@@ -157,6 +157,9 @@ bool tos_js_key(const char* name);
 /// 应用在等东西（联网请求没回来、后台复制删除、传文件开着）：这时不自动锁屏。/ The app is waiting on something (a
 /// network request, a background copy or delete, an open transfer): no automatic lock then.
 bool tos_js_busy(void);
+/// 应用调了 os.keepAwake(true)（应用退出就清掉）：这时也不自动锁屏。/ The app called os.keepAwake(true) (cleared when
+/// it exits): no automatic lock then either.
+bool tos_js_keep_awake(void);
 /// 退出当前应用，整块释放。/ End the current app and free everything.
 void tos_js_stop(void);
 const tos_js_app_t* tos_js_current(void);
