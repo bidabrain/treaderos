@@ -676,6 +676,43 @@ static void touch_click(bool on) {
     (void)tos_board_sound_play(&click, 1);
 }
 
+// 不在阅读、看图时按音量键：在放音频（或开着播放页）就调音频音量，一下 10；否则调提示音的三档音量，存进设置并响一声
+// 试听。播放页自己会显示新音量，其他画面弹个小提示。/ A volume key outside reading and pictures: with audio loaded (or
+// the player page open) it changes the audio volume by 10; otherwise the three-level sound volume, saved to the settings
+// with a preview beep. The player page shows the new volume itself; elsewhere a small note says it.
+static void volume_key(int step) {
+    static const char* const LEVELS[] = {N_("低"), N_("中"), N_("高")};
+    char text[48];
+    const bool player = tos_ui_player_active();
+    tos_audio_status_t au;
+    tos_audio_status(&au);
+    const bool audio = tos_audio_available() &&
+                       (player || au.state == TOS_AUDIO_LOADING || au.state == TOS_AUDIO_PLAYING ||
+                        au.state == TOS_AUDIO_PAUSED);
+    if (audio) {
+        int v = tos_audio_volume() + step * 10;
+        v = v < 0 ? 0 : v > 100 ? 100 : v;
+        tos_audio_set_volume(v);
+        snprintf(text, sizeof(text), T("音量 %d"), v);
+    } else {
+        if (!tos_board_sound_ready()) return;
+        tos_net_status_t st;
+        tos_net_status(&st);
+        int v = st.volume + step;
+        v = v < 1 ? 1 : v > 3 ? 3 : v;
+        if (v != st.volume) {
+            tos_board_sound_set_volume(v);
+            const tos_net_config_t cfg = {.lock_idle = -1, .lock_mode = -1, .volume = v};
+            if (tos_net_configure(&cfg) != ESP_OK) ESP_LOGW(TAG, "cannot save the volume");
+        }
+        // 到头了也响一声，让人知道按到了。/ Beep even at the end of the range, so the press is noticed.
+        const tos_note_t beep = {.hz = 2000, .ms = 120};
+        (void)tos_board_sound_play(&beep, 1);
+        snprintf(text, sizeof(text), "%s %s", T("音量"), T(LEVELS[v - 1]));
+    }
+    if (!player) present(tos_ui_toast(text));
+}
+
 static void boot_splash(void) {
     epd_hl_set_all_white(&s_hl);
     if (!tos_ui_draw_picture_mem(splash_png_start, (size_t)(splash_png_end - splash_png_start))) {
@@ -1194,12 +1231,20 @@ static void ui_run(void) {
         }
         if (now - last_key_poll_ms >= POWER_KEY_POLL_MS) {
             last_key_poll_ms = now;
-            // 实体翻页键（有的板子拿音量键当）只在阅读和看图时翻页。/ Physical page keys (volume keys on some boards)
-            // turn pages only while reading or viewing pictures.
+            // 实体翻页键（Metalio 拿音量键当）在阅读和看图时翻页，其他时候调音量（+1 是下一页 = 音量减）。
+            // Physical page keys (the volume keys on Metalio) turn pages while reading or viewing pictures and change
+            // the volume elsewhere (+1 is next page = volume down).
             const int page = tos_board_take_page_key();
-            if (page != 0 && tos_ui_read_active()) {
+            if (page != 0) {
                 last_input_ms = now;
-                present(tos_ui_turn(page));
+                if (tos_ui_read_active()) present(tos_ui_turn(page));
+                else volume_key(-page);
+            }
+            // 实体 Home 键（Metalio 的 BOOT 键）和边框 Home 键一样回桌面。/ A physical Home key (the BOOT key on
+            // Metalio) goes back to the launcher like the bezel Home key.
+            if (tos_board_take_home_key() && now >= ignore_key_until) {
+                last_input_ms = now;
+                to_launcher(NULL);
             }
             if (tos_board_take_power_key()) {
                 if (now < ignore_key_until) {

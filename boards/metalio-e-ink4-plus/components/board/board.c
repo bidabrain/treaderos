@@ -181,6 +181,16 @@ static metalio_keys_t s_keys;
 static bool s_keys_paused=true;
 static bool s_key_irq_ready;
 
+// BOOT 键（ESP32 的 GPIO61，官方固件拿它当 AI 键）：短按当 Home。开机时按空闲电平定极性（照官方固件），按着超过 1 秒
+// 不算短按。/ The BOOT key (ESP32 GPIO61; the vendor firmware's AI key): a short press is Home. Polarity comes from the
+// idle level at boot (as in the vendor firmware); a hold over 1 s is not a short press.
+#define PIN_BOOT_KEY GPIO_NUM_61
+#define BOOT_SHORT_MS 1000
+static bool s_boot_ready;
+static int s_boot_idle;
+static bool s_boot_candidate, s_boot_down, s_boot_click;
+static int64_t s_boot_candidate_at, s_boot_down_at;
+
 /* ---- TCA9555 ---- */
 
 static bool exp_write(uint16_t mask, uint16_t value) {
@@ -415,19 +425,47 @@ static void IRAM_ATTR exp_isr(void* arg) {
     if (woken) portYIELD_FROM_ISR();
 }
 
+// 以下三个都在 s_event_lock 里调。/ The three below are called under s_event_lock.
+static bool boot_level_pressed(void) { return s_boot_ready && gpio_get_level(PIN_BOOT_KEY) != s_boot_idle; }
+static void boot_reset(int64_t now) {
+    s_boot_candidate = s_boot_down = boot_level_pressed();
+    s_boot_candidate_at = now;
+    s_boot_click = false;
+}
+// 消抖 30 ms；松手时按下不到 1 秒就记一次短按。/ 30 ms debounce; a release within 1 s of the press is a short press.
+static void boot_sample(int64_t now) {
+    if (!s_boot_ready) return;
+    const bool pressed = boot_level_pressed();
+    if (pressed != s_boot_candidate) {
+        s_boot_candidate = pressed;
+        s_boot_candidate_at = now;
+        return;
+    }
+    if (pressed == s_boot_down || now - s_boot_candidate_at < 30) return;
+    if (pressed) s_boot_down_at = now;
+    else if (now - s_boot_down_at < BOOT_SHORT_MS) s_boot_click = true;
+    s_boot_down = pressed;
+}
+static bool boot_needs_poll(void) { return s_boot_ready && (s_boot_down || s_boot_candidate != s_boot_down); }
+
 static void key_task(void* arg) {
     (void)arg;
     bool read_ok=true;
     for (;;) {
         portENTER_CRITICAL(&s_event_lock);
         const bool irq_idle=s_key_irq_ready && gpio_get_level(PIN_EXP_INT)!=0;
-        const unsigned wait_ms=metalio_keys_wait_ms(&s_keys,read_ok,irq_idle);
+        unsigned wait_ms=metalio_keys_wait_ms(&s_keys,read_ok,irq_idle);
+        // BOOT 键按着或在消抖时也要轮询。/ Poll too while the BOOT key is held or debouncing.
+        if (!wait_ms && boot_needs_poll()) wait_ms=20;
         portEXIT_CRITICAL(&s_event_lock);
         // 空闲等中断；消抖、按住、读取失败或 IRQ 卡低时轮询。/ Poll while debouncing, held, retrying or IRQ remains low.
         xSemaphoreTake(s_key_sem,wait_ms ? pdMS_TO_TICKS(wait_ms) : portMAX_DELAY);
         xSemaphoreTake(s_key_gate, portMAX_DELAY);
         uint16_t in = 0;
         read_ok=exp_read(&in);
+        portENTER_CRITICAL(&s_event_lock);
+        if (!s_keys_paused) boot_sample(esp_timer_get_time()/1000);
+        portEXIT_CRITICAL(&s_event_lock);
         xSemaphoreGive(s_key_gate);
     }
 }
@@ -536,6 +574,22 @@ static void init_keys(void) {
     gpio_config(&io);
     gpio_install_isr_service(0);
     s_key_irq_ready=gpio_isr_handler_add(PIN_EXP_INT, exp_isr, NULL)==ESP_OK;
+    // BOOT 键：上拉输入，两个边沿都叫醒按键任务。浅睡不拿它唤醒。/ BOOT key: pulled-up input, both edges wake the key
+    // task. It does not wake the device from light sleep.
+    const gpio_config_t boot = {
+        .pin_bit_mask = 1ull << PIN_BOOT_KEY,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .intr_type = GPIO_INTR_ANYEDGE,
+    };
+    if (gpio_config(&boot) == ESP_OK) {
+        esp_rom_delay_us(50);
+        s_boot_idle = gpio_get_level(PIN_BOOT_KEY);
+        s_boot_ready = gpio_isr_handler_add(PIN_BOOT_KEY, exp_isr, NULL) == ESP_OK;
+        if (!s_boot_ready) ESP_LOGW(TAG, "BOOT key interrupt unavailable");
+        else ESP_LOGI(TAG, "BOOT key idle level %d", s_boot_idle);
+    }
+    boot_reset(esp_timer_get_time()/1000);
     uint16_t initial=0xffff;
     if (exp_read(&initial)) metalio_keys_reset(&s_keys,initial,esp_timer_get_time()/1000);
     else metalio_keys_reset_unknown(&s_keys,esp_timer_get_time()/1000);
@@ -802,6 +856,14 @@ bool tos_board_take_power_key(void) {
     return pressed;
 }
 
+bool tos_board_take_home_key(void) {
+    portENTER_CRITICAL(&s_event_lock);
+    const bool pressed=s_boot_click;
+    s_boot_click=false;
+    portEXIT_CRITICAL(&s_event_lock);
+    return pressed;
+}
+
 int tos_board_take_page_key(void) {
     portENTER_CRITICAL(&s_event_lock);
     const int page=metalio_keys_take_page(&s_keys);
@@ -869,6 +931,8 @@ static void keys_resume(void) {
     portENTER_CRITICAL(&s_event_lock);
     if (sampled) metalio_keys_reset(&s_keys,in,esp_timer_get_time()/1000);
     else metalio_keys_reset_unknown(&s_keys,esp_timer_get_time()/1000);
+    // 唤醒前后按的 BOOT 键不算。/ BOOT presses around the wake do not count.
+    boot_reset(esp_timer_get_time()/1000);
     s_keys_paused=false;
     portEXIT_CRITICAL(&s_event_lock);
     gpio_set_intr_type(PIN_EXP_INT,GPIO_INTR_NEGEDGE);

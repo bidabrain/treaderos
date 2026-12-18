@@ -121,6 +121,9 @@ bool tos_board_take_power_key(void) { return s_hw.pmu_ready && read_pico_pmu_tak
 // 小纸 Pico 没有实体翻页键。/ Read Pico has no physical page keys.
 int tos_board_take_page_key(void) { return 0; }
 
+// 也没有实体 Home 键。/ Nor a physical Home key.
+bool tos_board_take_home_key(void) { return false; }
+
 /* ---- 电源 / Power ---- */
 
 // 电量按电池静置电压查表（pico_battery.c），不用电源芯片自己算的百分比：它的表中低段偏高，3.7 V 只剩一成左右时还显示

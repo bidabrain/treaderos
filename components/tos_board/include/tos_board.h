@@ -110,10 +110,16 @@ int tos_board_key_hit(int x, int y);
 /// (cleared when read). The system asks every 200 ms.
 bool tos_board_take_power_key(void);
 
-/// 实体翻页键（比如音量键）按过一次：+1 下一页，-1 上一页，没有就 0（读走就清掉）。只在阅读和看图时用。没有这种键
-/// 的板子总是 0。/ A physical page key (such as a volume key) was pressed: +1 next page, -1 previous, 0 for none
-/// (cleared when read). Used only while reading or viewing pictures. Always 0 on boards without such keys.
+/// 实体翻页键（比如音量键）按过一次：+1 下一页，-1 上一页，没有就 0（读走就清掉）。阅读和看图时翻页，其他时候系统
+/// 拿它调音量（+1 是音量减）。没有这种键的板子总是 0。/ A physical page key (such as a volume key) was pressed: +1 next
+/// page, -1 previous, 0 for none (cleared when read). It turns pages while reading or viewing pictures; elsewhere the
+/// system uses it for the volume (+1 is volume down). Always 0 on boards without such keys.
 int tos_board_take_page_key(void);
+
+/// 实体 Home 键短按过一次就返回 true（读走就清掉），系统当 Home 用（回桌面）。没有这种键的板子总是 false。
+/// True once per short press of a physical Home key (cleared when read); the system treats it as Home (back to the
+/// launcher). Always false on boards without such a key.
+bool tos_board_take_home_key(void);
 
 /* ---- 电源 / Power ---- */
 
