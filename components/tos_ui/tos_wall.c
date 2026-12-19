@@ -44,7 +44,7 @@ bool tos_wall_last_streamed, tos_wall_skip_stream;
 #define PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 
 typedef struct {
-    char magic[4];          // "TWS1"
+    char magic[4];          // "TWS2"（2 起过了色调表 / from 2, through the tone table）
     uint32_t src_size;
     uint32_t src_mtime;
     uint16_t w, h;
@@ -139,7 +139,7 @@ static void dither_row(const uint8_t* row, int w, int16_t* cur, int16_t* next, u
     memset(next - 1, 0, ((size_t)w + 2) * sizeof(int16_t));
     memset(packed, 0, (size_t)w / 2);
     for (int x = 0; x < w; x++) {
-        int v = row[x] + cur[x] / 16;
+        int v = tui_tone(row[x]) + cur[x] / 16;
         if (v < 0) v = 0;
         if (v > 255) v = 255;
         const int q = (v * 15 + 127) / 255;
@@ -201,7 +201,7 @@ static FILE* open_cache(const char* file, const char* path, int w, int h) {
     FILE* f = fopen(file, "rb");
     if (!f) return NULL;
     wall_head_t head;
-    const bool ok = fread(&head, sizeof(head), 1, f) == 1 && !memcmp(head.magic, "TWS1", 4) &&
+    const bool ok = fread(&head, sizeof(head), 1, f) == 1 && !memcmp(head.magic, "TWS2", 4) &&
                     head.src_size == (uint32_t)st.st_size && head.src_mtime == (uint32_t)st.st_mtime &&
                     head.w == w && head.h == h && !strncmp(head.src, path, sizeof(head.src) - 1);
     if (!ok) {
@@ -233,7 +233,7 @@ static bool writer_open(writer_t* wr, const char* file, const char* path, const 
     wr->err = wr->packed ? heap_caps_calloc(2 * ((size_t)W + 2), sizeof(int16_t), PSRAM) : NULL;
     if (wr->err) {
         mkdir("/sdcard/TreaderOS", 0755);
-        wall_head_t head = {.magic = {'T', 'W', 'S', '1'}, .src_size = (uint32_t)st->st_size,
+        wall_head_t head = {.magic = {'T', 'W', 'S', '2'}, .src_size = (uint32_t)st->st_size,
                             .src_mtime = (uint32_t)st->st_mtime, .w = (uint16_t)W, .h = (uint16_t)H};
         snprintf(head.src, sizeof(head.src), "%s", path);
         char tmp[64];

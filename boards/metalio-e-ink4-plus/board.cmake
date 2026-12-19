@@ -16,6 +16,10 @@ set(BOARD_BT ble)
 # drift gray; the stock firmware and FreeInk power down after every update, so 0 here too (off right after). Unset
 # means 8000 (Read Pico, as its vendor firmware).
 set(BOARD_RAILS_IDLE_MS 0)
+# 图片压成 16 级灰度前的变暗伽马：这块屏的中间灰阶显得比小纸还浅，淡色照片几乎看不清，压得更深。不写就是 1.2（小纸）。
+# / Darkening gamma before pictures are reduced to 16 grays: this panel shows mid grays even lighter than the Read Pico
+# and pale photos nearly vanish, so press them darker. Unset means 1.2 (Read Pico).
+set(BOARD_IMAGE_GAMMA 1.6)
 # 差分刷连续多少次后升一次整屏 GC16：Metalio 官方固件是 15。不写就是 14（小纸，和小纸官方固件一样）。/ Soft updates
 # before one is promoted to a full GC16: 15 in the Metalio vendor firmware. Unset means 14 (Read Pico, as its vendor
 # firmware).

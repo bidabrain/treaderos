@@ -21,6 +21,7 @@
 
 #include "tos_ui.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -2229,7 +2230,10 @@ static tos_present_t diff(void) {
 
 /* ---- 对外 / API ---- */
 
+uint8_t g_tui_tone[256];
+
 void tos_ui_init(uint8_t* fb, int width, int height) {
+    for (int i = 0; i < 256; i++) g_tui_tone[i] = (uint8_t)(powf(i / 255.0f, (float)TUI_IMAGE_GAMMA) * 255.0f + 0.5f);
     s_fb = fb;
     s_w = width;
     s_h = height;

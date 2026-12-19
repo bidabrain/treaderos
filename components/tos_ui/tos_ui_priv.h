@@ -28,6 +28,17 @@ int tui_w(void);
 int tui_h(void);
 int tui_header_h(void);
 uint8_t* tui_fb(void);
+
+// 图片色调：照片在压成 16 级灰度之前先过这张表，按板子的伽马把中间调压深（墨水屏的中间灰阶比 LCD 浅，线性切 16 份
+// 淡色照片几乎全落在最浅几级）。只给照片用，文字、图标、界面的灰不过它。/ Picture tone: photos pass through this
+// table before they are reduced to 16 grays, darkening mid tones by the board's gamma (e-paper mid grays look lighter
+// than an LCD's, and a linear 16-way split puts almost all of a pale photo in the lightest few levels). Photos only;
+// text, icons and UI grays do not go through it.
+#ifndef TUI_IMAGE_GAMMA
+#define TUI_IMAGE_GAMMA 1.2
+#endif
+extern uint8_t g_tui_tone[256];
+static inline uint8_t tui_tone(uint8_t g) { return g_tui_tone[g]; }
 /// 正在画的页面铺了桌面背景（图块的白角不要盖上去）。/ The page being drawn has the desktop background (tiles leave
 /// their white corners off).
 bool tui_backdrop(void);

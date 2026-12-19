@@ -593,6 +593,7 @@ static int s_pw, s_ph;
 static bool s_direct;
 
 static inline void dot(uint8_t* fb, int x, int y, uint8_t v) {
+    v = tui_tone(v);
     if (!s_direct) {
         epd_draw_pixel(x, y, v, fb);
         return;
@@ -622,7 +623,7 @@ static bool put_block(void* user, unsigned x, unsigned y, unsigned w, unsigned h
         for (unsigned r = 0; r < h; r++) {
             const int sy = s_fit.y0 + (int)(y + r);
             if ((unsigned)sy >= (unsigned)s_pw) continue;
-            const uint8_t v = px[(size_t)r * stride + c];
+            const uint8_t v = tui_tone(px[(size_t)r * stride + c]);
             uint8_t* b = line + (sy >> 1);
             *b = (sy & 1) ? (uint8_t)((*b & 0x0F) | (v & 0xF0)) : (uint8_t)((*b & 0xF0) | (v >> 4));
         }
@@ -677,7 +678,7 @@ static bool draw_fit(const uint8_t* data, size_t len) {
     uint8_t* fb = tui_fb();
     for (int y = 0; y < dh; y++) {
         const uint8_t* row = px + (size_t)((int64_t)y * h / dh) * w;
-        for (int x = 0; x < dw; x++) epd_draw_pixel(x0 + x, y0 + y, row[(int64_t)x * w / dw], fb);
+        for (int x = 0; x < dw; x++) epd_draw_pixel(x0 + x, y0 + y, tui_tone(row[(int64_t)x * w / dw]), fb);
     }
     free(px);
     return true;

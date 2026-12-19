@@ -64,6 +64,11 @@ idf_build_set_property(TOS_BOARD_BT ${BOARD_BT})
 if(DEFINED BOARD_TTF_COVER_GAMMA)
     idf_build_set_property(COMPILE_DEFINITIONS "TTF_COVER_GAMMA=${BOARD_TTF_COVER_GAMMA}" APPEND)
 endif()
+# 板子自己的图片色调伽马（board.cmake 的 BOARD_IMAGE_GAMMA，见 components/tos_ui/tos_ui_priv.h）。/ The board's own
+# picture tone gamma (BOARD_IMAGE_GAMMA in board.cmake; see components/tos_ui/tos_ui_priv.h).
+if(DEFINED BOARD_IMAGE_GAMMA)
+    idf_build_set_property(COMPILE_DEFINITIONS "TUI_IMAGE_GAMMA=${BOARD_IMAGE_GAMMA}" APPEND)
+endif()
 # 板子自己的高压轨空闲保持时间（board.cmake 的 BOARD_RAILS_IDLE_MS，见 main/display.c）。/ The board's own rail idle
 # hold time (BOARD_RAILS_IDLE_MS in board.cmake; see main/display.c).
 if(DEFINED BOARD_RAILS_IDLE_MS)

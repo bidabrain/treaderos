@@ -675,7 +675,7 @@ static uint8_t* crop_fill(const uint8_t* src, int sw, int sh, int dw, int dh) {
         for (int x = 0; x < dw; x++) {
             int sx = ox + (int)((long)x * num / den);
             if (sx >= sw) sx = sw - 1;
-            nib_put(out, (size_t)y * dw + x, src[(size_t)sy * sw + sx]);
+            nib_put(out, (size_t)y * dw + x, tui_tone(src[(size_t)sy * sw + sx]));
         }
     }
     return out;
@@ -733,12 +733,17 @@ static bool thumb_key(const char* path, EpdRect r, char* out, size_t cap) {
         tos_pack_segment_size(THUMB_PACK, THUMB_SEG);
     }
     const int64_t size = st.st_size, mtime = st.st_mtime;
-    const int format = 1;   // 存法换了就加一 / Bump when the stored format changes
+    // 存法换了就加一；2 起存的是过了色调表的灰度，伽马也算进去，换了伽马旧图自然认不出来。/ Bump when the stored
+    // format changes; from 2 the stored grays have passed the tone table, and the gamma is hashed too, so a new gamma
+    // simply does not recognise old pictures.
+    const int format = 2;
+    const float gamma = (float)TUI_IMAGE_GAMMA;
     uint64_t h = 14695981039346656037ull;
     h = fnv64(h, path, strlen(path));
     h = fnv64(h, &size, sizeof(size));
     h = fnv64(h, &mtime, sizeof(mtime));
     h = fnv64(h, &format, sizeof(format));
+    h = fnv64(h, &gamma, sizeof(gamma));
     snprintf(out, cap, THUMB_PACK "#g%dx%d-%016llx", r.width, r.height, (unsigned long long)h);
     return true;
 }
