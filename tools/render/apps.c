@@ -4852,14 +4852,23 @@ int main(int argc, char** argv) {
         g_net_wifi_fails = false;
     }
 
-    // 文件管理：从卡根开始看；选择 → 复制一个文件夹 → 回到根粘贴（后台复制完）；再选中删掉（先确认）。
-    // Files: browse from the card root; select, copy a folder, paste it at the root (copied in the background), then
-    // delete it (after a confirmation).
+    // 文件管理：从卡根开始看；底栏“Wi-Fi 传文件”开当前文件夹、传原图；选择 → 勾两项复制 → 回到根粘贴（后台一项
+    // 一项复制完）；勾三项一起删掉（先确认）。
+    // Files: browse from the card root; the dock's "Wi-Fi 传文件" opens the current folder with original pictures;
+    // select, tick two items, copy, paste them at the root (copied one by one in the background); tick three items and
+    // delete them together (after a confirmation).
     {
         mkdir("/sdcard/fm", 0755);
         mkdir("/sdcard/fm/sub", 0755);
         FILE* f = fopen("/sdcard/fm/sub/b.txt", "w");
         for (int i = 0; f && i < 4000; i++) fputs("文件管理复制测试。\n", f);
+        if (f) fclose(f);
+        f = fopen("/sdcard/fm/c.txt", "w");
+        if (f) {
+            fputs("第二项", f);
+            fclose(f);
+        }
+        f = fopen("/sdcard/zz-del.txt", "w");
         if (f) fclose(f);
         put_inbox("library.files-current.tpk");
         launcher();
@@ -4868,26 +4877,47 @@ int main(int argc, char** argv) {
         check("files opens at the card root", on("library.files"));
         shot("files_root");
         tap_text("fm");
+        tap_text("Wi-Fi 传文件");
+        settle_net();
+        check("Wi-Fi upload opens the current folder", tos_ui_xfer_active() && g_xfer_n == 1 &&
+                                                         !strcmp(g_xfer_folders[0].dir, "/sdcard/fm"));
+        check("Wi-Fi upload takes many types as original pictures",
+              strstr(g_xfer_folders[0].exts, ".epub") && strstr(g_xfer_folders[0].exts, ".mp3") &&
+                  strstr(g_xfer_folders[0].exts, ".jpg") && !g_xfer_folders[0].convert);
+        xfer_stub_received("手机.mp3");
+        usleep(600 * 1000);
+        settle_net();
+        shot("files_transfer");
+        tap_xy(W / 2, H - 86);   // 停止 / Stop
+        settle_net();
+        int ux, uy;
+        check("stopping the upload returns to the folder", !tos_ui_xfer_active() && on("library.files") &&
+                                                              tos_ui_find_text("sub", &ux, &uy));
+        shot("files_after_transfer");
         tap_text("选择");
         tap_text("sub");
+        tap_text("c.txt");
         shot("files_pick");
         tap_text("复制");
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         tap_text("粘贴到这里");
-        for (int i = 0; i < 20; i++) settle_net();
+        for (int i = 0; i < 30; i++) settle_net();
         shot("files_pasted");
         struct stat a, b;
-        check("paste copies the folder with its file", stat("/sdcard/sub/b.txt", &a) == 0 &&
-                                                          stat("/sdcard/fm/sub/b.txt", &b) == 0 && a.st_size == b.st_size);
+        check("paste copies both items", stat("/sdcard/sub/b.txt", &a) == 0 && stat("/sdcard/fm/sub/b.txt", &b) == 0 &&
+                                             a.st_size == b.st_size && exists("/sdcard/c.txt"));
         tap_text("选择");
         tap_text("sub");
+        tap_text("zz-del.txt");
+        tap_text("c.txt");
         tap_text("删除");
-        check("delete asks first", exists("/sdcard/sub/b.txt"));
+        check("delete asks first", exists("/sdcard/sub/b.txt") && exists("/sdcard/zz-del.txt"));
         shot("files_delete_confirm");
         tap_text("删除");
         for (int i = 0; i < 20; i++) settle_net();
-        check("delete removes the folder and its contents", !exists("/sdcard/sub") && exists("/sdcard/fm/sub/b.txt"));
+        check("delete removes all ticked items", !exists("/sdcard/sub") && !exists("/sdcard/zz-del.txt") && !exists("/sdcard/c.txt") &&
+                                                      exists("/sdcard/fm/sub/b.txt"));
         shot("files_deleted");
         // 一个文件夹几百个文件：能打开，按自然顺序列出（第一页是 p1、p2……，不是 p1、p10、p100）。/ A folder with
         // hundreds of files opens in natural order (page one is p1, p2..., not p1, p10, p100).
@@ -4913,6 +4943,7 @@ int main(int argc, char** argv) {
             rmdir("/sdcard/fm/0many");
         }
         remove("/sdcard/fm/sub/b.txt");
+        remove("/sdcard/fm/c.txt");
         rmdir("/sdcard/fm/sub");
         rmdir("/sdcard/fm");
     }
