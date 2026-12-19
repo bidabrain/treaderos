@@ -83,9 +83,11 @@ function since(ref) {
 }
 
 // 时钟没对上时按开机时间算；开机时间比记下的还小，说明中间重启过，旧基准作废，这一次从记下的剩余（已走）时间接着走。
+// 存着的记录缺了基准（坏了）也一样处理，免得永远不到点、一直挡着自动锁屏。
 // Without a valid clock the run counts on uptime; an uptime below the recorded one means the device restarted, so the
-// old reference is void and the run carries on from the saved time left (or elapsed).
-if (run && run.running && run.start && !run.start.wallValid && os.now() < run.start.up) {
+// old reference is void and the run carries on from the saved time left (or elapsed). A saved run missing its
+// reference (corrupted) is treated the same, so it never hangs forever holding off the lock.
+if (run && run.running && (!run.start || (!run.start.wallValid && os.now() < run.start.up))) {
   run.start = markNow();
   storage.set(RUN_KEY, run);
 }
@@ -152,9 +154,23 @@ function hhmm(at) {
 // ---- 状态 ---- / State
 
 let expiredNotified = false;
-// 确认框开着（换模式、重置）：计时照走，但不重画，免得把确认框冲掉。/ A confirm dialog is open (switch mode, reset):
-// the run keeps going but the page is not redrawn, so the dialog stays.
-let inDialog = false;
+// 开着的确认框（换模式、停止），画在计时页上面；计时照走，数字在底下照常跳。返回键先关它。
+// The open confirm dialog (switch mode, stop), drawn over the timer page; the run keeps going and the number underneath
+// still steps. Back closes it first.
+let ask = null;
+
+// 问一句再做：确认框的按钮先关掉确认框再动手。/ Ask before acting: each dialog button closes the dialog first.
+function confirmThen(title, yes, fn) {
+  ask = {
+    title,
+    text: t("现在这次会停掉"),
+    buttons: [
+      { text: yes, primary: true, onTap() { ask = null; fn(); } },
+      { text: t("取消"), onTap() { ask = null; draw(); } },
+    ],
+  };
+  draw();
+}
 
 // 倒计时在跑的时候让设备别自动锁屏：浅睡时 CPU 睡着发不出声，锁了就到点不响。
 // 老固件没有这个接口，先判断再用。
@@ -272,7 +288,6 @@ function displayMs(ms, k) {
 function draw() {
   inSettings = false;
   inCustom = false;
-  inDialog = false;
   const k = kind();
   const running = !!(run && run.running);
   const finished = !!(run && run.finished);
@@ -284,19 +299,7 @@ function draw() {
     value: k === "sw" ? 1 : 0,
     onChange(i) {
       if (run) {
-        inDialog = true;
-        ui.render({
-          title: t("计时器"),
-          body: [{ type: "text", text: t("先停掉现在这次，才能换模式。") }],
-          dialog: {
-            title: t("换模式"),
-            text: t("现在这次会停掉"),
-            buttons: [
-              { text: t("换"), primary: true, onTap() { stopRun(); prefs.mode = i; savePrefs(); draw(); } },
-              { text: t("取消"), onTap() { draw(); } },
-            ],
-          },
-        });
+        confirmThen(t("换模式"), t("换"), () => { stopRun(); prefs.mode = i; savePrefs(); draw(); });
         return;
       }
       prefs.mode = i;
@@ -369,51 +372,13 @@ function draw() {
       sub: running ? t("在“设置”里可以改") : t("按继续接着走"),
     });
     body.push({ type: "button", text: running ? t("暂停") : t("继续"), onTap() { running ? pause() : resume(); } });
-    body.push({ type: "button", text: t("停止"), onTap() { stopRun(); } });
+    body.push({ type: "button", text: t("停止"), onTap() { confirmThen(t("停止"), t("停止"), stopRun); } });
   }
 
-  const dock = [];
-  // 正计时没有“到点”，不响铃，底栏也不给声音开关。/ A stopwatch has no end and never chimes, so no sound button.
-  if (k === "cd") {
-    dock.push({
-      // 底栏有图标就只画图标、不画字；这里不写图标，底栏就显示"声音 开 / 声音 关"，一眼看得懂。
-      // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text "Sound on /
-      // Sound off" in the bar, which reads at a glance.
-      text: prefs.sound ? t("声音 开") : t("声音 关"),
-      onTap() {
-        prefs.sound = !prefs.sound;
-        savePrefs();
-        if (!prefs.sound) stopChime();
-        draw();
-      },
-    });
-  }
-  dock.push({
-    // 底栏按钮有图标就只画图标、不写字；这里不写图标，底栏就显示"设置"。
-    // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text in the bar.
-    text: t("设置"),
-    onTap() { drawSettings(); },
-  });
-  dock.push({
-    // 底栏按钮有图标就只画图标、不写字；这里不写图标，底栏就显示"重置"。
-    // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text in the bar.
-    text: t("重置"),
-    onTap() {
-      inDialog = true;
-      ui.render({
-        title: t("计时器"),
-        body: [{ type: "text", text: t("要丢掉现在这次，重新开始吗？") }],
-        dialog: {
-          title: t("重置"),
-          text: t("现在这次会停掉"),
-          buttons: [
-            { text: t("重置"), primary: true, onTap() { stopRun(); draw(); } },
-            { text: t("取消"), onTap() { draw(); } },
-          ],
-        },
-      });
-    },
-  });
+  // 底栏只放操作，每个配图标（开发指南 2.4）。响铃开关在正文，停止在正文按钮里。
+  // The dock holds actions only, each with an icon (app guide 2.4). The chime switch is in the body and Stop is a body
+  // button.
+  const dock = [{ text: t("设置"), icon: "gear", onTap() { drawSettings(); } }];
 
   ui.render(
     {
@@ -421,6 +386,7 @@ function draw() {
       back: true,
       body,
       dock,
+      dialog: ask || undefined,
     },
     { text: { size: 8 } }
   );
@@ -485,7 +451,6 @@ function drawCustom() {
       title: t("自定义时长"),
       back: true,
       body,
-      dock: [{ text: t("返回"), onTap() { inCustom = false; draw(); } }],
     },
     { text: { size: 8 } }
   );
@@ -532,7 +497,6 @@ function drawSettings() {
     title: t("设置"),
     back: true,
     body,
-    dock: [{ text: t("完成"), onTap() { inSettings = false; draw(); } }],
   });
 }
 
@@ -544,13 +508,16 @@ function tick() {
   if (!run || !run.running) return;
   const ms = remainingMs();
   if (ms <= 0) {
+    // 到点就关掉开着的确认框（问的是“停不停”，已经没意义了）。/ Time is up: close any open dialog, whose question no
+    // longer applies.
+    ask = null;
     finish();
     draw();
     return;
   }
-  // 设置页、确认框开着时不重画，回到计时页时 draw() 会画出当时的数。/ With the settings page or a dialog open, do
-  // not redraw; going back to the timer page draws the current number.
-  if (inSettings || inDialog) return;
+  // 设置页开着时不重画，回到计时页时 draw() 会画出当时的数。/ With the settings page open, do not redraw; going
+  // back to the timer page draws the current number.
+  if (inSettings) return;
   const shown = displayMs(ms, kind());
   if (shown !== lastShown) {
     lastShown = shown;
@@ -560,11 +527,16 @@ function tick() {
 
 setInterval(tick, 1000);
 
-// 设置页打开时返回先回计时器页，再按一次才退出应用。/ With the settings page open, Back returns to the timer
-// first; only the second Back leaves the app.
+// 返回先关确认框、再从设置页或自定义页回计时器页，最后才退出应用。/ Back closes a dialog first, then returns from
+// the settings or custom page to the timer, and only then leaves the app.
 let inSettings = false;
 
 app.onBack(() => {
+  if (ask) {
+    ask = null;
+    draw();
+    return;
+  }
   if (inSettings) {
     inSettings = false;
     draw();
