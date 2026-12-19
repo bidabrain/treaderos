@@ -1119,6 +1119,7 @@ static void fa_stop(void) { FA.st.state = 0; FA.st.pos_ms = FA.st.dur_ms = 0; FA
 static void fa_seek(uint32_t ms) { FA.st.pos_ms = ms > FA.st.dur_ms ? FA.st.dur_ms : ms; FA.st.seq++; FA.seeks++; FA.last_seek = ms; }
 static void fa_volume(int v) { FA.st.volume = v; FA.st.seq++; }
 static void fa_status(tos_js_audio_status_t* out) { *out = FA.st; }
+static const tos_js_audio_t FAKE_AUDIO = {fa_play, fa_pause, fa_resume, fa_stop, fa_seek, fa_volume, fa_status};
 
 // 系统音频（os.audio、ui.play）：没有音频输出时什么都不做；有时 ui.play 打开播放页，点按钮走到音频接口，放完叫
 // onEnd，返回关页面、停下、交回位置；应用退出停下。/ System audio (os.audio, ui.play): nothing happens without audio
@@ -1134,9 +1135,8 @@ static void audio_api_checks(const tos_js_app_t* catalog, int count) {
     pump();
     check("ui.play opens no page without audio", !tos_ui_player_active());
     tos_js_stop();
-    static const tos_js_audio_t fake = {fa_play, fa_pause, fa_resume, fa_stop, fa_seek, fa_volume, fa_status};
     FA.st.volume = 60;
-    tos_js_set_audio(&fake);
+    tos_js_set_audio(&FAKE_AUDIO);
     probe.code =
         "if(!os.audio.available()) throw Error('no audio');"
         "let caught=false;try{os.audio.play('../x.mp3')}catch(e){caught=true}if(!caught) throw Error('bad path accepted');"
@@ -4915,6 +4915,102 @@ int main(int argc, char** argv) {
         remove("/sdcard/fm/sub/b.txt");
         rmdir("/sdcard/fm/sub");
         rmdir("/sdcard/fm");
+    }
+
+    // 音乐：没有音频输出时弹框只能退出；有时按文件夹列歌（自然顺序、只列 MP3 / WAV），点一首放、暂停、下一首，放完
+    // 列表循环接回第一首、单曲循环放同一首，退出记住放到哪，下次点一下接着放。/ Music: without audio output a dialog
+    // offers only an exit; with it folders list songs (natural order, MP3 / WAV only), a tap plays, pause and next work,
+    // the end wraps to the first song in list repeat and replays in repeat one, and leaving remembers the place for a
+    // one-tap resume.
+    {
+        mkdir("/sdcard/Music", 0755);
+        mkdir("/sdcard/Music/专辑A", 0755);
+        const char* const songs[] = {"/sdcard/Music/专辑A/10 第十首.mp3", "/sdcard/Music/专辑A/2 第二首.mp3",
+                                     "/sdcard/Music/专辑A/1 第一首.wav", "/sdcard/Music/专辑A/封面.jpg"};
+        for (int i = 0; i < 4; i++) {
+            FILE* m = fopen(songs[i], "w");
+            if (m) fclose(m);
+        }
+        // 封面：和第一首同名的小 JPEG，别的歌用默认封面。/ Cover: a small JPEG named like song one; the others get the default.
+        {
+            FILE* in = fopen("tools/render/fixtures/progressive-small.jpg", "rb");
+            FILE* out = fopen("/sdcard/Music/专辑A/1 第一首.jpg", "wb");
+            char buf[4096];
+            size_t k;
+            while (in && out && (k = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, k, out);
+            if (in) fclose(in);
+            if (out) fclose(out);
+        }
+        put_inbox("library.music-current.tpk");
+        launcher();
+        open_app("library.music");
+        check("music without audio offers only an exit", on("library.music") && find_any("退出") && !find_any("专辑A"));
+        shot("music_no_audio");
+        tap_text("退出");
+        check("music without audio exits", !on("library.music"));
+        FA.st = (tos_js_audio_status_t){.volume = 60};
+        tos_js_set_audio(&FAKE_AUDIO);
+        open_app("library.music");
+        check("music opens on the Music folder", on("library.music") && find_any("专辑A"));
+        shot("music_root");
+        tap_text("专辑A");
+        int ax, ay, bx, by;
+        check("songs list in natural order without other files",
+              tos_ui_find_text("2 第二首", &ax, &ay) && tos_ui_find_text("10 第十首", &bx, &by) && ay < by &&
+              !find_any("封面"));
+        shot("music_album");
+        const int plays = FA.plays;
+        tap_text("2 第二首");
+        check("tapping a song plays it", FA.plays == plays + 1 && strstr(FA.path, "2 第二首.mp3"));
+        settle_net();
+        shot("music_player");
+        // 播放面板是画布：按面板里的坐标点（和 app.js 的 PW、ROW2、ROW3 对得上）。/ The panel is a canvas: tap
+        // by panel coordinates (matching PW, ROW2 and ROW3 in app.js).
+        int px = 0, py = 0, pw = 0, ph = 0;
+        check("the player panel is a canvas", tos_ui_canvas_rect(&px, &py, &pw, &ph) && pw == 600);
+        tap_xy(px + 300, py + 200);   // 播放暂停 / Play-pause
+        check("pause pauses", FA.st.state == 3);
+        tap_xy(px + 300, py + 200);
+        check("play resumes", FA.st.state == 2);
+        tap_xy(px + 15 * 20 + 5, py + 30);   // 第 15 个点：一半 / Dot 15: halfway
+        check("a dot seeks there", FA.last_seek == 185000 / 2);
+        tap_xy(px + 300, py + 200);
+        tap_xy(px + 500, py + 200);   // 下一首 / Next
+        check("next plays the next song", strstr(FA.path, "10 第十首.mp3") && FA.st.state == 2);
+        FA.st.state = 4;
+        FA.st.seq++;
+        settle_net();
+        settle_net();
+        check("the end wraps to the first song", strstr(FA.path, "1 第一首.wav") != NULL);
+        tap_xy(px + 40, py + 360);   // 顺序：列表循环 → 单曲循环 / Order: repeat all to repeat one
+        const int again = FA.plays;
+        FA.st.state = 4;
+        FA.st.seq++;
+        settle_net();
+        settle_net();
+        check("repeat one replays the song", FA.plays == again + 1 && strstr(FA.path, "1 第一首.wav"));
+        tap_xy(px + 550, py + 360);   // 音量加 / Volume up
+        check("the panel turns the volume up", FA.st.volume == 70);
+        shot("music_repeat_one");
+        FA.st.pos_ms = 42000;
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("leaving the app stops the music", !on("library.music") && FA.st.state == 0);
+        open_app("library.music");
+        check("reopening offers to resume", find_any("1 第一首"));
+        shot("music_resume");
+        tap_text("1 第一首");
+        check("one tap resumes at the saved place", strstr(FA.path, "1 第一首.wav") && FA.st.pos_ms == 42000);
+        tos_js_stop();
+        tos_js_set_audio(NULL);
+        for (int i = 0; i < 4; i++) remove(songs[i]);
+        remove("/sdcard/Music/专辑A/1 第一首.jpg");
+        rmdir("/sdcard/Music/专辑A");
+        rmdir("/sdcard/Music");
     }
 
     // 渐进式 JPEG：内存够的（600×800）整张解开、只要灰度；太大的（1080×1440，电脑上按 4 MB 上限）解不开，原因里写清

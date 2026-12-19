@@ -1,0 +1,10 @@
+{
+  "id": "library.music",
+  "name": { "zh": "音乐", "en": "Music", "ja": "ミュージック", "ko": "음악" },
+  "description": { "zh": "放 TF 卡上的 MP3 / WAV：按文件夹分专辑，上一首 / 下一首、列表循环、单曲循环、随机，记住上次放到哪，Wi-Fi 传歌。要能放音频的设备（Metalio）", "en": "Play MP3 / WAV from the TF card: folders as albums, previous / next, repeat, repeat one, shuffle, resume where you left off, Wi-Fi upload. Needs a device that plays audio (Metalio)" },
+  "version": "1.1.2",
+  "icon": "assets/icon.png",
+  "runtime": 2,
+  "permissions": ["storage", "files"],
+  "memory": "1M"
+}
