@@ -421,9 +421,14 @@ static void write_icon_png(const char* path, int size) {
 }
 
 static int draw_icons(const char* dir) {
-    static const char* const names[] = {"book", "comic", "scroll", "picture", "wifi", "gear", "apps", "check", "plus",
-                                        "bubble", "heart", "tomato", "quote", "download", "app", "folder", "x",
-                                        "weread", "weibo", "xhs"};
+    // 设备上每个内置图标都要有，少一个商店里那个应用就显示成通用图标（和 tos_icons.c 的 GLYPHS 一致）。
+    // Every built-in pictogram on the device, or the store shows that app with the generic icon (matches GLYPHS in
+    // tos_icons.c).
+    static const char* const names[] = {
+        "book", "comic", "scroll", "picture", "wifi", "gear", "apps", "check", "plus", "bubble", "heart", "tomato",
+        "quote", "download", "app", "folder", "search", "refresh", "trash", "store", "list", "grid", "server",
+        "display", "lock", "info", "clock", "globe", "sound", "bluetooth", "light", "light_on", "cellular",
+        "cellular_on", "x", "weread", "weibo", "xhs"};
     const int size = 200;
     mkdir(dir, 0755);
     tos_ui_init(s_fb, W, H);
