@@ -440,7 +440,9 @@ function drawCustom() {
   const body = [
     { type: "section", text: t("自定义时长") },
     { type: "text", text: fmtHM(customMin) },
-    { type: "text", text: t("最多 23 小时 59 分，按 5 分钟一跳") },
+    // 说明用列表行（row），不跟着这一页的正文放大走，所以是正常小字。/ The note is a row, which does not follow the
+    // page's enlarged text size, so it stays a normal small line.
+    { type: "row", text: t("最多 23 小时 59 分") },
     {
       type: "stack",
       items: [
