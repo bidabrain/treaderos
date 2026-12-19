@@ -34,7 +34,8 @@
  "要丢掉现在这次，重新开始吗？": "Drop the current run and start over?",
  "{n} 毫秒": "{n} ms",
  "{n} 秒": "{n} s",
- "刷新间隔": "Refresh interval",
  "屏上的数字多久跳一次。墨水屏刷新慢、留残影，间隔越大越省电。": "How often the on-screen number steps. An e-ink screen refreshes slowly and leaves ghosts, so a longer interval saves power.",
+ "倒计时的刷新": "Countdown refresh",
+ "正计时的刷新": "Stopwatch refresh",
  "完成": "Done"
 }

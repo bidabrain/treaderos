@@ -20,11 +20,20 @@ const PRESETS = [1, 3, 5, 10, 15, 30, 60];
 const MODES = [N_("倒计时"), N_("正计时")];
 
 // 屏幕刷新间隔（毫秒），用户自己挑。墨水屏刷新慢、留残影，间隔越大越省电，但看着越"卡"。
-// 1 秒最实时，60 秒最省电。
+// 1 秒最实时，60 秒最省电。倒计时和正计时各有一个设置。
 // The screen refresh intervals (milliseconds), picked by the user. An e-ink screen is slow and leaves ghosts, so a
-// longer interval saves power but looks choppier. 1 s is the most live, 60 s the least power.
+// longer interval saves power but looks choppier. 1 s is the most live, 60 s the least power. The countdown and the
+// stopwatch each have their own setting.
 const REFRESH_STEPS = [1000, 2000, 5000, 10000, 30000, 60000];
 const DEFAULT_REFRESH = 5000;
+// 老版本只存了一个 refresh，搬到倒计时这个设置上，正计时用默认。
+// Older versions stored a single refresh; move it to the countdown setting and give the stopwatch the default.
+function refreshPref(key) {
+  if (!REFRESH_STEPS.includes(prefs[key])) {
+    prefs[key] = REFRESH_STEPS.includes(prefs.refresh) ? prefs.refresh : DEFAULT_REFRESH;
+  }
+  return prefs[key];
+}
 
 // 到点的铃声：两声短的一声长的，响三遍。/ The end-of-time chime: two short beeps and one long one, three times.
 const CHIME = [[1760, 150], [0, 80], [1760, 150], [0, 80], [2093, 300]];
@@ -34,8 +43,9 @@ if (!prefs || typeof prefs !== "object") prefs = { mode: 0, preset: 2, sound: tr
 if (prefs.mode !== 0 && prefs.mode !== 1) prefs.mode = 0;
 if (!(prefs.preset >= 0 && prefs.preset < PRESETS.length)) prefs.preset = 2;
 prefs.sound = prefs.sound !== false;
-// 刷新间隔：只认认得的档，认不得的用默认。/ The refresh interval: only known steps are kept, anything else uses the default.
-if (!REFRESH_STEPS.includes(prefs.refresh)) prefs.refresh = DEFAULT_REFRESH;
+// 刷新间隔：只认认得的档，认不得的用默认。/ The refresh intervals: only known steps are kept, anything else uses the default.
+refreshPref("cdRefresh");
+refreshPref("swRefresh");
 
 let run = storage.get(RUN_KEY, null);
 if (!run || typeof run !== "object" || (run.kind !== "cd" && run.kind !== "sw")) run = null;
@@ -223,10 +233,16 @@ function kind() {
 
 // ---- 界面 ---- / The page
 
+// 这一次用哪个刷新间隔：倒计时用倒计时的，正计时用正计时的。/ Which interval this run uses: the countdown's own, or
+// the stopwatch's.
+function refreshFor(k) {
+  return k === "sw" ? refreshPref("swRefresh") : refreshPref("cdRefresh");
+}
+
 // 显示的毫秒数：按用户定的间隔往下取整，屏上跳的间隔就等于它。
 // The displayed time: rounded down to the user's interval, so the number steps exactly that often.
-function displayMs(ms) {
-  const step = prefs.refresh || DEFAULT_REFRESH;
+function displayMs(ms, k) {
+  const step = refreshFor(k || kind());
   return Math.floor(ms / step) * step;
 }
 
@@ -303,7 +319,7 @@ function draw() {
   } else {
     const ms = remainingMs();
     body.push({ type: "section", text: k === "cd" ? t("还剩") : t("已经") });
-    body.push({ type: "text", text: fmt(displayMs(ms)) });
+    body.push({ type: "text", text: fmt(displayMs(ms, k)) });
     if (k === "cd") {
       body.push({ type: "row", text: t("总时长"), value: t("{n} 分钟", { n: presetMinutes() }) });
       body.push({
@@ -316,7 +332,7 @@ function draw() {
     // Say how often the number steps, so it does not look frozen; when paused, say how to carry on.
     body.push({
       type: "row",
-      text: running ? t("每 {n} 刷新一次", { n: stepLabel(prefs.refresh) }) : t("已暂停"),
+      text: running ? t("每 {n} 刷新一次", { n: stepLabel(refreshFor(k)) }) : t("已暂停"),
       sub: running ? t("在“设置”里可以改") : t("按继续接着走"),
     });
     body.push({ type: "button", text: running ? t("暂停") : t("继续"), onTap() { running ? pause() : resume(); } });
@@ -385,27 +401,34 @@ function stepLabel(ms) {
   return t("{n} 毫秒", { n: ms });
 }
 
-// 设置页：挑刷新间隔。倒计时和正计时共用一个间隔。
-// The settings page: pick the refresh interval. The countdown and the stopwatch share it.
-function drawSettings() {
-  inSettings = true;
-  const body = [
-    { type: "section", text: t("刷新间隔") },
-    { type: "text", text: t("屏上的数字多久跳一次。墨水屏刷新慢、留残影，间隔越大越省电。") },
-  ];
+// 设置页的一小段：一个模式的刷新间隔。/ One section of the settings page: the refresh interval for one mode.
+function settingsSection(title, key) {
+  const body = [{ type: "section", text: title }];
   for (const step of REFRESH_STEPS) {
     body.push({
       type: "row",
       text: stepLabel(step),
-      check: prefs.refresh === step,
+      check: refreshPref(key) === step,
       onTap() {
-        prefs.refresh = step;
+        prefs[key] = step;
         savePrefs();
         lastShown = -1;
         drawSettings();
       },
     });
   }
+  return body;
+}
+
+// 设置页：倒计时、正计时各挑各的刷新间隔。
+// The settings page: pick a refresh interval for the countdown and another for the stopwatch.
+function drawSettings() {
+  inSettings = true;
+  const body = [
+    { type: "text", text: t("屏上的数字多久跳一次。墨水屏刷新慢、留残影，间隔越大越省电。") },
+    ...settingsSection(t("倒计时的刷新"), "cdRefresh"),
+    ...settingsSection(t("正计时的刷新"), "swRefresh"),
+  ];
   ui.render({
     title: t("设置"),
     back: true,
@@ -426,7 +449,7 @@ function tick() {
     draw();
     return;
   }
-  const shown = displayMs(ms);
+  const shown = displayMs(ms, kind());
   if (shown !== lastShown) {
     lastShown = shown;
     draw();
