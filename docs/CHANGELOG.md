@@ -6,6 +6,10 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.3
+
+- Metalio：重新打开芯片的硬件 AES 加速（0.1.2 里为排查重启临时关掉了，测试确认硬件 AES 没有问题），HTTPS 加解密更快。
+
 ## 0.1.2
 
 - Metalio：屏幕下方三个触摸键改成和官方固件一样：左边主页、中间返回、右边下一页（原来左边是返回、中间是主页）。
