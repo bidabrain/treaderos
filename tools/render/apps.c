@@ -1924,6 +1924,18 @@ int main(int argc, char** argv) {
     tap(3);
     check("an uncaught error ends only the app", on("os.launcher"));
 
+    // 字符串遍历：for...of、展开、手动 next() 每项限步数，坏了显示“失败”。设备上同一个应用看串口 STRINGS 行。
+    // String iteration: for...of, spread and manual next(), each step-capped; a broken runtime shows "失败". On a
+    // device the same app reports on the STRINGS serial line.
+    put_inbox("demo.strings-1.0.0.tpk");
+    launcher();
+    open_app("demo.strings");
+    check("for...of over strings walks every character", on("demo.strings") && find_any("全部通过"));
+    // 卸掉，免得多一个图标影响后面桌面排列的测试。/ Uninstall so an extra icon does not upset the launcher order test.
+    launcher();
+    tos_pkg_uninstall("demo.strings", true);
+    tos_js_refresh_apps();
+
     // 管理页：点卸载先弹确认框，取消不卸，确定才卸。/ Manage page: uninstall asks first; cancel keeps the app,
     // confirm removes it.
     launcher();

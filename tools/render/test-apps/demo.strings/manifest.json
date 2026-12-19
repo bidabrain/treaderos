@@ -1,0 +1,8 @@
+{
+  "id": "demo.strings",
+  "name": { "zh": "字符串测试", "en": "Strings test" },
+  "version": "1.0.0",
+  "runtime": 1,
+  "permissions": [],
+  "memory": "1M"
+}
