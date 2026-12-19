@@ -682,12 +682,22 @@ static esp_err_t init_expander(void) {
     return metalio_power_boot_rails(&io) ? ESP_OK : ESP_FAIL;
 }
 
-static void init_touch(void) {
-    // 复位脉冲：低 10 ms，再等 300 ms 芯片起来。/ Reset pulse: low for 10 ms, then 300 ms for the chip to start.
+// 触摸芯片复位：低 10 ms 再放开，芯片要 300 ms 才起来。扩展口一好就先复位，这 300 ms 和声音、屏幕驱动的初始化
+// 一起过，init_touch 只补等没过完的部分（原来是干等 300 ms）。/ Touch chip reset: low for 10 ms, then released; the
+// chip takes 300 ms to start. The pulse goes out as soon as the expander is up so those 300 ms pass alongside the
+// sound and panel driver setup, and init_touch waits only for what is left (it used to sit through all 300 ms).
+#define TOUCH_START_MS 300
+static int64_t s_touch_released_us;
+static void touch_reset_start(void) {
     exp_write(X_TOUCH_RST, 0);
     vTaskDelay(pdMS_TO_TICKS(10));
     exp_write(X_TOUCH_RST, X_TOUCH_RST);
-    vTaskDelay(pdMS_TO_TICKS(300));
+    s_touch_released_us = esp_timer_get_time();
+}
+
+static void init_touch(void) {
+    const int64_t left_ms = TOUCH_START_MS - (esp_timer_get_time() - s_touch_released_us) / 1000;
+    if (left_ms > 0) vTaskDelay(pdMS_TO_TICKS(left_ms) + 1);
     if (ft6336u_init(s_bus, FT6336U_ADDR_DEFAULT, I2C_HZ, &s_touch) != ESP_OK) {
         s_touch = NULL;
         ESP_LOGW(TAG, "FT6336U not ready");
@@ -820,6 +830,7 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
         ESP_LOGE(TAG, "TCA9555 not found");
         return ESP_FAIL;
     }
+    touch_reset_start();
 
     // UART settling/handshake overlaps the remaining peripheral bring-up.
     // NVS/cache access uses the existing internal-stack helper. A retained or

@@ -28,3 +28,15 @@ CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=4
 # Pico; the RX aggregation window no larger. Unset before, so the default 16 took about 13 KB more.
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
 CONFIG_ESP_WIFI_RX_BA_WIN=8
+# 深睡唤醒不再校验程序：程序带着字体等资源约 10 MB，bootloader 每次开机算一遍 SHA-256 要 1.6 秒多。冷开机照旧校验；
+# 深睡醒来只认冷开机时校验过的那个分区（记在 RTC 内存里），本机只有一个程序分区、没有在线升级，不会醒来换到没校验过
+# 的程序。代价：深睡期间 flash 里的程序要是坏了，醒来不会被拦下，要等下次冷开机才报错。
+# Skip app validation on deep-sleep wake: the app with its fonts and other resources is about 10 MB, and the bootloader
+# spends over 1.6 s hashing it on every boot. Cold boots still validate; a deep wake loads only the partition validated
+# at the last cold boot (kept in RTC memory), and with one app partition and no on-device update there is no unchecked
+# app to wake into. Cost: an app corrupted in flash during deep sleep is not caught on waking, only at the next cold boot.
+CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP=y
+# 开机不做 PSRAM 读写自检（16 MB 每次开机和唤醒都要过一遍）。代价：PSRAM 真坏了开机不会马上报，只会在用到时出错。
+# No PSRAM read/write self-test at boot (all 16 MB on every boot and wake). Cost: a faulty PSRAM is not reported at boot,
+# only when the bad memory is used.
+# CONFIG_SPIRAM_MEMTEST is not set
