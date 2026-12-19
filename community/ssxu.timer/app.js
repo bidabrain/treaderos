@@ -26,6 +26,13 @@ const MODES = [N_("倒计时"), N_("正计时")];
 // stopwatch each have their own setting.
 const REFRESH_STEPS = [1000, 2000, 5000, 10000, 30000, 60000];
 const DEFAULT_REFRESH = 5000;
+
+// 自定义时长：内部只存“总分钟数”，显示成 小时:分钟。按 −5 分钟时从小时借位，
+// 所以 1:00 减 5 分钟是 0:55。最多 23 小时 59 分。
+// The custom duration: kept as a total number of minutes and shown as hours:minutes. Subtracting five minutes borrows
+// from the hours, so 1:00 minus five minutes is 0:55. The most it allows is 23 hours 59 minutes.
+const MAX_CUSTOM_MIN = 23 * 60 + 59;
+const DEFAULT_CUSTOM_MIN = 10;
 // 老版本只存了一个 refresh，搬到倒计时这个设置上，正计时用默认。
 // Older versions stored a single refresh; move it to the countdown setting and give the stopwatch the default.
 function refreshPref(key) {
@@ -46,6 +53,8 @@ prefs.sound = prefs.sound !== false;
 // 刷新间隔：只认认得的档，认不得的用默认。/ The refresh intervals: only known steps are kept, anything else uses the default.
 refreshPref("cdRefresh");
 refreshPref("swRefresh");
+// 自定义时长（分钟）：认不得的值用默认。/ The custom duration in minutes: anything unrecognised uses the default.
+if (!(prefs.customMin >= 1 && prefs.customMin <= MAX_CUSTOM_MIN)) prefs.customMin = DEFAULT_CUSTOM_MIN;
 
 let run = storage.get(RUN_KEY, null);
 if (!run || typeof run !== "object" || (run.kind !== "cd" && run.kind !== "sw")) run = null;
@@ -112,6 +121,14 @@ function fmt(ms) {
   const s = total % 60;
   if (h > 0) return h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
   return m + ":" + String(s).padStart(2, "0");
+}
+
+// 总分钟数写成 小时:分钟（小时不补零，分钟补零）。/ A total number of minutes as hours:minutes (hours are not padded,
+// minutes are).
+function fmtHM(min) {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return h + ":" + String(m).padStart(2, "0");
 }
 
 // 结束时刻：时:分。/ The moment it ends, as hour:minute.
@@ -248,6 +265,7 @@ function displayMs(ms, k) {
 
 function draw() {
   inSettings = false;
+  inCustom = false;
   const k = kind();
   const running = !!(run && run.running);
   const finished = !!(run && run.finished);
@@ -299,8 +317,8 @@ function draw() {
 
   if (finished) {
     body.push({ type: "section", text: t("时间到") });
-    body.push({ type: "text", text: t("{n} 分钟到了", { n: presetMinutes() }) });
-    body.push({ type: "button", text: t("再来一次"), primary: true, onTap() { startCountdown(presetMinutes()); } });
+    body.push({ type: "text", text: t("这次 {t} 到了", { t: fmtHM(Math.round((run.totalMs || 0) / 60000)) }) });
+    body.push({ type: "button", text: t("再来一次"), primary: true, onTap() { startCountdown(Math.round((run.totalMs || 0) / 60000)); } });
     body.push({ type: "button", text: t("关掉"), onTap() { stopRun(); } });
   } else if (!run) {    if (k === "cd") {
       // 点哪一档就立刻开始倒计时，不用再点一次“开始”。/ Tapping a duration starts the countdown right away.
@@ -312,6 +330,12 @@ function draw() {
           onTap() { prefs.preset = i; savePrefs(); startCountdown(PRESETS[i]); },
         });
       }
+      // 自定义：点进去用按钮挑 小时:分钟，不用打字。/ Custom: tap in and pick hours:minutes with buttons, no typing.
+      body.push({
+        type: "row",
+        text: t("自定义 {t}", { t: fmtHM(prefs.customMin) }),
+        onTap() { openCustom(); },
+      });
     } else {
       body.push({ type: "section", text: t("正计时") });
       body.push({ type: "button", text: t("开始"), primary: true, onTap() { startStopwatch(); } });
@@ -392,6 +416,69 @@ function draw() {
   );
 }
 
+// ---- 自定义时长页 ---- / The custom duration page
+
+// 这一页正在调的总分钟数。/ The total minutes being picked on this page.
+let customMin = DEFAULT_CUSTOM_MIN;
+// 自定义页开着（返回键先回计时器页）。/ The custom page is open (Back returns to the timer first).
+let inCustom = false;
+
+function openCustom() {
+  customMin = prefs.customMin || DEFAULT_CUSTOM_MIN;
+  drawCustom();
+}
+
+// 加/减一点：小时是 60 分钟，分钟是 5 分钟；两头都夹住，最多 23:59、最少 0。
+// Add or take away: an hour is 60 minutes, a step of five minutes; both ends are clamped, to 23:59 at most and 0 at least.
+function bump(delta) {
+  customMin = Math.min(MAX_CUSTOM_MIN, Math.max(0, customMin + delta));
+  drawCustom();
+}
+
+function drawCustom() {
+  inCustom = true;
+  const body = [
+    { type: "section", text: t("自定义时长") },
+    { type: "text", text: fmtHM(customMin) },
+    { type: "text", text: t("最多 23 小时 59 分，按 5 分钟一跳") },
+    {
+      type: "stack",
+      items: [
+        { type: "button", text: t("-1 小时"), onTap() { bump(-60); } },
+        { type: "button", text: t("+1 小时"), onTap() { bump(60); } },
+      ],
+    },
+    {
+      type: "stack",
+      items: [
+        { type: "button", text: t("-5 分钟"), onTap() { bump(-5); } },
+        { type: "button", text: t("+5 分钟"), onTap() { bump(5); } },
+      ],
+    },
+    {
+      type: "button",
+      text: t("开始计时"),
+      primary: true,
+      disabled: customMin < 1,
+      onTap() {
+        prefs.customMin = customMin;
+        savePrefs();
+        inCustom = false;
+        startCountdown(customMin);
+      },
+    },
+  ];
+  ui.render(
+    {
+      title: t("自定义时长"),
+      back: true,
+      body,
+      dock: [{ text: t("返回"), onTap() { inCustom = false; draw(); } }],
+    },
+    { text: { size: 8 } }
+  );
+}
+
 // ---- 设置页 ---- / The settings page
 
 // 刷新间隔怎么写出来。/ How the refresh interval reads.
@@ -465,6 +552,11 @@ let inSettings = false;
 app.onBack(() => {
   if (inSettings) {
     inSettings = false;
+    draw();
+    return;
+  }
+  if (inCustom) {
+    inCustom = false;
     draw();
     return;
   }
