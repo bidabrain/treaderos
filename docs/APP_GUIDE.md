@@ -536,16 +536,22 @@ fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封�
 ```js
 // 文件名：换掉卡上存不了的字符，按字节截断。/ A file name: replace what the card cannot store, cut by bytes.
 function safeName(s, maxBytes = 120) {
-  let out = "", n = 0;
-  for (const ch of String(s || "").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+|\s+$/g, "")) {
-    const b = ch.codePointAt(0) < 0x80 ? 1 : ch.codePointAt(0) < 0x800 ? 2 : ch.codePointAt(0) < 0x10000 ? 3 : 4;
+  const t = String(s || "").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+|\s+$/g, "");
+  let end = 0, n = 0;
+  // 按下标走，代理对（表情）算一个字。/ Walk by index; a surrogate pair (emoji) counts as one character.
+  for (let i = 0; i < t.length; ) {
+    const c = t.codePointAt(i), w = c > 0xffff ? 2 : 1;
+    const b = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
     if (n + b > maxBytes) break;
-    out += ch;
     n += b;
+    i += w;
+    end = i;
   }
-  return out.trim() || "untitled";
+  return t.slice(0, end).trim() || "untitled";
 }
 ```
+
+**逐字处理字符串时用下标循环，不要用 `for (const ch of 字符串)`**（展开 `[...字符串]`、`Array.from(字符串)` 也一样）。0.1.4 及以前的固件里，字符串迭代器在设备上不前进，一直返回第一个字，循环到 2 秒时限被结束（加了上限的会吃光内存）；电脑上的 QuickJS 没有这个问题，所以只在真机上出现。之后的固件修好了，但应用要能在老固件上跑，就用 `for (let i = 0; i < s.length; i++)` 配 `charCodeAt(i)` / `codePointAt(i)`。遍历数组的 `for...of` 不受影响。
 
 **应用自带的图片：`app:`（固件 0.0.11 起）**。积木里的图片（`grid` 格子、`post` 卡片的 `image`）可以直接用应用包里的文件，写成 `app:` 加包里的路径，比如 `image: "app:assets/sun.png"`。图片随 `.tpk` 一起装到卡上，不用联网、不用先复制进 `data:`，适合天气图标、固定插图这类不变的东西。
 - 只读，只给积木的图片用；`fs`、`remote.save`、`ui.read` 不认 `app:`。
