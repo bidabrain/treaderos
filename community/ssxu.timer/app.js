@@ -253,19 +253,22 @@ function draw() {
   });
 
   // 响铃开关用系统开关画法（黑轨道右白点＝开，灰框左灰点＝关），比图标好懂。
+  // 正计时没有“到点”，不响铃，所以不显示这个开关。
   // The chime switch uses the system switch drawing (black track with a white thumb is on, gray outline with a gray
-  // thumb is off), which reads better than a pictogram.
-  body.push({
-    type: "toggle",
-    text: t("到点响铃"),
-    value: prefs.sound,
-    onChange(v) {
-      prefs.sound = !!v;
-      savePrefs();
-      if (!prefs.sound) stopChime();
-      draw();
-    },
-  });
+  // thumb is off), which reads better than a pictogram. A stopwatch has no end, so it never chimes and shows no switch.
+  if (k === "cd") {
+    body.push({
+      type: "toggle",
+      text: t("到点响铃"),
+      value: prefs.sound,
+      onChange(v) {
+        prefs.sound = !!v;
+        savePrefs();
+        if (!prefs.sound) stopChime();
+        draw();
+      },
+    });
+  }
 
   if (finished) {
     body.push({ type: "section", text: t("时间到") });
@@ -284,7 +287,6 @@ function draw() {
       }
     } else {
       body.push({ type: "section", text: t("正计时") });
-      body.push({ type: "text", text: t("从现在开始往上数，随时可以停。") });
       body.push({ type: "button", text: t("开始"), primary: true, onTap() { startStopwatch(); } });
     }
   } else {
@@ -299,49 +301,59 @@ function draw() {
         value: endAt() ? hhmm(endAt()) : t("设备时间没对"),
       });
     }
-    body.push({ type: "row", text: running ? t("正在走") : t("暂停"), sub: running ? t("时间在走") : t("按继续接着走") });
+    // 说清楚数字多久跳一次，省得以为屏上不动了；暂停时给一句怎么接着走。
+    // Say how often the number steps, so it does not look frozen; when paused, say how to carry on.
+    body.push({
+      type: "row",
+      text: running ? (ms >= 60000 ? t("每 5 秒刷新一次") : t("每秒刷新一次")) : t("已暂停"),
+      sub: running ? "" : t("按继续接着走"),
+    });
     body.push({ type: "button", text: running ? t("暂停") : t("继续"), onTap() { running ? pause() : resume(); } });
     body.push({ type: "button", text: t("停止"), onTap() { stopRun(); } });
   }
+
+  const dock = [];
+  // 正计时没有“到点”，不响铃，底栏也不给声音开关。/ A stopwatch has no end and never chimes, so no sound button.
+  if (k === "cd") {
+    dock.push({
+      // 底栏有图标就只画图标、不画字；这里不写图标，底栏就显示"声音 开 / 声音 关"，一眼看得懂。
+      // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text "Sound on /
+      // Sound off" in the bar, which reads at a glance.
+      text: prefs.sound ? t("声音 开") : t("声音 关"),
+      onTap() {
+        prefs.sound = !prefs.sound;
+        savePrefs();
+        if (!prefs.sound) stopChime();
+        draw();
+      },
+    });
+  }
+  dock.push({
+    // 底栏按钮有图标就只画图标、不写字；这里不写图标，底栏就显示"重置"。
+    // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text in the bar.
+    text: t("重置"),
+    onTap() {
+      ui.render({
+        title: t("计时器"),
+        body: [{ type: "text", text: t("要丢掉现在这次，重新开始吗？") }],
+        dialog: {
+          title: t("重置"),
+          text: t("现在这次会停掉"),
+          buttons: [
+            { text: t("重置"), primary: true, onTap() { stopRun(); draw(); } },
+            { text: t("取消"), onTap() { draw(); } },
+          ],
+        },
+      });
+    },
+  });
 
   ui.render(
     {
       title: t("计时器"),
       back: true,
       body,
-      dock: [
-        {
-          // 底栏有图标就只画图标、不画字；这里不写图标，底栏就显示"声音 开 / 声音 关"，一眼看得懂。
-          // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text "Sound on /
-          // Sound off" in the bar, which reads at a glance.
-          text: prefs.sound ? t("声音 开") : t("声音 关"),
-          onTap() {
-            prefs.sound = !prefs.sound;
-            savePrefs();
-            if (!prefs.sound) stopChime();
-            draw();
-          },
-        },
-        {
-          // 底栏按钮有图标就只画图标、不画字；这里两个都不写图标，底栏就显示"声音 开 / 声音 关"和"重置"。
-          // A dock button with a pictogram shows the pictogram only; leaving both icons out puts the text in the bar.
-          text: t("重置"),
-          onTap() {
-            ui.render({
-              title: t("计时器"),
-              body: [{ type: "text", text: t("要丢掉现在这次，重新开始吗？") }],
-              dialog: {
-                title: t("重置"),
-                text: t("现在这次会停掉"),
-                buttons: [
-                  { text: t("重置"), primary: true, onTap() { stopRun(); draw(); } },
-                  { text: t("取消"), onTap() { draw(); } },
-                ],
-              },
-            });
-          },
-        },
-      ],
+      dock,
     },
     { text: { size: 8 } }
   );
