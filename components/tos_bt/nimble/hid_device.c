@@ -25,6 +25,8 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "host/ble_gap.h"
 #include "host/ble_gatt.h"
 #include "host/ble_hs.h"
@@ -113,6 +115,13 @@ static char s_error[128];
 static uint8_t s_own_type;
 static const key_t_* s_tap_key;
 static uint32_t s_tap_up_at, s_adv_retry_at;
+// 按一下的松开由自己的定时器发，不等主循环：主循环在刷屏时会卡住几百毫秒，电源键按住超过约半秒电视盒子就当成长按
+// （弹关机菜单或不理），不休眠。锁保护按键状态和发送的先后。/ A tap's release comes from its own timer, not the
+// main loop: the loop stalls for hundreds of ms while the screen refreshes, and a power key held past about half a
+// second is a long press to a TV box (a power menu or nothing), not sleep. The lock orders key state and sends.
+static esp_timer_handle_t s_tap_timer;
+static SemaphoreHandle_t s_key_lock;
+static void tap_clear(void);
 static ble_addr_t s_peer_addr;        // 连着的对方（身份地址） / The connected peer (identity address)
 // 配对新设备开放中，到什么时候。/ Pairing a new device is open, until when.
 static volatile bool s_pairing;
@@ -366,9 +375,7 @@ static int dev_gap_cb(struct ble_gap_event* e, void* arg) {
             s_connected = s_kb_sub = s_cc_sub = false;
             s_conn = BLE_HS_CONN_HANDLE_NONE;
             s_passkey = 0;
-            s_tap_key = NULL;
-            memset(s_kb, 0, sizeof(s_kb));
-            memset(s_cc, 0, sizeof(s_cc));
+            tap_clear();
             s_need_adv = s_active;
             return 0;
 
@@ -516,22 +523,68 @@ static int send(const key_t_* k, bool down) {
     return notify(s_cc_val, s_cc, sizeof(s_cc));
 }
 
+static void key_lock(void) {
+    if (s_key_lock) xSemaphoreTake(s_key_lock, portMAX_DELAY);
+}
+
+static void key_unlock(void) {
+    if (s_key_lock) xSemaphoreGive(s_key_lock);
+}
+
+// 到点松开按一下的键（定时器任务里，或定时器没建出来时主循环里）。/ Release a due tap (in the timer task, or in the
+// main loop when the timer could not be made).
+static void tap_release(void) {
+    key_lock();
+    if (s_tap_key && (int32_t)(now_ms() - s_tap_up_at) >= 0) {
+        if (s_connected) send(s_tap_key, false);
+        s_tap_key = NULL;
+    }
+    key_unlock();
+}
+
+static void tap_timer_cb(void* arg) {
+    (void)arg;
+    tap_release();
+}
+
+// 断开或关掉时：清掉按键状态，不再发。/ On disconnect or shutdown: clear the key state and send nothing more.
+static void tap_clear(void) {
+    if (s_tap_timer) esp_timer_stop(s_tap_timer);
+    key_lock();
+    s_tap_key = NULL;
+    memset(s_kb, 0, sizeof(s_kb));
+    memset(s_cc, 0, sizeof(s_cc));
+    key_unlock();
+}
+
 esp_err_t hid_device_key(const char* name, int action) {
     const key_t_* k = key_find(name);
     if (!k) return ESP_ERR_NOT_FOUND;
     if (!s_connected || (k->kb ? !s_kb_sub : !s_cc_sub)) return ESP_ERR_INVALID_STATE;
+    if (!s_key_lock) s_key_lock = xSemaphoreCreateMutex();
+    if (!s_tap_timer) {
+        const esp_timer_create_args_t args = {.callback = tap_timer_cb, .name = "bt_tap"};
+        if (esp_timer_create(&args, &s_tap_timer) != ESP_OK) s_tap_timer = NULL;
+    }
+    if (s_tap_timer) esp_timer_stop(s_tap_timer);
+    key_lock();
     // 上一次按一下还没松：先松掉。/ A tap still held: release it first.
     if (s_tap_key) {
         send(s_tap_key, false);
         s_tap_key = NULL;
     }
-    if (action == TOS_BT_KEY_UP) return send(k, false) == 0 ? ESP_OK : ESP_FAIL;
-    if (send(k, true) != 0) return ESP_FAIL;
-    if (action == TOS_BT_KEY_TAP) {
+    esp_err_t err = ESP_OK;
+    if (action == TOS_BT_KEY_UP) {
+        err = send(k, false) == 0 ? ESP_OK : ESP_FAIL;
+    } else if (send(k, true) != 0) {
+        err = ESP_FAIL;
+    } else if (action == TOS_BT_KEY_TAP) {
         s_tap_key = k;
         s_tap_up_at = now_ms() + TAP_MS;
+        if (s_tap_timer) esp_timer_start_once(s_tap_timer, (uint64_t)TAP_MS * 1000);
     }
-    return ESP_OK;
+    key_unlock();
+    return err;
 }
 
 void hid_device_tick(void) {
@@ -541,10 +594,9 @@ void hid_device_tick(void) {
         ESP_LOGI(TAG, "pairing a new device closed");
         adv_restart();
     }
-    if (s_tap_key && (int32_t)(now_ms() - s_tap_up_at) >= 0) {
-        if (s_connected) send(s_tap_key, false);
-        s_tap_key = NULL;
-    }
+    // 定时器兜底：没建出来或者晚了，主循环这里也松。/ Backstop for the timer: if it was not made or ran late, the
+    // main loop releases here too.
+    if (s_tap_key) tap_release();
     // 重新广播；失败了隔一秒再试。/ Advertise again; after a failure try once a second.
     if (s_need_adv && s_active && !s_connected && !s_advertising && (int32_t)(now_ms() - s_adv_retry_at) >= 0) {
         s_need_adv = false;
@@ -577,8 +629,6 @@ void hid_device_reset(void) {
     s_active = s_advertising = s_connected = s_kb_sub = s_cc_sub = s_need_adv = false;
     s_conn = BLE_HS_CONN_HANDLE_NONE;
     s_passkey = 0;
-    s_tap_key = NULL;
+    tap_clear();
     s_peer[0] = s_error[0] = 0;
-    memset(s_kb, 0, sizeof(s_kb));
-    memset(s_cc, 0, sizeof(s_cc));
 }

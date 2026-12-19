@@ -33,6 +33,7 @@
 #include "cx25601n.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
+#include "esp_system.h"
 #include "driver/sdmmc_host.h"
 #include "e0470_epaper_waveform.h"
 #include "epd_display.h"
@@ -312,9 +313,13 @@ static bool panel_stop(void* context) {
         vTaskDelay(pdMS_TO_TICKS(5));
     }
     ok = exp_write(X_WAKEUP, 0) && ok;
-    if (!ok || !down) ESP_LOGE(TAG, "panel power-off unconfirmed; next refresh will retry");
+    // 控制脚写成功就算关了；PWR_GOOD 没落下只记一笔（官方固件根本不等它，芯片没电时这个脚也是高）。/ Off once the
+    // control pins are written; PWR_GOOD still high is only logged (the vendor firmware never waits for it, and the
+    // pin also reads high when the chip has no power).
+    if (!ok) ESP_LOGE(TAG, "panel power-off unconfirmed; next refresh will retry");
+    else if (!down) ESP_LOGW(TAG, "panel power-off: PWR_GOOD still high");
     vTaskDelay(pdMS_TO_TICKS(100));
-    return ok && down;
+    return ok;
 }
 
 static void epd_board_poweroff(epd_ctrl_state_t* state) {
@@ -331,7 +336,10 @@ static bool epd_power_on_once(epd_ctrl_state_t* state) {
     state->ep_stv = true;
     state->ep_mode = false;
     epd_board_set_ctrl(state, &mask);
-    if (!exp_write(X_WAKEUP | X_PWRUP | X_VCOM_CTRL, X_WAKEUP)) return false;
+    if (!exp_write(X_WAKEUP | X_PWRUP | X_VCOM_CTRL, X_WAKEUP)) {
+        ESP_LOGE(TAG, "panel on: WAKEUP write failed");
+        return false;
+    }
     // 唤醒后等 50 ms 再走 I2C，和官方固件（以及 kiikoread、CrossMux）一致；原来只等 5 ms，芯片没就绪时上电顺序可能写不进。
     // 只在冷上电时花这一次（刷新之间高压保持着）。/ Wait 50 ms after WAKEUP before I2C, as the stock firmware (and
     // kiikoread, CrossMux) do; 5 ms could write the power-up sequence before the chip is ready. Paid only on a cold
@@ -341,13 +349,24 @@ static bool epd_power_on_once(epd_ctrl_state_t* state) {
         ESP_LOGE(TAG, "TPS65185 does not answer");
         return false;
     }
-    if (tps65185_set_power_up_sequence(s_tps, TPS_UPSEQ0, TPS_UPSEQ1) != ESP_OK) return false;
-    if (!exp_write(X_PWRUP | X_VCOM_CTRL, X_PWRUP | X_VCOM_CTRL)) return false;
+    esp_err_t err = tps65185_set_power_up_sequence(s_tps, TPS_UPSEQ0, TPS_UPSEQ1);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "panel on: TPS65185 power-up sequence: %s", esp_err_to_name(err));
+        return false;
+    }
+    if (!exp_write(X_PWRUP | X_VCOM_CTRL, X_PWRUP | X_VCOM_CTRL)) {
+        ESP_LOGE(TAG, "panel on: PWRUP write failed");
+        return false;
+    }
     if (!wait_power_good_pin(200)) {
         ESP_LOGE(TAG, "TPS65185 PWR_GOOD did not rise");
         return false;
     }
-    if (tps65185_set_enable(s_tps, TPS65185_ENABLE_ALL) != ESP_OK) return false;
+    err = tps65185_set_enable(s_tps, TPS65185_ENABLE_ALL);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "panel on: TPS65185 enable: %s", esp_err_to_name(err));
+        return false;
+    }
     // The UART worker only caches calibration. Adopt it at a full power-on,
     // before panel output, never in the middle of a refresh or warm resume.
     unsigned factory_vcom;
@@ -359,7 +378,11 @@ static bool epd_power_on_once(epd_ctrl_state_t* state) {
         s_vcom_mv=(int)factory_vcom;
         s_vcom_changed=true;
     }
-    if (tps65185_set_vcom_mv(s_tps, (unsigned)s_vcom_mv) != ESP_OK) return false;
+    err = tps65185_set_vcom_mv(s_tps, (unsigned)s_vcom_mv);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "panel on: TPS65185 VCOM: %s", esp_err_to_name(err));
+        return false;
+    }
     if (!wait_rails_good(200)) {
         ESP_LOGE(TAG, "TPS65185 rails not good");
         return false;
@@ -387,9 +410,69 @@ static bool panel_resume(void* context) {
 }
 static bool panel_start(void* context) { return epd_power_on_once(context); }
 static void panel_delay(void* context,unsigned ms) { (void)context;vTaskDelay(pdMS_TO_TICKS(ms)); }
+// 屏开不了电时记下现场：扩展口真实的输入、输出、方向寄存器（和程序以为的对比），屏幕电源芯片答不答、故障寄存器。
+// When the panel will not power up, record the scene: the expander's real input, output and direction registers
+// (against what the code believes), and whether the panel PMIC answers plus its fault registers.
+static void panel_diag(const char* when) {
+    fca9555_map_t m = {0};
+    esp_err_t e = ESP_ERR_INVALID_STATE;
+    if (s_exp) {
+        xSemaphoreTake(s_io_lock, portMAX_DELAY);
+        e = fca9555_read_all(s_exp, &m);
+        xSemaphoreGive(s_io_lock);
+    }
+    ESP_LOGE(TAG, "panel diag %s: expander %s in=0x%04x out=0x%04x (want 0x%04x) cfg=0x%04x (want 0x%04x)", when,
+             esp_err_to_name(e), m.input, m.output, s_out, m.config, (unsigned)X_INPUT_MASK);
+    if (!s_tps) {
+        ESP_LOGE(TAG, "panel diag %s: TPS65185 never opened", when);
+        return;
+    }
+    uint8_t rev = 0, en = 0, pg = 0, i1 = 0, i2 = 0;
+    const esp_err_t er = tps65185_revid(s_tps, &rev);
+    const esp_err_t ee = tps65185_read(s_tps, TPS65185_REG_ENABLE, &en);
+    const esp_err_t ep = tps65185_read(s_tps, TPS65185_REG_PG, &pg);
+    const esp_err_t ef = tps65185_read_faults(s_tps, &i1, &i2);
+    ESP_LOGE(TAG, "panel diag %s: TPS65185 rev %s 0x%02x enable %s 0x%02x pg %s 0x%02x int1/int2 %s 0x%02x/0x%02x", when,
+             esp_err_to_name(er), rev, esp_err_to_name(ee), en, esp_err_to_name(ep), pg, esp_err_to_name(ef), i1, i2);
+}
+
+// 恢复：复位 I2C 总线，重写扩展口方向和输出，屏幕电源芯片下次重新认。/ Recovery: reset the I2C bus, rewrite the
+// expander's directions and outputs, and have the panel PMIC probed again next time.
+static void panel_recover(void) {
+    const esp_err_t br = i2c_master_bus_reset(s_bus);
+    bool ok = false;
+    if (s_exp) {
+        xSemaphoreTake(s_io_lock, portMAX_DELAY);
+        ok = fca9555_set_output(s_exp, 0, s_out & 0xFF) == ESP_OK && fca9555_set_output(s_exp, 1, s_out >> 8) == ESP_OK &&
+             fca9555_set_config(s_exp, 0, X_INPUT_MASK & 0xFF) == ESP_OK &&
+             fca9555_set_config(s_exp, 1, X_INPUT_MASK >> 8) == ESP_OK;
+        xSemaphoreGive(s_io_lock);
+    }
+    if (s_tps) {
+        tps65185_deinit(s_tps);
+        s_tps = NULL;
+    }
+    s_panel = (metalio_panel_state_t){0};
+    ESP_LOGW(TAG, "panel recover: bus reset %s, expander rewrite %s", esp_err_to_name(br), ok ? "ok" : "failed");
+    vTaskDelay(pdMS_TO_TICKS(100));
+}
+
 static void epd_board_poweron(epd_ctrl_state_t* state) {
     const metalio_panel_io_t io={state,panel_resume,panel_start,panel_stop,panel_delay};
-    if (!metalio_panel_poweron(&s_panel,&io)) ESP_LOGE(TAG,"panel power-on failed; next refresh will retry");
+    if (metalio_panel_poweron(&s_panel,&io)) return;
+    panel_diag("first failure");
+    panel_recover();
+    if (metalio_panel_poweron(&s_panel,&io)) {
+        ESP_LOGW(TAG, "panel power-on recovered");
+        return;
+    }
+    // 恢复了还不行：屏就一直刷不了，按什么都像没反应；照官方固件重启（重启会把总线和芯片都重新初始化）。/ Still
+    // failing after recovery: the screen would stay frozen and every key would seem dead; restart as the vendor firmware
+    // does (a restart initialises the bus and the chips again).
+    panel_diag("after recovery");
+    ESP_LOGE(TAG, "panel power-on failed after recovery; restarting");
+    vTaskDelay(pdMS_TO_TICKS(200));
+    esp_restart();
 }
 
 static void epd_board_measure_vcom(epd_ctrl_state_t* state) { (void)state; }

@@ -6,6 +6,11 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.4
+
+- Metalio：修复锁屏一阵后解锁，屏幕停在锁屏画面不动（按音量键有声音，但按什么都像没反应），只能强制关机。
+- Metalio：电视遥控应用里的电源键能让电视盒子休眠了（以前松开键发得太晚，盒子当成长按）。
+
 ## 0.1.3
 
 - Metalio：重新打开芯片的硬件 AES 加速（0.1.2 里为排查重启临时关掉了，测试确认硬件 AES 没有问题），HTTPS 加解密更快。

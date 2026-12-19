@@ -35,7 +35,12 @@ esp_err_t pcf8563_init(i2c_master_bus_handle_t bus, uint8_t addr, uint32_t hz, p
     // One lifetime handle for the IDF I2C device, released on probe failure/deinit.
     pcf8563_handle_t h = calloc(1, sizeof(*h));
     if (!h) return ESP_ERR_NO_MEM;
-    const i2c_device_config_t cfg = {.dev_addr_length=I2C_ADDR_BIT_LEN_7,
+    const i2c_device_config_t cfg = {
+        // 从机拉住时钟最多等 10 ms（电量计 BQ27220 睡久了第一次应答会拉住超过 4 ms，默认等待太短会超时、把总线留在半截）。
+        // Allow a slave to stretch SCL up to 10 ms (the BQ27220 gauge can hold it over 4 ms on its first reply after a long
+        // sleep; the short default times out and can leave the bus mid-transfer).
+        .scl_wait_us = 10000,
+        .dev_addr_length=I2C_ADDR_BIT_LEN_7,
         .device_address=addr, .scl_speed_hz=hz};
     esp_err_t err = i2c_master_bus_add_device(bus, &cfg, &h->dev);
     uint8_t control;

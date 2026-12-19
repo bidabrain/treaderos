@@ -94,6 +94,10 @@ esp_err_t fca9555_init(i2c_master_bus_handle_t bus_handle, const fca9555_config_
     }
 
     i2c_device_config_t dev_cfg = {
+        // 从机拉住时钟最多等 10 ms（电量计 BQ27220 睡久了第一次应答会拉住超过 4 ms，默认等待太短会超时、把总线留在半截）。
+        // Allow a slave to stretch SCL up to 10 ms (the BQ27220 gauge can hold it over 4 ms on its first reply after a long
+        // sleep; the short default times out and can leave the bus mid-transfer).
+        .scl_wait_us = 10000,
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = config->i2c_addr ? config->i2c_addr : FCA9555_ADDR_DEFAULT,
         .scl_speed_hz = config->scl_speed_hz ? config->scl_speed_hz : FCA9555_I2C_HZ_DEFAULT,
