@@ -20,13 +20,13 @@ const PRESETS = [1, 3, 5, 10, 15, 30, 60];
 const MODES = [N_("倒计时"), N_("正计时")];
 
 // 屏幕刷新间隔（毫秒），用户自己挑。墨水屏刷新慢、留残影，间隔越大越省电，但看着越"卡"。
-// 最短 2 秒：设备上换一次数字要刷 0.7～0.9 秒，按钮按下到松手之间页面重画了，这一下就不算点到；1 秒一跳时几乎
-// 点不动按钮。60 秒最省电。倒计时和正计时各有一个设置。
+// 最短 3 秒：设备上换一次数字要刷 0.7～0.9 秒，按钮按下到松手之间页面重画了，这一下就不算点到；1 秒一跳时几乎
+// 点不动按钮，2 秒也常点不上。60 秒最省电。倒计时和正计时各有一个设置。
 // The screen refresh intervals (milliseconds), picked by the user. An e-ink screen is slow and leaves ghosts, so a
-// longer interval saves power but looks choppier. 2 s at the shortest: a digit change takes 0.7-0.9 s to refresh on the
-// device, and a redraw between pressing and releasing a button drops that tap, so at 1 s the buttons barely respond.
+// longer interval saves power but looks choppier. 3 s at the shortest: a digit change takes 0.7-0.9 s to refresh on the
+// device, and a redraw between pressing and releasing a button drops that tap, so at 1 s the buttons barely respond and at 2 s they often miss.
 // 60 s saves the most power. The countdown and the stopwatch each have their own setting.
-const REFRESH_STEPS = [2000, 5000, 10000, 30000, 60000];
+const REFRESH_STEPS = [3000, 5000, 10000, 30000, 60000];
 const DEFAULT_REFRESH = 5000;
 
 // 自定义时长：内部只存“总分钟数”，显示成 小时:分钟。按 −5 分钟时从小时借位，
@@ -38,8 +38,8 @@ const DEFAULT_CUSTOM_MIN = 10;
 // 老版本只存了一个 refresh，搬到倒计时这个设置上，正计时用默认。
 // Older versions stored a single refresh; move it to the countdown setting and give the stopwatch the default.
 function refreshPref(key) {
-  // 以前选过 1 秒的改成最短的 2 秒。/ An earlier 1 s choice becomes the shortest, 2 s.
-  if (prefs[key] === 1000) prefs[key] = REFRESH_STEPS[0];
+  // 以前选过 1 秒、2 秒的改成最短的 3 秒。/ An earlier 1 s or 2 s choice becomes the shortest, 3 s.
+  if (prefs[key] === 1000 || prefs[key] === 2000) prefs[key] = REFRESH_STEPS[0];
   if (!REFRESH_STEPS.includes(prefs[key])) {
     prefs[key] = REFRESH_STEPS.includes(prefs.refresh) ? prefs.refresh : DEFAULT_REFRESH;
   }
