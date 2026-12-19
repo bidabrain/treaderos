@@ -1,0 +1,380 @@
+// SPDX-FileCopyrightText: 2026 Treader contributors
+// SPDX-License-Identifier: Apache-2.0
+// 计时器：倒计时 + 正计时。常用时长一键开始，到点用蜂鸣器响铃，声音开关和上次的选择记在 storage 里。
+// 浅睡时 CPU 睡着发不出声，所以到点的铃声在醒来（或者下次打开应用）时补响一次。
+// Timer: countdown plus stopwatch. Start from the usual durations, chime at the end (buzzer), and the sound switch
+// and the last choices are kept in storage. In light sleep the CPU is asleep and cannot buzz, so the chime is played
+// when the device wakes up (or when the app is opened again).
+
+// 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
+// Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
+// firmware 0.0.28; older firmware shows the Chinese as is).
+const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
+const N_ = (s) => s;
+
+const PREFS_KEY = "prefs";
+const RUN_KEY = "run";
+
+// 倒计时的常用时长（分钟）。/ The usual countdown durations, in minutes.
+const PRESETS = [1, 3, 5, 10, 15, 30, 60];
+const MODES = [N_("倒计时"), N_("正计时")];
+
+// 到点的铃声：两声短的一声长的，响三遍。/ The end-of-time chime: two short beeps and one long one, three times.
+const CHIME = [[1760, 150], [0, 80], [1760, 150], [0, 80], [2093, 300]];
+
+let prefs = storage.get(PREFS_KEY, null);
+if (!prefs || typeof prefs !== "object") prefs = { mode: 0, preset: 2, sound: true };
+if (prefs.mode !== 0 && prefs.mode !== 1) prefs.mode = 0;
+if (!(prefs.preset >= 0 && prefs.preset < PRESETS.length)) prefs.preset = 2;
+prefs.sound = prefs.sound !== false;
+
+let run = storage.get(RUN_KEY, null);
+if (!run || typeof run !== "object" || (run.kind !== "cd" && run.kind !== "sw")) run = null;
+
+// 设备时钟：没对上时（从没对过时 os.time.get().valid 是假）只能用本次开机的运行时间算，开机时间归零，
+// 所以深睡关机以后再开，倒计时从头开始；浅睡不重启，浅睡期间到点照样准。
+// The device clock: without a valid time (os.time.get().valid is false) only the uptime clock can be used, and the
+// uptime restarts at zero, so a deep-sleep power cycle starts the countdown over; light sleep does not reboot, so
+// a countdown that runs out during light sleep is still exact.
+function clockValid() {
+  return os.time && os.time.get ? os.time.get().valid !== false : Date.now() > 1700000000000;
+}
+
+// 这次计时开始时记下的基准：墙钟（设备时间对上时用）和开机时间（没对上时用）。
+// The references this run started from: the wall clock (when the device time is set) and the uptime (when it is not).
+function markNow() {
+  const valid = clockValid();
+  return { wall: Date.now(), up: os.now(), wallValid: valid };
+}
+
+// 从基准算起过了多少毫秒。/ Milliseconds since the reference was taken.
+function since(ref) {
+  if (!ref) return 0;
+  const ms = ref.wallValid ? Date.now() - ref.wall : os.now() - ref.up;  return ms > 0 ? ms : 0;
+}
+
+function savePrefs() {
+  storage.set(PREFS_KEY, prefs);
+}
+
+function saveRun() {
+  storage.set(RUN_KEY, run || null);
+}
+
+function presetMinutes() {
+  return PRESETS[prefs.preset];
+}
+
+// 倒计时还剩多少毫秒；正计时已经走了多少毫秒。/ Milliseconds left on the countdown; milliseconds elapsed on the stopwatch.
+function remainingMs() {
+  if (!run) return 0;
+  if (run.kind === "cd") {
+    if (!run.running) return Math.max(0, run.left || 0);
+    return Math.max(0, (run.left || 0) - since(run.start));
+  }
+  let ms = run.accumMs || 0;
+  if (run.running) ms += since(run.start);
+  return ms;
+}
+
+// 这一次结束的时刻（墙钟毫秒）；设备时间没对上时给 0。/ The moment this run ends, in wall-clock milliseconds; 0 when
+// the device time is not set.
+function endAt() {
+  if (!run || run.kind !== "cd") return 0;
+  if (!clockValid()) return 0;
+  return Date.now() + remainingMs();
+}
+
+function fmt(ms) {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return h + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+  return m + ":" + String(s).padStart(2, "0");
+}
+
+// 结束时刻：时:分。/ The moment it ends, as hour:minute.
+function hhmm(at) {
+  if (!at) return "";
+  const d = new Date(at);
+  if (isNaN(d.getTime())) return "";
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+
+// ---- 状态 ---- / State
+
+let expiredNotified = false;
+
+// 倒计时在跑的时候让设备别自动锁屏：浅睡时 CPU 睡着发不出声，锁了就到点不响。
+// 老固件没有这个接口，先判断再用。
+// While a countdown runs, keep the device from locking automatically: in light sleep the CPU is asleep and cannot buzz,
+// so a locked device would not ring on time. Older firmware lacks the call, so check for it first.
+function setKeepAwake(on) {
+  if (!os.keepAwake) return;
+  os.keepAwake(!!on);
+}
+
+function chime() {
+  if (!prefs.sound) return;
+  if (!os.sound || !os.sound.available()) return;
+  const notes = [];
+  for (let i = 0; i < 3; i++) notes.push(...CHIME);
+  os.sound.play(notes);
+}
+
+function stopChime() {
+  if (os.sound && os.sound.stop) os.sound.stop();
+}
+
+function startCountdown(minutes) {
+  const ms = minutes * 60000;
+  run = { kind: "cd", running: true, totalMs: ms, left: ms, start: markNow(), fired: false, finished: false };
+  expiredNotified = false;
+  saveRun();
+  setKeepAwake(true);
+  draw();
+}
+
+function startStopwatch() {
+  run = { kind: "sw", running: true, accumMs: 0, start: markNow(), fired: false, finished: false };
+  expiredNotified = false;
+  saveRun();
+  setKeepAwake(true);
+  draw();
+}
+
+function pause() {
+  if (!run || !run.running) return;
+  if (run.kind === "cd") {
+    run.left = remainingMs();
+  } else {
+    run.accumMs = remainingMs();
+  }
+  run.running = false;
+  run.start = null;
+  saveRun();
+  setKeepAwake(false);
+  draw();
+}
+
+function resume() {
+  if (!run || run.running) return;
+  run.start = markNow();
+  run.running = true;
+  saveRun();
+  setKeepAwake(true);
+  draw();
+}
+
+function stopRun() {
+  stopChime();
+  run = null;
+  expiredNotified = false;
+  saveRun();
+  setKeepAwake(false);
+  draw();
+}
+
+// 到点：停住、记下响过了，避免重复响。/ Time is up: stop, and remember the chime so it does not repeat.
+function finish() {
+  if (!run) return;
+  run.running = false;
+  run.left = 0;
+  run.finished = true;
+  run.fired = true;
+  saveRun();
+  setKeepAwake(false);
+  if (!expiredNotified) {
+    expiredNotified = true;
+    chime();
+  }
+}
+
+// 醒来（或者重新打开应用）时看看是不是早就到点了：补响一次。/ After a wake (or a fresh open) check whether the time
+// was already up while the device was asleep, and chime once for it.
+function checkExpired() {
+  if (!run || run.kind !== "cd") return;
+  if (run.running && remainingMs() <= 0) {
+    finish();
+  } else if (run.finished && !run.fired) {
+    run.fired = true;
+    saveRun();
+    if (!expiredNotified) {
+      expiredNotified = true;
+      chime();
+    }
+  }
+}
+
+function kind() {
+  return run ? run.kind : (prefs.mode === 1 ? "sw" : "cd");
+}
+
+// ---- 界面 ---- / The page
+
+// 显示的毫秒数：剩一分钟以上时按 5 秒一跳（少刷墨水屏），剩不到一分钟时每秒都跳。
+// The displayed time: above a minute it steps by five (fewer e-ink refreshes), below a minute every second.
+function displayMs(ms) {
+  if (ms >= 60000) return Math.floor(ms / 5000) * 5000;
+  return Math.floor(ms / 1000) * 1000;
+}
+
+function draw() {
+  const k = kind();
+  const running = !!(run && run.running);
+  const finished = !!(run && run.finished);
+  const body = [];
+
+  body.push({
+    type: "tabs",
+    items: MODES.map((x) => t(x)),
+    value: k === "sw" ? 1 : 0,
+    onChange(i) {
+      if (run) {
+        ui.render({
+          title: t("计时器"),
+          body: [{ type: "text", text: t("先停掉现在这次，才能换模式。") }],
+          dialog: {
+            title: t("换模式"),
+            text: t("现在这次会停掉"),
+            buttons: [
+              { text: t("换"), primary: true, onTap() { stopRun(); prefs.mode = i; savePrefs(); draw(); } },
+              { text: t("取消"), onTap() { draw(); } },
+            ],
+          },
+        });
+        return;
+      }
+      prefs.mode = i;
+      savePrefs();
+      draw();
+    },
+  });
+
+  // 响铃开关用系统开关画法（黑轨道右白点＝开，灰框左灰点＝关），比图标好懂。
+  // The chime switch uses the system switch drawing (black track with a white thumb is on, gray outline with a gray
+  // thumb is off), which reads better than a pictogram.
+  body.push({
+    type: "toggle",
+    text: t("到点响铃"),
+    value: prefs.sound,
+    onChange(v) {
+      prefs.sound = !!v;
+      savePrefs();
+      if (!prefs.sound) stopChime();
+      draw();
+    },
+  });
+
+  if (finished) {
+    body.push({ type: "section", text: t("时间到") });
+    body.push({ type: "text", text: t("{n} 分钟到了", { n: presetMinutes() }) });
+    body.push({ type: "button", text: t("再来一次"), primary: true, onTap() { startCountdown(presetMinutes()); } });
+    body.push({ type: "button", text: t("关掉"), onTap() { stopRun(); } });
+  } else if (!run) {    if (k === "cd") {
+      // 点哪一档就立刻开始倒计时，不用再点一次“开始”。/ Tapping a duration starts the countdown right away.
+      body.push({ type: "section", text: t("选一个时长就开始") });
+      for (let i = 0; i < PRESETS.length; i++) {
+        body.push({
+          type: "row",
+          text: t("{n} 分钟", { n: PRESETS[i] }),
+          onTap() { prefs.preset = i; savePrefs(); startCountdown(PRESETS[i]); },
+        });
+      }
+    } else {
+      body.push({ type: "section", text: t("正计时") });
+      body.push({ type: "text", text: t("从现在开始往上数，随时可以停。") });
+      body.push({ type: "button", text: t("开始"), primary: true, onTap() { startStopwatch(); } });
+    }
+  } else {
+    const ms = remainingMs();
+    body.push({ type: "section", text: k === "cd" ? t("还剩") : t("已经") });
+    body.push({ type: "text", text: fmt(displayMs(ms)) });
+    if (k === "cd") {
+      body.push({ type: "row", text: t("总时长"), value: t("{n} 分钟", { n: presetMinutes() }) });
+      body.push({
+        type: "row",
+        text: t("结束时刻"),
+        value: endAt() ? hhmm(endAt()) : t("设备时间没对"),
+      });
+    }
+    body.push({ type: "row", text: running ? t("正在走") : t("暂停"), sub: running ? t("时间在走") : t("按继续接着走") });
+    body.push({ type: "button", text: running ? t("暂停") : t("继续"), onTap() { running ? pause() : resume(); } });
+    body.push({ type: "button", text: t("停止"), onTap() { stopRun(); } });
+  }
+
+  ui.render(
+    {
+      title: t("计时器"),
+      back: true,
+      body,
+      dock: [
+        {
+          // 底栏有图标就只画图标、不画字；这里不写图标，底栏就显示"声音 开 / 声音 关"，一眼看得懂。
+          // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text "Sound on /
+          // Sound off" in the bar, which reads at a glance.
+          text: prefs.sound ? t("声音 开") : t("声音 关"),
+          onTap() {
+            prefs.sound = !prefs.sound;
+            savePrefs();
+            if (!prefs.sound) stopChime();
+            draw();
+          },
+        },
+        {
+          // 底栏按钮有图标就只画图标、不画字；这里两个都不写图标，底栏就显示"声音 开 / 声音 关"和"重置"。
+          // A dock button with a pictogram shows the pictogram only; leaving both icons out puts the text in the bar.
+          text: t("重置"),
+          onTap() {
+            ui.render({
+              title: t("计时器"),
+              body: [{ type: "text", text: t("要丢掉现在这次，重新开始吗？") }],
+              dialog: {
+                title: t("重置"),
+                text: t("现在这次会停掉"),
+                buttons: [
+                  { text: t("重置"), primary: true, onTap() { stopRun(); draw(); } },
+                  { text: t("取消"), onTap() { draw(); } },
+                ],
+              },
+            });
+          },
+        },
+      ],
+    },
+    { text: { size: 8 } }
+  );
+}
+
+// ---- 每秒走一次 ---- / Tick once a second
+
+let lastShown = -1;
+
+function tick() {
+  if (!run || !run.running) return;
+  const ms = remainingMs();
+  if (ms <= 0) {
+    finish();
+    draw();
+    return;
+  }
+  const shown = displayMs(ms);
+  if (shown !== lastShown) {
+    lastShown = shown;
+    draw();
+  }
+}
+
+setInterval(tick, 1000);
+
+app.onBack(() => {
+  app.exit();
+});
+
+// 重新打开应用：上次的计时还在跑就接着挡自动锁屏；已经到点、停了或者暂停了就不用挡。
+// Opening the app again: if the last run is still going, keep holding off the lock; if it is up, stopped or paused,
+// there is nothing to hold off.
+checkExpired();
+if (run && run.running) setKeepAwake(true);
+draw();

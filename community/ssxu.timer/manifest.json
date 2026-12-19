@@ -1,0 +1,14 @@
+{
+  "id": "ssxu.timer",
+  "name": { "zh": "计时器", "en": "Timer", "ja": "タイマー", "ko": "타이머" },
+  "description": {
+    "zh": "倒计时和正计时：常用时长一键开始，到点可以响铃，声音开关和上次的选择都记着",
+    "en": "Countdown and stopwatch: start from the usual durations, chime at the end, and the sound switch and your last choices are remembered"
+  },
+  "author": "ssxu",
+  "version": "1.1.0",
+  "icon": "clock",
+  "runtime": 1,
+  "permissions": ["storage"],
+  "memory": "1M"
+}
