@@ -401,3 +401,184 @@ export async function updates(ctx, { books } = {}) {
   await Promise.all([worker(), worker(), worker()]);
   return { running: !!root.running && !Object.keys(totals).length, totals, unknown };
 }
+
+/* ---- 听书 / Listening ---- */
+
+// 有声书靠下载器自带的 Edge TTS（下载器 2.x，配置项 enable_audiobook）：建一个只下第 n 章的任务（range_start =
+// range_end = n），下载器把这一章念成 `{书名}_audio/0001-章名.mp3`（序号从这段的第一章数起，所以总是 0001；24 kHz
+// 单声道 MP3）。朗读开关只在建任务那一刻打开：下载器建任务时复制一份配置给任务，建完马上改回原样，番茄书库平时下书
+// 不会多出音频。音色、语速是这个应用的设置。文件夹里会有很多 0001 开头的，按章名认；认不出就取这次任务后改过的那个。
+// 找到的路径记在 kv 的 audio:<书号> 里给 listenFile 用。
+// Audiobooks come from the downloader's own Edge TTS (downloader 2.x, the enable_audiobook option): a job for chapter
+// n only (range_start = range_end = n), which reads it into `{title}_audio/0001-<chapter>.mp3` (numbered from the
+// range's first chapter, so always 0001; 24 kHz mono MP3). Reading is switched on only while the job is created: the
+// downloader copies its config into the job then, so it is put back right after and ordinary downloads get no audio.
+// Voice and rate are this app's settings. The folder fills with files starting 0001, told apart by chapter title, or
+// failing that the one modified after this job started. The path found is kept in kv audio:<book id> for listenFile.
+
+const sameTitle = (a, b) => String(a).replace(/[^\p{L}\p{N}]/gu, "") === String(b).replace(/[^\p{L}\p{N}]/gu, "");
+
+async function library(ctx, query) {
+  const deadline = Date.now() + SCAN_WAIT_MS;
+  for (let attempt = 0; ; attempt++) {
+    if (attempt) await sleep(POLL_MS);
+    const root = await api(ctx, "GET", `/api/library?${query}&start=${attempt ? "false" : "true"}`);
+    if (!root.running) return root.items || [];
+    if (Date.now() > deadline) throw fail("下载器扫描书库太久了，稍后再试");
+  }
+}
+
+// 书的音频文件夹（在下载器书库的最上层，或者书名文件夹里）的相对路径，没有是 null。/ The book's audio folder (at the
+// top of the downloader's library or inside a title folder), relative; null when there is none.
+async function audioFolder(ctx, title) {
+  const items = await library(ctx, "name=" + encodeURIComponent(title));
+  const dirs = items.filter((it) => it.kind === "dir");
+  const top = dirs.find((it) => /_audio$/.test(it.name));
+  if (top) return top.rel_path;
+  for (const d of dirs.slice(0, 3)) {
+    const inner = await library(ctx, "path=" + encodeURIComponent(d.rel_path));
+    const a = inner.find((it) => it.kind === "dir" && /_audio$/.test(it.name));
+    if (a) return a.rel_path;
+  }
+  return null;
+}
+
+// 书的章节目录（番茄网页的目录接口，不用登录），按番茄的章序。宿主缓存 6 小时。给设备的是一整串、一行一个章名
+// （{text, count}）：上千个小字符串在设备的 JS 内存里太占地方。/ The book's chapter list (Tomato's web directory, no
+// sign-in), in Tomato's order, cached on the host for 6 hours. The device gets one string with a title per line
+// ({text, count}): thousands of small strings take too much of the device's JS memory.
+export async function listenToc(ctx, { bookId } = {}) {
+  bookId = String(bookId || "");
+  if (!/^\d{1,32}$/.test(bookId)) throw fail("书号不对");
+  const cache = (await ctx.kv.get("tocs")) || {};
+  const hit = cache[bookId];
+  const out = (titles) => ({ text: titles.join("\n"), count: titles.length });
+  if (hit && Date.now() - hit.at < STORE_TTL) return out(hit.titles);
+  let root;
+  try {
+    const r = await ctx.fetch("https://fanqienovel.com/api/reader/directory/detail?bookId=" + bookId);
+    if (!r.ok) throw new Error("返回 " + r.status);
+    root = await r.json();
+  } catch (e) {
+    throw fail("番茄目录取不到：" + e.message);
+  }
+  const vols = (root && root.data && root.data.chapterListWithVolume) || [];
+  const titles = [];
+  for (const v of vols) for (const ch of v || []) titles.push(String(ch.title || "").replace(/[\r\n]+/g, " ").slice(0, 80));
+  if (!titles.length) throw fail("番茄没给这本书的目录" + (root && root.message ? "：" + root.message : ""));
+  cache[bookId] = { at: Date.now(), titles };
+  // 最多留 10 本。/ Keep at most 10 books.
+  for (const k of Object.keys(cache).sort((a, b) => cache[b].at - cache[a].at).slice(10)) delete cache[k];
+  await ctx.kv.set("tocs", cache);
+  return out(titles);
+}
+
+// 开始生成第 ch 章的语音：{job}。/ Start reading chapter ch aloud: {job}.
+export async function listenPrepare(ctx, { bookId, title, ch, chTitle } = {}) {
+  bookId = String(bookId || "");
+  if (!/^\d{1,32}$/.test(bookId)) throw fail("书号不对");
+  ch = Math.floor(Number(ch));
+  if (!(ch >= 1)) throw fail("章号不对");
+  await seedTxt(ctx);
+  const cfg = await api(ctx, "GET", "/api/config/full");
+  if (!cfg || typeof cfg !== "object" || !("enable_audiobook" in cfg)) {
+    throw fail("这个番茄下载器不能生成有声书：要 2.x 里带 Edge TTS 的版本");
+  }
+  const KEYS = ["enable_audiobook", "audiobook_voice", "audiobook_rate", "audiobook_format"];
+  const old = {};
+  for (const k of KEYS) old[k] = cfg[k];
+  const s = ctx.settings() || {};
+  const voice = String(s.voice || "").trim();
+  const rate = String(s.rate || "").trim();
+  Object.assign(cfg, { enable_audiobook: true, audiobook_format: "mp3" });
+  if (/^[A-Za-z]{2,3}-[A-Za-z]{2,4}-\w+$/.test(voice)) cfg.audiobook_voice = voice;
+  if (/^[+-]?\d{1,3}%$/.test(rate)) cfg.audiobook_rate = /^[+-]/.test(rate) ? rate : "+" + rate;
+  await api(ctx, "POST", "/api/config/full", cfg);
+  let r;
+  try {
+    r = await api(ctx, "POST", "/api/jobs", { book_id: bookId, range_start: ch, range_end: ch });
+  } finally {
+    // 改回原样（重新取一份，别把这期间别人改的覆盖掉）。/ Put it back (on a fresh copy, keeping other changes).
+    try {
+      const now = await api(ctx, "GET", "/api/config/full");
+      await api(ctx, "POST", "/api/config/full", Object.assign(now, old));
+    } catch (e) {
+      ctx.warn("改不回番茄下载器的朗读设置：" + e.message);
+    }
+  }
+  if (typeof r.id !== "number") throw fail("番茄下载器没有给任务号");
+  const jobs = (await ctx.kv.get("listenJobs")) || {};
+  for (const k of Object.keys(jobs)) if (Date.now() - jobs[k].at > 6 * 3600 * 1000) delete jobs[k];
+  jobs[r.id] = { bookId, title: String(title || "").slice(0, 120), ch, chTitle: String(chTitle || "").slice(0, 80), at: Date.now() };
+  await ctx.kv.set("listenJobs", jobs);
+  return { job: r.id };
+}
+
+// 查生成进度；完成了找到这一章的 MP3，记下路径。/ Check progress; when done, find the chapter's MP3 and note its path.
+export async function listenStatus(ctx, { job } = {}) {
+  job = Number(job);
+  const jobs = (await ctx.kv.get("listenJobs")) || {};
+  const info = jobs[job];
+  if (!info) throw fail("找不到这个生成任务，重新点一次");
+  const root = await api(ctx, "GET", "/api/jobs?id=" + job);
+  const item = (root.items || [])[0];
+  if (!item) throw fail("生成任务不见了");
+  if (item.format_options != null) await api(ctx, "POST", `/api/jobs/${job}/format`, { value: "txt" });
+  if (item.book_name_options != null) await api(ctx, "POST", `/api/jobs/${job}/book_name`, { value: null });
+  const p = item.progress || {};
+  if (item.state === "failed") return { state: "failed", message: String(item.message || item.error || "").slice(0, 120) };
+  if (item.state !== "done") {
+    return {
+      state: item.state || "queued",
+      saved: Number(p.saved_chapters ?? p.chapter_saved ?? 0) || 0,
+      audio: Number(p.audiobook_generated || 0) + Number(p.audiobook_skipped || 0),
+    };
+  }
+  const title = String(item.title || info.title || "");
+  const folder = await audioFolder(ctx, title);
+  const files = folder ? (await library(ctx, "path=" + encodeURIComponent(folder))).filter((it) => it.kind === "file" && /^0*1-.*\.mp3$/i.test(it.name)) : [];
+  let f = info.chTitle ? files.find((it) => sameTitle(it.name.replace(/^\d+-/, "").replace(/\.mp3$/i, ""), info.chTitle)) : null;
+  if (!f) {
+    const fresh = files.filter((it) => (it.modified_ms || 0) >= info.at - 5000).sort((a, b) => (b.modified_ms || 0) - (a.modified_ms || 0));
+    f = fresh[0];
+  }
+  delete jobs[job];
+  await ctx.kv.set("listenJobs", jobs);
+  if (!f) {
+    const why = Number(p.audiobook_failed || 0) ? "朗读失败（下载器连不上微软的朗读服务？看下载器的日志）" : "下载器没生成这一章的语音（看下载器的日志）";
+    return { state: "failed", message: why };
+  }
+  const map = (await ctx.kv.get("audio:" + info.bookId)) || {};
+  map[info.ch] = { rel: f.rel_path, at: Date.now() };
+  // 只留最近 20 章的记录。/ Keep records for the latest 20 chapters.
+  for (const k of Object.keys(map).sort((a, b) => map[b].at - map[a].at).slice(20)) delete map[k];
+  await ctx.kv.set("audio:" + info.bookId, map);
+  return { state: "done" };
+}
+
+// 一章的 MP3 存成 blob 给设备下载（设备存好调 listenDone 删，没来调的一小时后过期）。/ One chapter's MP3 as a blob
+// for the device (removed by listenDone once saved, or expiring after an hour).
+export async function listenFile(ctx, { bookId, ch } = {}) {
+  bookId = String(bookId || "");
+  const map = (await ctx.kv.get("audio:" + bookId)) || {};
+  const f = map[Math.floor(Number(ch))];
+  if (!f) throw fail("下载器那边找不到第 " + ch + " 章的语音，重新生成一次");
+  const path = "/download/" + f.rel.split("/").map(encodeURIComponent).join("/");
+  const data = Buffer.from(await (await request(ctx, "GET", path)).arrayBuffer());
+  const blob = await ctx.blob.put(data, "audio/mpeg", { ttl: 3600 });
+  const blobs = (await ctx.kv.get("listenBlobs")) || {};
+  blobs[bookId + ":" + ch] = blob.$blob;
+  await ctx.kv.set("listenBlobs", blobs);
+  return { blob };
+}
+
+export async function listenDone(ctx, { bookId, ch } = {}) {
+  const blobs = (await ctx.kv.get("listenBlobs")) || {};
+  const k = String(bookId) + ":" + ch;
+  if (blobs[k]) {
+    await ctx.blob.remove(blobs[k]).catch(() => {});
+    delete blobs[k];
+    await ctx.kv.set("listenBlobs", blobs);
+  }
+  return { ok: true };
+}

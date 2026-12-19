@@ -343,6 +343,27 @@ Apps use four path prefixes: `data:` (their own `Apps/<id>/data/`), `books:` (`b
 
 书城照 Treader（0.3.0）：男频 / 女频分类 → 榜单封面网格（第 N 名）→ 书的详情（封面、作者、在读人数、名次、简介）→“下载到书库”或“开始阅读”；番茄搜索的结果也进同一个详情页，不再点一下就下载。榜单来自 FanqieRankTracker 网站（`api/lastest/index.json` 和各分类文件，地址是宿主面板里的应用设置 `store`，默认和 Treader 一样），宿主缓存 6 小时，github.io 连不上换 jsDelivr 取同一仓库 main 分支的文件。榜单和详情的封面由宿主取图转成灰度基准 JPEG，存在应用数据 `data:store/<书号>.jpg`，最多 60 张，旧的先删；榜单网格的封面在后台一张张补，离开分类就停。
 
+听书（0.4.0，能放音频的设备）：书架底栏的“听书”占了搜索的位置（书城页底栏还有搜索；小纸放不了音频，照旧是搜索），点它进听书模式，再点一本书看章节目录。目录用番茄网页的目录接口（`/api/reader/directory/detail`，不用登录），宿主缓存 6 小时、设备存一份在 `data:toc-<书号>.txt`，每 100 章一段，打开时翻到正在听或读到的那章，读到的那章标“读到这里”。阅读页的分章按固件 `book_txt.c` 的规则（“第 N 章 / 节 / 卷 / 回……”开头的行），下载器的 TXT 每章章名单独一行、卷名写成【卷名】不算，所以阅读页第 i 章是第 i+1 个合规则的章名，“序章”“番外”这类并进前一章；合规则的不到 2 个或超过 2048 个时对不上，就不同步阅读进度。点一章：宿主打开下载器的 `enable_audiobook`（音色、语速是应用设置），建只含这一章的任务（`range_start = range_end`），建完马上改回原样（下载器建任务时复制配置，平时下书不受影响）；完成后在 `{书名}_audio/` 里按章名找 `0001-章名.mp3`（找不到就取这次改过的），转成一小时的 blob，设备存到 `data:audio/<书号>/<章号>.mp3` 用 `os.audio` 放。放的时候先生成下一章，放完接着放；卡上只留正在放的和下一章，别的书的语音一起删掉。播放页有进度、前后 15 秒、上一章 / 下一章、睡眠定时（15 / 30 / 60 分钟或本章放完）、音量，屏下右键播放 / 暂停。离开听书页或退出时把阅读位置挪到听到的那章开头（同一章不动）；按 Home 直接走的下次打开补上。下载器同一时间只跑一个任务，正在下书时不生成。单章任务会把下载器书库里那本书的 TXT 重写成只有这一章，下次正常下载会写回整本；音频文件留在下载器书库里，同一章再听不用重新念。第一次进听书模式弹一次说明（书架末尾的“听书说明”能再看）：语音不会自动删，安卓宿主（0.1.21 起）主页“番茄下载器的文件”显示书和语音的占用，可“清理语音”或停止宿主后“全部清空”；NAS 上删 `{书名}_audio` 文件夹。
+
+Listening (0.4.0, devices that play audio): the shelf dock's 听书 takes the search slot (the store's dock keeps search;
+the Pico cannot play audio and keeps search) and enters listening mode; a book then shows its chapter list from
+Tomato's web directory (no sign-in), cached 6 hours on the host and in `data:toc-<id>.txt`, 100 chapters a segment,
+opened at the chapter being heard or read, with the read one marked. Reading chapters follow the firmware's
+`book_txt.c` rule; in the downloader's TXT each title is its own line and volumes are 【name】, so reading chapter i is
+the (i+1)th matching title and prologues or extras fold into the one before; with under 2 or over 2048 matches nothing
+lines up and the reading position is not synced. A tapped chapter: the host switches on the downloader's
+`enable_audiobook` (voice and rate are app settings), creates a job for that chapter only and puts the config back at
+once (jobs copy it when created); when done it finds `0001-<title>.mp3` in `{title}_audio/` by title (or the one this
+job modified), hands it over as an hour's blob, and the device saves `data:audio/<id>/<chapter>.mp3` and plays it with
+`os.audio`. The next chapter is generated meanwhile and follows on; the card keeps only the current and next chapters,
+other books' audio is removed. The player has progress, 15 s back and forward, previous / next chapter, a sleep timer
+and volume, and the right key plays / pauses. Leaving the listening pages or the app moves the reading position to the
+start of the chapter heard; a Home exit is synced at the next opening. The downloader runs one job at a time, so
+nothing is generated while a book downloads. A one-chapter job rewrites that book's TXT in the downloader's library to
+the one chapter until the next ordinary download; the audio stays there, so a chapter heard again is not read anew. The first entry into listening mode shows a notice once (the shelf's 听书说明 row reopens it): the audio is never
+removed on its own; the Android host (0.1.21 on) shows books' and audio's usage on its main screen and can clear the
+audio, or everything with the host stopped; on a NAS, delete the `{title}_audio` folders.
+
 ### 7.7 WEBTOON / WEBTOON
 
 `apps/webtoon.comics`：我的漫画（订阅和卡上 `comics/<作品名>/` 里的话）、发现（排行、星期、完结、类型、搜索）、作品详情和三种订阅起点（最新一话、第一话、只等以后），检查更新一次最多下 10 话。宿主的 `server.js` 照 Treader webtoon 服务器的 `source.py` / `convert.py`：只读公开免费的话，同时最多 2 个请求、列表缓存 30 分钟、原图之间随机等 0.4～1.2 秒；一话在后台（`ctx.background`）转成整屏 684×1216 的灰度 CBZ（`ctx.image.stripPager` 在分镜空白处切），设备轮询 `episode`，存到卡上后调 `release` 让宿主删掉。看漫画用阅读页（`.cbz` 一屏一张图），看到第几页存在应用数据。语言是宿主面板里的应用设置。插件来源（Mihon、E-Hentai）不搬。

@@ -88,6 +88,36 @@ static const char* jjwxc_host(const char* path) {
     if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
     return NULL;
 }
+// 番茄书库听书用的宿主回答：目录（第二项是不合分章规则的“番外”，并进上一章）、生成马上完成、语音文件随便给一个。
+// Host answers for Tomato's listening: the directory (the second entry, an extra not matching the chapter rule, folds
+// into the one before), generation done at once, and any file as the audio.
+static const char* tomato_listen_host(const char* path) {
+    if (strstr(path, "/call/listenToc")) return "{\"result\":{\"text\":\"第1章 开头\\n番外 一\\n第2章 中间\\n第3章 结尾\",\"count\":4}}";
+    if (strstr(path, "/call/listenPrepare")) return "{\"result\":{\"job\":5}}";
+    if (strstr(path, "/call/listenStatus")) return "{\"result\":{\"state\":\"done\"}}";
+    if (strstr(path, "/call/listenFile")) return "{\"result\":{\"blob\":{\"$blob\":\"abababababababababababababababababababababababababababababababab\"}}}";
+    if (strstr(path, "/call/listenDone")) return "{\"result\":{\"ok\":true}}";
+    if (strstr(path, "/call/cover")) return "{\"result\":{\"blob\":null}}";
+    if (strstr(path, "/blob/")) return "@file:tools/render/fixtures/progressive-small.jpg";
+    return NULL;
+}
+// 长篇（1496 章，和番茄上真实的书一样大）的目录：章名长短不一，夹着卷名一样的“第一卷”。/ A long book's directory
+// (1496 chapters, as big as real Tomato books): titles of varying length, with volume-like 第一卷 entries.
+static char s_long_toc[96 * 1024];
+static const char* tomato_long_host(const char* path) {
+    if (strstr(path, "/call/listenToc")) {
+        if (!s_long_toc[0]) {
+            size_t o = snprintf(s_long_toc, sizeof(s_long_toc), "{\"result\":{\"text\":\"");
+            for (int n = 1; n <= 1496; n++)
+                o += snprintf(s_long_toc + o, sizeof(s_long_toc) - o, "%s第%d章 %s", n > 1 ? "\\n" : "", n,
+                              n % 3 ? "风起云涌之时" : "他终于回来了，带着一身的伤和满腔的怒火");
+            snprintf(s_long_toc + o, sizeof(s_long_toc) - o, "\",\"count\":1496}}");
+        }
+        return s_long_toc;
+    }
+    return tomato_listen_host(path);
+}
+
 // 起点中文网用的宿主回答：书城（榜单和分类）、一个榜单、书的详情。/ Host answers for Qidian: the store (rankings and
 // categories), one ranking and book details.
 static const char* qidian_host(const char* path) {
@@ -2401,6 +2431,140 @@ int main(int argc, char** argv) {
         check("the reading position is saved", file_has(ROOT "/tomato.books/data/store.json", "\"pos\""));
         shot("tomato_after_read");
         remove("/sdcard/books/番茄测试.txt");
+    }
+
+    // 番茄书库听书（能放音频的设备）：底栏“听书”进听书模式，点书看目录，读到的那章标“读到这里”（目录里的“番外”
+    // 并进上一章，阅读页第 2 章是番茄第 3 章）；点一章生成、存卡、开始放，顺手生成下一章；放完接下一章，卡上只留
+    // 当前和下一章；回书架时阅读进度跟到听到的那章。/ Tomato listening (a device that plays audio): the dock's 听书
+    // enters listening mode, a book shows its directory with the chapter being read marked 读到这里 (the "番外" entry
+    // folds into the one before, so reading chapter 2 is Tomato chapter 3); tapping a chapter generates, saves and plays
+    // it and generates the next; the end moves on, the card keeps only the current and next; back on the shelf the
+    // reading position follows the chapter heard.
+    {
+        FILE* f = fopen("/sdcard/books/番茄有声.txt", "w");
+        fputs("书名：番茄有声\n作者：某人\n\n", f);
+        const char* const heads[] = {"第1章 开头", "番外 一", "第2章 中间", "第3章 结尾"};
+        for (int ch = 0; ch < 4; ch++) {
+            fprintf(f, "%s\n\n", heads[ch]);
+            for (int i = 1; i <= 30; i++) fprintf(f, "番茄有声第%d段第%d句。\n", ch + 1, i);
+        }
+        fclose(f);
+        mkdir(ROOT "/tomato.books/data", 0755);
+        f = fopen(ROOT "/tomato.books/data/store.json", "w");
+        fputs("{\"books\":[{\"bookId\":\"77\",\"title\":\"番茄有声\",\"author\":\"某人\",\"file\":\"番茄有声.txt\","
+              "\"chapters\":4,\"remote\":4,\"seen\":4,\"pos\":{\"chapter\":1,\"offset\":30,\"pct\":40,\"t\":1000}}]}", f);
+        fclose(f);
+        // 别的书留下的、没记账的语音：开始放时要被清掉。/ Audio left by another book, not in the records: cleared when
+        // playing starts.
+        mkdir(ROOT "/tomato.books/data/audio", 0755);
+        mkdir(ROOT "/tomato.books/data/audio/99", 0755);
+        f = fopen(ROOT "/tomato.books/data/audio/99/1.mp3", "w");
+        fputs("x", f);
+        fclose(f);
+        FA.st = (tos_js_audio_status_t){.volume = 60};
+        tos_js_set_audio(&FAKE_AUDIO);
+        g_net_answer = tomato_listen_host;
+        open_app("tomato.books");
+        check("with audio the shelf dock offers 听书", find_any("听书"));
+        tap_text("听书");
+        check("the first time explains where the audio stays", tos_ui_has_text("听书说明") && tos_ui_has_text("清理语音"));
+        shot("tomato_listen_notice");
+        tap_text("知道了");
+        check("listening mode says to tap a book", tos_ui_has_text("听书：点一本看章节目录") && !tos_ui_has_text("继续阅读"));
+        shot("tomato_listen_shelf");
+        tap_text("番茄有声");
+        for (int t = 0; t < 60 && !tos_ui_has_text("读到这里"); t++) {
+            settle_net();
+            usleep(50 * 1000);
+        }
+        check("the directory marks the chapter being read", tos_ui_has_text("读到这里") && tos_ui_has_text("读到第 3 章") &&
+                                                               find_any("番外 一") && find_any("第3章 结尾"));
+        shot("tomato_listen_toc");
+        const int plays = FA.plays;
+        tap_text("第2章 中间");
+        for (int t = 0; t < 200 && FA.plays == plays; t++) {
+            settle_net();
+            usleep(50 * 1000);
+        }
+        check("tapping a chapter generates and plays it", FA.plays == plays + 1 && strstr(FA.path, "audio/77/3.mp3"));
+        struct stat sb;
+        for (int t = 0; t < 200 && stat(ROOT "/tomato.books/data/audio/77/4.mp3", &sb) != 0; t++) {
+            settle_net();
+            usleep(50 * 1000);
+        }
+        check("the next chapter is generated ahead", stat(ROOT "/tomato.books/data/audio/77/4.mp3", &sb) == 0);
+        settle_net();
+        shot("tomato_listen_player");
+        check("the player panel has dots, the sleep timer and volume", tos_ui_has_text("睡眠定时") && tos_ui_has_text("音量") &&
+                                                                         tos_ui_has_text("3:05"));
+        FA.st.state = 4;
+        FA.st.seq++;
+        settle_net();
+        settle_net();
+        check("the end plays the next chapter at once", strstr(FA.path, "audio/77/4.mp3") && FA.st.state == 2);
+        check("only the current and next chapters stay cached", stat(ROOT "/tomato.books/data/audio/77/3.mp3", &sb) != 0 &&
+                                                                 stat(ROOT "/tomato.books/data/audio/99/1.mp3", &sb) != 0);
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from the player shows the directory", find_any("第3章 结尾") && tos_ui_has_text("听到第 4 章"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back from the directory returns to the shelf", tos_ui_has_text("继续收听"));
+        check("only the latest of continue listening / reading shows", !tos_ui_has_text("继续阅读"));
+        check("the reading position follows the chapter heard", file_has(ROOT "/tomato.books/data/store.json", "\"chapter\":2,\"offset\":0"));
+        shot("tomato_listen_back");
+        tos_js_stop();
+        tos_js_set_audio(NULL);
+        g_net_answer = NULL;
+        remove(ROOT "/tomato.books/data/audio/77/4.mp3");
+        remove(ROOT "/tomato.books/data/audio/77/5.mp3");
+        remove("/sdcard/books/番茄有声.txt");
+    }
+
+    // 长篇的听书目录：1496 章，十五段，翻到读到的第 700 章，应用不退出。/ A long book's listening directory: 1496
+    // chapters in fifteen segments, opened at chapter 700 being read, and the app keeps running.
+    {
+        FILE* f = fopen("/sdcard/books/长篇有声.txt", "w");
+        fputs("书名：长篇有声\n\n", f);
+        for (int ch = 1; ch <= 1496; ch++) fprintf(f, "第%d章 风起\n\n长篇第%d章的正文。\n\n", ch, ch);
+        fclose(f);
+        f = fopen(ROOT "/tomato.books/data/store.json", "w");
+        fputs("{\"books\":[{\"bookId\":\"88\",\"title\":\"长篇有声\",\"file\":\"长篇有声.txt\",\"chapters\":1496,\"remote\":1496,"
+              "\"seen\":1496,\"pos\":{\"chapter\":699,\"offset\":0,\"pct\":46,\"t\":1000}}],\"listenNoticed\":true}", f);
+        fclose(f);
+        FA.st = (tos_js_audio_status_t){.volume = 60};
+        tos_js_set_audio(&FAKE_AUDIO);
+        g_net_answer = tomato_long_host;
+        open_app("tomato.books");
+        tap_text("听书");
+        tap_text("长篇有声");
+        double worst = 0;
+        for (int t = 0; t < 60 && !tos_ui_has_text("读到这里"); t++) {
+            struct timespec q0, q1;
+            clock_gettime(CLOCK_MONOTONIC, &q0);
+            tos_js_tick();
+            clock_gettime(CLOCK_MONOTONIC, &q1);
+            const double ms = (q1.tv_sec - q0.tv_sec) * 1e3 + (q1.tv_nsec - q0.tv_nsec) / 1e6;
+            if (ms > worst) worst = ms;
+            pump();
+            usleep(20 * 1000);
+        }
+        printf("      long directory: slowest run %.1f ms here\n", worst);
+        check("a 1496-chapter directory opens and the app keeps running", on("tomato.books") && tos_ui_has_text("共 1496 章"));
+        check("the long directory opens at the chapter being read", tos_ui_has_text("读到第 700 章") && tos_ui_has_text("读到这里"));
+        shot("tomato_listen_long_toc");
+        const int long_plays = FA.plays;
+        tap_text("第700章 风起云涌之时");
+        for (int t = 0; t < 100 && FA.plays == long_plays; t++) {
+            settle_net();
+            usleep(50 * 1000);
+        }
+        check("a long book's chapter plays", FA.plays > long_plays && strstr(FA.path, "audio/88/700.mp3") != NULL);
+        settle_net();
+        tos_js_stop();
+        tos_js_set_audio(NULL);
+        g_net_answer = NULL;
+        remove("/sdcard/books/长篇有声.txt");
     }
 
     // WEBTOON：我的漫画打开，发现离线时给出能看懂的错误、应用不崩；卡上已有的话能列出来。/ WEBTOON: my comics

@@ -4,10 +4,10 @@
     "zh": "番茄书库",
     "en": "Tomato"
   },
-  "description": { "zh": "番茄小说书城、榜单和搜索，经自己部署的番茄下载器整本下载、追更", "en": "Tomato novels: store, ranks and search, with whole-book downloads and updates through your own Tomato downloader" },
-  "version": "0.3.12",
+  "description": { "zh": "番茄小说书城、榜单和搜索，经自己部署的番茄下载器整本下载、追更；能放音频的设备（Metalio）上还能听书：下载器用 Edge TTS 一章一章念", "en": "Tomato novels: store, ranks and search, with whole-book downloads and updates through your own Tomato downloader; listen chapter by chapter on devices that play audio (Metalio)" },
+  "version": "0.4.5",
   "icon": "assets/icon.png",
-  "runtime": 1,
+  "runtime": 2,
   "permissions": [
     "storage",
     "remote",
@@ -24,7 +24,12 @@
       "coverDone",
       "release",
       "store",
-      "rank"
+      "rank",
+      "listenToc",
+      "listenPrepare",
+      "listenStatus",
+      "listenFile",
+      "listenDone"
     ]
   },
   "server": {
@@ -56,6 +61,32 @@
       "type": "string",
       "label": "书城榜单地址（FanqieRankTracker 网站，和 Treader 一样）",
       "default": "https://bidabrain.github.io/FanqieRankTracker"
+    },
+    {
+      "key": "voice",
+      "type": "select",
+      "label": "听书的声音（Edge TTS 发音人）",
+      "options": [
+        { "value": "zh-CN-XiaoxiaoNeural", "label": "晓晓（女声，温和）" },
+        { "value": "zh-CN-XiaoyiNeural", "label": "晓伊（女声，活泼）" },
+        { "value": "zh-CN-YunxiNeural", "label": "云希（男声，年轻）" },
+        { "value": "zh-CN-YunjianNeural", "label": "云健（男声，有激情）" },
+        { "value": "zh-CN-YunyangNeural", "label": "云扬（男声，播音）" }
+      ],
+      "default": "zh-CN-XiaoxiaoNeural"
+    },
+    {
+      "key": "rate",
+      "type": "select",
+      "label": "听书的语速（生成时定下来，听的时候调不了；已经生成的章不变）",
+      "options": [
+        { "value": "-10%", "label": "慢一点（-10%）" },
+        { "value": "+0%", "label": "正常" },
+        { "value": "+15%", "label": "快一点（+15%）" },
+        { "value": "+30%", "label": "快（+30%）" },
+        { "value": "+50%", "label": "很快（+50%）" }
+      ],
+      "default": "+0%"
     }
   ]
 }
