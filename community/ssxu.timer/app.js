@@ -287,9 +287,9 @@ function displayMs(ms, k) {
 
 // ---- 翻页时钟 ---- / Flip clock
 
-// 时间用画布画成翻页时钟：每位数字一张黑色圆角卡片，白色粗笔画，中间一道翻页缝，两边小缺口。画布固件 0.0.12 起才有
+// 时间用画布画成翻页时钟：每位数字一张黑色圆角卡片，贴上做好的数字图，中间一道翻页缝，两边小缺口。画布固件 0.0.12 起才有
 // （os.info().runtime 至少 2），老固件退回原来的大字正文；圆角 0.0.35 起，更老的画直角。
-// The time is drawn on a canvas as a flip clock: one black rounded card per digit, thick white strokes, a flip seam
+// The time is drawn on a canvas as a flip clock: one black rounded card per digit with a ready-made digit, a flip seam
 // across the middle and small notches at the sides. Canvases exist from firmware 0.0.12 (os.info().runtime at least
 // 2); older firmware falls back to the large body text. Rounded corners need 0.0.35; older firmware draws square ones.
 const CANVAS = !!(os.info && (os.info().runtime || 1) >= 2);
@@ -328,81 +328,70 @@ function centeredText(ops, str, y, size, gray, w) {
   ops.push({ text: str, px: Math.max(0, Math.floor((w - textWidth(str, size)) / 2)), py: y, size, gray });
 }
 
-// 七段笔画（a 上、b 右上、c 右下、d 下、e 左下、f 左上、g 中），每个数字亮哪几段。
-// The seven strokes (a top, b upper right, c lower right, d bottom, e lower left, f upper left, g middle) each digit
-// lights.
-const SEGMENTS = ["abcdef", "bc", "abged", "abgcd", "fgbc", "afgcd", "afgedc", "abc", "abcdefg", "abcdfg"];
+// 数字图集：0～9 白字透明底一行十格（tools/make_digits.py 用内置圆体字生成），大小两套；卡片比格子高一半。
+// 先试大的，排不下（6 位数、画布矮）就用小的。/ Digit sheets: 0-9 in white on transparent, ten cells in a row (made by
+// tools/make_digits.py from the built-in rounded font), in two sizes; a card is half again as tall as a cell. The large
+// set is tried first, the small one when it does not fit (six digits, a short canvas).
+const SHEETS = [
+  { src: "app:assets/digits-l.png", cell: 132, cardH: 198 },
+  { src: "app:assets/digits-s.png", cell: 84, cardH: 126 },
+];
 
-// 一位数字：黑卡片、白笔画、翻页缝和两边缺口。/ One digit: black card, white strokes, the seam and the side notches.
-function digitOps(ops, d, x, y, w, h) {
+// 一位数字：黑色圆角卡片、贴上数字、一道翻页缝、两边小缺口。/ One digit: a black rounded card, the digit tile, a
+// flip seam and small notches at the sides.
+function digitOps(ops, sh, d, x, y) {
+  const w = sh.cell, h = sh.cardH;
   ops.push({ rect: [x, y, w, h], gray: 0, radius: Math.round(w * 0.12) });
-  // 翻页缝先画（深灰），笔画盖在上面，所以只在数字两边露出来，不把中间那一横切开。
-  // The seam goes first (dark gray) and the strokes cover it, so it shows only beside the digit and never splits the
-  // middle stroke.
+  ops.push({ tile: d, px: x, py: y + Math.floor((h - w) / 2) });
   const sy = y + Math.floor(h / 2);
-  ops.push({ rect: [x, sy - 2, w, 4], gray: 6 });
-  const dw = Math.round(w * 0.6), dh = Math.round(h * 0.66);
-  const t = Math.max(8, Math.round(dw * 0.28));
-  const dx = x + Math.floor((w - dw) / 2), dy = y + Math.floor((h - dh) / 2);
-  const half = Math.ceil((dh + t) / 2), mid = dy + Math.floor((dh - t) / 2);
-  const r = Math.round(t / 3);
-  const seg = {
-    a: [dx, dy, dw, t],
-    b: [dx + dw - t, dy, t, half],
-    c: [dx + dw - t, mid, t, dy + dh - mid],
-    d: [dx, dy + dh - t, dw, t],
-    e: [dx, mid, t, dy + dh - mid],
-    f: [dx, dy, t, half],
-    g: [dx, mid, dw, t],
-  };
-  if (d === 1) {
-    // 1 只画居中的一竖，不贴右边。/ A 1 is one centred bar rather than hugging the right.
-    ops.push({ rect: [dx + Math.floor((dw - t) / 2), dy, t, dh], gray: 15, radius: r });
-  } else {
-    for (const k of SEGMENTS[d] || "") ops.push({ rect: seg[k], gray: 15, radius: r });
-  }
+  ops.push({ rect: [x, sy - 1, w, 3], gray: 0 });
   const n = Math.max(4, Math.round(w * 0.05));
   ops.push({ rect: [x, sy - n, n, n * 2], gray: 15 });
   ops.push({ rect: [x + w - n, sy - n, n, n * 2], gray: 15 });
 }
 
-// 翻页时钟画布：上面一行小字（label）、中间卡片、下面一行小字（caption）。str 形如 "05:00" 或 "01:30:00"。
-// The flip-clock canvas: a small line above (label), the cards, a small line below (caption). str looks like "05:00"
-// or "01:30:00".
+// 翻页时钟画布：上面一行小字（label）、中间卡片、下面一行小字（caption），整组上下居中。str 形如 "05:00" 或
+// "01:30:00"。哪套都排不下就返回 null（退回正文大字）。/ The flip-clock canvas: a small line above (label), the
+// cards, a small line below (caption), the group centred vertically. str looks like "05:00" or "01:30:00". Returns
+// null when neither set fits (the caller falls back to body text).
 function flipClock(str, label, caption, height) {
   const w = CANVAS_W, ops = [];
   const LABEL = 30, CAPTION = 28;
   const top = label ? LABEL + 18 : 0;
   const bottom = caption ? CAPTION + 20 : 0;
-  const avail = height - top - bottom;
   const groups = str.split(":");
   let n = 0;
   for (const g of groups) n += g.length;
-  const unit = n + (n - groups.length) * 0.1 + (groups.length - 1) * 0.45;
-  let cw = Math.min(150, Math.floor(w / unit), Math.floor(avail / 1.3));
-  const ch = Math.min(Math.round(cw * 1.55), avail);
-  const gap = Math.round(cw * 0.1), colon = Math.round(cw * 0.45);
-  const total = n * cw + (n - groups.length) * gap + (groups.length - 1) * colon;
+  let sh = null, gap = 0, colon = 0, total = 0;
+  for (const s of SHEETS) {
+    gap = Math.round(s.cell * 0.1);
+    colon = Math.round(s.cell * 0.45);
+    total = n * s.cell + (n - groups.length) * gap + (groups.length - 1) * colon;
+    if (total <= w && top + s.cardH + bottom <= height) {
+      sh = s;
+      break;
+    }
+  }
+  if (!sh) return null;
+  const ch = sh.cardH;
   let x = Math.floor((w - total) / 2);
-  // 上下两行小字贴着卡片，整组在画布里上下居中。/ The two small lines hug the cards and the group is centred
-  // vertically in the canvas.
   const gy = Math.floor((height - (top + ch + bottom)) / 2);
   const y = gy + top;
   centeredText(ops, label, gy, LABEL, 5, w);
   groups.forEach((g, gi) => {
     if (gi > 0) {
-      const dot = Math.round(cw * 0.14), dx = x + Math.floor((colon - dot) / 2);
+      const dot = Math.round(sh.cell * 0.14), dx = x + Math.floor((colon - dot) / 2);
       ops.push({ rect: [dx, y + Math.round(ch * 0.32), dot, dot], gray: 0, radius: Math.round(dot / 3) });
       ops.push({ rect: [dx, y + Math.round(ch * 0.68) - dot, dot, dot], gray: 0, radius: Math.round(dot / 3) });
       x += colon;
     }
     for (let i = 0; i < g.length; i++) {
-      digitOps(ops, Number(g[i]), x, y, cw, ch);
-      x += cw + (i < g.length - 1 ? gap : 0);
+      digitOps(ops, sh, Number(g[i]), x, y);
+      x += sh.cell + (i < g.length - 1 ? gap : 0);
     }
   });
   centeredText(ops, caption, y + ch + 16, CAPTION, 5, w);
-  return { type: "canvas", width: w, height, bg: 15, ops };
+  return { type: "canvas", width: w, height, sheet: sh.src, cell: sh.cell, scale: 1, bg: 15, ops };
 }
 
 // 时间写成卡片上的样子：不到一小时 MM:SS，一小时起 HH:MM:SS。/ The time as the cards show it: MM:SS under an
@@ -417,7 +406,8 @@ function cardTime(ms) {
 // 大号时间：有画布画翻页时钟，没有就退回放大的正文。/ The big time: a flip clock on a canvas, else the enlarged
 // body text.
 function bigTime(str, plain, label, caption, others, max) {
-  if (CANVAS) return [flipClock(str, label, caption, canvasHeight(others, max))];
+  const clock = CANVAS ? flipClock(str, label, caption, canvasHeight(others, max)) : null;
+  if (clock) return [clock];
   const out = [];
   if (label) out.push({ type: "section", text: label });
   out.push({ type: "text", text: plain });
