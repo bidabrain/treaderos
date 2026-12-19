@@ -188,7 +188,15 @@ static void rebuild_line_geometry(int pclk_mhz) {
     const LcdLineTiming_t* t = &lcd.config.line;
     const int end = t->line_end > 0 ? t->line_end : 4;
     lcd.line_cycles = lcd.lcd_res_h + t->le_high_time + t->line_front_porch + end;
-    lcd.line_time_01us = (lcd.line_cycles * 10 + pclk_mhz / 2) / pclk_mhz;
+    // CKV 由 RMT 按 0.1 µs 一拍发，周期必须和 LCD 的行长完全相等：行尾补几个钟，让行长正好是 0.1 µs 的整数倍。否则
+    // 每行差一点，门极慢慢落后数据（16 MHz、340 钟时 21.25 对 21.3 µs，约 425 行错一整行），错开的那几段行被驱动错，
+    // 竖屏上就是几条竖带。20 MHz 时 340 钟正好 17.0 µs，不变。/ CKV comes from the RMT in 0.1 us ticks, so its period
+    // must equal the LCD line exactly: pad the line end by a few clocks until the line is a whole number of 0.1 us.
+    // Otherwise each line is off a little and the gate slowly falls behind the data (21.25 vs 21.3 us at 16 MHz with
+    // 340 clocks, a full line every ~425 rows); the rows where it slips are driven wrong, showing as bands in
+    // portrait. At 20 MHz 340 clocks are exactly 17.0 us and nothing changes.
+    while ((lcd.line_cycles * 10) % pclk_mhz != 0) lcd.line_cycles += 1;
+    lcd.line_time_01us = lcd.line_cycles * 10 / pclk_mhz;
     if (lcd.line_time_01us < 1) lcd.line_time_01us = 1;
     lcd.line_length_us = (lcd.line_time_01us + 9) / 10;
     lcd.bounce_period_us = (lcd.line_cycles * BOUNCE_BUF_LINES + pclk_mhz - 1) / pclk_mhz;

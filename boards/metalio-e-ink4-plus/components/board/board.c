@@ -266,6 +266,44 @@ static void epd_board_init(uint32_t row_width) {
     epd_lcd_init(&config, METALIO_DISPLAY.width, METALIO_DISPLAY.height);
 }
 
+// 浅睡时屏幕总线的停放（照 Metalio 官方固件）。本机开着 ESP_SLEEP_GPIO_RESET_WORKAROUND，浅睡时没锁住的脚一律
+// 切成输入输出都关、不上下拉，屏幕的 CKV / SPV / XOE / MODE / 数据线整个锁屏期间都悬空；而面板逻辑电（SCREEN_EN）
+// 睡着时还开着，门极移位寄存器会被悬空脚上的毛刺打进乱数，醒来第一次上电刷新时这些行被一起选通，整屏出现一道道
+// 细灰横线。睡前拆掉 LCD 驱动、把这些脚拉低锁住，醒来解锁后重建总线。/ Parking the panel bus over light sleep (after
+// the Metalio vendor firmware). This build has ESP_SLEEP_GPIO_RESET_WORKAROUND on, so in light sleep every pin
+// that is not held is switched to input and output off with no pull: the panel's CKV / SPV / XOE / MODE / data lines
+// float for the whole lock. The panel logic supply (SCREEN_EN) stays on, so glitches on the floating pins clock junk
+// into the gate shift register, and the first refresh after waking drives those rows too: thin grey lines across the
+// screen. Tear down the LCD driver and hold these pins low before sleeping; release and rebuild the bus on waking.
+static const gpio_num_t EPD_BUS_PINS[] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_10, GPIO_NUM_11, GPIO_NUM_12, GPIO_NUM_13,
+                                          GPIO_NUM_14, GPIO_NUM_15, PIN_XCL, PIN_XLE, PIN_XOE, PIN_XSTL, PIN_SPV,
+                                          PIN_CKV, PIN_MODE, PIN_BORDER};
+static bool s_bus_parked;
+
+static void epd_bus_park(void) {
+    if (s_bus_parked) return;
+    epd_lcd_deinit();
+    for (size_t i = 0; i < sizeof(EPD_BUS_PINS) / sizeof(EPD_BUS_PINS[0]); i++) {
+        const gpio_num_t pin = EPD_BUS_PINS[i];
+        gpio_hold_dis(pin);
+        gpio_reset_pin(pin);
+        gpio_set_pull_mode(pin, GPIO_FLOATING);
+        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+        gpio_set_level(pin, 0);
+        gpio_hold_en(pin);
+    }
+    s_bus_parked = true;
+}
+
+static void epd_board_init(uint32_t row_width);
+static void epd_bus_restore(int pclk_mhz) {
+    if (!s_bus_parked) return;
+    for (size_t i = 0; i < sizeof(EPD_BUS_PINS) / sizeof(EPD_BUS_PINS[0]); i++) gpio_hold_dis(EPD_BUS_PINS[i]);
+    epd_board_init(0);
+    if (pclk_mhz != METALIO_DISPLAY.bus_speed) epd_set_lcd_pixel_clock_MHz(pclk_mhz);
+    s_bus_parked = false;
+}
+
 static void epd_board_deinit(void) {
     gpio_set_level(PIN_XOE, 0);
     gpio_set_level(PIN_MODE, 0);
@@ -568,7 +606,16 @@ static void release_holds(void) {
                                PIN_DATA[6], PIN_DATA[7], PIN_XCL, PIN_XLE, PIN_XOE, PIN_XSTL, PIN_SPV, PIN_CKV,
                                PIN_MODE, PIN_BORDER, PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0, GPIO_NUM_21, GPIO_NUM_22, GPIO_NUM_23, PIN_I2C_SDA, PIN_I2C_SCL};
     for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) gpio_hold_dis(pins[i]);
+    // 屏幕脚解锁后马上接着拉低，别在扩展口打开屏幕电源、EPDiy 接管之前悬空。/ Drive the panel pins low right after
+    // the release, so they do not float while the expander powers the panel and before EPDiy takes them over.
+    for (size_t i = 0; i < sizeof(EPD_BUS_PINS) / sizeof(EPD_BUS_PINS[0]); i++) {
+        gpio_reset_pin(EPD_BUS_PINS[i]);
+        gpio_set_pull_mode(EPD_BUS_PINS[i], GPIO_FLOATING);
+        gpio_set_direction(EPD_BUS_PINS[i], GPIO_MODE_OUTPUT);
+        gpio_set_level(EPD_BUS_PINS[i], 0);
+    }
 }
+
 
 // S31 软重启（包括崩溃后的重启）不复位外设：上次留下的 GPIO 中断使能、唤醒设置和挂着的中断标志还在，装中断服务前先清掉
 // （照 Metalio 官方固件）。2 是扩展口中断，3、5、61 是官方用作中断的脚，这里一并清。/ A software reset on the S31
@@ -835,6 +882,17 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     }
 
     epd_poweron();
+    // 先扫一整帧不驱动的空帧，清掉门极移位寄存器。深睡（和关机）时面板逻辑电 SCREEN_EN 断了，重新上电后寄存器里是
+    // 随机数，而且要等高压（VGH/VGL）上来它才移位；深睡唤醒不清屏，第一帧就是正式画面，乱数选中的行会被一起驱动成
+    // 横条。空帧的数据全是 0（不驱动），被多选中的行也不变，扫完寄存器就干净了。/ Scan one full no-drive frame first
+    // to clear the gate shift register. Deep sleep (and power-off) cut the panel logic supply SCREEN_EN, so after power
+    // returns the register holds random bits, and it only shifts once the high-voltage rails (VGH/VGL) are up; a deep
+    // wake skips the clear, so the first frame is real content and the rows the junk selects are driven into stripes.
+    // This frame's data is all 0 (no drive), so extra selected rows do not change, and the register ends up clean.
+    if (panel_ready()) {
+        const EpdRect native = {.x = 0, .y = 0, .width = METALIO_DISPLAY.width, .height = METALIO_DISPLAY.height};
+        epd_push_pixels(native, 20, 2);
+    }
     // 保留输入/电源处理，屏幕暂时故障由后续刷新重试。/ Keep input and power handling alive; refreshes retry the panel.
     if (!panel_ready()) ESP_LOGW(TAG,"panel unavailable at boot; UI and power keys remain active");
     return ESP_OK;
@@ -1089,6 +1147,7 @@ tos_board_wake_t tos_board_light_sleep(bool pickup_wake, tos_board_internal_call
     if (s_light.ready && frontlight_pwm_set(&s_light,false,saved.brightness,saved.warmth)!=ESP_OK) ready=false;
     epd_poweroff();
     if (s_panel.fault) ready=false;
+    else epd_bus_park();
     if (s_acc) {
         if (pickup_wake && sc7a20h_set_interrupt_mode(s_acc,true,true)==ESP_OK &&
             sc7a20h_arm_pickup_wake(s_acc,NULL)==ESP_OK) ctx.motion=true;
@@ -1106,6 +1165,7 @@ tos_board_wake_t tos_board_light_sleep(bool pickup_wake, tos_board_internal_call
              reason==METALIO_WAKE_KEY ? "power key" : reason==METALIO_WAKE_PICKUP ? "pickup" : "preparation/IRQ error",ctx.motion);
     gpio_wakeup_disable(PIN_EXP_INT);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    epd_bus_restore(s_pclk_slow ? PANEL_PCLK_SAFE_MHZ : METALIO_DISPLAY.bus_speed);
     if (s_acc) {
         const esp_err_t disabled=sc7a20h_disable_motion(s_acc);
         const esp_err_t powered=sc7a20h_power_down(s_acc);
