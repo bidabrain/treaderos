@@ -285,6 +285,146 @@ function displayMs(ms, k) {
   return (k === "cd" ? Math.ceil(ms / step) : Math.floor(ms / step)) * step;
 }
 
+// ---- 翻页时钟 ---- / Flip clock
+
+// 时间用画布画成翻页时钟：每位数字一张黑色圆角卡片，白色粗笔画，中间一道翻页缝，两边小缺口。画布固件 0.0.12 起才有
+// （os.info().runtime 至少 2），老固件退回原来的大字正文；圆角 0.0.35 起，更老的画直角。
+// The time is drawn on a canvas as a flip clock: one black rounded card per digit, thick white strokes, a flip seam
+// across the middle and small notches at the sides. Canvases exist from firmware 0.0.12 (os.info().runtime at least
+// 2); older firmware falls back to the large body text. Rounded corners need 0.0.35; older firmware draws square ones.
+const CANVAS = !!(os.info && (os.info().runtime || 1) >= 2);
+const SCREEN = typeof ui.frameCaps === "function" ? ui.frameCaps() : null;
+const SCREEN_W = SCREEN && SCREEN.maxWidth > 0 ? SCREEN.maxWidth : 684;
+const SCREEN_H = SCREEN && SCREEN.maxHeight > 0 ? SCREEN.maxHeight : 1216;
+// 画布宽就是正文宽：屏宽减两边各 32 的页边距。/ The canvas is as wide as the body: the screen less 32 a side.
+const CANVAS_W = SCREEN_W - 64;
+
+// 系统显示大小（100 / 115 / 130），积木的高度跟着它放大，画布不放大。/ The system display size; blocks grow
+// with it, the canvas does not.
+function sc(v) {
+  const pct = os.display && os.display.scale ? os.display.scale() : 100;
+  return Math.round((v * pct) / 100);
+}
+
+// 这一页除了画布还有哪些积木（按 100% 的高度加上间距），画布用剩下的高度，整页一屏放得下。
+// The other blocks on the page (their 100% heights plus gaps); the canvas takes what is left so the page fits on one
+// screen.
+function canvasHeight(others, max) {
+  const body = SCREEN_H - sc(132 + 8 + 96 + 8);
+  const h = body - sc(others + 24) - 12;
+  return Math.max(200, Math.min(max, h));
+}
+
+// 文字大概多宽：汉字、假名、韩文一个字号宽，其余约 0.56 个字号。/ Rough text width: CJK about one em, the rest
+// about 0.56 em.
+function textWidth(str, size) {
+  let w = 0;
+  for (const ch of str) w += ch.charCodeAt(0) >= 0x2e80 ? size : size * 0.56;
+  return Math.ceil(w);
+}
+
+function centeredText(ops, str, y, size, gray, w) {
+  if (!str) return;
+  ops.push({ text: str, px: Math.max(0, Math.floor((w - textWidth(str, size)) / 2)), py: y, size, gray });
+}
+
+// 七段笔画（a 上、b 右上、c 右下、d 下、e 左下、f 左上、g 中），每个数字亮哪几段。
+// The seven strokes (a top, b upper right, c lower right, d bottom, e lower left, f upper left, g middle) each digit
+// lights.
+const SEGMENTS = ["abcdef", "bc", "abged", "abgcd", "fgbc", "afgcd", "afgedc", "abc", "abcdefg", "abcdfg"];
+
+// 一位数字：黑卡片、白笔画、翻页缝和两边缺口。/ One digit: black card, white strokes, the seam and the side notches.
+function digitOps(ops, d, x, y, w, h) {
+  ops.push({ rect: [x, y, w, h], gray: 0, radius: Math.round(w * 0.12) });
+  // 翻页缝先画（深灰），笔画盖在上面，所以只在数字两边露出来，不把中间那一横切开。
+  // The seam goes first (dark gray) and the strokes cover it, so it shows only beside the digit and never splits the
+  // middle stroke.
+  const sy = y + Math.floor(h / 2);
+  ops.push({ rect: [x, sy - 2, w, 4], gray: 6 });
+  const dw = Math.round(w * 0.6), dh = Math.round(h * 0.66);
+  const t = Math.max(8, Math.round(dw * 0.28));
+  const dx = x + Math.floor((w - dw) / 2), dy = y + Math.floor((h - dh) / 2);
+  const half = Math.ceil((dh + t) / 2), mid = dy + Math.floor((dh - t) / 2);
+  const r = Math.round(t / 3);
+  const seg = {
+    a: [dx, dy, dw, t],
+    b: [dx + dw - t, dy, t, half],
+    c: [dx + dw - t, mid, t, dy + dh - mid],
+    d: [dx, dy + dh - t, dw, t],
+    e: [dx, mid, t, dy + dh - mid],
+    f: [dx, dy, t, half],
+    g: [dx, mid, dw, t],
+  };
+  if (d === 1) {
+    // 1 只画居中的一竖，不贴右边。/ A 1 is one centred bar rather than hugging the right.
+    ops.push({ rect: [dx + Math.floor((dw - t) / 2), dy, t, dh], gray: 15, radius: r });
+  } else {
+    for (const k of SEGMENTS[d] || "") ops.push({ rect: seg[k], gray: 15, radius: r });
+  }
+  const n = Math.max(4, Math.round(w * 0.05));
+  ops.push({ rect: [x, sy - n, n, n * 2], gray: 15 });
+  ops.push({ rect: [x + w - n, sy - n, n, n * 2], gray: 15 });
+}
+
+// 翻页时钟画布：上面一行小字（label）、中间卡片、下面一行小字（caption）。str 形如 "05:00" 或 "01:30:00"。
+// The flip-clock canvas: a small line above (label), the cards, a small line below (caption). str looks like "05:00"
+// or "01:30:00".
+function flipClock(str, label, caption, height) {
+  const w = CANVAS_W, ops = [];
+  const LABEL = 30, CAPTION = 28;
+  const top = label ? LABEL + 18 : 0;
+  const bottom = caption ? CAPTION + 20 : 0;
+  const avail = height - top - bottom;
+  const groups = str.split(":");
+  let n = 0;
+  for (const g of groups) n += g.length;
+  const unit = n + (n - groups.length) * 0.1 + (groups.length - 1) * 0.45;
+  let cw = Math.min(150, Math.floor(w / unit), Math.floor(avail / 1.3));
+  const ch = Math.min(Math.round(cw * 1.55), avail);
+  const gap = Math.round(cw * 0.1), colon = Math.round(cw * 0.45);
+  const total = n * cw + (n - groups.length) * gap + (groups.length - 1) * colon;
+  let x = Math.floor((w - total) / 2);
+  // 上下两行小字贴着卡片，整组在画布里上下居中。/ The two small lines hug the cards and the group is centred
+  // vertically in the canvas.
+  const gy = Math.floor((height - (top + ch + bottom)) / 2);
+  const y = gy + top;
+  centeredText(ops, label, gy, LABEL, 5, w);
+  groups.forEach((g, gi) => {
+    if (gi > 0) {
+      const dot = Math.round(cw * 0.14), dx = x + Math.floor((colon - dot) / 2);
+      ops.push({ rect: [dx, y + Math.round(ch * 0.32), dot, dot], gray: 0, radius: Math.round(dot / 3) });
+      ops.push({ rect: [dx, y + Math.round(ch * 0.68) - dot, dot, dot], gray: 0, radius: Math.round(dot / 3) });
+      x += colon;
+    }
+    for (let i = 0; i < g.length; i++) {
+      digitOps(ops, Number(g[i]), x, y, cw, ch);
+      x += cw + (i < g.length - 1 ? gap : 0);
+    }
+  });
+  centeredText(ops, caption, y + ch + 16, CAPTION, 5, w);
+  return { type: "canvas", width: w, height, bg: 15, ops };
+}
+
+// 时间写成卡片上的样子：不到一小时 MM:SS，一小时起 HH:MM:SS。/ The time as the cards show it: MM:SS under an
+// hour, HH:MM:SS from an hour.
+function cardTime(ms) {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const p = (v) => String(v).padStart(2, "0");
+  return h > 0 ? p(h) + ":" + p(m) + ":" + p(s) : p(m) + ":" + p(s);
+}
+
+// 大号时间：有画布画翻页时钟，没有就退回放大的正文。/ The big time: a flip clock on a canvas, else the enlarged
+// body text.
+function bigTime(str, plain, label, caption, others, max) {
+  if (CANVAS) return [flipClock(str, label, caption, canvasHeight(others, max))];
+  const out = [];
+  if (label) out.push({ type: "section", text: label });
+  out.push({ type: "text", text: plain });
+  if (caption) out.push({ type: "row", text: caption });
+  return out;
+}
+
 function draw() {
   inSettings = false;
   inCustom = false;
@@ -327,10 +467,16 @@ function draw() {
   }
 
   if (finished) {
-    body.push({ type: "section", text: t("时间到") });
-    body.push({ type: "text", text: t("这次 {t} 到了", { t: durationLabel(Math.round((run.totalMs || 0) / 60000)) }) });
-    body.push({ type: "button", text: t("再来一次"), primary: true, onTap() { startCountdown(Math.round((run.totalMs || 0) / 60000)); } });
-    body.push({ type: "button", text: t("关掉"), onTap() { stopRun(); } });
+    const total = Math.round((run.totalMs || 0) / 60000);
+    // 其余积木：分段 84、开关 88、按钮一行 92。/ Other blocks: tabs 84, switch 88, button row 92.
+    body.push(...bigTime("00:00", t("时间到"), t("时间到"), t("这次 {t} 到了", { t: durationLabel(total) }), 84 + 88 + 92, 520));
+    body.push({
+      type: "stack",
+      items: [
+        { type: "button", text: t("再来一次"), primary: true, onTap() { startCountdown(total); } },
+        { type: "button", text: t("关掉"), onTap() { stopRun(); } },
+      ],
+    });
   } else if (!run) {
     if (k === "cd") {
       // 点哪一档就立刻开始倒计时，不用再点一次“开始”。/ Tapping a duration starts the countdown right away.
@@ -353,26 +499,30 @@ function draw() {
       body.push({ type: "button", text: t("开始"), primary: true, onTap() { startStopwatch(); } });
     }
   } else {
-    const ms = remainingMs();
-    body.push({ type: "section", text: k === "cd" ? t("还剩") : t("已经") });
-    body.push({ type: "text", text: fmt(displayMs(ms, k)) });
+    const shown = displayMs(remainingMs(), k);
+    // 时间放大居中；下面一行小字说清楚数字多久跳一次（省得以为屏上不动了），暂停时写“已暂停”。
+    // The time is large and centred; the line under it says how often the number steps (so it does not look frozen),
+    // or "Paused".
+    const caption = running ? t("每 {n} 刷新一次", { n: stepLabel(refreshFor(k)) }) : t("已暂停");
+    // 其余积木：分段 84、按钮一行 92，倒计时再加开关 88 和结束时刻 104。/ Other blocks: tabs 84 and the button row
+    // 92, plus the switch 88 and the end-time row 104 on a countdown.
+    const others = 84 + 92 + (k === "cd" ? 88 + 104 : 0);
+    body.push(...bigTime(cardTime(shown), fmt(shown), k === "cd" ? t("还剩") : t("已经"), caption, others, 520));
     if (k === "cd") {
-      body.push({ type: "row", text: t("总时长"), value: durationLabel(Math.round((run.totalMs || 0) / 60000)) });
       body.push({
         type: "row",
         text: t("结束时刻"),
+        sub: t("总时长 {t}", { t: durationLabel(Math.round((run.totalMs || 0) / 60000)) }),
         value: endAt() ? hhmm(endAt()) : t("设备时间没对"),
       });
     }
-    // 说清楚数字多久跳一次，省得以为屏上不动了；暂停时给一句怎么接着走。
-    // Say how often the number steps, so it does not look frozen; when paused, say how to carry on.
     body.push({
-      type: "row",
-      text: running ? t("每 {n} 刷新一次", { n: stepLabel(refreshFor(k)) }) : t("已暂停"),
-      sub: running ? t("在“设置”里可以改") : t("按继续接着走"),
+      type: "stack",
+      items: [
+        { type: "button", text: running ? t("暂停") : t("继续"), primary: !running, onTap() { running ? pause() : resume(); } },
+        { type: "button", text: t("停止"), onTap() { confirmThen(t("停止"), t("停止"), stopRun); } },
+      ],
     });
-    body.push({ type: "button", text: running ? t("暂停") : t("继续"), onTap() { running ? pause() : resume(); } });
-    body.push({ type: "button", text: t("停止"), onTap() { confirmThen(t("停止"), t("停止"), stopRun); } });
   }
 
   // 底栏只放操作，每个配图标（开发指南 2.4）。响铃开关在正文，停止在正文按钮里。
@@ -413,12 +563,10 @@ function bump(delta) {
 
 function drawCustom() {
   inCustom = true;
+  const hm = String(Math.floor(customMin / 60)).padStart(2, "0") + ":" + String(customMin % 60).padStart(2, "0");
+  // 其余积木：两行加减按钮各 92、开始按钮 92。/ Other blocks: two rows of +/- buttons at 92 each and Start at 92.
   const body = [
-    { type: "section", text: t("自定义时长") },
-    { type: "text", text: fmtHM(customMin) },
-    // 说明用列表行（row），不跟着这一页的正文放大走，所以是正常小字。/ The note is a row, which does not follow the
-    // page's enlarged text size, so it stays a normal small line.
-    { type: "row", text: t("最多 23 小时 59 分") },
+    ...bigTime(hm, fmtHM(customMin), "", t("最多 23 小时 59 分"), 92 * 3, 420),
     {
       type: "stack",
       items: [
