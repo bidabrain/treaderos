@@ -82,16 +82,20 @@ function since(ref) {
   return ms > 0 ? ms : 0;
 }
 
+// 时钟没对上时按开机时间算；开机时间比记下的还小，说明中间重启过，旧基准作废，这一次从记下的剩余（已走）时间接着走。
+// Without a valid clock the run counts on uptime; an uptime below the recorded one means the device restarted, so the
+// old reference is void and the run carries on from the saved time left (or elapsed).
+if (run && run.running && run.start && !run.start.wallValid && os.now() < run.start.up) {
+  run.start = markNow();
+  storage.set(RUN_KEY, run);
+}
+
 function savePrefs() {
   storage.set(PREFS_KEY, prefs);
 }
 
 function saveRun() {
   storage.set(RUN_KEY, run || null);
-}
-
-function presetMinutes() {
-  return PRESETS[prefs.preset];
 }
 
 // 倒计时还剩多少毫秒；正计时已经走了多少毫秒。/ Milliseconds left on the countdown; milliseconds elapsed on the stopwatch.
@@ -131,6 +135,12 @@ function fmtHM(min) {
   return h + ":" + String(m).padStart(2, "0");
 }
 
+// 一段时长怎么写：不到一小时写“N 分钟”，一小时以上写 小时:分钟。/ How a duration reads: "N min" under an hour,
+// hours:minutes from an hour up.
+function durationLabel(min) {
+  return min < 60 ? t("{n} 分钟", { n: min }) : fmtHM(min);
+}
+
 // 结束时刻：时:分。/ The moment it ends, as hour:minute.
 function hhmm(at) {
   if (!at) return "";
@@ -142,6 +152,9 @@ function hhmm(at) {
 // ---- 状态 ---- / State
 
 let expiredNotified = false;
+// 确认框开着（换模式、重置）：计时照走，但不重画，免得把确认框冲掉。/ A confirm dialog is open (switch mode, reset):
+// the run keeps going but the page is not redrawn, so the dialog stays.
+let inDialog = false;
 
 // 倒计时在跑的时候让设备别自动锁屏：浅睡时 CPU 睡着发不出声，锁了就到点不响。
 // 老固件没有这个接口，先判断再用。
@@ -177,7 +190,6 @@ function startStopwatch() {
   run = { kind: "sw", running: true, accumMs: 0, start: markNow(), fired: false, finished: false };
   expiredNotified = false;
   saveRun();
-  setKeepAwake(true);
   draw();
 }
 
@@ -200,7 +212,8 @@ function resume() {
   run.start = markNow();
   run.running = true;
   saveRun();
-  setKeepAwake(true);
+  // 只有倒计时要到点响铃，正计时不挡自动锁屏。/ Only a countdown has to chime, so a stopwatch does not hold off the lock.
+  setKeepAwake(run.kind === "cd");
   draw();
 }
 
@@ -232,16 +245,7 @@ function finish() {
 // was already up while the device was asleep, and chime once for it.
 function checkExpired() {
   if (!run || run.kind !== "cd") return;
-  if (run.running && remainingMs() <= 0) {
-    finish();
-  } else if (run.finished && !run.fired) {
-    run.fired = true;
-    saveRun();
-    if (!expiredNotified) {
-      expiredNotified = true;
-      chime();
-    }
-  }
+  if (run.running && remainingMs() <= 0) finish();
 }
 
 function kind() {
@@ -256,16 +260,19 @@ function refreshFor(k) {
   return k === "sw" ? refreshPref("swRefresh") : refreshPref("cdRefresh");
 }
 
-// 显示的毫秒数：按用户定的间隔往下取整，屏上跳的间隔就等于它。
-// The displayed time: rounded down to the user's interval, so the number steps exactly that often.
+// 显示的毫秒数：按用户定的间隔取整，屏上跳的间隔就等于它。倒计时往上取整，到点那一刻才显示 0:00；正计时往下取整。
+// The displayed time: rounded to the user's interval, so the number steps exactly that often. The countdown rounds up,
+// so 0:00 shows only when time is up; the stopwatch rounds down.
 function displayMs(ms, k) {
-  const step = refreshFor(k || kind());
-  return Math.floor(ms / step) * step;
+  k = k || kind();
+  const step = refreshFor(k);
+  return (k === "cd" ? Math.ceil(ms / step) : Math.floor(ms / step)) * step;
 }
 
 function draw() {
   inSettings = false;
   inCustom = false;
+  inDialog = false;
   const k = kind();
   const running = !!(run && run.running);
   const finished = !!(run && run.finished);
@@ -277,6 +284,7 @@ function draw() {
     value: k === "sw" ? 1 : 0,
     onChange(i) {
       if (run) {
+        inDialog = true;
         ui.render({
           title: t("计时器"),
           body: [{ type: "text", text: t("先停掉现在这次，才能换模式。") }],
@@ -317,10 +325,11 @@ function draw() {
 
   if (finished) {
     body.push({ type: "section", text: t("时间到") });
-    body.push({ type: "text", text: t("这次 {t} 到了", { t: fmtHM(Math.round((run.totalMs || 0) / 60000)) }) });
+    body.push({ type: "text", text: t("这次 {t} 到了", { t: durationLabel(Math.round((run.totalMs || 0) / 60000)) }) });
     body.push({ type: "button", text: t("再来一次"), primary: true, onTap() { startCountdown(Math.round((run.totalMs || 0) / 60000)); } });
     body.push({ type: "button", text: t("关掉"), onTap() { stopRun(); } });
-  } else if (!run) {    if (k === "cd") {
+  } else if (!run) {
+    if (k === "cd") {
       // 点哪一档就立刻开始倒计时，不用再点一次“开始”。/ Tapping a duration starts the countdown right away.
       body.push({ type: "section", text: t("选一个时长就开始") });
       for (let i = 0; i < PRESETS.length; i++) {
@@ -345,7 +354,7 @@ function draw() {
     body.push({ type: "section", text: k === "cd" ? t("还剩") : t("已经") });
     body.push({ type: "text", text: fmt(displayMs(ms, k)) });
     if (k === "cd") {
-      body.push({ type: "row", text: t("总时长"), value: t("{n} 分钟", { n: presetMinutes() }) });
+      body.push({ type: "row", text: t("总时长"), value: durationLabel(Math.round((run.totalMs || 0) / 60000)) });
       body.push({
         type: "row",
         text: t("结束时刻"),
@@ -390,6 +399,7 @@ function draw() {
     // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text in the bar.
     text: t("重置"),
     onTap() {
+      inDialog = true;
       ui.render({
         title: t("计时器"),
         body: [{ type: "text", text: t("要丢掉现在这次，重新开始吗？") }],
@@ -538,6 +548,9 @@ function tick() {
     draw();
     return;
   }
+  // 设置页、确认框开着时不重画，回到计时页时 draw() 会画出当时的数。/ With the settings page or a dialog open, do
+  // not redraw; going back to the timer page draws the current number.
+  if (inSettings || inDialog) return;
   const shown = displayMs(ms, kind());
   if (shown !== lastShown) {
     lastShown = shown;
@@ -565,9 +578,9 @@ app.onBack(() => {
   app.exit();
 });
 
-// 重新打开应用：上次的计时还在跑就接着挡自动锁屏；已经到点、停了或者暂停了就不用挡。
-// Opening the app again: if the last run is still going, keep holding off the lock; if it is up, stopped or paused,
+// 重新打开应用：上次的倒计时还在跑就接着挡自动锁屏；已经到点、停了或者暂停了就不用挡。
+// Opening the app again: if the last countdown is still going, keep holding off the lock; if it is up, stopped or paused,
 // there is nothing to hold off.
 checkExpired();
-if (run && run.running) setKeepAwake(true);
+if (run && run.running && run.kind === "cd") setKeepAwake(true);
 draw();
