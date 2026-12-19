@@ -131,6 +131,7 @@ static bool s_home_compare; // 屏上是存下的桌面首页：桌面画好后�
                             // compare the launcher's first picture with it and skip the refresh when equal
 static bool s_home_capture; // 桌面首页画好后存一份 / Save the home page once the launcher has drawn it
 static size_t fb_bytes(void);
+static bool fb_changed_rect(EpdRect* out);
 static void home_face_show(void);
 static void home_face_save(void);
 
@@ -229,8 +230,14 @@ static void pump(int force) {
                 // 点的也不算了。/ Equal to the saved home on screen: no refresh. Different (the greeting changed on
                 // the hour, an app was installed): refresh as usual, where only changed pixels move, and taps made on
                 // the saved picture are dropped.
-                if (!memcmp(s_hl.front_fb, s_hl.back_fb, fb_bytes())) p.mode = TOS_REFRESH_NONE;
-                else app_touch_flush();
+                // 不一样也只刷变了的那块（GL16 是全像素刷，整屏刷会整屏闪一下）。/ Different: refresh only the
+                // changed block (GL16 drives every pixel in its area, so a whole-screen one flashes the whole screen).
+                EpdRect changed;
+                if (!fb_changed_rect(&changed)) p.mode = TOS_REFRESH_NONE;
+                else {
+                    app_touch_flush();
+                    p = (tos_present_t){.mode = TOS_REFRESH_GL16, .area = changed};
+                }
             }
         }
         present(p);
@@ -307,6 +314,10 @@ static void launch(const tos_js_app_t* app, bool boot) {
     // 唤醒时桌面已经先刷出来：这一次整页灰阶刷，只有变了的点会动，不再闪。/ With the desktop already shown on
     // waking, this one is a whole-page gray refresh where only changed pixels move, with no flash.
     const bool enter = boot && !s_wake_shown;
+    // 深睡醒来屏上已经是存下的桌面：桌面画好后和它比，一样不刷，不一样只刷变了的那块（时间、电量），不再整屏闪。
+    // A deep wake already shows the saved desktop: compare the launcher's picture with it, skip the refresh when equal,
+    // else refresh only the changed block (clock, battery) instead of flashing the whole screen.
+    if (s_wake_shown) s_home_compare = true;
     s_wake_shown = false;
     pump(enter ? TOS_COMMIT_ENTER : TOS_COMMIT_NAV);
 }
@@ -471,6 +482,43 @@ extern const uint8_t splash_png_end[] asm("_binary_splash_png_end");
 #define DEEP_MARK "/sdcard/TreaderOS/.deepsleep"
 
 static size_t fb_bytes(void) { return (size_t)epd_width() * (size_t)epd_height() / 2; }
+
+// 屏上（back）和要画的（front）不一样的地方：外接矩形换成界面坐标（刷屏时 epdiy 再转回面板坐标）；一样返回 false。
+// Where the screen (back) and the picture to show (front) differ: the bounding box in UI coordinates (epdiy turns it
+// back into panel coordinates when refreshing); false when they are equal.
+static bool fb_changed_rect(EpdRect* out) {
+    const int W = epd_width(), H = epd_height(), row = W / 2;
+    int x0 = row, x1 = -1, y0 = -1, y1 = -1;
+    for (int y = 0; y < H; y++) {
+        const uint8_t* f = s_hl.front_fb + (size_t)y * row;
+        const uint8_t* b = s_hl.back_fb + (size_t)y * row;
+        if (!memcmp(f, b, row)) continue;
+        if (y0 < 0) y0 = y;
+        y1 = y;
+        int l = 0, r = row - 1;
+        while (f[l] == b[l]) l++;
+        while (f[r] == b[r]) r--;
+        if (l < x0) x0 = l;
+        if (r > x1) x1 = r;
+    }
+    if (y0 < 0) return false;
+    // 面板坐标（两个像素一字节），上下左右各留 8 点余量。/ Panel coordinates (two pixels a byte), 8 px margin around.
+    int nx = x0 * 2 - 8, ny = y0 - 8, nx2 = x1 * 2 + 2 + 8, ny2 = y1 + 1 + 8;
+    if (nx < 0) nx = 0;
+    if (ny < 0) ny = 0;
+    if (nx2 > W) nx2 = W;
+    if (ny2 > H) ny2 = H;
+    const int nw = nx2 - nx, nh = ny2 - ny;
+    EpdRect r;
+    switch (epd_get_rotation()) {
+    case EPD_ROT_PORTRAIT: r = (EpdRect){ny, W - nx - nw, nh, nw}; break;
+    case EPD_ROT_INVERTED_LANDSCAPE: r = (EpdRect){W - nx - nw, H - ny - nh, nw, nh}; break;
+    case EPD_ROT_INVERTED_PORTRAIT: r = (EpdRect){H - ny - nh, nx, nh, nw}; break;
+    default: r = (EpdRect){nx, ny, nw, nh}; break;
+    }
+    *out = r;
+    return true;
+}
 
 static void deep_mark_set(bool on) {
     if (!on) {

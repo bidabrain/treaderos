@@ -6,6 +6,14 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.5
+
+- 深睡唤醒后桌面不再整屏闪第二下：桌面起来后和屏上先显示的那张比，只刷变了的地方（时间、电量）。
+- Metalio：深睡唤醒更快，桌面从约 4.4 秒出来缩短到约 2.4 秒。
+- Metalio：修复解锁和平时刷新时屏幕上偶尔出现的细横纹、竖带。
+- 照片显示更深：压成 16 级灰度前先调暗中间调，淡色图片不再发白看不清（Metalio 调得更多）。
+- 修复应用里用 `for...of` 遍历字符串时卡住不动。
+
 ## 0.1.4
 
 - Metalio：修复锁屏一阵后解锁，屏幕停在锁屏画面不动（按音量键有声音，但按什么都像没反应），只能强制关机。
