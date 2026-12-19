@@ -317,9 +317,12 @@ function canvasHeight(others, max) {
 
 // 文字大概多宽：汉字、假名、韩文一个字号宽，其余约 0.56 个字号。/ Rough text width: CJK about one em, the rest
 // about 0.56 em.
+// 按下标逐个字符数，不用 for...of 遍历字符串：设备上的 QuickJS 在这里不结束，应用超过 2 秒被结束。
+// Count by index rather than for...of over the string: on the device QuickJS does not finish that loop and the app
+// is ended past the 2 s limit.
 function textWidth(str, size) {
   let w = 0;
-  for (const ch of str) w += ch.charCodeAt(0) >= 0x2e80 ? size : size * 0.56;
+  for (let i = 0; i < str.length; i++) w += str.charCodeAt(i) >= 0x2e80 ? size : size * 0.56;
   return Math.ceil(w);
 }
 
