@@ -19,6 +19,13 @@ const RUN_KEY = "run";
 const PRESETS = [1, 3, 5, 10, 15, 30, 60];
 const MODES = [N_("倒计时"), N_("正计时")];
 
+// 屏幕刷新间隔（毫秒），用户自己挑。墨水屏刷新慢、留残影，间隔越大越省电，但看着越"卡"。
+// 1 秒最实时，60 秒最省电。
+// The screen refresh intervals (milliseconds), picked by the user. An e-ink screen is slow and leaves ghosts, so a
+// longer interval saves power but looks choppier. 1 s is the most live, 60 s the least power.
+const REFRESH_STEPS = [1000, 2000, 5000, 10000, 30000, 60000];
+const DEFAULT_REFRESH = 5000;
+
 // 到点的铃声：两声短的一声长的，响三遍。/ The end-of-time chime: two short beeps and one long one, three times.
 const CHIME = [[1760, 150], [0, 80], [1760, 150], [0, 80], [2093, 300]];
 
@@ -27,6 +34,8 @@ if (!prefs || typeof prefs !== "object") prefs = { mode: 0, preset: 2, sound: tr
 if (prefs.mode !== 0 && prefs.mode !== 1) prefs.mode = 0;
 if (!(prefs.preset >= 0 && prefs.preset < PRESETS.length)) prefs.preset = 2;
 prefs.sound = prefs.sound !== false;
+// 刷新间隔：只认认得的档，认不得的用默认。/ The refresh interval: only known steps are kept, anything else uses the default.
+if (!REFRESH_STEPS.includes(prefs.refresh)) prefs.refresh = DEFAULT_REFRESH;
 
 let run = storage.get(RUN_KEY, null);
 if (!run || typeof run !== "object" || (run.kind !== "cd" && run.kind !== "sw")) run = null;
@@ -50,7 +59,8 @@ function markNow() {
 // 从基准算起过了多少毫秒。/ Milliseconds since the reference was taken.
 function since(ref) {
   if (!ref) return 0;
-  const ms = ref.wallValid ? Date.now() - ref.wall : os.now() - ref.up;  return ms > 0 ? ms : 0;
+  const ms = ref.wallValid ? Date.now() - ref.wall : os.now() - ref.up;
+  return ms > 0 ? ms : 0;
 }
 
 function savePrefs() {
@@ -213,14 +223,15 @@ function kind() {
 
 // ---- 界面 ---- / The page
 
-// 显示的毫秒数：剩一分钟以上时按 5 秒一跳（少刷墨水屏），剩不到一分钟时每秒都跳。
-// The displayed time: above a minute it steps by five (fewer e-ink refreshes), below a minute every second.
+// 显示的毫秒数：按用户定的间隔往下取整，屏上跳的间隔就等于它。
+// The displayed time: rounded down to the user's interval, so the number steps exactly that often.
 function displayMs(ms) {
-  if (ms >= 60000) return Math.floor(ms / 5000) * 5000;
-  return Math.floor(ms / 1000) * 1000;
+  const step = prefs.refresh || DEFAULT_REFRESH;
+  return Math.floor(ms / step) * step;
 }
 
 function draw() {
+  inSettings = false;
   const k = kind();
   const running = !!(run && run.running);
   const finished = !!(run && run.finished);
@@ -305,8 +316,8 @@ function draw() {
     // Say how often the number steps, so it does not look frozen; when paused, say how to carry on.
     body.push({
       type: "row",
-      text: running ? (ms >= 60000 ? t("每 5 秒刷新一次") : t("每秒刷新一次")) : t("已暂停"),
-      sub: running ? "" : t("按继续接着走"),
+      text: running ? t("每 {n} 刷新一次", { n: stepLabel(prefs.refresh) }) : t("已暂停"),
+      sub: running ? t("在“设置”里可以改") : t("按继续接着走"),
     });
     body.push({ type: "button", text: running ? t("暂停") : t("继续"), onTap() { running ? pause() : resume(); } });
     body.push({ type: "button", text: t("停止"), onTap() { stopRun(); } });
@@ -328,6 +339,12 @@ function draw() {
       },
     });
   }
+  dock.push({
+    // 底栏按钮有图标就只画图标、不写字；这里不写图标，底栏就显示"设置"。
+    // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text in the bar.
+    text: t("设置"),
+    onTap() { drawSettings(); },
+  });
   dock.push({
     // 底栏按钮有图标就只画图标、不写字；这里不写图标，底栏就显示"重置"。
     // A dock button with a pictogram shows the pictogram only; leaving the icon out puts the text in the bar.
@@ -359,6 +376,44 @@ function draw() {
   );
 }
 
+// ---- 设置页 ---- / The settings page
+
+// 刷新间隔怎么写出来。/ How the refresh interval reads.
+function stepLabel(ms) {
+  if (ms < 1000) return t("{n} 毫秒", { n: ms });
+  if (ms % 1000 === 0) return t("{n} 秒", { n: ms / 1000 });
+  return t("{n} 毫秒", { n: ms });
+}
+
+// 设置页：挑刷新间隔。倒计时和正计时共用一个间隔。
+// The settings page: pick the refresh interval. The countdown and the stopwatch share it.
+function drawSettings() {
+  inSettings = true;
+  const body = [
+    { type: "section", text: t("刷新间隔") },
+    { type: "text", text: t("屏上的数字多久跳一次。墨水屏刷新慢、留残影，间隔越大越省电。") },
+  ];
+  for (const step of REFRESH_STEPS) {
+    body.push({
+      type: "row",
+      text: stepLabel(step),
+      check: prefs.refresh === step,
+      onTap() {
+        prefs.refresh = step;
+        savePrefs();
+        lastShown = -1;
+        drawSettings();
+      },
+    });
+  }
+  ui.render({
+    title: t("设置"),
+    back: true,
+    body,
+    dock: [{ text: t("完成"), onTap() { inSettings = false; draw(); } }],
+  });
+}
+
 // ---- 每秒走一次 ---- / Tick once a second
 
 let lastShown = -1;
@@ -380,7 +435,16 @@ function tick() {
 
 setInterval(tick, 1000);
 
+// 设置页打开时返回先回计时器页，再按一次才退出应用。/ With the settings page open, Back returns to the timer
+// first; only the second Back leaves the app.
+let inSettings = false;
+
 app.onBack(() => {
+  if (inSettings) {
+    inSettings = false;
+    draw();
+    return;
+  }
   app.exit();
 });
 

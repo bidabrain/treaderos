@@ -6,7 +6,7 @@
     "en": "Countdown and stopwatch: start from the usual durations, chime at the end, and the sound switch and your last choices are remembered"
   },
   "author": "ssxu",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "icon": "clock",
   "runtime": 1,
   "permissions": ["storage"],
