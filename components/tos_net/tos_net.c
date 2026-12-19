@@ -554,6 +554,9 @@ static void on_event(void* arg, esp_event_base_t base, int32_t id, void* data) {
         // 闲 30 秒自动断开才恢复。/ Dropped while online and not by us (our own disconnect reports ASSOC_LEAVE): this
         // used to go unnoticed, s_online stayed true and every request failed until the 30-second idle shutdown.
         const wifi_event_sta_disconnected_t* d = data;
+        // 记下路由器给的原因码（15 / 204 多半是密码不对，201 是没找到，2 / 8 是自己或对方正常断开）。/ Log the reason
+        // the access point gave (15 / 204 usually a wrong password, 201 not found, 2 / 8 an ordinary leave).
+        if (d && d->reason != WIFI_REASON_ASSOC_LEAVE) ESP_LOGW(TAG, "wifi disconnected, reason %d", (int)d->reason);
         if (s_online && !s_cell_on && (!d || d->reason != WIFI_REASON_ASSOC_LEAVE)) s_link_lost = true;
     }
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) xEventGroupSetBits(s_bits, BIT_IP);

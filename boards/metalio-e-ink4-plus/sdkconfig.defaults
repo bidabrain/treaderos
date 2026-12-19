@@ -28,3 +28,8 @@ CONFIG_ESP_WIFI_CACHE_TX_BUFFER_NUM=4
 # Pico; the RX aggregation window no larger. Unset before, so the default 16 took about 13 KB more.
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=8
 CONFIG_ESP_WIFI_RX_BA_WIN=8
+
+# S31 的硬件 AES/GCM（DMA）在解 Wi-Fi 钥匙库时写坏了堆（反复存设置后 free 时 TLSF 断言、重启）；改用软件 AES，钥匙库只有
+# 几百字节，HTTPS 用软件 AES 在 S31 上也够快。/ The S31 hardware AES/GCM (DMA) corrupted the heap while decrypting the
+# Wi-Fi vault (a TLSF assert on free after a few settings saves, then a restart); use software AES instead.
+CONFIG_MBEDTLS_HARDWARE_AES=n

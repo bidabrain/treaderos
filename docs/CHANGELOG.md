@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.2
+
+- Metalio：屏幕下方三个触摸键改成和官方固件一样：左边主页、中间返回、右边下一页（原来左边是返回、中间是主页）。
+- Metalio：修复在底栏或设置里连着改几次设置（比如开关前光）后设备崩溃重启。
+- 和宿主配对时报自己的设备名（小纸 Pico / Metalio E-Ink4-Plus），以前都显示成 Read Pico；已经配对的设备可以在宿主面板上改名。
+
 ## 0.1.1
 
 - Metalio：音量键在阅读和看图时照旧翻页，其他时候调音量（放音频时调音频音量，否则调提示音低 / 中 / 高三档）。

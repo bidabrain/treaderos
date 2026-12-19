@@ -133,6 +133,8 @@ static const EpdDisplay_t METALIO_DISPLAY = {
 #define VKEY_Y 1600
 #define VKEY_TOL 40
 static const int VKEY_X[3] = {100, 200, 300};
+// 从左到右：主页、返回、下一页（和官方固件的键位一样）。/ Left to right: Home, Back, next page (the vendor layout).
+static const int VKEY_KEY[3] = {TOS_KEY_HOME, TOS_KEY_BACK, TOS_KEY_RECENT};
 // 电源键按住超过这么久不算短按（再久电源芯片会强制关机）。/ A power-key hold longer than this is not a short press
 // (longer still and the power IC forces power off).
 
@@ -844,7 +846,7 @@ esp_err_t tos_board_touch_read(tos_touch_t* out) {
 int tos_board_key_hit(int x, int y) {
     if (y < VKEY_Y - VKEY_TOL || y > VKEY_Y + VKEY_TOL) return -1;
     for (int k = 0; k < 3; k++) {
-        if (x >= VKEY_X[k] - VKEY_TOL && x <= VKEY_X[k] + VKEY_TOL) return k;
+        if (x >= VKEY_X[k] - VKEY_TOL && x <= VKEY_X[k] + VKEY_TOL) return VKEY_KEY[k];
     }
     return -1;
 }

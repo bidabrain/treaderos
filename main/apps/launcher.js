@@ -330,7 +330,10 @@ async function startPairing() {
   note = "";
   draw();
   try {
-    const r = await os.host.request("/v1/pair/start", { name: "Read Pico", model: "TreaderOS" });
+    // 设备名照板子报（小纸 Pico / Metalio E-Ink4-Plus），宿主面板上就分得清。/ Report the board's own name so the host
+    // panel can tell devices apart.
+    const name = (os.info().device || "Read Pico").slice(0, 40);
+    const r = await os.host.request("/v1/pair/start", { name, model: "TreaderOS" });
     busy = "";
     if (r.status !== 200) {
       note = t("宿主拒绝了配对请求（{status}）", { status: r.status });
