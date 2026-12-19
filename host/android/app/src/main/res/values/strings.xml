@@ -37,4 +37,14 @@
     <string name="autostart">Start on boot</string>
     <string name="autostart_hint">After a reboot or an app upgrade, start the host again if it was running before.</string>
     <string name="footer">Xiaohongshu, Weibo and X are fetched with the phone\'s own browser engine (WebView); sign-in pages open on the phone. The Tomato downloader is built in, so the Tomato app works right away. The phone host has no Python.</string>
+    <string name="tomato_title">Tomato downloader files</string>
+    <string name="tomato_hint">Books the built-in Tomato downloader fetched, and the audio it made for listening. The copies on your reader\'s card are not affected.</string>
+    <string name="tomato_usage">Books %1$s · audio %2$s</string>
+    <string name="tomato_clear_audio">Clear audio</string>
+    <string name="tomato_clear_all">Clear everything</string>
+    <string name="tomato_stop_first">Stop the host before clearing everything.</string>
+    <string name="tomato_confirm_audio">Delete all audio made for listening? Books stay. Chapters listened to again are read aloud anew, which takes a little longer.</string>
+    <string name="tomato_confirm_all">Delete every book and audio file in the Tomato downloader? The downloader\'s settings and sign-in stay, and books on your reader\'s card are not affected; updating a book later downloads it whole again.</string>
+    <string name="tomato_delete">Delete</string>
+    <string name="tomato_cancel">Cancel</string>
 </resources>

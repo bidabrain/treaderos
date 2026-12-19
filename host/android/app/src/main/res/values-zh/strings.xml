@@ -37,4 +37,14 @@
     <string name="autostart">开机自动启动</string>
     <string name="autostart_hint">手机重启或 App 升级后，如果宿主之前在运行，就自动启动。</string>
     <string name="footer">小红书、微博、X 用手机自带的浏览器内核（WebView）抓取，要登录时登录页会在手机上打开。内置了番茄下载器，番茄书库直接能用。手机上的宿主没有 Python。</string>
+    <string name="tomato_title">番茄下载器的文件</string>
+    <string name="tomato_hint">内置番茄下载器下载的书，和听书时生成的语音。阅读器卡上已经下好的书不受影响。</string>
+    <string name="tomato_usage">书 %1$s · 语音 %2$s</string>
+    <string name="tomato_clear_audio">清理语音</string>
+    <string name="tomato_clear_all">全部清空</string>
+    <string name="tomato_stop_first">全部清空前先停止宿主。</string>
+    <string name="tomato_confirm_audio">删掉听书生成的所有语音？书不动。以后再听这些章会重新朗读，要多等一会儿。</string>
+    <string name="tomato_confirm_all">删掉番茄下载器里所有的书和语音？下载器的设置和登录保留，阅读器卡上的书不受影响；以后追更会重新下载整本。</string>
+    <string name="tomato_delete">删除</string>
+    <string name="tomato_cancel">取消</string>
 </resources>

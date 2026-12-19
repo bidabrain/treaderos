@@ -25,6 +25,36 @@ object HostFiles {
     fun nodeLog(c: Context) = File(logs(c), "host.log")
     fun tomatoLog(c: Context) = File(logs(c), "tomato.log")
     fun tomatoDir(c: Context) = File(c.filesDir, "tomato")
+
+    // 番茄下载器的书库（书和听书生成的语音）。语音在 `{书名}_audio` 文件夹里，放在书库最上层或书名文件夹里。
+    // The Tomato downloader's library (books and the audio made for listening). Audio lives in `{title}_audio` folders
+    // at the top of the library or inside a book's folder.
+    fun tomatoBooks(c: Context) = File(tomatoDir(c), "books")
+
+    private fun tomatoAudioDirs(c: Context): List<File> {
+        val out = ArrayList<File>()
+        for (f in tomatoBooks(c).listFiles().orEmpty()) {
+            if (!f.isDirectory) continue
+            if (f.name.endsWith("_audio")) out.add(f)
+            else f.listFiles().orEmpty().filter { it.isDirectory && it.name.endsWith("_audio") }.forEach { out.add(it) }
+        }
+        return out
+    }
+
+    private fun sizeOf(f: File): Long = f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    /// 书库占用：（书和别的文件，语音）。/ Library usage: (books and other files, audio).
+    fun tomatoUsage(c: Context): Pair<Long, Long> {
+        val audio = tomatoAudioDirs(c).sumOf { sizeOf(it) }
+        return Pair((sizeOf(tomatoBooks(c)) - audio).coerceAtLeast(0), audio)
+    }
+
+    /// 只删听书生成的语音，书不动。/ Delete only the audio made for listening; books stay.
+    fun clearTomatoAudio(c: Context) = tomatoAudioDirs(c).forEach { it.deleteRecursively() }
+
+    /// 清空整个书库（下载器的设置和登录在书库外面，不动）。/ Empty the whole library (the downloader's settings and
+    /// sign-in live outside it and stay).
+    fun clearTomatoBooks(c: Context) = tomatoBooks(c).listFiles().orEmpty().forEach { it.deleteRecursively() }
     private fun passwordFile(c: Context) = File(c.filesDir, "admin-password")
 
     // 用户最后一次是点了“启动”还是“停止”：开机或 App 升级后据此决定要不要自动启动。宿主崩溃不算停止。

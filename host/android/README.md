@@ -37,7 +37,7 @@ App 的界面跟着手机的系统语言显示中文、英文、日文或韩文�
 | --- | --- |
 | 设备接口、面板、应用设置、定时任务 / Device API, panel, app settings, schedules | 一样 / Same |
 | 图片处理（封面、漫画转换、WEBTOON 切页）/ Image processing | 有，用 sharp 的 WebAssembly 版，比原生慢 / Yes, with sharp's WebAssembly build; slower than native |
-| 番茄下载器 / Tomato downloader | 内置，番茄书库应用自动指向它 / Built in; the Tomato app points at it automatically |
+| 番茄下载器 / Tomato downloader | 内置，番茄书库应用自动指向它；主页显示它的书和听书语音占多少，可以只清理语音或全部清空（要先停止宿主）/ Built in; the Tomato app points at it automatically; the main screen shows what its books and listening audio take and can clear the audio, or everything with the host stopped |
 | 共享浏览器（小红书、微博、X）/ Shared browser | 手机自带的 WebView，见下文 / The phone's own WebView, see below |
 | 远程画面 / Remote screen | 没有，登录在手机上进行 / None; sign-in happens on the phone |
 | Python（`ctx.python`）| 没有 / None |

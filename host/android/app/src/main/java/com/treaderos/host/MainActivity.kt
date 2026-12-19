@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -36,12 +37,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +60,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -184,11 +188,61 @@ class MainActivity : ComponentActivity() {
             }
             HorizontalDivider()
 
+            TomatoFiles(running = version != null || starting)
+            HorizontalDivider()
+
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { startActivity(Intent(this@MainActivity, LogActivity::class.java)) }) { Text(stringResource(R.string.title_log)) }
             }
             Text(stringResource(R.string.footer), fontSize = 13.sp)
             Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    // 番茄下载器的文件：书和听书语音各占多少；“清理语音”随时可点（正在生成的那一章会失败，再点一次就好），
+    // “全部清空”要先停止宿主，免得删到下载器正在写的书。两个都先确认。/ The Tomato downloader's files: how much
+    // books and listening audio take; "clear audio" works any time (a chapter being made fails and is simply tapped
+    // again), "clear everything" needs the host stopped so nothing the downloader is writing goes. Both ask first.
+    @Composable
+    private fun TomatoFiles(running: Boolean) {
+        val scope = rememberCoroutineScope()
+        var usage by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+        var ask by remember { mutableStateOf(0) } // 0 不问，1 清理语音，2 全部清空 / 0 none, 1 audio, 2 everything
+        var busy by remember { mutableStateOf(false) }
+        LaunchedEffect(busy) { if (!busy) usage = withContext(Dispatchers.IO) { HostFiles.tomatoUsage(this@MainActivity) } }
+        fun size(n: Long) = android.text.format.Formatter.formatShortFileSize(this, n)
+
+        Text(stringResource(R.string.tomato_title), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.tomato_hint), fontSize = 14.sp)
+        Text(
+            usage?.let { stringResource(R.string.tomato_usage, size(it.first), size(it.second)) } ?: "…",
+            fontSize = 16.sp,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(enabled = !busy && (usage?.second ?: 0L) > 0, onClick = { ask = 1 }) { Text(stringResource(R.string.tomato_clear_audio)) }
+            OutlinedButton(enabled = !busy && !running, onClick = { ask = 2 }) { Text(stringResource(R.string.tomato_clear_all)) }
+        }
+        if (running) Text(stringResource(R.string.tomato_stop_first), fontSize = 13.sp)
+        if (ask != 0) {
+            val all = ask == 2
+            AlertDialog(
+                onDismissRequest = { ask = 0 },
+                title = { Text(stringResource(if (all) R.string.tomato_clear_all else R.string.tomato_clear_audio)) },
+                text = { Text(stringResource(if (all) R.string.tomato_confirm_all else R.string.tomato_confirm_audio)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        ask = 0
+                        busy = true
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                if (all) HostFiles.clearTomatoBooks(this@MainActivity) else HostFiles.clearTomatoAudio(this@MainActivity)
+                            }
+                            busy = false
+                        }
+                    }) { Text(stringResource(R.string.tomato_delete)) }
+                },
+                dismissButton = { TextButton(onClick = { ask = 0 }) { Text(stringResource(R.string.tomato_cancel)) } },
+            )
         }
     }
 
