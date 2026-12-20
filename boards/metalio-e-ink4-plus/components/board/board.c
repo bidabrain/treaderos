@@ -184,8 +184,8 @@ static metalio_keys_t s_keys;
 static bool s_keys_paused=true;
 static bool s_key_irq_ready;
 
-// BOOT 键（ESP32 的 GPIO61，官方固件拿它当 AI 键）：短按当 Home。开机时按空闲电平定极性（照官方固件），按着超过 1 秒
-// 不算短按。/ The BOOT key (ESP32 GPIO61; the vendor firmware's AI key): a short press is Home. Polarity comes from the
+// BOOT 键（ESP32 的 GPIO61，官方固件拿它当 AI 键）：短按开关背光（主程序决定）。开机时按空闲电平定极性（照官方固件），按着超过 1 秒
+// 不算短按。/ The BOOT key (ESP32 GPIO61; the vendor firmware's AI key): a short press toggles the frontlight (decided by main). Polarity comes from the
 // idle level at boot (as in the vendor firmware); a hold over 1 s is not a short press.
 #define PIN_BOOT_KEY GPIO_NUM_61
 #define BOOT_SHORT_MS 1000

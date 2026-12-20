@@ -688,7 +688,7 @@ Another exception is `os.wallpaper.refresh()` (from 0.0.36, needs the `pictures`
 
 | 接口 | 说明 |
 | --- | --- |
-| `os.frontlight.get()` | `{available, enabled, brightness, warmth}`：`available` 板子有前光，`enabled` 开着，亮度 `brightness` 和暖色比例 `warmth` 都是 0～100。哪个应用都能调；没有前光的板子 `available` 是 `false` |
+| `os.frontlight.get()` | `{available, enabled, brightness, warmth}`：`available` 板子有前光，`enabled` 开着，亮度 `brightness` 是 10～100（0.1.6 起最低 10，写小于 10 的按 10），暖色比例 `warmth` 是 0～100。哪个应用都能调；没有前光的板子 `available` 是 `false` |
 | `os.frontlight.set({enabled?, brightness?, warmth?})` | 只有桌面能调（设置页、下拉开关用）。不写的字段保留原值；成功返回 `true`，不支持或写设置失败返回 `false`，类型、范围不对抛错 |
 
 老固件没有 `os.frontlight`，先判断 `os.frontlight &&`。设置存在卡上 `TreaderOS/config.json`；睡眠时系统临时关灯，不改设置。

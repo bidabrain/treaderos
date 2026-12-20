@@ -198,6 +198,11 @@ static void bt_wifi_requests(void) {
     }
 }
 
+// 前光亮度最低 10%：0% 等于没开，设置里也没有这一档；老设置里存的 0 读出来当 10%。/ Frontlight brightness is at least
+// 10%: 0% is the same as off and Settings has no such level; a 0 saved by older settings reads as 10%.
+#define FRONTLIGHT_MIN 10
+static int frontlight_level(int brightness) { return brightness < FRONTLIGHT_MIN ? FRONTLIGHT_MIN : brightness; }
+
 static bool frontlight_get(bool* enabled, int* brightness, int* warmth) {
     tos_frontlight_t state;
     if (!tos_board_frontlight_get(&state)) return false;
@@ -207,6 +212,7 @@ static bool frontlight_get(bool* enabled, int* brightness, int* warmth) {
 static bool frontlight_set(bool enabled, int brightness, int warmth) {
     tos_frontlight_t previous;
     if (!tos_board_frontlight_get(&previous)) return false;
+    brightness=frontlight_level(brightness);
     const tos_frontlight_t next={enabled,brightness,warmth};
     if (tos_board_frontlight_set(&next) != ESP_OK) return false;
     const tos_net_config_t cfg={.lock_idle=-1,.lock_mode=-1,
@@ -971,7 +977,7 @@ static void ui_run(void) {
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
-        const tos_frontlight_t state={ns.frontlight_enabled,ns.frontlight_brightness,ns.frontlight_warmth};
+        const tos_frontlight_t state={ns.frontlight_enabled,frontlight_level(ns.frontlight_brightness),ns.frontlight_warmth};
         tos_frontlight_t available;
         if (tos_board_frontlight_get(&available) && tos_board_frontlight_set(&state) != ESP_OK)
             ESP_LOGW(TAG,"frontlight restore failed");
@@ -1288,11 +1294,18 @@ static void ui_run(void) {
                 if (tos_ui_read_active()) present(tos_ui_turn(page));
                 else volume_key(-page);
             }
-            // 实体 Home 键（Metalio 的 BOOT 键）和边框 Home 键一样回桌面。/ A physical Home key (the BOOT key on
-            // Metalio) goes back to the launcher like the bezel Home key.
+            // 实体键（Metalio 侧面的 AI 键，也就是 BOOT 键）短按只开关前光，亮度和冷暖用设置里原来的值，开关照样存进设置
+            // （和底栏前光按钮一样）。回桌面用屏幕下方的主页键。/ The physical key (the side AI key on Metalio, i.e. the
+            // BOOT key) only switches the frontlight on or off with a short press, with brightness and warmth as set in
+            // Settings, and saves the switch (as the dock frontlight button). Home is the bezel key below the screen.
             if (tos_board_take_home_key() && now >= ignore_key_until) {
                 last_input_ms = now;
-                to_launcher(NULL);
+                bool on;
+                int brightness, warmth;
+                if (frontlight_get(&on, &brightness, &warmth)) {
+                    if (!frontlight_set(!on, brightness, warmth)) ESP_LOGW(TAG, "frontlight toggle failed");
+                    else ESP_LOGI(TAG, "frontlight %s by key", on ? "off" : "on");
+                }
             }
             if (tos_board_take_power_key()) {
                 if (now < ignore_key_until) {

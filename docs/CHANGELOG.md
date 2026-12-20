@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.6
+
+- Metalio：侧面的 AI 键短按改成开关前光（以前是回桌面，回桌面用屏幕下方的主页键）。
+- 底栏前光按钮和 AI 键都只开关前光，亮度和冷暖用设置里原来的值。
+- 设置里前光亮度去掉 0% 一档（0% 等于没开），最低 10%；以前存的 0% 按 10% 算。
+
 ## 0.1.5
 
 - 深睡唤醒后桌面不再整屏闪第二下：桌面起来后和屏上先显示的那张比，只刷变了的地方（时间、电量）。

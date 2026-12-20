@@ -143,10 +143,9 @@ function homePage() {
   ui.render({ title: greeting(), body, dock: dock(), dialog, backdrop: true });
 }
 
-// 底栏：Wi-Fi、前光（板子有前光才有）、应用、设置。前光点一下开关，灯泡空心是关、实心是开；亮度是 0 时开灯先调到
-// 25%，免得开了也不亮。/ The dock: Wi-Fi, the frontlight (only on boards with one), apps and Settings. The frontlight
-// toggles on a tap, a hollow bulb when off and a solid one when on; turning it on at 0% brightness goes to 25% so it
-// actually lights.
+// 底栏：Wi-Fi、前光（板子有前光才有）、应用、设置。前光点一下只开关，亮度和冷暖用设置里原来的值；灯泡空心是关、实心
+// 是开。/ The dock: Wi-Fi, the frontlight (only on boards with one), apps and Settings. The frontlight only switches on
+// or off on a tap, with brightness and warmth as set in Settings; a hollow bulb when off and a solid one when on.
 function dock() {
   const items = [];
   // 4G（固件 0.0.38 起）：探测到模块才有，放在 Wi-Fi 左边；两个箭头是用着 4G，加斜杠是用着 Wi-Fi。点一下问要不要切换
@@ -163,9 +162,7 @@ function dock() {
       text: t("前光"),
       icon: fl.enabled ? "light_on" : "light",
       onTap() {
-        const value = { enabled: !fl.enabled };
-        if (value.enabled && !fl.brightness) value.brightness = 25;
-        if (!os.frontlight.set(value) && ui.note) ui.note(t("前光未能保存，请检查 TF 卡"));
+        if (!os.frontlight.set({ enabled: !fl.enabled }) && ui.note) ui.note(t("前光未能保存，请检查 TF 卡"));
         draw();
       },
     });
@@ -976,7 +973,8 @@ function soundPage() {
 function frontlightPage() {
   const fl = os.frontlight.get();
   if (!fl.available) { go("set_display"); return; }
-  const levels = [0, 10, 25, 50, 75, 100];
+  // 没有 0%：0% 等于没开，关灯用上面的开关。/ No 0%: it is the same as off; the switch above turns the light off.
+  const levels = [10, 25, 50, 75, 100];
   const warmth = [0, 25, 50, 75, 100];
   // 自定义百分比选最近档，行文字仍显示实际值。/ Select the closest preset while the row shows the actual percentage.
   function nearest(values, current) {

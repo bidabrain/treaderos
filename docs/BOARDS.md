@@ -49,9 +49,9 @@ See the header for details. It covers:
 - 实体翻页键：有的板子拿音量键翻页，阅读和看图时翻页，其他时候系统拿它调音量（放音频时调音频音量，否则调提示音三档）。
   / Physical page keys (volume keys on some boards): they turn pages while reading or viewing pictures; elsewhere the
   system uses them for the volume (the audio volume while audio is loaded, otherwise the three sound levels).
-- 实体 Home 键：短按和屏外的主页键一样回桌面（Metalio 是 BOOT 键）。没有就总是 false。/ A physical Home key: a
-  short press goes back to the launcher like the home key outside the panel (the BOOT key on Metalio). Always false
-  without one.
+- 实体功能键（`tos_board_take_home_key`，Metalio 是侧面的 AI 键，也就是 BOOT 键）：短按开关背光。没有就总是
+  false。/ A physical function key (`tos_board_take_home_key`; the side AI key on Metalio, i.e. the BOOT key): a short
+  press toggles the frontlight. Always false without one.
 - 声音：能不能发声、在后台按顺序放一串音（频率、毫秒）、停下、是不是在响、音量三档（每档多响由板子定）。睡眠前板子
   自己停掉。应用经 `os.sound` 用，系统的触摸音也走这里。/ Sound: whether the board can sound, playing a list of notes
   (frequency, ms) in the background, stopping, whether it is sounding, three volume levels (how loud each is is up to
