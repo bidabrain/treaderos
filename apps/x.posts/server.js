@@ -156,13 +156,49 @@ export function shapeOf(o, depth = 0, budget = { left: 1800 }) {
     const parts = [];
     for (const [k, v] of Object.entries(o)) {
       if (budget.left <= 0) break;
-      const mark = /^(__typename|entryId|itemType|type|entryType|cursorType)$/.test(k) && typeof v === "string";
+      const mark = /^(__typename|entryId|entry_id|itemType|item_type|type|entryType|cursorType|cursor_type)$/.test(k) && typeof v === "string";
       parts.push(k + (mark ? "=" + String(v).replace(/\d{6,}/g, "#").slice(0, 40) : ":" + shapeOf(v, depth + 1, budget)));
     }
     out = "{" + parts.join(",") + "}";
   }
   budget.left -= out.length;
   return out;
+}
+
+// 2026-12 起 X 的时间线回包改成了另一种写法（entry_id、content.__typename、cursor_type 这类下划线键名，内容包在
+// content 下面）；老写法（entryId、content.itemContent.itemType）照样认。/ From 2026-12 X's timeline responses use
+// another spelling (snake_case keys such as entry_id and cursor_type, content.__typename, the item nested under content);
+// the old one (entryId, content.itemContent.itemType) is still read.
+const entryIdOf = (e) => String((e && (e.entryId ?? e.entry_id)) || "");
+function itemOf(e) {
+  const c = e && e.content;
+  if (!c || typeof c !== "object") return null;
+  const item = c.itemContent || c.item_content || (c.content && typeof c.content === "object" ? c.content : null) || c;
+  const kind = item.itemType || item.item_type || item.__typename || "";
+  if (kind !== "TimelineTweet") return null;
+  if (item.promotedMetadata || item.promoted_metadata) return null;
+  return item;
+}
+function tweetResultOf(item) {
+  const tr = item.tweet_results || item.tweetResults || item.tweet_result || item.tweetResult;
+  return tr && (tr.result || tr);
+}
+// 第一条不是翻页游标的条目（解析不出帖子时看它的结构）。/ The first entry that is not a paging cursor (its shape is
+// logged when no posts parse).
+export function firstItemEntry(bodies) {
+  let found = null;
+  const walk = (o) => {
+    if (found || !o || typeof o !== "object") return;
+    if (Array.isArray(o.instructions))
+      for (const ins of o.instructions)
+        for (const e of ins.entries || (ins.entry ? [ins.entry] : [])) {
+          const t = e && e.content && (e.content.__typename || e.content.entryType || "");
+          if (!found && !/Cursor/.test(t) && !entryIdOf(e).startsWith("cursor-")) found = e;
+        }
+    for (const v of Object.values(o)) if (v && typeof v === "object") walk(v);
+  };
+  for (const b of bodies) walk(b);
+  return found;
 }
 
 export function parseTimeline(bodies) {
@@ -175,11 +211,11 @@ export function parseTimeline(bodies) {
   };
   for (const body of bodies) {
     walk(body, (e) => {
-      const id = String(e.entryId || "");
+      const id = entryIdOf(e);
       if (SKIP.some((p) => id.startsWith(p))) return;
-      const item = e.content && e.content.itemContent;
-      if (!item || item.itemType !== "TimelineTweet" || item.promotedMetadata) return;
-      const t = parseTweet(item.tweet_results && item.tweet_results.result);
+      const item = itemOf(e);
+      if (!item) return;
+      const t = parseTweet(tweetResultOf(item));
       if (t && !seen.has(t.id)) {
         seen.add(t.id);
         out.push(t);
@@ -306,7 +342,8 @@ async function timelineRound(ctx, seg) {
     throw fail(tr(ctx, "没截到时间线（X 可能改了接口），看到的接口：{ops}", { ops: seen || "-" }), 502);
   }
   if (!parsed.length) {
-    ctx.warn?.(`${seg}: ${bodies.length} ${OPS[seg]} responses but no posts parsed; shape: ${shapeOf(bodies[0])}`);
+    const first = firstItemEntry(bodies);
+    ctx.warn?.(`${seg}: ${bodies.length} ${OPS[seg]} responses but no posts parsed; shape: ${shapeOf(bodies[0])}; first item: ${first ? shapeOf(first) : "none"}`);
     throw fail(tr(ctx, "时间线回包里解析不出帖子（X 可能改了格式）"), 502);
   }
   const ids = [];
@@ -336,10 +373,11 @@ async function detailOf(ctx, id) {
       if (Array.isArray(o.instructions))
         for (const ins of o.instructions)
           for (const e of ins.entries || []) {
-            if (!String(e.entryId || "").startsWith("conversationthread-")) continue;
+            if (!entryIdOf(e).startsWith("conversationthread-")) continue;
             const items = (e.content && e.content.items) || [];
-            const first = items[0] && items[0].item && items[0].item.itemContent;
-            const t = first && parseTweet(first.tweet_results && first.tweet_results.result);
+            const it = items[0] && items[0].item;
+            const first = it && (it.itemContent || it.item_content || it.content);
+            const t = first && parseTweet(tweetResultOf(first));
             if (t && replies.length < CFG.replies && !replies.some((x) => x.id === t.id)) replies.push(t);
           }
       for (const v of Object.values(o)) if (v && typeof v === "object") walk(v);
