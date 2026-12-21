@@ -531,9 +531,9 @@ fetch("store/apps.json", { cache: "no-cache" })
 // (ESP32-S31) has its bootloader at 0x2000 with 8 KB of 0xFF before it; it is never chip-erased, the whole full image
 // is written from 0x0 instead (per its install notes).
 const DEVICES = {
-  pico: { label: ["小纸 Pico", "Read Pico"], chip: "ESP32-S3", chipId: 9, boot: 0x0, eraseChip: true,
+  pico: { label: ["小纸 Pico", "Read Pico"], chip: "ESP32-S3", chipId: 9, boot: 0x0, eraseChip: true, baud: 921600,
     files: /^treaderos-\d[\w.]*-(full|upgrade)\.bin$/, backup: "read-pico-backup-" },
-  metalio: { label: ["Metalio E-Ink4-Plus", "Metalio E-Ink4-Plus"], chip: "ESP32-S31", chipId: 32, boot: 0x2000, eraseChip: false,
+  metalio: { label: ["Metalio E-Ink4-Plus", "Metalio E-Ink4-Plus"], chip: "ESP32-S31", chipId: 32, boot: 0x2000, eraseChip: false, baud: 115200,
     files: /^treaderos-metalio-e-ink4-plus-\d[\w.]*-(full|upgrade)\.bin$/, backup: "metalio-e-ink4-plus-backup-" },
 };
 const CHIPS = { 9: "ESP32-S3", 32: "ESP32-S31" };
@@ -812,7 +812,10 @@ async function connect() {
   const port = await navigator.serial.requestPort();
   const transport = new Transport(port, true);
   const terminal = { clean() {}, writeLine: (s) => log(s), write: (s) => log(s) };
-  const loader = new ESPLoader({ transport, baudrate: 921600, terminal });
+  // Metalio（ESP32-S31）走芯片自带的 USB 口，波特率不影响速度；切到 921600 后写到 5% 左右会断（“Serial data stream
+  // stopped”），所以留在 115200 不切换。/ Metalio (ESP32-S31) uses the chip's own USB port, where the baud rate does not
+  // change the speed; switching to 921600 broke off around 5% ("Serial data stream stopped"), so it stays at 115200.
+  const loader = new ESPLoader({ transport, baudrate: dev().baud || 921600, terminal });
   const chip = await loader.main();
   log(T("芯片：", "Chip: ") + chip);
   // 按芯片名精确比对（“ESP32-S3” 不能把 “ESP32-S31” 当成自己）。/ Compare the exact chip name ("ESP32-S3" must not
