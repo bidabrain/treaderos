@@ -106,6 +106,20 @@ def first_added(d):
     return int(datetime.now(timezone.utc).timestamp())
 
 
+# 最近更新时间：manifest.json 里版本号最后一次变化的那次提交（Unix 秒），面板里能更新的就是这种；没提交过的当成现在。
+# Last update: the last commit that changed the version in manifest.json (Unix seconds), which is what the panel offers
+# as an update; anything not committed yet counts as now.
+def version_changed(d):
+    try:
+        out = subprocess.run(["git", "log", "-1", "--format=%ct", "-G", '"version"', "--", str(d / "manifest.json")], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", str(d / "manifest.json")], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        if out.stdout.strip() and not dirty.stdout.strip():
+            return int(out.stdout.strip())
+    except Exception:
+        pass
+    return int(datetime.now(timezone.utc).timestamp())
+
+
 def describe(d, source, out):
     m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
     app_id = m["id"]
@@ -153,6 +167,7 @@ def describe(d, source, out):
         "hash": digest[:16],
         "updated": last_change(d),
         "added": first_added(d),
+        "versionAt": version_changed(d),
         "download": "store/tpk/" + pkg.name,
         **({"clients": clients} if clients else {}),
         "code": f"{REPO}/tree/main/{source if source == 'community' else 'apps'}/{app_id}",
