@@ -121,6 +121,45 @@ with zipfile.ZipFile(OUT / "cover-test.epub", "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("OEBPS/text/1.xhtml", chap)
 print(f"{OUT / 'cover-test.epub'}")
 
+# 超大章节切分用的 EPUB：正文塞在中间一章（压缩、不压缩、没有段落标签；四百多 KB 切成两份；四百 KB 没有段落结尾的只有
+# 一份，整章读），由 tools/render/book_epub_split_test.c 检查。/ EPUBs for oversized-chapter splitting: the text sits in
+# the middle chapter (deflated, stored, without paragraph tags; 400-odd KB cut in two; 400 KB without a paragraph end
+# makes one part and is read whole), checked by tools/render/book_epub_split_test.c.
+SPLIT_TITLE = "一章装下全书"
+
+
+def split_book(name, paras, flat, method):
+    items = "".join(f'<item id="c{i}" href="text/c{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(3))
+    items += '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+    spine = "".join(f'<itemref idref="c{i}"/>' for i in range(3))
+    sopf = f'<package><manifest>{items}</manifest><spine toc="ncx">{spine}</spine></package>'
+    points = "".join(f'<navPoint><navLabel><text>{t}</text></navLabel><content src="text/c{i}.xhtml"/></navPoint>'
+                     for i, t in enumerate(["Start", SPLIT_TITLE, "End"]))
+    head = ('<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title>'
+            '</head>\n<body class="b">\n<div class="w">\n')
+    if flat:
+        body = "".join(f"P{i:06d} 这是没有段落标签的正文，只用换行分开。<br/>\n" for i in range(paras))
+    else:
+        body = "".join(f"<p>P{i:06d} 这是一段正文，用来把这一章凑得很长很长。</p>\n" for i in range(paras))
+    big = (head + body + "</div>\n</body></html>\n").encode()
+    assert len(big) > 384 * 1024
+    with zipfile.ZipFile(OUT / name, "w", method) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+        z.writestr("META-INF/container.xml", container)
+        z.writestr("OEBPS/content.opf", sopf)
+        z.writestr("OEBPS/toc.ncx", f"<ncx><navMap>{points}</navMap></ncx>")
+        z.writestr("OEBPS/text/c0.xhtml", "<html><body><h1>Start</h1><p>开头</p></body></html>")
+        z.writestr("OEBPS/text/c1.xhtml", big)
+        z.writestr("OEBPS/text/c2.xhtml", "<html><body><h1>End</h1><p>结尾</p></body></html>")
+    print(f"{OUT / name}  {len(big) // 1024} KB")
+
+
+split_book("split-deflate.epub", 48000, False, zipfile.ZIP_DEFLATED)
+split_book("split-stored.epub", 48000, False, zipfile.ZIP_STORED)
+split_book("split-flat.epub", 52000, True, zipfile.ZIP_DEFLATED)
+split_book("split-medium.epub", 6000, False, zipfile.ZIP_DEFLATED)
+split_book("split-single.epub", 6000, True, zipfile.ZIP_DEFLATED)
+
 # arXiv 阅读页用的测试帧：684×1136 的关键帧，白底加几条黑横杠（第几屏就几条）。/ Test frames for the arXiv reader:
 # 684x1136 keyframes, white with black bars (as many as the screen number).
 def tfrm(w, h, bars):

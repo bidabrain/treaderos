@@ -84,14 +84,15 @@ static bool extras_valid(zip_reader_t* z, uint32_t pos, uint16_t len) {
     return true;
 }
 
-static uint32_t zip_crc32(const uint8_t* data, size_t len) {
-    uint32_t crc = UINT32_MAX;
+// 分段累计：从 UINT32_MAX 开始，最后取反。/ Accumulates piecewise: start at UINT32_MAX, invert at the end.
+static uint32_t crc_update(uint32_t crc, const uint8_t* data, size_t len) {
     while (len--) {
         crc ^= *data++;
         for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ (UINT32_C(0xedb88320) & (0U - (crc & 1U)));
     }
-    return ~crc;
+    return crc;
 }
+static uint32_t zip_crc32(const uint8_t* data, size_t len) { return ~crc_update(UINT32_MAX, data, len); }
 
 void zip_close(zip_reader_t* z) {
     if (!z) return;
@@ -251,10 +252,10 @@ size_t zip_entry_size(const zip_reader_t* z, int index) {
     return z && index >= 0 && index < z->count ? z->entries[index].unpacked : 0;
 }
 
-esp_err_t zip_extract(zip_reader_t* z, int index, void* dst, size_t cap) {
-    if (!z || index < 0 || index >= z->count) return ESP_ERR_INVALID_ARG;
+// 核对本地头和中央目录一致，给出数据起点。/ Check the local header against the central directory and give the
+// data start.
+static esp_err_t data_start(zip_reader_t* z, int index, uint32_t* pos) {
     const zip_entry_t* entry = &z->entries[index];
-    if (cap < entry->unpacked || (!dst && entry->unpacked)) return ESP_ERR_INVALID_SIZE;
     uint8_t h[30];
     if (!read_at(z, entry->offset, h, sizeof(h)) || u32(h) != UINT32_C(0x04034b50) ||
         u16(h + 6) != entry->flags || u16(h + 8) != entry->method ||
@@ -269,7 +270,17 @@ esp_err_t zip_extract(zip_reader_t* z, int index, void* dst, size_t cap) {
     if (!expected_name) return ESP_FAIL;
     if (!read_at(z, entry->offset + 30, name, name_len) || memcmp(name, expected_name, name_len) ||
         !extras_valid(z, entry->offset + 30 + name_len, extra_len)) return ESP_ERR_INVALID_SIZE;
-    uint32_t data_pos = entry->offset + prefix;
+    *pos = entry->offset + prefix;
+    return ESP_OK;
+}
+
+esp_err_t zip_extract(zip_reader_t* z, int index, void* dst, size_t cap) {
+    if (!z || index < 0 || index >= z->count) return ESP_ERR_INVALID_ARG;
+    const zip_entry_t* entry = &z->entries[index];
+    if (cap < entry->unpacked || (!dst && entry->unpacked)) return ESP_ERR_INVALID_SIZE;
+    uint32_t data_pos;
+    const esp_err_t head = data_start(z, index, &data_pos);
+    if (head != ESP_OK) return head;
     uint8_t empty_output;
     uint8_t* output = dst ? dst : &empty_output;
     PERF_T0(t_read);
@@ -310,4 +321,66 @@ esp_err_t zip_extract(zip_reader_t* z, int index, void* dst, size_t cap) {
              read_us ? (long)((int64_t)entry->packed * 1000000 / 1024 / read_us) : 0L, inflate_us / 1000,
              PERF_US(t_crc) / 1000);
     return crc_ok ? ESP_OK : ESP_ERR_INVALID_CRC;
+}
+
+uint32_t zip_entry_crc(const zip_reader_t* z, int index) {
+    return z && index >= 0 && index < z->count ? z->entries[index].crc : 0;
+}
+
+#define STREAM_IN (16U * 1024U)
+
+esp_err_t zip_stream(zip_reader_t* z, int index, zip_sink_t sink, void* ctx) {
+    if (!z || index < 0 || index >= z->count || !sink) return ESP_ERR_INVALID_ARG;
+    const zip_entry_t* entry = &z->entries[index];
+    uint32_t pos;
+    esp_err_t err = data_start(z, index, &pos);
+    if (err != ESP_OK) return err;
+    uint8_t* input = heap_caps_malloc(STREAM_IN, PSRAM);
+    if (!input) return ESP_ERR_NO_MEM;
+    uint32_t crc = UINT32_MAX, done = 0, remain = entry->packed;
+    if (entry->method == 0) {
+        while (err == ESP_OK && remain) {
+            const size_t n = remain < STREAM_IN ? remain : STREAM_IN;
+            if (!read_at(z, pos, input, n)) { err = ESP_FAIL; break; }
+            pos += n; remain -= n; done += n;
+            crc = crc_update(crc, input, n);
+            err = sink(ctx, input, n);
+        }
+        free(input);
+        if (err != ESP_OK) return err;
+        return done == entry->unpacked && ~crc == entry->crc ? ESP_OK : ESP_ERR_INVALID_CRC;
+    }
+    // 解压到 32 KB 回绕字典，每出一段交给 sink。/ Inflate into the 32 KB wrapping dictionary and hand each run to the sink.
+    uint8_t* dict = heap_caps_malloc(TINFL_LZ_DICT_SIZE, PSRAM);
+    tinfl_decompressor* state = heap_caps_malloc(sizeof(*state), PSRAM);
+    if (!dict || !state) { free(input); free(dict); free(state); return ESP_ERR_NO_MEM; }
+    tinfl_init(state);
+    size_t in_ofs = 0, in_avail = 0, dict_ofs = 0;
+    for (;;) {
+        if (!in_avail && remain) {
+            const size_t n = remain < STREAM_IN ? remain : STREAM_IN;
+            if (!read_at(z, pos, input, n)) { err = ESP_FAIL; break; }
+            pos += n; remain -= n; in_ofs = 0; in_avail = n;
+        }
+        size_t in_bytes = in_avail, out_bytes = TINFL_LZ_DICT_SIZE - dict_ofs;
+        const tinfl_status status = tinfl_decompress(state, input + in_ofs, &in_bytes, dict, dict + dict_ofs, &out_bytes,
+                                                     remain ? TINFL_FLAG_HAS_MORE_INPUT : 0);
+        in_avail -= in_bytes; in_ofs += in_bytes;
+        if (out_bytes) {
+            if (out_bytes > entry->unpacked - done) { err = ESP_ERR_INVALID_SIZE; break; }
+            crc = crc_update(crc, dict + dict_ofs, out_bytes);
+            done += out_bytes;
+            err = sink(ctx, dict + dict_ofs, out_bytes);
+            if (err != ESP_OK) break;
+            dict_ofs = (dict_ofs + out_bytes) & (TINFL_LZ_DICT_SIZE - 1);
+        }
+        if (status == TINFL_STATUS_DONE) break;
+        if (status < TINFL_STATUS_DONE || (status == TINFL_STATUS_NEEDS_MORE_INPUT && !in_avail && !remain)) {
+            err = ESP_ERR_INVALID_SIZE;
+            break;
+        }
+    }
+    free(input); free(dict); free(state);
+    if (err != ESP_OK) return err;
+    return done == entry->unpacked && ~crc == entry->crc ? ESP_OK : ESP_ERR_INVALID_CRC;
 }

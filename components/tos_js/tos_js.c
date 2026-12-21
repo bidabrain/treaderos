@@ -45,6 +45,7 @@
 #include "tos_pkg.h"
 #include "tos_transfer.h"
 #include "book_epub.h"
+#include "book_mobi.h"
 #include "book_image.h"
 #include "zip_reader.h"
 
@@ -3864,6 +3865,8 @@ static JSValue js_fs_make_cover(JSContext* c, JSValueConst t, int argc, JSValueC
     const size_t sl = strlen(src);
     if (sl > 5 && !strcasecmp(src + sl - 5, ".epub")) {
         data = book_epub_cover_bytes(src, &len);
+    } else if (book_mobi_name(src)) {
+        if (!book_mobi_cover(src, &data, &len)) data = NULL;
     } else if (sl > 4 && (!strcasecmp(src + sl - 4, ".cbz") || !strcasecmp(src + sl - 4, ".zip"))) {
         data = cbz_first_page(src, &len);
     } else {
@@ -4386,7 +4389,7 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
         if (label) JS_FreeCString(c, label);
         // exts：数组或空格分开的字符串，统一成小写。/ exts: an array or a space-separated string, lower-cased.
         JSValue ex = JS_GetPropertyStr(c, f, "exts");
-        char list[96] = "";
+        char list[128] = "";
         if (JS_IsArray(ex)) {
             int64_t en = 0;
             JS_GetLength(c, ex, &en);
@@ -4415,7 +4418,7 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
             if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
         // 每个扩展名都要合格。/ Every extension must pass.
         bool exts_ok = list[0] != 0;
-        char tmp[96];
+        char tmp[128];
         snprintf(tmp, sizeof(tmp), "%s", list);
         for (char* tok = strtok(tmp, " "); tok && exts_ok; tok = strtok(NULL, " ")) exts_ok = tos_transfer_ext_ok(tok);
         if (!exts_ok || strlen(list) >= sizeof(d->exts)) {
@@ -4436,7 +4439,7 @@ static JSValue js_transfer(JSContext* c, JSValueConst t, int argc, JSValueConst*
             JS_FreeValue(c, cv);
             JS_FreeValue(c, fo);
         }
-        char part[100];
+        char part[160];
         snprintf(part, sizeof(part), T("%s%s（%s）"), X.n ? T("、") : "", d->label, d->exts);
         if (strlen(desc) + strlen(part) < sizeof(desc)) strcat(desc, part);
         X.n++;

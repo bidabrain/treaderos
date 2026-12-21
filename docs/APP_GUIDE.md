@@ -447,7 +447,7 @@ send({ type: "refresh" });
 
 **`ui.read({src, chapter, offset, px, saveTo, rtl, prev, next, onProgress})` → `Promise<{chapter, offset, pct, px, action} | {error}>`**：整屏打开系统阅读页。
 
-- `src` 是卡上路径：TXT / EPUB 是看书（EPUB 里的插图排在文字中间，只解当前这一页的图，内存不够时画一个框），CBZ 是看漫画（一屏一页），单张 JPEG / PNG 或一个图片文件夹是看图（`offset` 是第几张，左右翻）。
+- `src` 是卡上路径：TXT / EPUB / MOBI / AZW3 是看书（MOBI、AZW3 固件 0.1.7 起，没有 DRM 的才行，老固件返回 `{error}`，用 `os.info().version` 判断；插图排在文字中间，只解当前这一页的图，内存不够时画一个框；EPUB 超过 384 KB 的章节第一次打开时切成约 256 KB 一份存在卡上 `TreaderOS/split/`，之后每份当一章），CBZ 是看漫画（一屏一页），单张 JPEG / PNG 或一个图片文件夹是看图（`offset` 是第几张，左右翻）。
 - 看书：工具条有上一章 / 进度条 / 下一章 / 目录 / 字号 / 排版（行距、段距、页边距、首行缩进、下划线、空行，所有书共用）。位置用 `chapter` + `offset`（章内字节偏移）恢复。
 - 看漫画：`rtl: true` 从右往左翻；`prev` / `next` 为真时工具条的“‹ 上一话 / 下一话 ›”才亮，点了 Promise 带 `action: "prev" | "next"` 结束，应用接着打开相邻那话；`saveTo`（如 `"pictures:我的应用"`）给了就有“存图”。
 - 看 `pictures/` 里的图时长按：系统自己弹“删除 / 设为壁纸”。
@@ -464,7 +464,7 @@ const r = await ui.transfer({
 // r.count：这次收了几个 / how many arrived
 ```
 
-手机或电脑用浏览器打开设备地址上传；收图片的目录（扩展名里有 `.jpg` `.png` 这类）默认在手机上先把图片缩到屏幕大小、转成灰度基准 JPEG 再传，也收手机相册里的 HEIC 等（`convert: false` 传原图）；不收图片的目录默认不转（0.0.29 及以前的固件对所有目录都默认转，选文件时会被安卓浏览器当成选图片）。网络默认先连保存的 Wi-Fi，连不上开设备热点（`network: "wifi" | "hotspot"` 只用一种）。传的时候不锁屏；应用退出传文件也停。文件名太长会在手机上先截短（保留扩展名）；不事先检查剩余空间，卡写满了就放弃那个文件并报错。目录按第 4 节的权限检查，最多 6 个。
+手机或电脑用浏览器打开设备地址上传；收图片的目录（扩展名里有 `.jpg` `.png` 这类）默认在手机上先把图片缩到屏幕大小、转成灰度基准 JPEG 再传，也收手机相册里的 HEIC 等（`convert: false` 传原图）；不收图片的目录默认不转（0.0.29 及以前的固件对所有目录都默认转，选文件时会被安卓浏览器当成选图片）。网络默认先连保存的 Wi-Fi，连不上开设备热点（`network: "wifi" | "hotspot"` 只用一种）。传的时候不锁屏；应用退出传文件也停。文件名太长会在手机上先截短（保留扩展名）；不事先检查剩余空间，卡写满了就放弃那个文件并报错。目录按第 4 节的权限检查，最多 6 个；每个目录的扩展名连空格最多 63 个字符（固件 0.1.7 起 95 个）。
 
 **`ui.play({src, title, subtitle, start, background, onProgress, onEnd, onError})` → `Promise<{state, position, duration, volume, src, error} | false>`**：系统播放页（固件 0.0.38 起）。
 
@@ -509,7 +509,7 @@ fs.readText("data:posts.pack#123")          // 读一段文字 → 字符串或 
 fs.writeText("data:posts.pack#123", text)   // 写一段文字 → 是否写好（普通文件先写临时文件再改名）
 await fs.copy("card:a", "card:b", { onProgress })     // 复制文件或整个文件夹进 b（同名改成“名字 (2)”）
 await fs.removeTree("card:old", { onProgress })      // 删文件或整个文件夹
-fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封面缓存 → 是否做成
+fs.makeCover("books:x.epub", "books:.covers/x.epub.cov")   // 做 300×400 封面缓存 → 是否做成（0.1.7 起也认 MOBI / AZW3）
 ```
 
 `fs.copy` / `fs.removeTree` 在系统后台一点点做，不卡界面，同一时间只能有一个；`fs.makeCover` 同步执行，可能几百毫秒，最好用 `setTimeout` 一本一本做。`fs.readText` / `fs.writeText` 和打包缓存在所有发布过的固件里都有；超过 256 KB 的文件 `readText` 读不了、返回 `null`，提示用户时说清是文件太大。
@@ -1062,7 +1062,7 @@ TF 卡根目录/
 │       ├── code/<哈希>/     ← 解开的包（只读，系统管）
 │       ├── data/            ← 应用自己的数据：store.json（storage）和 data: 路径
 │       └── cache/           ← 系统给 remote.cache 用
-├── books/                   ← 共享书库（TXT / EPUB）
+├── books/                   ← 共享书库（TXT / EPUB / MOBI / AZW3）
 │   └── .covers/             ← 书的封面：<书文件名>.jpg（下载带来，或自己放）或 .cov（fs.makeCover 做的）
 ├── comics/                  ← 共享漫画：一个文件夹一个系列（每话一个 CBZ），或单本 CBZ
 │   └── .covers/             ← 漫画封面 <系列或单本名>.cov
@@ -1183,4 +1183,4 @@ const spot = m && { seg: segs[m.j], off: m.from + at.offset };
 2. 有 `server.js` 的：在宿主面板上传；设备同步。只有设备端的：也可以直接发 `.tpk`，用户 Wi-Fi 安装或拷进 `Apps/.inbox/`。
 3. 官方应用合进 main 后，CI 会把它放进应用商店和 `-apps.zip`，用户在商店或宿主面板里装。
 
-仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话、OPDS 下载并进宿主的优化队列）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books`（宿主下载 + blob + 封面）、`apps/weread.web`（共享浏览器里记网页画的字、宿主下载队列分批用浏览器、面板页管下载）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）、`apps/tools.receipts`（安卓手机客户端、多端同步和收藏、面板改数据、WebDAV 备份）。
+仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书、宿主解析 OPDS 目录、设备和面板都能加的书库）、`apps/library.comics`（封面网格、上一话 / 下一话、OPDS 下载并进宿主的优化队列）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books`（宿主下载 + blob + 封面）、`apps/weread.web`（共享浏览器里记网页画的字、宿主下载队列分批用浏览器、面板页管下载）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）、`apps/tools.receipts`（安卓手机客户端、多端同步和收藏、面板改数据、WebDAV 备份）。

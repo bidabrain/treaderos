@@ -54,6 +54,7 @@
 #include "tos_bt.h"
 #include "tos_i18n.h"
 #include "book_image.h"
+#include "book_mobi.h"
 #include "tos_transfer.h"
 #include "tos_ui.h"
 #include "ttf_font.h"
@@ -260,7 +261,7 @@ static void pump(int force) {
         // reads the card and paginates before it shows: flash "正在打开…" at the bottom first so the tap does not look
         // lost.
         const char* dot = strrchr(rr.path, '.');
-        if (dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".epub"))) present(tos_ui_note(T("正在打开…")));
+        if ((dot && (!strcasecmp(dot, ".txt") || !strcasecmp(dot, ".epub"))) || book_mobi_name(rr.path)) present(tos_ui_note(T("正在打开…")));
         tos_ui_read_comic(rr.rtl, rr.prev, rr.next);
         const tos_present_t p = tos_ui_read_open(rr.path, rr.chapter, rr.offset, rr.px, rr.save_dir);
         if (p.mode == TOS_REFRESH_NONE) tos_js_event((tos_event_t){.handler = TOS_H_READ_DONE, .index = 1});

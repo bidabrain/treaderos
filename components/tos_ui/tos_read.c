@@ -51,6 +51,7 @@
 #include "book_jpegdec.h"
 #include "book_layout.h"
 #include "book_source.h"
+#include "book_epub.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -181,9 +182,14 @@ void tos_ui_read_index_forget(const char* book) {
     char name[96];
     idx_name(book, name, sizeof(name));
     remove(name);
+    // EPUB 超大章节切出来的那几份也删掉。/ The parts cut from an EPUB's oversized chapters go too.
+    book_epub_forget(book);
 }
 
-void tos_ui_read_index_sweep(void) { idx_prune(); }
+void tos_ui_read_index_sweep(void) {
+    idx_prune();
+    book_epub_sweep();
+}
 
 static void idx_store_on(void) {
     static const book_index_store_t store = {.load = idx_load, .save = idx_save};

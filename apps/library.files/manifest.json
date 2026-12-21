@@ -2,7 +2,7 @@
   "id": "library.files",
   "name": { "zh": "文件管理", "en": "Files", "ja": "ファイル", "ko": "파일" },
   "description": { "zh": "浏览整张 TF 卡，批量复制、删除文件和文件夹，用 Wi-Fi 从手机传文件进来", "en": "Browse the whole TF card; copy and delete files and folders in batches, and upload from a phone over Wi-Fi" },
-  "version": "1.1.0",
+  "version": "1.1.1",
   "icon": "folder",
   "runtime": 1,
   "permissions": ["files"],

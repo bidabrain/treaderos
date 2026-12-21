@@ -11,6 +11,7 @@
  */
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 #include "esp_err.h"
 
 #define ZIP_ENTRY_MAX 32768
@@ -37,3 +38,12 @@ size_t zip_entry_size(const zip_reader_t* reader, int index);
 /// 解压并校验 CRC；调用方持有 dst，不补 NUL。失败后缓冲内容未定义。
 /// Extract and verify CRC; caller owns dst, with no NUL appended. Buffer contents are undefined on failure.
 esp_err_t zip_extract(zip_reader_t* reader, int index, void* dst, size_t cap);
+/// 条目的 CRC-32（中央目录里记的），无效索引返回 0。/ The entry's CRC-32 from the central directory; 0 for an invalid
+/// index.
+uint32_t zip_entry_crc(const zip_reader_t* reader, int index);
+/// 收一段解压出的数据；返回非 ESP_OK 就停下并原样返回。/ Receives one run of output; anything but ESP_OK stops the
+/// stream and is returned as is.
+typedef esp_err_t (*zip_sink_t)(void* ctx, const uint8_t* data, size_t len);
+/// 边解压边交给 sink，内存只用约 60 KB（不用整条解出来）；结束时校验长度和 CRC。/ Inflate and hand the output to sink
+/// as it comes, with about 60 KB of memory (never the whole entry); length and CRC are checked at the end.
+esp_err_t zip_stream(zip_reader_t* reader, int index, zip_sink_t sink, void* ctx);

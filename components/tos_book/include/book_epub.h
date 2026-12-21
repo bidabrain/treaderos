@@ -45,3 +45,8 @@ uint32_t book_epub_chapter_byte_offset(const book_epub_t *book, size_t index);
 /// NULL without a cover.
 uint8_t* book_epub_cover_bytes(const char* path, size_t* len);
 
+/// 删掉这本书超大章节切出来的缓存（删书时调）。/ Remove the cached parts of this book's oversized chapters (on delete).
+void book_epub_forget(const char *book_path);
+/// 删掉书已经不在了的切分缓存。/ Remove split caches whose books are gone.
+void book_epub_sweep(void);
+

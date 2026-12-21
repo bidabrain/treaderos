@@ -60,7 +60,35 @@ static const char* comics_host(const char* path) {
     if (strstr(path, "/call/done")) return "{\"result\":{\"ok\":true}}";
     return NULL;
 }
+// 书架 OPDS 用的宿主回答：一个书库，首页一个子目录，子目录里一本 TXT；点了下载马上下好。/ Host answers for the
+// shelf's OPDS page: one library, a sub-catalog on its start page, one TXT in it; a download is ready at once.
 static int s_opds_feed, s_opds_started;
+static const char* books_opds_host(const char* path) {
+    if (strstr(path, "/call/libs"))
+        return "{\"result\":{\"libs\":[{\"id\":\"l1\",\"name\":\"我的 Calibre\",\"host\":\"192.168.1.10:8083\",\"user\":\"me\"}]}}";
+    if (strstr(path, "/call/feed"))
+        return s_opds_feed++ == 0
+                   ? "{\"result\":{\"title\":\"Calibre-Web\",\"entries\":[{\"t\":\"最新的书\",\"s\":\"新加的书\",\"nav\":\"http://x/opds/new\"}],"
+                     "\"next\":\"\",\"prev\":\"\",\"search\":\"http://x/opds/osd\",\"searchType\":\"application/opensearchdescription+xml\"}}"
+                   : "{\"result\":{\"title\":\"最新的书\",\"entries\":[{\"t\":\"示例小说\",\"a\":\"某作者\",\"s\":\"一句话简介\","
+                     "\"files\":[{\"h\":\"http://x/d/1.txt\",\"f\":\"TXT\",\"n\":2048},{\"h\":\"http://x/d/1.pdf\",\"f\":\"PDF\"}]},"
+                     "{\"t\":\"只有 PDF 的书\",\"files\":[{\"h\":\"http://x/d/2.pdf\",\"f\":\"PDF\"}]}],"
+                     "\"next\":\"http://x/opds/new?offset=60\",\"prev\":\"\",\"search\":\"\",\"searchType\":\"\"}}";
+    if (strstr(path, "/call/fetchStart")) {
+        s_opds_started = 1;
+        return "{\"result\":{\"id\":\"j1\"}}";
+    }
+    if (strstr(path, "/call/jobs"))
+        return s_opds_started ? "{\"result\":{\"jobs\":[{\"id\":\"j1\",\"name\":\"示例小说\",\"f\":\"TXT\",\"state\":\"ready\",\"pct\":100,\"size\":40,\"error\":\"\","
+                                "\"blob\":{\"$blob\":\"00000000000000000000000000000000000000000000000000000000000000bb\"}}]}}"
+                              : "{\"result\":{\"jobs\":[]}}";
+    if (strstr(path, "/call/done")) {
+        s_opds_started = 0;
+        return "{\"result\":{\"ok\":true}}";
+    }
+    if (strstr(path, "/blob/")) return "@file:build/render-obj/opds-book.txt";
+    return NULL;
+}
 // 漫画 OPDS 用的宿主回答：书库首页一个系列，系列里一本 CBZ 一本 CBR；下载的那本进系列文件夹。/ Host answers for the
 // comics' OPDS page: a series on the start page holding one CBZ and one CBR; the download goes into the series folder.
 static const char* comics_opds_host(const char* path) {
@@ -4299,6 +4327,20 @@ int main(int argc, char** argv) {
             if (in) fclose(in);
             if (out) fclose(out);
         }
+        // MOBI 和 AZW3（calibre 从自己写的书转出来的样本）：书架列出来、做出封面、能打开翻页。/ MOBI and AZW3 (samples
+        // calibre converted from a self-written book): listed, covered and opened from the shelf.
+        const char* mobi_src[] = {"tools/render/fixtures/mobi/sample.mobi", "tools/render/fixtures/mobi/sample.azw3"};
+        const char* mobi_dst[] = {"/sdcard/books/旧版书.mobi", "/sdcard/books/新版书.azw3"};
+        for (int k = 0; k < 2; k++) {
+            FILE* in = fopen(mobi_src[k], "rb");
+            FILE* out = fopen(mobi_dst[k], "wb");
+            char buf[4096];
+            size_t n;
+            while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
+            if (in) fclose(in);
+            if (out) fclose(out);
+        }
+        tos_js_set_info("0.1.7", "");   // MOBI / AZW3 要 0.1.7 / MOBI and AZW3 need 0.1.7
         put_inbox("library.books-current.tpk");
         launcher();
         open_app("library.books");
@@ -4308,7 +4350,24 @@ int main(int argc, char** argv) {
             settle_net();
         }
         check("the EPUB cover is made", exists("/sdcard/books/.covers/封面书.epub.cov"));
+        check("the MOBI cover is made", exists("/sdcard/books/.covers/旧版书.mobi.cov"));
+        check("the AZW3 cover is made", exists("/sdcard/books/.covers/新版书.azw3.cov"));
+        check("MOBI and AZW3 are on the shelf", file_has(ROOT "/library.books/data/store.json", "新版书.azw3") &&
+                                                  file_has(ROOT "/library.books/data/store.json", "旧版书.mobi"));
         shot("books_shelf");
+        tap_text("新版书");
+        check("an AZW3 opens in the reader", tos_ui_read_active());
+        for (int i = 0; i < 3; i++) tos_ui_turn(1);
+        shot("books_azw3_page");
+        if (tos_ui_read_take_report()) {
+            tos_js_event((tos_event_t){TOS_H_READ_PROGRESS, 0});
+            pump();
+        }
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving the AZW3 returns to the shelf", !tos_ui_read_active() && on("library.books"));
+        check("the AZW3 position is saved", file_has(ROOT "/library.books/data/store.json", "\"新版书.azw3\":"));
         tap_text("书架乙");
         check("a book on the card opens in the reader", tos_ui_read_active());
         for (int i = 0; i < 6; i++) tos_ui_turn(1);
@@ -4334,12 +4393,60 @@ int main(int argc, char** argv) {
         tap_text("删除");
         check("confirming deletes the book", !exists(names[0]) && on("library.books"));
         shot("books_after_delete");
+        // OPDS 书库：书库列表、子目录、一本书的弹框（TXT 能下、PDF 标出来），下载后自动存进 books/，书架上有它。/ OPDS
+        // libraries: the list, a sub-catalog, a book's dialog (TXT downloadable, PDF named); the download is saved into
+        // books/ on its own and the shelf shows it.
+        write_text("build/render-obj/opds-book.txt", "第1章 开头\n从 OPDS 书库下载的书。\n");
+        s_opds_feed = s_opds_started = 0;
+        g_net_answer = books_opds_host;
+        tap_text("OPDS 书库");
+        settle_net();
+        check("the OPDS page lists the libraries", tos_ui_has_text("我的 Calibre") && tos_ui_has_text("192.168.1.10:8083 · me"));
+        shot("books_opds_libs");
+        tap_text("我的 Calibre");
+        settle_net();
+        check("a library opens on its start page", tos_ui_has_text("最新的书"));
+        tap_text("最新的书");
+        settle_net();
+        check("a sub-catalog lists books with formats and the next page",
+              tos_ui_has_text("示例小说") && tos_ui_has_text("只有 PDF 的书") && tos_ui_has_text("下一页"));
+        shot("books_opds_feed");
+        tap_text("只有 PDF 的书");
+        check("a PDF-only book says the shelf cannot open it", tos_ui_has_text("书库里只有 PDF，书架打不开。"));
+        tap_text("取消");
+        tap_text("示例小说");
+        check("the book dialog offers the TXT", tos_ui_has_text("下载 TXT · 2 KB"));
+        shot("books_opds_dialog");
+        tap_text("下载 TXT · 2 KB");
+        for (int i = 0; i < 40 && !tos_ui_has_text("《示例小说》下载好了，在书架上"); i++) {
+            usleep(50 * 1000);
+            settle_net();
+        }
+        check("the download lands on the shelf", tos_ui_has_text("《示例小说》下载好了，在书架上") && exists("/sdcard/books/示例小说.txt"));
+        shot("books_opds_done");
+        check("the book is marked as on the shelf", tos_ui_has_text("已在书架"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        check("back goes up to the library list", tos_ui_has_text("我的 Calibre"));
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        g_net_answer = NULL;
+        check("back returns to the shelf with the new book", on("library.books") && find_paged("示例小说"));
+        remove("/sdcard/books/示例小说.txt");
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         remove(names[0]);
         remove(names[1]);
         remove("/sdcard/books/封面书.epub");
         remove("/sdcard/books/.covers/封面书.epub.cov");
+        for (int k = 0; k < 2; k++) {
+            remove(mobi_dst[k]);
+            char cov[96];
+            snprintf(cov, sizeof(cov), "/sdcard/books/.covers/%s.cov", mobi_dst[k] + strlen("/sdcard/books/"));
+            remove(cov);
+        }
     }
 
     // 大书架：300 本按一组 120 本显示；底栏、“下一组”、第二组里的书都点得动。/ A big shelf: 300 books in groups of
@@ -5067,8 +5174,11 @@ int main(int argc, char** argv) {
         tap_text("Wi-Fi 传书");
         settle_net();
         check("the transfer page opens", tos_ui_xfer_active());
-        check("books opens books/ for TXT and EPUB",
-              g_xfer_n == 1 && !strcmp(g_xfer_folders[0].dir, "/sdcard/books") && !strcmp(g_xfer_folders[0].exts, ".txt .epub"));
+        // 0.1.7 起还收 MOBI / AZW3（上面书架那段把版本设成了 0.1.7）。/ From 0.1.7 MOBI / AZW3 too (the shelf
+        // section above set the version to 0.1.7).
+        check("books opens books/ for TXT, EPUB, MOBI and AZW3",
+              g_xfer_n == 1 && !strcmp(g_xfer_folders[0].dir, "/sdcard/books") &&
+                  !strcmp(g_xfer_folders[0].exts, ".txt .epub .mobi .azw3"));
         check("the transfer service is on", tos_transfer_active());
         xfer_stub_received("新书.txt");
         usleep(600 * 1000);

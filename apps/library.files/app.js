@@ -16,7 +16,11 @@
 const t = (s, a) => (os.t ? os.t(s, a) : a ? s.replace(/\{(\w+)\}/g, (m, k) => (a[k] === undefined ? m : String(a[k]))) : s);
 const N_ = (s) => s;
 
-const VIEW = /\.(txt|epub|cbz|zip|jpe?g|png)$/i;
+// 固件 0.1.7 起阅读页能开 MOBI / AZW3，传文件页的扩展名也能写到 95 个字符。/ From firmware 0.1.7 the reader opens
+// MOBI / AZW3 and the transfer page takes up to 95 characters of extensions.
+const FW = os.info().version.split(".").map(Number);
+const MOBI = FW[0] > 0 || FW[1] > 1 || (FW[1] === 1 && FW[2] >= 7);
+const VIEW = MOBI ? /\.(txt|epub|mobi|azw3?|cbz|zip|jpe?g|png)$/i : /\.(txt|epub|cbz|zip|jpe?g|png)$/i;
 // 日志、配置这类纯文本：阅读页不认，这里直接按行显示，最新的（文件末尾）在上面，最多 300 行。比如 TreaderOS/crash.log。
 // Plain text such as logs and settings: the reading page does not take them, so they show here line by line, newest
 // (the end of the file) first, at most 300 lines. For example TreaderOS/crash.log.
@@ -51,10 +55,10 @@ const join = (d, n) => (d ? d + "/" + n : n);
 const card = (p) => "card:" + p;
 const inside = (p, root) => p === root || p.startsWith(root + "/");
 
-// Wi-Fi 传文件收的扩展名：系统传文件页只认列出来的扩展名，整串最多 63 个字符，挑设备上用得着的。
-// Extensions the Wi-Fi transfer takes: the system page only accepts listed ones, at most 63 characters in all, so
-// these are the ones the device has a use for.
-const UPLOAD_EXTS = ".txt .epub .cbz .zip .jpg .jpeg .png .mp3 .wav .tpk .ttf .json";
+// Wi-Fi 传文件收的扩展名：系统传文件页只认列出来的扩展名，整串最多 63 个字符（0.1.7 起 95 个），挑设备上用得着的。
+// Extensions the Wi-Fi transfer takes: the system page only accepts listed ones, at most 63 characters in all (95
+// from 0.1.7), so these are the ones the device has a use for.
+const UPLOAD_EXTS = ".txt .epub .cbz .zip .jpg .jpeg .png .mp3 .wav .tpk .ttf .json" + (MOBI ? " .mobi .azw3" : "");
 
 function size(n) {
   return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";

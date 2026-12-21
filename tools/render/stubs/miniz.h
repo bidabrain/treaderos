@@ -22,7 +22,7 @@ typedef enum {
 static inline tinfl_status tinfl_decompress(tinfl_decompressor* state, const mz_uint8* input,
     size_t* in_size, mz_uint8* start, mz_uint8* output, size_t* out_size, mz_uint32 flags) {
     (void)start;
-    if (!(flags & TINFL_FLAG_PARSE_ZLIB_HEADER)) {
+    if (!(flags & TINFL_FLAG_PARSE_ZLIB_HEADER) && (flags & TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF)) {
         // ZIP：单次解完整条 raw deflate。/ ZIP: one-shot raw deflate of a whole entry.
         z_stream stream;
         memset(&stream, 0, sizeof(stream));
@@ -37,10 +37,12 @@ static inline tinfl_status tinfl_decompress(tinfl_decompressor* state, const mz_
         inflateEnd(&stream);
         return result == Z_STREAM_END ? TINFL_STATUS_DONE : TINFL_STATUS_FAILED;
     }
-    // PNG：带 zlib 头的分段输入，状态留在 state 里。/ PNG: chunked zlib input with state kept in state.
+    // PNG（带 zlib 头）和 ZIP 流式解压（raw）：分段输入，状态留在 state 里。/ PNG (zlib header) and streamed ZIP
+    // inflate (raw): chunked input with state kept in state.
     if (state->m_state == 0) {
         memset(&state->stream, 0, sizeof(state->stream));
-        if (inflateInit(&state->stream) != Z_OK) return TINFL_STATUS_FAILED;
+        if (inflateInit2(&state->stream, (flags & TINFL_FLAG_PARSE_ZLIB_HEADER) ? MAX_WBITS : -MAX_WBITS) != Z_OK)
+            return TINFL_STATUS_FAILED;
         state->m_state = 1;
     }
     z_stream* z = &state->stream;

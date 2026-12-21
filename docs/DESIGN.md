@@ -46,7 +46,7 @@ installed version keeps running.
 │  运行时 / Runtime       QuickJS · JS API · 权限 · 内存/时间上限           │
 │                         应用管理：安装 · 版本检查 · 原子更新 · 回滚        │
 │ ─────────────────────────────────────────────────────────────────────── │
-│  原生组件 / Native      阅读器(TXT/EPUB) · 看图(CBZ) · 键盘/拼音 · 二维码  │
+│  原生组件 / Native      阅读器(TXT/EPUB/MOBI) · 看图(CBZ) · 键盘/拼音 · 二维码  │
 │ ─────────────────────────────────────────────────────────────────────── │
 │  渲染 / Rendering       积木树 → 排版 → 差异 → 刷新策略 → 帧缓冲          │
 │ ─────────────────────────────────────────────────────────────────────── │
@@ -579,9 +579,9 @@ decides the starting page.
 
 ### 7.10 书架和漫画 / Books and Comics
 
-`apps/library.books` 和 `apps/library.comics` 看书看漫画只在设备上，不用宿主，在应用商店里装。漫画另带一个可选的 `server.js`，给“传漫画”和 OPDS 书库用；没有宿主时这些入口说清楚要配对宿主，漫画本身照常用。
+`apps/library.books` 和 `apps/library.comics` 看书看漫画只在设备上，不用宿主，在应用商店里装。两个应用另带一个可选的 `server.js`：书架的只给 OPDS 书库用，漫画的给“传漫画”和 OPDS 书库用；没有宿主时这些入口说清楚要配对宿主，书架和漫画本身照常用。
 
-- 书架：列出卡上 `books/` 里所有 TXT 和 EPUB（番茄、微信读书下载的和用电脑拷进去的都算）。最上面“继续阅读”是最近读的那本；列表可按最近读的或书名排，能搜书名（系统键盘），每本显示读到的百分比、“读完”或“未读”；“删书”点一本先弹确认，确认才删文件。阅读位置按文件名存在 `data:` 里，书从卡上没了就把它的位置一起丢掉。
+- 书架：列出卡上 `books/` 里所有 TXT 和 EPUB，固件 0.1.7 起还有 MOBI / AZW3（书架 1.1.1；番茄、微信读书下载的和用电脑拷进去的都算）。最上面“继续阅读”是最近读的那本；列表可按最近读的或书名排，能搜书名（系统键盘），每本显示读到的百分比、“读完”或“未读”；“删书”点一本先弹确认，确认才删文件。阅读位置按文件名存在 `data:` 里，书从卡上没了就把它的位置一起丢掉。
 - 漫画：列出卡上 `comics/` 里的系列（一个文件夹一个系列，里面每话一个 CBZ）和直接放在根上的单本 CBZ。话按自然顺序排（数字按大小比，第 2 话在第 10 话前面）。每话记看到第几页和有没有看完；系列页最上面“接着看”打开最近看的那一话，那一话看完了就接下一话。只读，不删文件。
 - 传漫画（漫画 1.1.0）：一页两种传法。经宿主优化：设备调 `uploadStart` 拿一次性上传链接（`ctx.upload.create`，30 分钟、只收 `.cbz` / `.zip`、默认最大 1 GB），把 `ctx.device.base` 加路径做成二维码；手机打开宿主给的上传页传一本，宿主存进应用的 `files/uploads/`、调 `uploaded` 排队，后台一本本转：自然顺序读包里的图（`ctx.unzipFile` 按需读，跳过 `__MACOSX` 和隐藏文件），竖长条按屏切（`stripPager`），其余用 `ctx.image.comicPages` 转灰度、切白边、双页图按设置拆成两页（默认先左后右）、缩进 684×1216，打成一个 CBZ。设备点“查看宿主上做好的漫画”才去问（做的时候每 4 秒看一次进度），点一本下载到 `comics/<书名>.cbz`（固件 0.0.7 起显示进度；切走就停，回来重新点），下好调 `done` 让宿主删掉。清理：原文件转完就删，做好没取走的 24 小时后删，失败记录 24 小时后删，做好的总量超过上限（默认 2 GB）先删最旧的。老固件上切走后下载会在后台下完，下次看列表时文件在就告诉宿主删掉。直接传：系统 `ui.transfer` 原样传进 `comics/`。
 - 两个都用 `ui.read` 打开系统阅读页；和番茄书库、微信读书、WEBTOON 各自的进度互不相通（各存各的应用数据）。
@@ -592,7 +592,7 @@ decides the starting page.
 Comics 1.1.0 adds an optional `server.js` for its upload page: a phone scans a one-time link, the host grays, trims,
 splits spreads (left to right by default) and fits each page, and the device downloads the result on a tap, telling
 the host to delete its copy; uploads are removed once converted and uncollected books after 24 hours or over a 2 GB cap.
-Reading needs no host. Books and Comics install from the app store. Books lists every TXT and EPUB in `books/` with a Continue row, recent or title order, title
+Reading needs no host. Books and Comics install from the app store. Books lists every TXT and EPUB (and MOBI / AZW3 from firmware 0.1.7) in `books/` with a Continue row, recent or title order, title
 search, the percentage reached and deletion after a confirmation; positions are kept per file name and dropped when a
 book leaves the card. Comics lists the series folders and loose CBZ files in `comics/`, episodes in natural order,
 each with its page and finished flag, and Continue in a series opens the last episode (or the next one once it is
@@ -668,7 +668,7 @@ Files (`files` permission) browses the card from its root, opens books, comics a
 - `network`：默认 `"auto"`，有保存的 Wi-Fi 先连，连不上自动开设备热点（`ReadPico-XXXX`，口令 `readpico`，地址 `http://192.168.4.1`，页面上多一个连热点的码）；`"wifi"` / `"hotspot"` 只用那一种。
 - 传的时候 Wi-Fi 不省电、不按空闲断开，电源键短按不锁屏（锁屏会关 Wi-Fi）；应用退出、切走时传文件一起停。
 - 实现：`components/tos_transfer`（esp_http_server，网页 `upload.html`），联网由 `tos_net_submit_link` 负责（1 连 Wi-Fi 并保持、2 开热点、0 放开），页面在 `components/tos_ui/tos_xfer.c`。
-- 用到的地方：书架“Wi-Fi 传书”（`books/`，TXT / EPUB）、漫画“Wi-Fi 传漫画”（`comics/`，CBZ）、图库“Wi-Fi 传图”（`pictures/`，JPEG / PNG）、桌面“应用”页“Wi-Fi 安装”（`Apps/.inbox`，`.tpk`，停了马上安装）。
+- 用到的地方：书架“Wi-Fi 传书”（`books/`，TXT / EPUB，固件 0.1.7 起加 MOBI / AZW3）、漫画“Wi-Fi 传漫画”（`comics/`，CBZ）、图库“Wi-Fi 传图”（`pictures/`，JPEG / PNG）、桌面“应用”页“Wi-Fi 安装”（`Apps/.inbox`，`.tpk`，停了马上安装）。
 
 Any app can call `ui.transfer`: the system shows a full-screen page with QR codes and the address, a phone uploads into the given folders (permission checked like file access; `inbox:` and `fonts:` for the launcher only) with the given extensions, and "停止" resolves with the count. Saved Wi-Fi first, the device hotspot as a fallback; no power saving, idle disconnect or power-key lock while it runs.
 
@@ -717,7 +717,7 @@ The launcher (monochrome Material style from 0.0.17): an hourly greeting as the 
 
 | 组件 | 来源 | JS 用法 |
 | --- | --- | --- |
-| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, saveTo, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开（TXT、EPUB、CBZ 或单张 JPEG / PNG；给了 `saveTo` 目录时看图工具条有“存图”，当前这张原样存成“包名-页码”），点左边上一页、其余下一页、中间出工具条（照 Treader：第一行“上一章 / 进度条（点哪跳到那附近的章；整本只有一章时——笔记、48 KB 以内没有章节的 TXT、单篇 EPUB——按比例跳到这一章里的对应位置，百分比也按正文算）/ 下一章”，第二行“目录 / A− / A+ / 排版”；目录右上角照 Treader 有“最后一章 / 第一章”跳转按钮（目录不止一页时）；排版面板六项：行距、段距、页边距、首行缩进、下划线、空行，改了马上按当前位置重排，所有书共用，存在卡上 `TreaderOS/reader.cfg`；漫画的工具条是“‹ 上一话 / 页码条 / 下一话 ›”，`rtl: true` 从右往左翻，`prev` / `next` 为真时那两个按钮才亮，点了 Promise 带 `action: "prev" | "next"` 结束），屏下三键照安卓（左键返回），每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。EPUB 插图排在文字中间：分页排到一张图时只读文件头量大小（同一本书里记住），画一页之前才把这一页的图解成显示大小、别的页的先放掉，每张解之前看 PSRAM 最大空闲块够不够（图本身加 320 KB 余量），不够就画一个框，不会把内存用爆。**预读**（照 Treader）：阅读页空闲时，主循环把下一页的正文（书的文字或漫画的图）先画进一块整屏的备用缓冲区（约 416 KB，只在阅读页开着时有，最大连续块不够就不预读），翻过去直接拷过来，页脚和工具条照旧现画；换章、改字号或排版、删图时作废；下一页带插图的书页先不预读。**看图**：基线 JPEG 边解边画，按块、按面板内存的顺序直接写进屏幕缓冲区，不要整张图那么大的内存；只有原图至少是显示尺寸两倍时才缩小解码，不会先缩一半再拉回来丢清晰度。快速翻页档以后再加 |
+| `reader` | Treader 的 `main/book`（已做：`components/tos_book` 解析和分页，`components/tos_ui/tos_read.c` 阅读页） | `ui.read({src:"books:x.txt", chapter, offset, px, saveTo, onProgress})` → `Promise<{chapter, offset, pct, px} | {error}>`：整屏打开（TXT、EPUB、MOBI / AZW3（0.1.7 起）、CBZ 或单张 JPEG / PNG；给了 `saveTo` 目录时看图工具条有“存图”，当前这张原样存成“包名-页码”），点左边上一页、其余下一页、中间出工具条（照 Treader：第一行“上一章 / 进度条（点哪跳到那附近的章；整本只有一章时——笔记、48 KB 以内没有章节的 TXT、单篇 EPUB——按比例跳到这一章里的对应位置，百分比也按正文算）/ 下一章”，第二行“目录 / A− / A+ / 排版”；目录右上角照 Treader 有“最后一章 / 第一章”跳转按钮（目录不止一页时）；排版面板六项：行距、段距、页边距、首行缩进、下划线、空行，改了马上按当前位置重排，所有书共用，存在卡上 `TreaderOS/reader.cfg`；漫画的工具条是“‹ 上一话 / 页码条 / 下一话 ›”，`rtl: true` 从右往左翻，`prev` / `next` 为真时那两个按钮才亮，点了 Promise 带 `action: "prev" | "next"` 结束），屏下三键照安卓（左键返回），每 10 页 GC16 一次；换章或翻 5 页调一次 `onProgress`。EPUB 插图排在文字中间：分页排到一张图时只读文件头量大小（同一本书里记住），画一页之前才把这一页的图解成显示大小、别的页的先放掉，每张解之前看 PSRAM 最大空闲块够不够（图本身加 320 KB 余量），不够就画一个框，不会把内存用爆。**预读**（照 Treader）：阅读页空闲时，主循环把下一页的正文（书的文字或漫画的图）先画进一块整屏的备用缓冲区（约 416 KB，只在阅读页开着时有，最大连续块不够就不预读），翻过去直接拷过来，页脚和工具条照旧现画；换章、改字号或排版、删图时作废；下一页带插图的书页先不预读。**MOBI / AZW3**（0.1.7 起，`components/tos_book/book_mobi.c`，从 Treader 搬来）：PalmDOC 压缩，一次只解一条约 4 KB 的正文记录（缓存最近一条），不整本进内存；旧版 MOBI 按 `<mbp:pagebreak/>` 和目录位置分章、一章超过 256 KB 在段落结尾再切；KF8（AZW3，或 .mobi 里的 KF8 部分）按骨架表一个文件一章、把片段插回骨架，文件超过 384 KB 就按片段分成约 256 KB 一组；目录标题取 NCX 索引；插图和 EPUB 一样按需解（资源记录）；封面取 EXTH 201；有 DRM 或 HUFF/CDIC 压缩的书打不开（报原因）。**EPUB 超大章节**（0.1.7 起，照 Treader）：一章解析加排版的峰值约是它的 2.5–4 倍，超过 384 KB 的章节第一次打开时流式解压（ZIP 只占约 60 KB）、在段落结尾切成约 256 KB 一份存到卡上 `TreaderOS/split/<书路径散列>/`，之后每份当一章读（索引记 CRC 和大小，书换了就重切；删书和删文件夹时一起清掉）。**看图**：基线 JPEG 边解边画，按块、按面板内存的顺序直接写进屏幕缓冲区，不要整张图那么大的内存；只有原图至少是显示尺寸两倍时才缩小解码，不会先缩一半再拉回来丢清晰度。快速翻页档以后再加 |
 | `comic` | Treader 的 CBZ 看图、`zip_reader`、`book_image` | `{type:"comic", src, page, onPage}` |
 | `keyboard` | `tr_kbd` + `pinyin_ime`（已做，`components/tos_ui/tos_kbd.c`） | 由 `input` 积木自动调起：`{type:"input", text:标题, value, placeholder, chinese, onSubmit(text)}`；`chinese:false` 只开英文键盘（网址、密码）。键盘盖住整页，按确定才把文字交给 `onSubmit`，返回取消、不通知应用 |
 | `qr` | 现有二维码生成 | `{type:"qr", text}` |

@@ -6,6 +6,12 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.7
+
+- 阅读页能直接打开 MOBI 和 AZW3（没有 DRM 的），分章、目录、插图、封面都有；书架和文件管理更新后能列出、传这两种书。
+- EPUB 里特别长的章节（超过 384 KB）第一次打开时切成几份存在卡上，打开和翻页不再因为内存不够失败；之后打开直接用切好的。
+- Wi-Fi 传文件页每个目录能收的扩展名更多（95 个字符以内）。
+
 ## 0.1.6
 
 - Metalio：侧面的 AI 键短按改成开关前光（以前是回桌面，回桌面用屏幕下方的主页键）。

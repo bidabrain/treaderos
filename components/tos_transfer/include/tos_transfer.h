@@ -43,7 +43,8 @@ typedef struct {
 typedef struct {
     char dir[200];     ///< 卡上路径（调用方查过权限）/ Card path (permission checked by the caller)
     char label[32];    ///< 网页上显示的名字 / Name shown on the page
-    char exts[64];     ///< 认的扩展名，空格分开，小写带点，如 ".txt .epub" / Accepted extensions, e.g. ".txt .epub"
+    char exts[96];     ///< 认的扩展名，空格分开，小写带点，如 ".txt .epub"（0.1.7 以前最多 63 字符）/ Accepted
+                       ///< extensions, e.g. ".txt .epub" (at most 63 characters before 0.1.7)
     bool convert;      ///< 图片在手机上先缩到屏幕大小、转灰度 JPEG 再传 / Pictures are shrunk to the screen and
                        ///< turned into gray JPEG on the phone before upload
 } tos_transfer_folder_t;

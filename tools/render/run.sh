@@ -29,7 +29,7 @@ CFLAGS="$CFLAGS -DPINYIN_IME_BUILTIN=1"
 if [ "${TOS_APPS_ONLY:-0}" != 1 ]; then
 gcc $CFLAGS $INC tools/render/render.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_player.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_frame.c components/tos_ui/tos_kbd.c components/tos_pkg/zip_reader.c \
     components/pinyin_ime/pinyin_ime.c components/tos_font/ttf_font.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c \
-    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
+    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_mobi.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
     components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
@@ -45,8 +45,22 @@ fi
 
 # TXT 目录快路扫描和逐字扫描逐条对照（含存下的目录、追加后接着扫）。/ The fast TXT index scan checked entry for entry
 # against the character scan (with the stored index and continuing after an append).
-gcc $CFLAGS $INC tools/render/txt_index_test.c components/tos_book/book_source.c components/tos_book/book_txt.c     components/tos_book/book_epub.c components/tos_book/book_cover_epub.c components/tos_book/book_image.c     tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c components/tos_book/html_text.c     components/tos_book/gbk.c components/tos_pkg/zip_reader.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c -lz -lm -o "$OBJ/txt_index"
+gcc $CFLAGS $INC tools/render/txt_index_test.c components/tos_book/book_source.c components/tos_book/book_txt.c     components/tos_book/book_epub.c components/tos_book/book_mobi.c components/tos_book/book_cover_epub.c components/tos_book/book_image.c     tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c components/tos_book/html_text.c     components/tos_book/gbk.c components/tos_pkg/zip_reader.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c -lz -lm -o "$OBJ/txt_index"
 "$OBJ/txt_index"
+
+# MOBI / AZW3：样本的分章、目录、正文、插图、封面，超长章切开，坏文件不越界（ASan）；再用调小的上限编一份测 KF8 分组。
+# MOBI / AZW3: chapters, TOC, text, images and covers of the samples, over-long chapters cut, damaged files in bounds
+# (ASan); then a build with shrunken limits tests KF8 grouping.
+MOBI_SRC="tools/render/book_mobi_test.c components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_mobi.c components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c components/tos_book/html_text.c components/tos_book/gbk.c components/tos_pkg/zip_reader.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c"
+gcc $CFLAGS -fsanitize=address,undefined $INC $MOBI_SRC -lz -lm -o "$OBJ/book_mobi"
+"$OBJ/book_mobi"
+gcc $CFLAGS -DMOBI_SMALL_PARTS -DPART_MAX=16384u -DGROUP_MAX=8192u $INC $MOBI_SRC -lz -lm -o "$OBJ/book_mobi_small"
+"$OBJ/book_mobi_small"
+
+# EPUB 超大章节切成约 256 KB 一份存到卡上（书由 make_test_tpks.py 生成）。/ Oversized EPUB chapters cut into parts of
+# about 256 KB on the card (books made by make_test_tpks.py).
+gcc $CFLAGS -fsanitize=address,undefined $INC tools/render/book_epub_split_test.c components/tos_book/book_epub.c components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c components/tos_book/html_text.c components/tos_book/gbk.c components/tos_pkg/zip_reader.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c -lz -lm -o "$OBJ/book_epub_split"
+"$OBJ/book_epub_split"
 
 # 读书排版折行：英文按词、汉字逐字。/ Book layout wrapping: English by word, Chinese per character.
 gcc $CFLAGS $INC tools/render/layout_wrap_test.c components/tos_font/ttf_font.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c "$OBJ/builtin_ttf.o" -lm -o "$OBJ/layout_wrap"
@@ -60,7 +74,7 @@ gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -I
     tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
     components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_player.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_frame.c components/tos_ui/tos_kbd.c \
     components/pinyin_ime/pinyin_ime.c components/tos_bt/tos_bt.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c \
-    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_cover_epub.c \
+    components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_mobi.c components/tos_book/book_cover_epub.c \
     components/tos_book/book_image.c tools/render/book_jpegdec_host.c components/tos_book/vendor/tjpgd.c \
     components/tos_book/html_text.c \
     components/tos_book/book_layout.c components/tos_book/gbk.c components/tos_ui/tos_read.c components/tos_ui/vendor/qrcodegen.c \
