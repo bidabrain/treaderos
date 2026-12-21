@@ -192,14 +192,31 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
     const bodies = [];
     // 这一轮看到的 GraphQL 接口名（没截到要的回包时写进日志，看 X 是不是改了名字）。/ GraphQL operation names seen
     // this round (logged when the wanted one never came, to tell whether X renamed it).
+    // GraphQL 不只认 x.com/i/api/graphql/：X 也会走 api.x.com/graphql/ 这类地址，按路径里的 /graphql/<id>/<名字> 认。
+    // 一个都没有时另记这一轮的 XHR 地址（主机和路径开头），看请求到底去了哪。/ GraphQL is not only x.com/i/api/graphql/:
+    // X also uses addresses such as api.x.com/graphql/, so match /graphql/<id>/<name> in the path. When none show up,
+    // this round's XHR addresses (host and path start) are kept too, to see where the requests went.
     const ops = new Set();
+    const xhr = new Set();
     bodies.ops = ops;
+    bodies.xhr = xhr;
     let limited = false;
     page.on("response", async (r) => {
       const u = r.url();
-      if (!u.includes("/i/api/graphql/")) return;
-      ops.add(u.split("?")[0].split("/").pop() + (r.status() === 200 ? "" : " " + r.status()));
-      if (!u.split("?")[0].endsWith("/" + op)) return;
+      let path = "", host = "";
+      try {
+        const url = new URL(u);
+        path = url.pathname;
+        host = url.hostname;
+      } catch {
+        return;
+      }
+      const type = r.request().resourceType();
+      if ((type === "xhr" || type === "fetch") && xhr.size < 20) xhr.add(host + path.split("/").slice(0, 4).join("/"));
+      const m = /\/graphql\/[^/]+\/([A-Za-z0-9_]+)$/.exec(path);
+      if (!m || !/(^|\.)(x|twitter)\.com$/.test(host)) return;
+      ops.add(m[1] + (r.status() === 200 ? "" : " " + r.status()));
+      if (m[1] !== op) return;
       if (r.status() === 429) limited = true;
       try {
         bodies.push(await r.json());
@@ -263,7 +280,7 @@ async function timelineRound(ctx, seg) {
   // (the schedule records it and the log says why) and leave "last fetched" alone.
   if (!bodies.length) {
     const seen = [...(bodies.ops || [])].slice(0, 12).join(", ");
-    ctx.warn?.(`${seg}: no ${OPS[seg]} response; GraphQL seen: ${seen || "none"}`);
+    ctx.warn?.(`${seg}: no ${OPS[seg]} response; GraphQL seen: ${seen || "none"}; XHR seen: ${[...(bodies.xhr || [])].join(", ") || "none"}`);
     throw fail(tr(ctx, "没截到时间线（X 可能改了接口），看到的接口：{ops}", { ops: seen || "-" }), 502);
   }
   if (!parsed.length) {
