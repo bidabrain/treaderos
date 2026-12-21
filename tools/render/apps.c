@@ -1307,17 +1307,17 @@ static void frontlight_api_checks(const tos_js_app_t* catalog, int count) {
     check("ordinary apps cannot change frontlight",tos_js_start(&ordinary) && test_light_calls==1);
     tos_js_stop();
     tos_js_set_catalog(catalog,count);
-    // 桌面底栏的前光开关：0% 时开灯先调到 25%，再点关掉，亮度不动。/ The launcher dock's frontlight switch: turning on
-    // at 0% goes to 25%, another tap turns it off and keeps the brightness.
-    test_light_enabled=false; test_light_brightness=0; test_light_warmth=50; test_light_calls=0;
+    // 桌面底栏的前光开关只开关，亮度和冷暖用设置里原来的值。/ The launcher dock's frontlight switch only turns it on
+    // or off, keeping the brightness and warmth from Settings.
+    test_light_enabled=false; test_light_brightness=40; test_light_warmth=60; test_light_calls=0;
     launcher();
     check("the dock has a frontlight switch on a capable board",find_any("前光"));
     tap_text("前光");
     shot("metalio_dock_light_on");
-    check("the dock switch turns the frontlight on at 25%",test_light_enabled && test_light_brightness==25 && test_light_calls==1);
+    check("the dock switch turns the frontlight on with the set levels",test_light_enabled && test_light_brightness==40 && test_light_warmth==60 && test_light_calls==1);
     tap_text("前光");
     shot("metalio_dock_light_off");
-    check("a second tap turns it off and keeps the brightness",!test_light_enabled && test_light_brightness==25 && test_light_calls==2);
+    check("a second tap turns it off and keeps the brightness",!test_light_enabled && test_light_brightness==40 && test_light_warmth==60 && test_light_calls==2);
     tap_text("设置");
     tap_text("显示");
     tap_text("前光");
