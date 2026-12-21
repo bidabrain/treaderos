@@ -256,8 +256,16 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
     // this round's XHR addresses (host and path start) are kept too, to see where the requests went.
     const ops = new Set();
     const xhr = new Set();
+    // 每个接口来了几次、要的接口截到几次、读回包失败几次、滚了多少（每轮写进日志，看下一页有没有请求、有没有截住）。
+    // How often each operation came, how many wanted responses were caught, how many bodies failed to read and how far
+    // the page scrolled (logged each round, to see whether a next page was requested and caught).
+    const counts = new Map();
+    const reads = [];
+    const diag = { hits: 0, readFail: 0, wheels: 0, before: null, after: null };
     bodies.ops = ops;
     bodies.xhr = xhr;
+    bodies.counts = counts;
+    bodies.diag = diag;
     let limited = false;
     page.on("response", async (r) => {
       const u = r.url();
@@ -274,31 +282,47 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
       const m = /\/graphql\/[^/]+\/([A-Za-z0-9_]+)$/.exec(path);
       if (!m || !/(^|\.)(x|twitter)\.com$/.test(host)) return;
       ops.add(m[1] + (r.status() === 200 ? "" : " " + r.status()));
+      counts.set(m[1], (counts.get(m[1]) || 0) + 1);
       // X 在把接口名换成带 Query 后缀的（2026-12 起“正在关注”是 HomeLatestTimelineQuery），两种都认。/ X is renaming
       // operations with a Query suffix (Following is HomeLatestTimelineQuery from 2026-12); both are accepted.
       if (m[1] !== op && m[1] !== op + "Query") return;
       if (r.status() === 429) limited = true;
-      try {
-        bodies.push(await r.json());
-      } catch {
-        // 回包没读到。/ Body not readable.
-      }
+      diag.hits++;
+      // 读回包是异步的：记下来，切走页面前等它们读完，免得最后一页还没读完就丢了。/ Reading a body is asynchronous:
+      // keep the promise and wait for it before leaving the page, so the last page is not lost half-read.
+      reads.push(
+        r.json().then(
+          (b) => bodies.push(b),
+          () => diag.readFail++,
+        ),
+      );
     });
+    const metrics = async () => {
+      try {
+        return await page.evaluate(() => [Math.round(window.scrollY), document.documentElement.scrollHeight, window.innerHeight]);
+      } catch {
+        return null;
+      }
+    };
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
     await sleep(rand(1000, 2500));
     await check(page, ctx);
     if (prepare) await prepare(page);
     await page.mouse.move(rand(200, 900), rand(200, 700));
+    diag.before = await metrics();
     const started = Date.now();
     for (let i = 0; i < scrolls && Date.now() - started < budgetMs; i++) {
       await sleep(rand(3000, 9000));
       const steps = Math.floor(rand(3, 7));
       for (let k = 0; k < steps; k++) {
         await page.mouse.wheel(0, rand(350, 750));
+        diag.wheels++;
         await sleep(rand(150, 600));
       }
     }
     await sleep(rand(1500, 4000));
+    diag.after = await metrics();
+    await Promise.race([Promise.allSettled(reads), sleep(8000)]);
     if (limited && !bodies.length) throw new Pause(N_("X 说请求太频繁（429）"));
     await page.goto("about:blank").catch(() => {});
     return bodies;
@@ -335,7 +359,13 @@ async function timelineRound(ctx, seg) {
   );
   const parsed = parseTimeline(bodies);
   const posts = parsed.filter((p) => !p.video || p.images.length);
-  ctx.log?.(`${seg}: ${bodies.length} responses, ${parsed.length} posts parsed, ${posts.length} kept`);
+  const dg = bodies.diag || {};
+  const opsSeen = [...(bodies.counts || new Map())].map(([k, n]) => (n > 1 ? `${k}×${n}` : k)).join(", ");
+  ctx.log?.(
+    `${seg}: ${bodies.length} responses, ${parsed.length} posts parsed, ${posts.length} kept; ` +
+      `caught ${dg.hits ?? "?"} (read failed ${dg.readFail ?? "?"}), ${dg.wheels ?? "?"} wheel steps, ` +
+      `scrollY/height/viewport ${JSON.stringify(dg.before)} -> ${JSON.stringify(dg.after)}; GraphQL: ${opsSeen || "none"}`,
+  );
   // 一条都没拿到不算拉过：报错（定时任务记失败、写进日志），“最后拉完”不动。/ Nothing fetched is not a round: fail
   // (the schedule records it and the log says why) and leave "last fetched" alone.
   if (!bodies.length) {
