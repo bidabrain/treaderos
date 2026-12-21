@@ -143,6 +143,28 @@ export function parseTweet(raw) {
   };
 }
 
+// 回包的结构（不带内容，只有键名、数组长度和 __typename / entryId / itemType 这类类型标记），解析不出帖子时写进日志，看
+// X 改成了什么样。/ The shape of a response (no content: key names, array lengths and type markers such as __typename,
+// entryId and itemType), logged when no posts parse, to see what X changed it to.
+export function shapeOf(o, depth = 0, budget = { left: 1800 }) {
+  if (budget.left <= 0) return "…";
+  let out;
+  if (o === null || typeof o !== "object") out = typeof o;
+  else if (depth >= 14) out = Array.isArray(o) ? `[${o.length}]` : "{…}";
+  else if (Array.isArray(o)) out = `[${o.length}${o.length ? " " + shapeOf(o[0], depth + 1, budget) : ""}]`;
+  else {
+    const parts = [];
+    for (const [k, v] of Object.entries(o)) {
+      if (budget.left <= 0) break;
+      const mark = /^(__typename|entryId|itemType|type|entryType|cursorType)$/.test(k) && typeof v === "string";
+      parts.push(k + (mark ? "=" + String(v).replace(/\d{6,}/g, "#").slice(0, 40) : ":" + shapeOf(v, depth + 1, budget)));
+    }
+    out = "{" + parts.join(",") + "}";
+  }
+  budget.left -= out.length;
+  return out;
+}
+
 export function parseTimeline(bodies) {
   const out = [];
   const seen = new Set();
@@ -284,7 +306,7 @@ async function timelineRound(ctx, seg) {
     throw fail(tr(ctx, "没截到时间线（X 可能改了接口），看到的接口：{ops}", { ops: seen || "-" }), 502);
   }
   if (!parsed.length) {
-    ctx.warn?.(`${seg}: ${bodies.length} ${OPS[seg]} responses but no posts parsed; keys: ${Object.keys(bodies[0] || {}).join(",")}`);
+    ctx.warn?.(`${seg}: ${bodies.length} ${OPS[seg]} responses but no posts parsed; shape: ${shapeOf(bodies[0])}`);
     throw fail(tr(ctx, "时间线回包里解析不出帖子（X 可能改了格式）"), 502);
   }
   const ids = [];
