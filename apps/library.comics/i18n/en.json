@@ -55,6 +55,7 @@
  "搜索：{q}": "Search: {q}",
  "下载不了：{error}": "Can't download: {error}",
  "卡上已经有了": "Already on the card",
+ "正在交给宿主：{i} / {n}": "Handing to the host: {i} / {n}",
  "宿主开始下载 {n} 本，下好了自动放进漫画": "The host is downloading {n}; they go into Comics when done",
  "{n} 本卡上已经有了": "{n} already on the card",
  "取消": "Cancel",

@@ -410,21 +410,19 @@ let oManage = false;
 let oBusy = false;
 let oPick = null;                         // 弹框：一本、一个书库或“全部下载” / Dialog: an entry, a library or "all"
 let oPoll = false;
+let oQueuing = false;                     // 正在把一批交给宿主排队 / Handing a batch to the host
 const OK_FMT = ["CBZ"];
 
-const bytes = (s) => {
-  let n = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? 2 : 3;
-  }
-  return n;
-};
+const unitBytes = (c) => (c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? 2 : 3);
 // 名字做文件（夹）名：去掉卡上不能用的字符，太长截短（和宿主的 bookName 一样）。/ A name as a file or folder name:
 // characters the card refuses removed, shortened when long (as the host's bookName).
 function fileName(s) {
   s = String(s || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().replace(/^\.+/, "");
-  while (s.length > 1 && bytes(s) > 90) s = s.slice(0, -1);
+  // 一遍扫过去找截断处（以前每截一个字重算一遍，长书名一页几十本会超时）。/ One pass to find the cut (it used to
+  // recount after each character removed, which timed out on a page of long titles).
+  let n = 0, k = 0;
+  while (k < s.length && n + unitBytes(s.charCodeAt(k)) <= 90) n += unitBytes(s.charCodeAt(k++));
+  if (k < s.length) s = s.slice(0, Math.max(k, 1));
   return s || t("漫画");
 }
 
@@ -544,12 +542,25 @@ async function opdsSearch() {
 }
 
 // 排一本（或一批）下载。/ Queue one (or a batch of) downloads.
+// 一本一本交给宿主，一批几十本要一会儿：先关弹框、显示进度，排队时再点不再开第二批（以前弹框不关，多点几下几批一起排，
+// 设备就崩了）。/ Hands them to the host one at a time, so a batch of dozens takes a while: close the dialog and show
+// progress first, and do not start a second batch while queuing (the dialog used to stay up, and a few more taps ran
+// several batches at once and crashed the device).
 async function download(list, ser) {
   oPick = null;
+  if (oQueuing) return draw();
+  oQueuing = true;
   const top = oStack[oStack.length - 1];
   const have = onCard();
-  let n = 0, skipped = 0, err = "";
+  let n = 0, skipped = 0, err = "", i = 0;
+  note = t("正在交给宿主：{i} / {n}", { i: 0, n: list.length });
+  draw();
   for (const e of list) {
+    i++;
+    if (list.length > 1 && i % 5 === 0) {
+      note = t("正在交给宿主：{i} / {n}", { i, n: list.length });
+      draw();
+    }
     const file = e.files.find((f) => OK_FMT.includes(f.f));
     if (!file) continue;
     if (have.has(pathOf(e, ser))) {
@@ -566,6 +577,7 @@ async function download(list, ser) {
     }
   }
   storage.set("got", got);
+  oQueuing = false;
   if (err) note = t("下载不了：{error}", { error: err });
   else if (!n && skipped) note = t("卡上已经有了");
   else note = t("宿主开始下载 {n} 本，下好了自动放进漫画", { n }) + (skipped ? " · " + t("{n} 本卡上已经有了", { n: skipped }) : "");
@@ -679,6 +691,11 @@ function drawOpds(nav) {
   const data = top.data || { entries: [] };
   const ser = seriesOf(top);
   const have = onCard();
+  // 这台设备要的、宿主上没失败的任务，按卡上路径（每本只算一次路径；以前每本对每个任务都算，任务一多就超时）。
+  // / This device's unfailed host jobs by card path (each entry's path computed once; it was once per entry per job,
+  // which timed out with many jobs).
+  const active = new Set();
+  for (const j of hostJobs || []) if (got[j.id] && j.state !== "failed") active.add(got[j.id]);
   const books = data.entries.filter((e) => e.files && e.files.some((f) => OK_FMT.includes(f.f)));
   if (data.prev) body.push({ type: "row", text: t("上一页"), onTap() { browse({ lib: top.lib, href: data.prev, title: top.title }, true); } });
   for (const e of data.entries) {
@@ -687,8 +704,8 @@ function drawOpds(nav) {
       continue;
     }
     const ok = e.files.some((f) => OK_FMT.includes(f.f));
-    const job = (hostJobs || []).find((j) => got[j.id] === "comics:" + pathOf(e, ser) && j.state !== "failed");
-    const value = have.has(pathOf(e, ser)) || have.has(pathOf(e, "")) ? t("卡上有") : job ? t("下载中") : ok ? "CBZ" : t("打不开");
+    const p = pathOf(e, ser);
+    const value = have.has(p) || have.has(ser ? pathOf(e, "") : p) ? t("卡上有") : active.has("comics:" + p) ? t("下载中") : ok ? "CBZ" : t("打不开");
     body.push({ type: "row", text: e.t, sub: [e.a, e.files.map((f) => f.f).join(" / ")].filter(Boolean).join(" · "), value, onTap() { oPick = e; draw(); } });
   }
   if (data.next) body.push({ type: "row", text: t("下一页"), chevron: true, onTap() { browse({ lib: top.lib, href: data.next, title: top.title }, true); } });
@@ -700,7 +717,7 @@ function drawOpds(nav) {
     dock: [
       { text: t("刷新"), icon: "refresh", disabled: oBusy, onTap() { browse(top, true); pollJobs(); } },
       { text: t("搜索"), icon: "search", disabled: oBusy || !data.search, onTap: opdsSearch },
-      { text: t("全部下载"), icon: "download", disabled: !books.length, onTap() { oPick = { all: books }; draw(); } },
+      { text: t("全部下载"), icon: "download", disabled: oQueuing || !books.length, onTap() { oPick = { all: books }; draw(); } },
       { text: t("书库"), icon: "server", onTap() { oStack = []; note = ""; draw(true); } },
     ],
   }, nav ? { nav: true } : undefined);
