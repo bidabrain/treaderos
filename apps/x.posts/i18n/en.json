@@ -99,5 +99,7 @@
  "为你推荐上次：{a}；正在关注上次：{b}": "For You last: {a}; Following last: {b}",
  "（正在关注已关）": " (Following off)",
  "。现在是睡眠时段（{start}～{end}）。": ". Now in quiet hours ({start}–{end}).",
- "。": "."
+ "。": ".",
+ "没截到时间线（X 可能改了接口），看到的接口：{ops}": "No timeline came back (X may have changed its API); APIs seen: {ops}",
+ "时间线回包里解析不出帖子（X 可能改了格式）": "No posts could be read from the timeline (X may have changed its format)"
 }

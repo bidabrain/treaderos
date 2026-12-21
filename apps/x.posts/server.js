@@ -190,10 +190,16 @@ async function check(page, ctx) {
 async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
   return ctx.browser.use(async (page) => {
     const bodies = [];
+    // 这一轮看到的 GraphQL 接口名（没截到要的回包时写进日志，看 X 是不是改了名字）。/ GraphQL operation names seen
+    // this round (logged when the wanted one never came, to tell whether X renamed it).
+    const ops = new Set();
+    bodies.ops = ops;
     let limited = false;
     page.on("response", async (r) => {
       const u = r.url();
-      if (!u.includes("/i/api/graphql/") || !u.split("?")[0].endsWith("/" + op)) return;
+      if (!u.includes("/i/api/graphql/")) return;
+      ops.add(u.split("?")[0].split("/").pop() + (r.status() === 200 ? "" : " " + r.status()));
+      if (!u.split("?")[0].endsWith("/" + op)) return;
       if (r.status() === 429) limited = true;
       try {
         bodies.push(await r.json());
@@ -250,7 +256,20 @@ async function timelineRound(ctx, seg) {
       }
     }, Math.floor(rand(CFG.scrollMin, CFG.scrollMax + 1))),
   );
-  const posts = parseTimeline(bodies).filter((p) => !p.video || p.images.length);
+  const parsed = parseTimeline(bodies);
+  const posts = parsed.filter((p) => !p.video || p.images.length);
+  ctx.log?.(`${seg}: ${bodies.length} responses, ${parsed.length} posts parsed, ${posts.length} kept`);
+  // 一条都没拿到不算拉过：报错（定时任务记失败、写进日志），“最后拉完”不动。/ Nothing fetched is not a round: fail
+  // (the schedule records it and the log says why) and leave "last fetched" alone.
+  if (!bodies.length) {
+    const seen = [...(bodies.ops || [])].slice(0, 12).join(", ");
+    ctx.warn?.(`${seg}: no ${OPS[seg]} response; GraphQL seen: ${seen || "none"}`);
+    throw fail(tr(ctx, "没截到时间线（X 可能改了接口），看到的接口：{ops}", { ops: seen || "-" }), 502);
+  }
+  if (!parsed.length) {
+    ctx.warn?.(`${seg}: ${bodies.length} ${OPS[seg]} responses but no posts parsed; keys: ${Object.keys(bodies[0] || {}).join(",")}`);
+    throw fail(tr(ctx, "时间线回包里解析不出帖子（X 可能改了格式）"), 502);
+  }
   const ids = [];
   for (const p of posts) {
     st.posts[p.id] = { ...(st.posts[p.id] || {}), ...p, fetched: st.posts[p.id]?.fetched || Date.now() };

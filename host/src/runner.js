@@ -128,7 +128,9 @@ export class Runner {
       this.workers.delete(this.key(id, short));
     };
     w.on("error", fail);
-    w.on("exit", (code) => code !== 0 && fail(new Error("exit " + code)));
+    // 宿主自己关的（空闲、停用、重启）terminate 后退出码是 1，不算出错。/ A worker the host closed itself (idle,
+    // stopped, restarted) exits with code 1 after terminate; that is not an error.
+    w.on("exit", (code) => code !== 0 && !entry.closing && fail(new Error("exit " + code)));
     this.workers.set(this.key(id, short), entry);
     return entry;
   }
@@ -157,6 +159,7 @@ export class Runner {
       if (k === this.key(id, short) || (short === undefined && k.startsWith(id + "@"))) {
         this.workers.delete(k);
         if (e.browser) this.browser?.release(id);
+        e.closing = true;
         e.w.terminate();
       }
     }
@@ -177,6 +180,7 @@ export class Runner {
     for (const [k, e] of this.workers) {
       if (!e.pending.size && !e.busy && now - e.last > IDLE_MS) {
         this.workers.delete(k);
+        e.closing = true;
         e.w.terminate();
       }
     }
@@ -184,7 +188,10 @@ export class Runner {
 
   close() {
     clearInterval(this.timer);
-    for (const e of this.workers.values()) e.w.terminate();
+    for (const e of this.workers.values()) {
+      e.closing = true;
+      e.w.terminate();
+    }
     this.workers.clear();
   }
 }
