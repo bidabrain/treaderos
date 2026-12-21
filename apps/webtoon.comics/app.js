@@ -30,6 +30,7 @@ let working = false;
 let confirm = null;
 let grid = storage.get("grid", true);        // 封面网格还是列表 / Cover grid or list
 let covers = storage.get("covers", []);      // 封面缓存的作品号（新的在前）/ Cached cover ids, newest first
+let own = storage.get("own", null);          // 这里下到卡上的作品文件夹名 / Title folders this app downloaded
 
 const SEGS = [["rank", N_("排行")], ["day", N_("星期")], ["done", N_("完结")], ["genre", N_("类型")]];
 const MAX_PER_CHECK = 10;
@@ -38,6 +39,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function save() {
   storage.set("subs", subs);
   storage.set("read", read);
+  if (own) storage.set("own", own);
 }
 
 // 0.0.25 以前的固件整条卡上路径最多 160 字节（之后约 400）：只在老固件上把名字按字节截短，新固件上的名字照旧，已经下好的
@@ -159,6 +161,7 @@ async function downloadOne(job) {
       busy = t("《{title}》第 {no} 话：存到卡上…", { title: job.title, no: job.no });
       draw();
       await remote.save(r.blob, "comics:" + safe(job.title) + "/" + epFile(job.no, job.epTitle));
+      markOwn(safe(job.title));
       await remote.call("release", { id: job.id, no: job.no });
       await giveCover(job);
       return;
@@ -310,6 +313,35 @@ function localSeries() {
   return fs.list("comics:").filter((e) => e.dir && !e.name.startsWith(".")).map((e) => e.name);
 }
 
+// 我的漫画只列这里订阅的和这里下过的作品，不列别处放进 comics/ 的漫画（自己拷的、漫画应用传的、OPDS 下的）。0.2.8
+// 以前没记下过哪些，第一次就认文件名：这里下的话都叫“第0001话 …”（四位数）。/ My comics lists only titles subscribed
+// or downloaded here, not other comics in comics/ (copied, uploaded with Comics, from OPDS). Before 0.2.8 nothing was
+// recorded, so the first run goes by file names: episodes downloaded here are named "第0001话 …" (four digits).
+const OUR_EP = /^第\d{4}话 .*\.cbz$/i;
+function markOwn(name) {
+  if (!own) ownSeries(localSeries());
+  if (!own) own = [];
+  if (own.includes(name)) return;
+  own.push(name);
+  storage.set("own", own);
+}
+function ownSeries(local) {
+  // 卡上一个系列都列不出来（卡可能没读出来）就先不认，下次再认。/ With no series listed (the card may have failed to
+  // read), nothing is decided yet; try again next time.
+  if (!own && !local.length) return [];
+  if (!own) {
+    own = local.filter((name) => {
+      try {
+        return seriesFiles(name).some((f) => OUR_EP.test(f));
+      } catch {
+        return false;
+      }
+    });
+    storage.set("own", own);
+  }
+  return local.filter((name) => own.includes(name));
+}
+
 function seriesFiles(title) {
   return fs.list("comics:" + title).filter((e) => !e.dir && /\.cbz$/i.test(e.name)).map((e) => e.name).sort();
 }
@@ -356,7 +388,7 @@ function minePage() {
   if (busy) body.push({ type: "text", text: busy });
   if (note) body.push({ type: "text", text: note });
   const local = localSeries();
-  const titles = [...new Set([...subs.map((s) => safe(s.title)), ...local])];
+  const titles = [...new Set([...subs.map((s) => safe(s.title)), ...ownSeries(local)])];
   if (!titles.length) body.push({ type: "text", text: t("还没有漫画。点下面的“发现”找作品订阅，新话会下载到卡上的 comics 文件夹。") });
   else body.push({ type: "section", text: t("我的漫画 · {n} 部", { n: titles.length }) });
   const rows = titles.map((name) => {

@@ -2605,6 +2605,10 @@ int main(int argc, char** argv) {
         while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
         if (in) fclose(in);
         if (out) fclose(out);
+        // 别处放进 comics/ 的漫画（自己拷的）：WEBTOON 不列。/ A comic put in comics/ elsewhere (copied by hand): WEBTOON
+        // leaves it out.
+        mkdir("/sdcard/comics/自己的漫画", 0755);
+        write_text("/sdcard/comics/自己的漫画/第1话.cbz", "x");
         put_inbox("webtoon.comics-current.tpk");
         launcher();
         open_app("webtoon.comics");
@@ -2614,6 +2618,9 @@ int main(int argc, char** argv) {
             at_scales("webtoon_mine", want, 5);
         }
         shot("webtoon_mine");
+        check("my comics leaves out comics put in comics/ elsewhere", !tos_ui_has_text("自己的漫画"));
+        remove("/sdcard/comics/自己的漫画/第1话.cbz");
+        rmdir("/sdcard/comics/自己的漫画");
         tap_text("测试漫画");
         shot("webtoon_series");
         tap_text("第0001话 开始");
