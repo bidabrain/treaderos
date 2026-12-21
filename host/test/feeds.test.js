@@ -287,6 +287,47 @@ test("x: timeline from captured GraphQL, ads dropped, retweets, replies, pauses 
 // 面板页和定时任务：小红书的作者管理（链接、从推荐里挑、删除、批量导入）、微博的关注管理、X 的 Cookie 导入格式。
 // Panel pages and scheduled pulls: Xiaohongshu creators (links, picks from recommendations, removal, bulk import),
 // Weibo follows, and the cookie formats X imports.
+test("x: X's 2026-12 layout (entry_id, details, counts, media_entities2, retweets and quotes moved)", async () => {
+  const x = await import("../../apps/x.posts/server.js");
+  const user = (name) => ({ user_results: { result: { __typename: "User", core: { name, screen_name: name.toLowerCase() } } } });
+  const tweet = (id, name, text, extra = {}) => ({
+    __typename: "Tweet", rest_id: id, core: user(name),
+    details: { full_text: text, display_text_range: [0, [...text].length], created_at_ms: 1797855644000 },
+    counts: { favorite_count: 7, reply_count: 2, retweet_count: 3, quote_count: 1 },
+    legacy: { entities: {}, lang: "zh" }, media_entities2: [], url_entities: [], ...extra,
+  });
+  const item = (id, result) => ({ entry_id: "tweet-" + id, sort_index: id, content: { __typename: "TimelineTimelineItem",
+    content: { __typename: "TimelineTweet", tweet_results: { rest_id: id, result } } } });
+  const body = { data: { home: { home_timeline_urt: { instructions: [{ entries: [
+    item("1", tweet("1", "Ann", "看图 https://t.co/u https://t.co/m", {
+      media_entities2: [{ type: "photo", url: "https://t.co/m", media_url_https: "https://pbs.twimg.com/media/a.jpg", original_info: { width: 100, height: 100 } }],
+      url_entities: [{ url: "https://t.co/u", expanded_url: "https://example.com/u" }],
+    })),
+    item("2", tweet("2", "Bob", "RT @Cat: 原帖", { legacy: { entities: {}, retweeted_status_results: { rest_id: "3", result: tweet("3", "Cat", "原帖全文") } } })),
+    item("4", tweet("4", "Dan", "引用一下", { quoted_tweet_results: { rest_id: "5", result: tweet("5", "Eve", "被引用的") } })),
+    { entry_id: "cursor-bottom-1", content: { __typename: "TimelineTimelineCursor", cursor_type: "Bottom", value: "c" } },
+  ] }] } } } };
+  const posts = x.parseTimeline([body]);
+  assert.deepEqual(posts.map((p) => p.id), ["1", "3", "4"]);
+  const [a, b, c] = posts;
+  assert.equal(a.text, "看图 https://example.com/u", "url expanded, media link dropped");
+  assert.deepEqual(a.images, ["https://pbs.twimg.com/media/a.jpg?name=medium"]);
+  assert.equal(a.time, "Mon Dec 21 12:20:44 +0000 2026");
+  assert.deepEqual([a.likes, a.replies, a.reposts, a.user, a.screen], ["7", "2", "4", "Ann", "ann"]);
+  assert.deepEqual([b.text, b.user, b.rtBy], ["原帖全文", "Cat", "Bob"], "retweet keeps the original");
+  assert.deepEqual(c.quote, { user: "Eve", text: "被引用的" });
+});
+
+test("x: post pages rendered on the server (2026-12): GraphQL bodies pulled out of the streamed page scripts", async () => {
+  const x = await import("../../apps/x.posts/server.js");
+  const body = { data: { threaded_conversation_with_injections_v2: { instructions: [{ entries: [{ entry_id: "tweet-1", note: "a</b>\"q\"\\ 中" }] }] } } };
+  const lit = JSON.stringify(JSON.stringify(body)).replace(/</g, "\\x3C");
+  const html = `<script>($R=>$R[49].next($R[50]={kind:1,requestId:3,key:"k",result:$R[51]={kind:0,value:${lit}}}))($R["tsr"])</script>` +
+    `<script>($R=>$R[49].next($R[52]={kind:1,requestId:4,key:"s",result:$R[53]={kind:0,value:"{\\"data\\":{\\"sidebar\\":1}}"}}))($R["tsr"])</script>`;
+  assert.deepEqual(x.streamedBodies(html), [body], "decoded, sidebar without instructions dropped");
+  assert.deepEqual(x.streamedBodies("<html>no data</html>"), []);
+});
+
 test("xiaohongshu panel: creators by link, picks from recommendations, bulk import, scheduled pull", async () => {
   const xhs = await import("../../apps/xhs.notes/server.js");
   xhs.__setTimeScale(0);

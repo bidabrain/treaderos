@@ -96,50 +96,76 @@ function userOf(r) {
   };
 }
 
+// 2026-12 X 改版后帖子换了写法：正文和时间在 details（full_text、display_text_range、created_at_ms），计数在 counts，
+// 图片视频在 media_entities2，链接在 url_entities，转推在 legacy.retweeted_status_results，引用在 quoted_tweet_results；
+// legacy 只剩 entities 之类。新旧两种都认。/ Since X's 2026-12 change a post is written differently: text and time in
+// details (full_text, display_text_range, created_at_ms), counts in counts, media in media_entities2, links in
+// url_entities, the retweet in legacy.retweeted_status_results and the quote in quoted_tweet_results; legacy keeps
+// little more than entities. Both the old and the new layout are read.
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// 毫秒时间写成 X 老的 created_at 格式（Sun Dec 20 04:38:00 +0000 2026），存下的帖子和设备上都照旧。/ A millisecond time in X's
+// old created_at format, so stored posts and the device stay as before.
+function twTime(ms) {
+  const d = new Date(Number(ms));
+  if (!Number.isFinite(d.getTime())) return "";
+  const p2 = (n) => String(n).padStart(2, "0");
+  return `${DAY[d.getUTCDay()]} ${MON[d.getUTCMonth()]} ${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())} +0000 ${d.getUTCFullYear()}`;
+}
+const mediaOf = (r) => r.media_entities2 || (r.legacy && r.legacy.extended_entities && r.legacy.extended_entities.media) || [];
+const urlsOf = (r) => r.url_entities || (r.legacy && r.legacy.entities && r.legacy.entities.urls) || [];
+const resultOf = (x) => x && unwrapResult(x.result);
+
 function textOf(r) {
   const note = r.note_tweet && r.note_tweet.note_tweet_results && r.note_tweet.note_tweet_results.result;
   const lg = r.legacy || {};
-  let text = note && note.text ? note.text : String(lg.full_text || "");
-  if (!note && Array.isArray(lg.display_text_range)) text = [...text].slice(lg.display_text_range[0], lg.display_text_range[1]).join("");
-  for (const u of (lg.entities && lg.entities.urls) || []) if (u.url && u.expanded_url) text = text.split(u.url).join(u.expanded_url);
+  const dt = r.details || {};
+  const full = dt.full_text ?? lg.full_text;
+  const range = dt.full_text != null ? dt.display_text_range : lg.display_text_range;
+  let text = note && note.text ? note.text : String(full ?? lg.text ?? r.full_text ?? r.text ?? "");
+  if (!note && full != null && Array.isArray(range)) text = [...text].slice(range[0], range[1]).join("");
+  const urls = [...urlsOf(r), ...((note && note.entity_set && note.entity_set.urls) || [])];
+  for (const u of urls) if (u.url && u.expanded_url) text = text.split(u.url).join(u.expanded_url);
   // 去掉图片自带的 t.co 尾巴。/ Drop the t.co tail that media links add.
-  for (const m of (lg.extended_entities && lg.extended_entities.media) || []) if (m.url) text = text.split(m.url).join("");
+  for (const m of mediaOf(r)) if (m.url) text = text.split(m.url).join("");
   return text.trim();
 }
 
 export function parseTweet(raw) {
   let r = unwrapResult(raw);
-  if (!r || !r.legacy || !r.rest_id) return null;
+  if (!r || !r.rest_id || !(r.legacy || r.details)) return null;
   let rtBy = "";
-  const rt = r.legacy.retweeted_status_result && unwrapResult(r.legacy.retweeted_status_result.result);
-  if (rt && rt.legacy) {
+  const rt = r.legacy && (resultOf(r.legacy.retweeted_status_results) || resultOf(r.legacy.retweeted_status_result));
+  if (rt && (rt.legacy || rt.details)) {
     rtBy = userOf(r).name;
     r = rt;
   }
-  const lg = r.legacy;
-  const media = (lg.extended_entities && lg.extended_entities.media) || [];
+  const lg = r.legacy || {};
+  const n = r.counts || lg;
+  const media = mediaOf(r);
   const video = media.some((m) => m.type === "video" || m.type === "animated_gif");
   const images = media
     .filter((m) => m.type === "photo" && m.media_url_https)
     .map((m) => m.media_url_https + "?name=" + (m.original_info && m.original_info.height / m.original_info.width > 2 ? "large" : "medium"))
     .slice(0, CFG.maxImages);
   const u = userOf(r);
-  const q = r.quoted_status_result && unwrapResult(r.quoted_status_result.result);
+  const q = resultOf(r.quoted_tweet_results) || resultOf(r.quoted_status_result);
   const text = textOf(r);
+  const ms = r.details && r.details.created_at_ms;
   return {
     id: String(r.rest_id),
     user: u.name,
     screen: u.screen,
     text,
     title: text.split("\n")[0].slice(0, 60),
-    time: String(lg.created_at || ""),
+    time: String(lg.created_at || (ms ? twTime(ms) : "")),
     images,
     video,
-    likes: String(lg.favorite_count ?? ""),
-    replies: String(lg.reply_count ?? ""),
-    reposts: String((lg.retweet_count || 0) + (lg.quote_count || 0)),
+    likes: String(n.favorite_count ?? ""),
+    replies: String(n.reply_count ?? ""),
+    reposts: String((n.retweet_count || 0) + (n.quote_count || 0)),
     rtBy,
-    quote: q && q.legacy ? { user: userOf(q).name, text: textOf(q) } : null,
+    quote: q && (q.legacy || q.details) ? { user: userOf(q).name, text: textOf(q) } : null,
   };
 }
 
@@ -185,6 +211,33 @@ function tweetResultOf(item) {
 }
 // 第一条不是翻页游标的条目（解析不出帖子时看它的结构）。/ The first entry that is not a paging cursor (its shape is
 // logged when no posts parse).
+// 2026-12 起 X 的帖子页由服务端渲染：帖子和回复不再走 TweetDetail 接口，而是写在页面 HTML 的流式脚本里，形如
+// result:$R[51]={kind:0,value:"<GraphQL 回包的 JSON 字符串>"}。把这些字符串取出来解成回包；只留带 instructions 的（时间线
+// 和对话），侧栏之类的不要。/ From 2026-12 X renders post pages on the server: the post and its replies no longer come
+// through TweetDetail but sit in streamed scripts in the page HTML, as result:$R[51]={kind:0,value:"<GraphQL response as a
+// JSON string>"}. Pull those strings out and decode them; only those with instructions (timelines and conversations)
+// are kept, not sidebars and the like.
+function jsString(lit) {
+  const esc = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", 0: "\0" };
+  return lit
+    .slice(1, -1)
+    .replace(/\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|([\s\S]))/g, (m, x, cp, u, c) =>
+      x ? String.fromCharCode(parseInt(x, 16)) : cp ? String.fromCodePoint(parseInt(cp, 16)) : u ? String.fromCharCode(parseInt(u, 16)) : (esc[c] ?? c));
+}
+export function streamedBodies(html) {
+  const out = [];
+  const re = /result:\$R\[\d+\]=\{kind:0,value:("(?:[^"\\]|\\[\s\S])*")\}/g;
+  for (let m; (m = re.exec(String(html))); ) {
+    try {
+      const text = jsString(m[1]);
+      if (text.includes('"instructions"')) out.push(JSON.parse(text));
+    } catch {
+      // 解不开的跳过。/ Skip what does not decode.
+    }
+  }
+  return out;
+}
+
 export function firstItemEntry(bodies) {
   let found = null;
   const walk = (o) => {
@@ -278,6 +331,17 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
         return;
       }
       const type = r.request?.()?.resourceType?.() || "";
+      if (type === "document") {
+        diag.doc = (diag.doc || 0) + 1;
+        try {
+          const found = streamedBodies(await r.text());
+          diag.streamed = (diag.streamed || 0) + found.length;
+          bodies.push(...found);
+        } catch {
+          // 页面正文读不到。/ Page body not readable.
+        }
+        return;
+      }
       if ((type === "xhr" || type === "fetch") && xhr.size < 20) xhr.add(host + path.split("/").slice(0, 4).join("/"));
       const m = /\/graphql\/[^/]+\/([A-Za-z0-9_]+)$/.exec(path);
       if (!m || !/(^|\.)(x|twitter)\.com$/.test(host)) return;
@@ -366,6 +430,14 @@ async function timelineRound(ctx, seg) {
       `caught ${dg.hits ?? "?"} (read failed ${dg.readFail ?? "?"}), ${dg.wheels ?? "?"} wheel steps, ` +
       `scrollY/height/viewport ${JSON.stringify(dg.before)} -> ${JSON.stringify(dg.after)}; GraphQL: ${opsSeen || "none"}`,
   );
+  // 大半帖子没解析出正文（只有图的帖子本来就没字）：把第一个帖子条目的结构（不带内容）写进日志，看正文挪到哪了。
+  // Most posts without text (image-only posts have none anyway): log the first post entry's shape (no content) to see
+  // where the text moved.
+  const empty = posts.filter((p) => !p.text).length;
+  if (empty * 2 > posts.length) {
+    const first = firstItemEntry(bodies);
+    ctx.warn?.(`${seg}: ${empty}/${posts.length} posts have no text; first item: ${first ? shapeOf(first, 0, { left: 5000 }) : "none"}`);
+  }
   // 一条都没拿到不算拉过：报错（定时任务记失败、写进日志），“最后拉完”不动。/ Nothing fetched is not a round: fail
   // (the schedule records it and the log says why) and leave "last fetched" alone.
   if (!bodies.length) {
