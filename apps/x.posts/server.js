@@ -211,7 +211,7 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
       } catch {
         return;
       }
-      const type = r.request().resourceType();
+      const type = r.request?.()?.resourceType?.() || "";
       if ((type === "xhr" || type === "fetch") && xhr.size < 20) xhr.add(host + path.split("/").slice(0, 4).join("/"));
       const m = /\/graphql\/[^/]+\/([A-Za-z0-9_]+)$/.exec(path);
       if (!m || !/(^|\.)(x|twitter)\.com$/.test(host)) return;
