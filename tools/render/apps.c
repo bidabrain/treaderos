@@ -60,6 +60,32 @@ static const char* comics_host(const char* path) {
     if (strstr(path, "/call/done")) return "{\"result\":{\"ok\":true}}";
     return NULL;
 }
+static int s_opds_feed, s_opds_started;
+// 漫画 OPDS 用的宿主回答：书库首页一个系列，系列里一本 CBZ 一本 CBR；下载的那本进系列文件夹。/ Host answers for the
+// comics' OPDS page: a series on the start page holding one CBZ and one CBR; the download goes into the series folder.
+static const char* comics_opds_host(const char* path) {
+    if (strstr(path, "/call/libs"))
+        return "{\"result\":{\"libs\":[{\"id\":\"k1\",\"name\":\"Komga\",\"host\":\"192.168.1.10:25600\",\"user\":\"\"}]}}";
+    if (strstr(path, "/call/feed"))
+        return s_opds_feed++ == 0
+                   ? "{\"result\":{\"title\":\"Komga\",\"entries\":[{\"t\":\"示例系列\",\"nav\":\"http://k/series/1\"}],\"next\":\"\",\"prev\":\"\",\"search\":\"\",\"searchType\":\"\"}}"
+                   : "{\"result\":{\"title\":\"示例系列\",\"entries\":[{\"t\":\"第1卷\",\"files\":[{\"h\":\"http://k/b/1\",\"f\":\"CBZ\",\"n\":30000}]},"
+                     "{\"t\":\"第2卷\",\"files\":[{\"h\":\"http://k/b/2\",\"f\":\"CBR\"}]}],\"next\":\"\",\"prev\":\"\",\"search\":\"\",\"searchType\":\"\"}}";
+    if (strstr(path, "/call/fetchStart")) {
+        s_opds_started = 1;
+        return "{\"result\":{\"id\":\"c1\"}}";
+    }
+    if (strstr(path, "/call/jobs"))
+        return s_opds_started ? "{\"result\":{\"jobs\":[{\"id\":\"c1\",\"name\":\"第1卷\",\"series\":\"示例系列\",\"src\":\"opds\",\"state\":\"ready\",\"pct\":100,"
+                                "\"pages\":3,\"size\":30000,\"error\":\"\",\"blob\":{\"$blob\":\"00000000000000000000000000000000000000000000000000000000000000cc\"}}]}}"
+                              : "{\"result\":{\"jobs\":[]}}";
+    if (strstr(path, "/call/done")) {
+        s_opds_started = 0;
+        return "{\"result\":{\"ok\":true}}";
+    }
+    if (strstr(path, "/blob/")) return "@file:build/tpk-test/comic-test.cbz";
+    return NULL;
+}
 // 晋江文学用的宿主回答：书城目录、一个榜单、搜索、书的详情、扫码登录码。/ Host answers for JJWXC: the store index,
 // one list, search, book details and the sign-in code.
 static const char* jjwxc_host(const char* path) {
@@ -4428,6 +4454,44 @@ int main(int argc, char** argv) {
         tos_js_event((tos_event_t){TOS_H_BACK, 0});
         pump();
         check("back leaves the upload page", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
+        // OPDS 书库：系列里一本 CBZ 一本 CBR，CBZ 放进系列文件夹，下好了漫画首页有这个系列。/ OPDS libraries: a series
+        // with one CBZ and one CBR; the CBZ goes into the series folder and the list then shows the series.
+        s_opds_feed = s_opds_started = 0;
+        g_net_answer = comics_opds_host;
+        tap_text("OPDS 书库");
+        settle_net();
+        check("the comics OPDS page lists the libraries", tos_ui_has_text("Komga"));
+        tap_text("Komga");
+        settle_net();
+        tap_text("示例系列");
+        settle_net();
+        check("a series lists its volumes", tos_ui_has_text("第1卷") && tos_ui_has_text("第2卷"));
+        shot("comics_opds_series");
+        tap_text("第2卷");
+        check("a CBR-only volume says comics cannot open it", tos_ui_has_text("书库里只有 CBR，漫画打不开（只认 CBZ）。"));
+        tap_text("取消");
+        tap_text("第1卷");
+        check("the dialog offers the series folder", tos_ui_has_text("放进系列") && tos_ui_has_text("当单本"));
+        shot("comics_opds_dialog");
+        tap_text("放进系列");
+        for (int i = 0; i < 40 && !tos_ui_has_text("《第1卷》下载好了，在漫画首页"); i++) {
+            usleep(50 * 1000);
+            settle_net();
+        }
+        check("the volume lands in the series folder", tos_ui_has_text("《第1卷》下载好了，在漫画首页") && exists("/sdcard/comics/示例系列/第1卷.cbz"));
+        shot("comics_opds_done");
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        tos_js_event((tos_event_t){TOS_H_BACK, 0});
+        pump();
+        settle_net();
+        g_net_answer = NULL;
+        check("back returns to the comics list with the series", on("library.comics") && wait_text("示例系列", 1000));
+        remove("/sdcard/comics/示例系列/第1卷.cbz");
+        remove("/sdcard/comics/.covers/示例系列.cov");
+        rmdir("/sdcard/comics/示例系列");
         for (int i = 0; i < 3; i++) remove(eps[i]);
         rmdir("/sdcard/comics/自然排序");
         // 一个文件夹装几百话（照用户的“美丽新世界 CBZ”，265 个 CBZ）：应用要能打开，系列能点进去。/ One folder with

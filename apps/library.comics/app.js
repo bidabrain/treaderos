@@ -5,7 +5,8 @@
 // comics/.covers/），按名字或最近排；系列页“接着看”、每话看到第几页 / 看完、翻页方向（从左往右 / 从右往左，按系列
 // 记）、清进度、删除（先确认）；阅读页工具条有“‹ 上一话 / 下一话 ›”，看完一话直接接下一话。“传漫画”页两种传法：经
 // 宿主优化（手机扫码把 CBZ 传给宿主，宿主转灰度、切白边、拆双页图，做好了在这里点着下载，见 server.js），或者 Wi-Fi
-// 直接传进 comics/。进度按路径存在应用数据里。看漫画只在设备上，不用宿主。
+// 直接传进 comics/。底栏“OPDS 书库”经宿主浏览、搜索、下载 OPDS 书库里的 CBZ（系列放进系列文件夹）。进度按路径存在
+// 应用数据里。看漫画只在设备上，不用宿主。
 // Comics: series (folders) and single CBZ files in comics/ on the card, whether downloaded by WEBTOON or copied from
 // a computer, one page per screen in the system reading page. After Treader: a cover grid (a series uses its first
 // episode's first page, a single its own; made in the background with fs.makeCover into comics/.covers/), by name or
@@ -13,8 +14,9 @@
 // right to left, per series), clearing progress and deletion (confirmed); the reader's toolbar has "‹ 上一话 / 下一话 ›"
 // so the next episode follows directly. The "传漫画" page has two ways in: through the host (a phone scans a QR code
 // and sends a CBZ to the host, which grays it, trims borders and splits spreads; it is downloaded here on a tap; see
-// server.js), or straight into comics/ over Wi-Fi. Progress is kept per path in the app's data. Reading needs no
-// host.
+// server.js), or straight into comics/ over Wi-Fi. "OPDS 书库" in the dock browses, searches and downloads CBZ from
+// OPDS libraries through the host (a series into its own folder). Progress is kept per path in the app's data.
+// Reading needs no host.
 
 // 多语言：界面文字照旧写中文，用 t() 包起来，按系统语言查 i18n/（固件 0.0.28 起有 os.t；老固件原样显示中文）。
 // Multilingual: UI text stays in Chinese wrapped in t(), looked up in i18n/ by the system language (os.t from
@@ -315,8 +317,10 @@ async function fetchBook(j) {
   if (dl) return;
   let dest = got[j.id];
   if (!dest) {
-    dest = "comics:" + j.name + ".cbz";
-    for (let n = 2; tryCard(() => fs.stat(dest), null); n++) dest = "comics:" + j.name + " (" + n + ").cbz";
+    // OPDS 系列里下的放进系列文件夹。/ Comics from an OPDS series go into the series folder.
+    const dir = "comics:" + (j.series ? j.series + "/" : "");
+    dest = dir + j.name + ".cbz";
+    for (let n = 2; tryCard(() => fs.stat(dest), null); n++) dest = dir + j.name + " (" + n + ").cbz";
     got[j.id] = dest;
     storage.set("got", got);
   }
@@ -350,6 +354,8 @@ function jobRow(j) {
     return { type: "row", text: j.name, sub: t("{n} 页", { n: j.pages }) + " · " + MB(j.size), chevron: true, onTap() { fetchBook(j); } };
   if (j.state === "failed")
     return { type: "row", text: j.name, sub: t("没做成：{error}", { error: j.error }), value: t("删除"), onTap() { remote.call("done", { id: j.id }).catch(() => {}); hostJobs = hostJobs.filter((x) => x !== j); draw(); } };
+  if (j.state === "fetch") return { type: "row", text: j.name, value: t("等宿主下载") };
+  if (j.state === "fetching") return { type: "row", text: j.name, value: t("宿主下载中 {pct}%", { pct: j.pct }) };
   return { type: "row", text: j.name, value: j.state === "queued" ? t("排队中") : t("优化中 {pct}%", { pct: j.pct }) };
 }
 
@@ -385,6 +391,337 @@ function drawUpload() {
       { text: t("Wi-Fi 直接传"), icon: "wifi", disabled: !!dl, onTap() { if (!dl) wifi(); } },
     ],
   });
+}
+
+/* ---- OPDS 书库 / OPDS libraries ---- */
+
+// 设备不能直接联网：书库存在宿主上（宿主面板或这里加），浏览、搜索、下载都经宿主（server.js）。下载的漫画和手机传的
+// 进同一张宿主任务表：宿主先下、默认再优化，这一页每隔几秒问一次，好了就用上面的 fetchBook 取到卡上（系列放
+// comics/<系列>/，单本放 comics/）。切走应用不要紧：宿主接着做，下次打开这一页或“传漫画”页再取。
+// The device cannot reach the network: libraries live on the host (added in the host panel or here), and browsing,
+// search and downloads go through the host (server.js). Downloaded comics join the host's job table with phone
+// uploads: the host downloads, then optimizes by default; this page asks every few seconds and collects finished ones
+// with fetchBook above (a series into comics/<series>/, a single into comics/). Leaving the app is fine: the host
+// carries on and they are collected the next time this page or the upload page opens.
+let opds = false;
+let libs = storage.get("opdsLibs", []);   // 上次问到的书库 / Libraries as last fetched
+let oStack = [];                          // 一层一层的目录 [{lib, href, q, data}] / The catalog levels
+let oManage = false;
+let oBusy = false;
+let oPick = null;                         // 弹框：一本、一个书库或“全部下载” / Dialog: an entry, a library or "all"
+let oPoll = false;
+const OK_FMT = ["CBZ"];
+
+const bytes = (s) => {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c >= 0xd800 && c < 0xdc00 ? 2 : 3;
+  }
+  return n;
+};
+// 名字做文件（夹）名：去掉卡上不能用的字符，太长截短（和宿主的 bookName 一样）。/ A name as a file or folder name:
+// characters the card refuses removed, shortened when long (as the host's bookName).
+function fileName(s) {
+  s = String(s || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().replace(/^\.+/, "");
+  while (s.length > 1 && bytes(s) > 90) s = s.slice(0, -1);
+  return s || t("漫画");
+}
+
+// 系列：在书库里点进来的这一层（不是书库首页、不是搜索结果）就当一个系列。/ The series: the level reached by tapping
+// into the library (not its start page, not search results) counts as one series.
+function seriesOf(top) {
+  return top && top.q === undefined && oStack.length > 1 ? fileName((top.data && top.data.title) || top.title) : "";
+}
+
+// 卡上已经有的：系列里每话的路径和单本的路径。/ What the card has: each episode path in a series and single paths.
+function onCard() {
+  const have = new Set();
+  for (const it of items) {
+    if (it.eps) for (const ep of it.eps) have.add(ep.path);
+    else if (it.path) have.add(it.path);
+  }
+  return have;
+}
+const pathOf = (e, ser) => (ser ? ser + "/" : "") + fileName(e.t) + ".cbz";
+
+function opdsOpen() {
+  opds = true;
+  note = "";
+  oStack = [];
+  oManage = false;
+  draw(true);
+  loadLibs();
+  pollJobs();
+}
+
+async function loadLibs() {
+  oBusy = true;
+  draw();
+  try {
+    libs = (await remote.call("libs", {})).libs || [];
+    storage.set("opdsLibs", libs);
+    note = "";
+  } catch (e) {
+    note = t("问不到宿主：{error}", { error: e.message });
+  }
+  oBusy = false;
+  draw();
+}
+
+// 加书库：依次问地址、用户名、密码（英文键盘）。宿主先连一下，能读出目录才加上。/ Add a library: ask for the address,
+// user name and password in turn (English keyboard). The host tries it and adds it only if a catalog comes back.
+async function addLib() {
+  const url = await ui.keyboard({ title: t("OPDS 地址"), placeholder: "http://192.168.1.10:25600/opds/v1.2/catalog", chinese: false });
+  if (!url || !url.trim()) return draw();
+  const user = await ui.keyboard({ title: t("用户名（不用登录就空着）"), chinese: false });
+  if (user === null) return draw();
+  let pass = "";
+  if (user.trim()) {
+    pass = await ui.keyboard({ title: t("密码（屏幕上看得到）"), chinese: false });
+    if (pass === null) return draw();
+  }
+  oBusy = true;
+  note = t("正在连书库…");
+  draw();
+  try {
+    const r = await remote.call("addLib", { url, user, pass });
+    libs = libs.concat([r.lib]);
+    storage.set("opdsLibs", libs);
+    note = t("加好了：{name}", { name: r.lib.name });
+  } catch (e) {
+    note = t("没加上：{error}", { error: e.message });
+  }
+  oBusy = false;
+  draw();
+}
+
+async function removeLib(l) {
+  oPick = null;
+  try {
+    await remote.call("removeLib", { id: l.id });
+    libs = libs.filter((x) => x.id !== l.id);
+    storage.set("opdsLibs", libs);
+    note = t("已删除书库 {name}", { name: l.name });
+  } catch (e) {
+    note = t("没删掉：{error}", { error: e.message });
+  }
+  draw();
+}
+
+// 打开一层目录（或搜索结果）；replace 是翻页、刷新（换掉当前这层）。/ Open a catalog level (or search results);
+// replace is for paging and refreshing (swapping the current level).
+async function browse(level, replace) {
+  if (oBusy) return;
+  oBusy = true;
+  note = t("正在打开…");
+  ui.note && ui.note(note);
+  draw();
+  try {
+    const data = level.q !== undefined
+      ? await remote.call("search", { lib: level.lib.id, search: level.search, searchType: level.searchType, q: level.q })
+      : await remote.call("feed", { lib: level.lib.id, href: level.href || "" });
+    level.data = data;
+    if (replace && oStack.length) oStack[oStack.length - 1] = level;
+    else oStack.push(level);
+    // 只留最近三层的内容，深了返回时再取。/ Keep the content of the last three levels only; deeper ones are fetched
+    // again on the way back.
+    for (let i = 0; i < oStack.length - 3; i++) oStack[i].data = null;
+    note = data.entries.length ? "" : t("这里是空的");
+  } catch (e) {
+    note = t("打不开：{error}", { error: e.message });
+  }
+  oBusy = false;
+  draw(true);
+}
+
+async function opdsSearch() {
+  const top = oStack[oStack.length - 1];
+  if (!top || !top.data || !top.data.search) return;
+  const q = await ui.keyboard({ title: t("在书库里搜"), placeholder: t("书名、作者") });
+  if (!q || !q.trim()) return draw();
+  browse({ lib: top.lib, q: q.trim(), search: top.data.search, searchType: top.data.searchType, title: t("搜索：{q}", { q: q.trim() }) });
+}
+
+// 排一本（或一批）下载。/ Queue one (or a batch of) downloads.
+async function download(list, ser) {
+  oPick = null;
+  const top = oStack[oStack.length - 1];
+  const have = onCard();
+  let n = 0, skipped = 0, err = "";
+  for (const e of list) {
+    const file = e.files.find((f) => OK_FMT.includes(f.f));
+    if (!file) continue;
+    if (have.has(pathOf(e, ser))) {
+      skipped++;
+      continue;
+    }
+    try {
+      const r = await remote.call("fetchStart", { lib: top.lib.id, href: file.h, f: file.f, name: fileName(e.t), series: ser });
+      got[r.id] = "comics:" + pathOf(e, ser);
+      n++;
+    } catch (x) {
+      err = x.message;
+      break;
+    }
+  }
+  storage.set("got", got);
+  if (err) note = t("下载不了：{error}", { error: err });
+  else if (!n && skipped) note = t("卡上已经有了");
+  else note = t("宿主开始下载 {n} 本，下好了自动放进漫画", { n }) + (skipped ? " · " + t("{n} 本卡上已经有了", { n: skipped }) : "");
+  draw();
+  pollJobs();
+}
+
+// 问宿主做到哪了；这台设备要的、做好了的就取到卡上（一次取一本）。还有没做完的就过几秒再问（只在 OPDS 页上）。/ Ask
+// the host how jobs are going; collect the finished ones this device asked for (one at a time). While some are
+// unfinished, ask again in a few seconds (on the OPDS page only).
+async function pollJobs() {
+  if (oPoll) return;
+  oPoll = true;
+  try {
+    hostJobs = (await remote.call("jobs", {})).jobs || [];
+    const keep = {};
+    for (const j of hostJobs) if (got[j.id]) keep[j.id] = got[j.id];
+    got = keep;
+    storage.set("got", got);
+    for (const j of hostJobs) if (opds && !dl && j.state === "ready" && got[j.id]) await fetchBook(j);
+  } catch (e) {
+    if (Object.keys(got).length) note = t("问不到宿主：{error}", { error: e.message });
+  }
+  oPoll = false;
+  draw();
+  if (opds && hostJobs && hostJobs.some((j) => j.state !== "ready" && j.state !== "failed")) setTimeout(() => opds && pollJobs(), 4000);
+}
+
+function pickDialog(top) {
+  if (!oPick) return undefined;
+  const cancel = { text: t("取消"), onTap() { oPick = null; draw(); } };
+  if (oPick.lib) {
+    const l = oPick.lib;
+    return {
+      title: t("删掉书库 {name}？", { name: l.name }),
+      text: t("只是从这里拿掉，下载过的漫画还在卡上。"),
+      buttons: [cancel, { text: t("删除"), primary: true, onTap() { removeLib(l); } }],
+    };
+  }
+  const ser = seriesOf(top);
+  if (oPick.all) {
+    const list = oPick.all;
+    return {
+      title: t("下载这一页的 {n} 本？", { n: list.length }),
+      text: ser ? t("放进卡上 comics/{series}/，当成一个系列。卡上已经有的跳过。", { series: ser }) : t("一本一本放进卡上 comics/。卡上已经有的跳过。"),
+      buttons: [cancel, { text: t("下载"), primary: true, onTap() { download(list, ser); } }],
+    };
+  }
+  const e = oPick;
+  const ok = e.files.find((f) => OK_FMT.includes(f.f));
+  let text = (e.a ? e.a + "\n" : "") + (e.s || "");
+  if (!ok) {
+    text += (text ? "\n\n" : "") + t("书库里只有 {formats}，漫画打不开（只认 CBZ）。", { formats: e.files.map((f) => f.f).join("、") });
+    return { title: e.t, text, buttons: [cancel] };
+  }
+  // 按钮放不下系列名：系列名和大小写在正文里。/ The buttons have no room for the series name: it goes in the text
+  // with the size.
+  text = (text || t("没有简介")) + "\n\n" + "CBZ" + (ok.n ? " · " + MB(ok.n) : "") + (ser ? " · " + t("系列：{series}", { series: ser }) : "");
+  const buttons = [cancel];
+  if (ser) {
+    buttons.push({ text: t("放进系列"), primary: true, onTap() { download([e], ser); } });
+    buttons.push({ text: t("当单本"), onTap() { download([e], ""); } });
+  } else buttons.push({ text: t("下载"), primary: true, onTap() { download([e], ""); } });
+  return { title: e.t, text, buttons };
+}
+
+function drawOpds(nav) {
+  const top = oStack[oStack.length - 1];
+  const body = [];
+  if (note) body.push({ type: "text", text: note });
+  if (dl) {
+    const total = dlProg && dlProg.total ? dlProg.total : dl.size;
+    body.push({ type: "progress", text: t("正在存到卡上：《{name}》 {done} / {total}", { name: dl.name, done: MB(dlProg ? dlProg.done : 0), total: MB(total) }), value: dlProg && total ? Math.floor((dlProg.done * 100) / total) : 0 });
+  }
+  // 宿主上还在做的（这台设备要的）/ Jobs still on the host that this device asked for
+  const mine = (hostJobs || []).filter((j) => got[j.id] && j.state !== "ready");
+  if (mine.length) {
+    body.push({ type: "section", text: t("宿主上的下载") });
+    for (const j of mine) body.push(jobRow(j));
+  }
+  if (!top) {
+    body.push({ type: "section", text: (oManage ? t("点一个删除") + " · " : "") + t("书库") });
+    if (!libs.length)
+      body.push({ type: "text", text: t("还没有书库。点底栏的“+”加一个 OPDS 地址（Komga、Kavita 都行），或者在宿主面板这个应用的“面板”里加。要先配对宿主。") });
+    for (const l of libs)
+      body.push({
+        type: "row",
+        text: l.name,
+        sub: l.host + (l.user ? " · " + l.user : ""),
+        value: oManage ? t("删除") : undefined,
+        chevron: !oManage,
+        onTap() {
+          if (oManage) {
+            oPick = { lib: l };
+            draw();
+          } else browse({ lib: l, href: "", title: l.name });
+        },
+      });
+    return ui.render({
+      title: t("OPDS 书库"),
+      back: true,
+      body,
+      dialog: pickDialog(top),
+      dock: [
+        { text: t("刷新"), icon: "refresh", disabled: oBusy, onTap() { loadLibs(); pollJobs(); } },
+        { text: t("加书库"), icon: "plus", disabled: oBusy, onTap: addLib },
+        { text: oManage ? t("删完了") : t("删书库"), icon: oManage ? "check" : "trash", onTap() { oManage = !oManage; draw(); } },
+      ],
+    }, nav ? { nav: true } : undefined);
+  }
+  const data = top.data || { entries: [] };
+  const ser = seriesOf(top);
+  const have = onCard();
+  const books = data.entries.filter((e) => e.files && e.files.some((f) => OK_FMT.includes(f.f)));
+  if (data.prev) body.push({ type: "row", text: t("上一页"), onTap() { browse({ lib: top.lib, href: data.prev, title: top.title }, true); } });
+  for (const e of data.entries) {
+    if (e.nav) {
+      body.push({ type: "row", text: e.t, sub: e.s, chevron: true, onTap() { browse({ lib: top.lib, href: e.nav, title: e.t }); } });
+      continue;
+    }
+    const ok = e.files.some((f) => OK_FMT.includes(f.f));
+    const job = (hostJobs || []).find((j) => got[j.id] === "comics:" + pathOf(e, ser) && j.state !== "failed");
+    const value = have.has(pathOf(e, ser)) || have.has(pathOf(e, "")) ? t("卡上有") : job ? t("下载中") : ok ? "CBZ" : t("打不开");
+    body.push({ type: "row", text: e.t, sub: [e.a, e.files.map((f) => f.f).join(" / ")].filter(Boolean).join(" · "), value, onTap() { oPick = e; draw(); } });
+  }
+  if (data.next) body.push({ type: "row", text: t("下一页"), chevron: true, onTap() { browse({ lib: top.lib, href: data.next, title: top.title }, true); } });
+  ui.render({
+    title: data.title || top.title,
+    back: true,
+    body,
+    dialog: pickDialog(top),
+    dock: [
+      { text: t("刷新"), icon: "refresh", disabled: oBusy, onTap() { browse(top, true); pollJobs(); } },
+      { text: t("搜索"), icon: "search", disabled: oBusy || !data.search, onTap: opdsSearch },
+      { text: t("全部下载"), icon: "download", disabled: !books.length, onTap() { oPick = { all: books }; draw(); } },
+      { text: t("书库"), icon: "server", onTap() { oStack = []; note = ""; draw(true); } },
+    ],
+  }, nav ? { nav: true } : undefined);
+}
+
+// 返回：先关弹框，再退一层目录，最后回漫画首页。退回去的那层内容丢了就重新取。/ Back: close the dialog, then go up a
+// catalog level, then back to the comics list. A level whose content was dropped is fetched again.
+function opdsBack() {
+  if (oPick) oPick = null;
+  else if (oManage) oManage = false;
+  else if (oStack.length) {
+    oStack.pop();
+    note = "";
+    const top = oStack[oStack.length - 1];
+    if (top && !top.data) return browse(top, true);
+    return draw(true);
+  } else {
+    opds = false;
+    note = "";
+  }
+  draw();
 }
 
 /* ---- 删除和清进度 / Deleting and clearing ---- */
@@ -469,7 +806,8 @@ function drawSeries() {
   });
 }
 
-function draw() {
+function draw(nav) {
+  if (opds) return drawOpds(nav);
   if (upView) return drawUpload();
   if (series) return drawSeries();
   const body = [];
@@ -503,12 +841,14 @@ function draw() {
     dialog: confirmDialog(),
     dock: [
       { text: t("传漫画"), icon: "download", onTap() { upView = true; note = ""; draw(); } },
+      { text: t("OPDS 书库"), icon: "store", onTap: opdsOpen },
       { text: manage ? t("删完了") : t("删除漫画"), icon: manage ? "check" : "trash", onTap() { manage = !manage; draw(); } },
     ],
   });
 }
 
 app.onBack(() => {
+  if (opds) return opdsBack();
   if (upView) upView = false;
   else if (confirm) confirm = null;
   else if (manage) manage = false;

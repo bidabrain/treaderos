@@ -1,17 +1,23 @@
 {
   "id": "library.comics",
   "name": { "zh": "漫画", "en": "Comics", "ja": "マンガ", "ko": "만화" },
-  "description": { "zh": "卡上 comics/ 里的漫画系列和 CBZ，逐话记进度；有宿主时还能用手机扫码传漫画", "en": "Comic series and CBZ in comics/ with per-episode progress; with a host, send comics from a phone by QR code" },
-  "version": "1.1.5",
+  "description": { "zh": "卡上 comics/ 里的漫画系列和 CBZ，逐话记进度；有宿主时还能用手机扫码传漫画，或从 OPDS 书库（Komga、Kavita）下载", "en": "Comic series and CBZ in comics/ with per-episode progress; with a host, send comics from a phone or download from OPDS libraries (Komga, Kavita)" },
+  "version": "1.2.0",
   "icon": "comic",
   "runtime": 1,
   "permissions": ["storage", "comics", "remote"],
   "memory": "1M",
   "remote": {
-    "functions": ["uploadStart", "jobs", "done"]
+    "functions": ["uploadStart", "jobs", "done", "libs", "addLib", "removeLib", "feed", "search", "fetchStart"]
   },
   "upload": {
     "functions": ["uploaded"]
+  },
+  "panel": {
+    "functions": ["panelAdd", "panelRemove"]
+  },
+  "server": {
+    "hosts": ["*"]
   },
   "settings": [
     { "key": "s1", "type": "section", "label": { "zh": "手机传来的漫画怎么优化", "en": "Optimizing comics sent from a phone", "ja": "スマホから送ったマンガの最適化", "ko": "휴대폰에서 보낸 만화 최적화" } },
@@ -27,6 +33,7 @@
       "default": "ltr"
     },
     { "key": "trim", "type": "bool", "label": { "zh": "切掉四周白边", "en": "Trim white margins", "ja": "周囲の余白を切り取る", "ko": "가장자리 여백 자르기" }, "default": true },
+    { "key": "opdsOptimize", "type": "bool", "label": { "zh": "从 OPDS 书库下的漫画也这样优化", "en": "Optimize comics downloaded from OPDS libraries too", "ja": "OPDS ライブラリからダウンロードしたマンガも最適化", "ko": "OPDS 서재에서 받은 만화도 최적화" }, "default": true, "help": { "zh": "关掉就原样下载（文件大、彩图在墨水屏上翻得慢）", "en": "Off: download as is (larger files, color pages turn slower on e-ink)", "ja": "オフにするとそのままダウンロード（ファイルが大きく、カラーページはめくるのが遅くなります）", "ko": "끄면 원본 그대로 받아요(파일이 크고 컬러 페이지는 전자잉크에서 느리게 넘어가요)" } },
     { "key": "s2", "type": "section", "label": { "zh": "空间", "en": "Storage", "ja": "容量", "ko": "저장 공간" } },
     { "key": "maxMB", "type": "number", "label": { "zh": "一本最大多少 MB", "en": "Max size per book (MB)", "ja": "1冊の最大サイズ（MB）", "ko": "한 권 최대 크기(MB)" }, "default": 1024, "min": 10, "max": 4096 },
     { "key": "capMB", "type": "number", "label": { "zh": "做好没取走的最多占多少 MB", "en": "Max space for uncollected comics (MB)", "ja": "未受け取りのマンガの最大容量（MB）", "ko": "찾아가지 않은 만화 최대 용량(MB)" }, "default": 2048, "min": 100, "max": 20000, "help": { "zh": "超了先删最旧的；没取走的 24 小时后也会删", "en": "Oldest go first when over; uncollected ones are also removed after 24 hours", "ja": "超えたら古いものから削除。受け取らないものも24時間後に削除されます", "ko": "초과하면 오래된 것부터 삭제해요. 찾아가지 않은 것도 24시간 뒤 삭제돼요" } }

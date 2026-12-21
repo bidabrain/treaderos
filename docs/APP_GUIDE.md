@@ -1183,4 +1183,4 @@ const spot = m && { seg: segs[m.j], off: m.from + at.offset };
 2. 有 `server.js` 的：在宿主面板上传；设备同步。只有设备端的：也可以直接发 `.tpk`，用户 Wi-Fi 安装或拷进 `Apps/.inbox/`。
 3. 官方应用合进 main 后，CI 会把它放进应用商店和 `-apps.zip`，用户在商店或宿主面板里装。
 
-仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books`（宿主下载 + blob + 封面）、`apps/weread.web`（共享浏览器里记网页画的字、宿主下载队列分批用浏览器、面板页管下载）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）、`apps/tools.receipts`（安卓手机客户端、多端同步和收藏、面板改数据、WebDAV 备份）。
+仓库里的现成应用都是很好的例子：`apps/library.books`（书架、封面、Wi-Fi 传书）、`apps/library.comics`（封面网格、上一话 / 下一话、OPDS 下载并进宿主的优化队列）、`apps/library.files`（后台复制删除）、`apps/library.pictures`（看图、壁纸）、`apps/tomato.books`（宿主下载 + blob + 封面）、`apps/weread.web`（共享浏览器里记网页画的字、宿主下载队列分批用浏览器、面板页管下载）、`apps/xhs.notes`（共享浏览器、防风控、缓存上限、面板页、定时任务、WebDAV 备份）、`apps/x.posts`（Cookie 导入、两个定时任务）、`apps/webtoon.comics`（后台转图打包 CBZ）、`apps/hupu.bbs`（按需取、宿主把正文做成带插图的 EPUB、应用自带图标）、`apps/tools.receipts`（安卓手机客户端、多端同步和收藏、面板改数据、WebDAV 备份）。
