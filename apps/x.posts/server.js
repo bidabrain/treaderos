@@ -274,7 +274,9 @@ async function capture(ctx, url, op, prepare, scrolls, budgetMs = 120000) {
       const m = /\/graphql\/[^/]+\/([A-Za-z0-9_]+)$/.exec(path);
       if (!m || !/(^|\.)(x|twitter)\.com$/.test(host)) return;
       ops.add(m[1] + (r.status() === 200 ? "" : " " + r.status()));
-      if (m[1] !== op) return;
+      // X 在把接口名换成带 Query 后缀的（2026-12 起“正在关注”是 HomeLatestTimelineQuery），两种都认。/ X is renaming
+      // operations with a Query suffix (Following is HomeLatestTimelineQuery from 2026-12); both are accepted.
+      if (m[1] !== op && m[1] !== op + "Query") return;
       if (r.status() === 429) limited = true;
       try {
         bodies.push(await r.json());
