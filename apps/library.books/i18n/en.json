@@ -60,6 +60,7 @@
  "下一页": "Next page",
  "搜索": "Search",
  "第 {from}–{to} 本": "Books {from}–{to}",
+ "读到 {pct}%": "{pct}% read",
  "继续阅读": "Continue reading",
  "清除": "Clear",
  "点一本删除": "Tap a book to delete",

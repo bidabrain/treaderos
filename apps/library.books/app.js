@@ -570,7 +570,9 @@ function draw(nav) {
   for (const b of books) if (pos[b.file] && (!last || (pos[b.file].t || 0) > (pos[last.file].t || 0))) last = b;
   if (last && !query && !manage) {
     body.push({ type: "section", text: t("继续阅读") });
-    body.push({ type: "row", text: last.title, value: pos[last.file].pct + "%", chevron: true, onTap() { open(last); } });
+    // 设置页那种大行（左边图标、名字加粗），比普通行显眼。/ The settings-style big row (icon on the left, bold name),
+    // more visible than a plain row.
+    body.push({ type: "row", icon: "book", text: last.title, sub: t("读到 {pct}%", { pct: pos[last.file].pct }), chevron: true, onTap() { open(last); } });
   }
   body.push({ type: "tabs", items: SORTS.map((x) => t(x)), value: sort, onChange(i) { sort = i; group = 0; save(); draw(true); } });
   if (query) body.push({ type: "row", text: t("搜索：{q}", { q: query }), value: t("清除"), onTap() { query = ""; group = 0; draw(true); } });

@@ -2,7 +2,7 @@
   "id": "library.books",
   "name": { "zh": "书架", "en": "Books", "ja": "本棚", "ko": "서재" },
   "description": { "zh": "卡上 books/ 里的 TXT、EPUB、MOBI、AZW3：封面书架、阅读进度、Wi-Fi 传书；有宿主时还能从 OPDS 书库（Calibre-Web、Kavita、Komga）浏览下载", "en": "TXT, EPUB, MOBI and AZW3 in books/ on the card: covers, progress, Wi-Fi transfer; with a host, OPDS libraries (Calibre-Web, Kavita, Komga)" },
-  "version": "1.1.1",
+  "version": "1.2.0",
   "icon": "book",
   "runtime": 1,
   "permissions": ["storage", "library", "remote"],

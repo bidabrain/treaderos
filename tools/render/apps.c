@@ -4381,6 +4381,7 @@ int main(int argc, char** argv) {
         check("leaving the reader returns to the shelf", !tos_ui_read_active() && on("library.books"));
         check("the book position is saved", file_has(ROOT "/library.books/data/store.json", "书架乙.txt"));
         shot("books_after_read");
+        check("the shelf offers continue reading", tos_ui_has_text("继续阅读") && find_any("书架乙"));
         tap_text("书名");
         shot("books_by_title");
         check("sorting is saved", file_has(ROOT "/library.books/data/store.json", "\"sort\":1"));
@@ -4544,6 +4545,16 @@ int main(int argc, char** argv) {
         pump();
         shot("comics_list_after");
         check("back goes from the series to the list", on("library.comics") && tos_ui_find_text("自然排序", &x1, &y1));
+        // 首页“继续阅读”：最近看的那话，点了直接打开。/ The list's "继续阅读": the episode read last, opened on a tap.
+        check("the list offers continue reading",
+              tos_ui_has_text("继续阅读") && tos_ui_has_text("第10话 · 看到第 2 页"));
+        shot("comics_continue");
+        tap_text("自然排序");   // 最上面那个是继续阅读的大行 / The topmost one is the continue row
+        check("continue reading opens the episode", tos_ui_read_active());
+        tap_xy(W / 2, H / 2);
+        tap_xy(40, 50);
+        settle_net();
+        check("leaving it returns to the list", !tos_ui_read_active() && on("library.comics") && tos_ui_has_text("继续阅读"));
         // 传漫画：两种传法，二维码，宿主上的漫画列表；下载失败不崩。/ Upload page: both ways, the QR code, the list of
         // comics on the host; a failed download does not crash.
         tap_text("传漫画");

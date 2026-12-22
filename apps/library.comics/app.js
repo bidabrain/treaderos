@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // 漫画：卡上 comics/ 里的系列（文件夹）和单本 CBZ，不管是 WEBTOON 下载的还是用电脑拷进去的，都用系统阅读页一屏一页
 // 看。照 Treader：封面网格（系列用第一话的第一页，单本用自己的第一页，fs.makeCover 在后台做，存在
-// comics/.covers/），按名字或最近排；系列页“接着看”、每话看到第几页 / 看完、翻页方向（从左往右 / 从右往左，按系列
+// comics/.covers/），首页最上面“继续阅读”，按名字或最近排；系列页“接着看”、每话看到第几页 / 看完、翻页方向（从左往右 / 从右往左，按系列
 // 记）、清进度、删除（先确认）；阅读页工具条有“‹ 上一话 / 下一话 ›”，看完一话直接接下一话。“传漫画”页两种传法：经
 // 宿主优化（手机扫码把 CBZ 传给宿主，宿主转灰度、切白边、拆双页图，做好了在这里点着下载，见 server.js），或者 Wi-Fi
 // 直接传进 comics/。底栏“OPDS 书库”经宿主浏览、搜索、下载 OPDS 书库里的 CBZ（系列放进系列文件夹）。进度按路径存在
 // 应用数据里。看漫画只在设备上，不用宿主。
 // Comics: series (folders) and single CBZ files in comics/ on the card, whether downloaded by WEBTOON or copied from
 // a computer, one page per screen in the system reading page. After Treader: a cover grid (a series uses its first
-// episode's first page, a single its own; made in the background with fs.makeCover into comics/.covers/), by name or
-// recent; a series page with Continue, each episode's page / finished state, the turning direction (left to right or
+// episode's first page, a single its own; made in the background with fs.makeCover into comics/.covers/), Continue
+// reading at the top, by name or recent; a series page with Continue, each episode's page / finished state, the turning direction (left to right or
 // right to left, per series), clearing progress and deletion (confirmed); the reader's toolbar has "‹ 上一话 / 下一话 ›"
 // so the next episode follows directly. The "传漫画" page has two ways in: through the host (a phone scans a QR code
 // and sends a CBZ to the host, which grays it, trims borders and splits spreads; it is downloaded here on a tap; see
@@ -790,18 +790,23 @@ function confirmDialog() {
 
 /* ---- 页面 / Pages ---- */
 
+// 接着看哪一话：最近看的那话，看完了就接下一话；没看过返回 -1。/ Which episode to continue: the one read most recently,
+// or the next one when it was finished; -1 if none was read.
+function resumeAt(it) {
+  const eps = it.eps || [it];
+  const last = lastOf(eps);
+  if (!last) return -1;
+  let i = eps.indexOf(last);
+  if (prog[last.path].done && i + 1 < eps.length) i++;
+  return i;
+}
+
 function drawSeries() {
   const s = series;
   const body = [];
   if (note) body.push({ type: "text", text: note });
-  const last = lastOf(s.eps);
-  if (last) {
-    // 上次那一话看完了就接下一话。/ If the last one was finished, go on to the next.
-    let i = s.eps.indexOf(last);
-    if (prog[last.path].done && i + 1 < s.eps.length) i++;
-    const ep = s.eps[i];
-    body.push({ type: "row", text: t("接着看：{name}", { name: ep.name }), value: status(ep.path), chevron: true, onTap() { open(s, i); } });
-  }
+  const r = resumeAt(s);
+  if (r >= 0) body.push({ type: "row", text: t("接着看：{name}", { name: s.eps[r].name }), value: status(s.eps[r].path), chevron: true, onTap() { open(s, r); } });
   body.push({
     type: "tabs",
     items: [t("从左往右翻"), t("从右往左翻")],
@@ -829,6 +834,22 @@ function draw(nav) {
   if (series) return drawSeries();
   const body = [];
   if (note) body.push({ type: "text", text: note });
+  // 继续阅读（照书架）：最近看的那部，点了直接打开该接着看的那话。/ Continue reading (as the bookshelf): the item read
+  // most recently; a tap opens the episode to continue straight away.
+  let recent = null, recentT = 0;
+  for (const it of items) {
+    if (it.tooLong) continue;
+    const at = lastTime(it);
+    if (at > recentT) (recent = it), (recentT = at);
+  }
+  if (recent && !manage) {
+    const i = resumeAt(recent);
+    const ep = (recent.eps || [recent])[i];
+    body.push({ type: "section", text: t("继续阅读") });
+    // 设置页那种大行（左边图标、名字加粗），比普通行显眼。/ The settings-style big row (icon on the left, bold name),
+    // more visible than a plain row.
+    body.push({ type: "row", icon: "comic", text: recent.name, sub: (recent.eps ? ep.name + " · " : "") + status(ep.path), chevron: true, onTap() { note = ""; open(recent, i); } });
+  }
   body.push({ type: "tabs", items: SORTS.map((x) => t(x)), value: sort, onChange(i) { sort = i; save(); draw(); } });
   if (!items.length && scanning) body.push({ type: "text", text: t("正在看卡上有哪些漫画…") });
   else if (!items.length)
