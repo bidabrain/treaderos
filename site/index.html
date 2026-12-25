@@ -475,7 +475,10 @@ Please work like this:
 <script type="module">
 // 刷机由 Espressif 的 esptool-js 完成（照 Treader 网页刷机，那边已在真机上验证）。/ Flashing uses Espressif's esptool-js
 // (after Treader's web flasher, tested on devices).
-import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.7.0/bundle.js";
+// 至少要 0.8.0：更早的版本连上 ESP32-S31（Metalio）后不关看门狗，写到 5% 左右芯片被重启，报 “Serial data stream
+// stopped”。/ Needs 0.8.0 or newer: older versions leave the ESP32-S31 (Metalio) watchdogs on, so the chip resets around
+// 5% and flashing ends with "Serial data stream stopped".
+import { ESPLoader, Transport } from "https://cdn.jsdelivr.net/npm/esptool-js@0.8.0/bundle.js";
 
 const $ = (id) => document.getElementById(id);
 const zh = () => document.documentElement.dataset.lang === "zh";
@@ -812,9 +815,8 @@ async function connect() {
   const port = await navigator.serial.requestPort();
   const transport = new Transport(port, true);
   const terminal = { clean() {}, writeLine: (s) => log(s), write: (s) => log(s) };
-  // Metalio（ESP32-S31）走芯片自带的 USB 口，波特率不影响速度；切到 921600 后写到 5% 左右会断（“Serial data stream
-  // stopped”），所以留在 115200 不切换。/ Metalio (ESP32-S31) uses the chip's own USB port, where the baud rate does not
-  // change the speed; switching to 921600 broke off around 5% ("Serial data stream stopped"), so it stays at 115200.
+  // Metalio（ESP32-S31）走芯片自带的 USB 口，波特率不影响速度，留在 115200 不切换。/ Metalio (ESP32-S31) uses the
+  // chip's own USB port, where the baud rate does not change the speed, so it stays at 115200.
   const loader = new ESPLoader({ transport, baudrate: dev().baud || 921600, terminal });
   const chip = await loader.main();
   log(T("芯片：", "Chip: ") + chip);
@@ -830,8 +832,8 @@ async function connect() {
   return { transport, loader };
 }
 
-// esptool-js 0.7.0 的 hard_reset 只把 RTS 拉低、不先拉高，连接后 RTS 已经是低的，芯片收不到复位脉冲。自己给一个完整脉冲：
-// DTR 低（不进下载模式），RTS 高 200 ms 再放开（照 Treader）。/ esptool-js 0.7.0's hard_reset only drops RTS, which is
+// esptool-js 的 hard_reset 只把 RTS 拉低、不先拉高，连接后 RTS 已经是低的，芯片收不到复位脉冲。自己给一个完整脉冲：
+// DTR 低（不进下载模式），RTS 高 200 ms 再放开（照 Treader）。/ esptool-js's hard_reset only drops RTS, which is
 // already low after connecting, so the chip gets no reset. Send a full pulse: DTR low (no download mode), RTS high for
 // 200 ms, then released (as Treader).
 const reboot = (loader) => loader.after("custom_reset", undefined, "D0|R1|W200|R0|W200");
