@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 #include "tos_js.h"
+#include "tos_usage.h"
 #include "tos_pkg.h"
 #include "tos_ui.h"
 #include "tos_pack.h"
@@ -1444,6 +1445,130 @@ static void bt_info_check(const tos_js_app_t* catalog, int count) {
     tos_js_set_catalog(catalog, count);
 }
 
+/* ---- 设置 › 存储 / Settings › Storage ---- */
+
+static int g_card_state = 2;
+static uint64_t g_card_total = 32ull << 30, g_card_free = 20ull << 30;
+static int storage_state(void) { return g_card_state; }
+static bool storage_space(uint64_t* total, uint64_t* free_bytes) {
+    *total = g_card_total;
+    *free_bytes = g_card_free;
+    return true;
+}
+static void put_sized(const char* path, long bytes) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return;
+    fseek(f, bytes - 1, SEEK_SET);   // 稀疏文件，不真占空间 / Sparse, takes no real space
+    fputc(0, f);
+    fclose(f);
+}
+static void storage_wait(void) {
+    for (int i = 0; i < 40; i++) {
+        usleep(5000);
+        tos_js_tick();
+        pump();
+    }
+}
+static void test_storage_page(void) {
+    // 没接板子信息时没有这一页。/ Without board info there is no such page.
+    tos_js_set_storage(NULL, NULL, 0);
+    launcher();
+    tap_text("设置");
+    check("no storage row without a card source", !find_any("存储"));
+    tos_js_set_storage(storage_state, storage_space, 0);
+
+    // 只删自己建的文件夹，不影响后面的测试。/ Only folders made here are removed, leaving later tests alone.
+    const bool made_books = mkdir("/sdcard/books", 0755) == 0;
+    mkdir("/sdcard/books/u", 0755);
+    const bool made_covers = mkdir("/sdcard/books/.covers", 0755) == 0;
+    const bool made_music = mkdir("/sdcard/Music", 0755) == 0;
+    tos_usage_start();
+    while (!tos_usage_step(5)) {}
+    uint64_t before[TOS_USAGE_KINDS];
+    memcpy(before, tos_usage_sums(), sizeof(before));
+    put_sized("/sdcard/books/u/big.epub", 3L << 30 >> 1);
+    put_sized("/sdcard/books/.covers/usage.cov", 20 * 1024);
+    put_sized("/sdcard/Music/usage.mp3", 700L << 20);
+    tos_usage_start();
+    while (!tos_usage_step(5)) {}
+    const uint64_t* v = tos_usage_sums();
+    check("a book in a subfolder counts as books", v[TOS_USAGE_BOOKS] - before[TOS_USAGE_BOOKS] == 3ull << 30 >> 1);
+    check("dot folders count as cache, rounded up to clusters", v[TOS_USAGE_APPS] - before[TOS_USAGE_APPS] == 32 * 1024);
+    check("music counts as music", v[TOS_USAGE_MUSIC] - before[TOS_USAGE_MUSIC] == 700ull << 20);
+
+    launcher();
+    tap_text("设置");
+    shot("storage_settings");
+    tap_find("存储");
+    check("the page opens before the card is read", tos_ui_has_text("正在读取 TF 卡…"));
+    storage_wait();
+    check("used and total are shown", tos_ui_has_text("已用 12.00 GB / 共 32.00 GB"));
+    check("the breakdown finished", !tos_ui_has_text("正在统计各类文件…"));
+    shot("storage_page");
+    for (int s = 115; s <= 130; s += 15) {
+        tos_ui_set_scale(s);
+        launcher();
+        tap_text("设置");
+        tap_find("存储");
+        storage_wait();
+        shot(s == 115 ? "storage_page_115" : "storage_page_130");
+    }
+    tos_ui_set_scale(100);
+
+    launcher();
+    tap_text("设置");
+    tap_find("存储");
+    storage_wait();
+    tap_find("格式化 TF 卡");
+    check("formatting asks first", tos_ui_has_dialog() && tos_js_take_system() == TOS_SYS_NONE);
+    shot("storage_format_1");
+    tap_text("继续");
+    check("and asks once more", tos_ui_has_dialog() && tos_js_take_system() == TOS_SYS_NONE);
+    shot("storage_format_2");
+    tap_text("取消");
+    check("cancel formats nothing", !tos_ui_has_dialog() && tos_js_take_system() == TOS_SYS_NONE);
+    tap_find("格式化 TF 卡");
+    tap_text("继续");
+    tap_text("清空并格式化");
+    check("two confirmations request the format", tos_js_take_system() == TOS_SYS_FORMAT_CARD);
+
+    // 开机后说结果，只说一次。/ The outcome is told after the boot, once.
+    tos_js_set_storage(storage_state, storage_space, 1);
+    launcher();
+    storage_wait();
+    check("the outcome shows after the boot", tos_ui_has_text("格式化完成，文件夹已建好。"));
+    shot("storage_formatted");
+    launcher();
+    check("only once", !tos_ui_has_text("格式化完成，文件夹已建好。"));
+    g_card_state = 1;
+    tap_text("设置");
+    tap_find("存储");
+    storage_wait();
+    check("an unreadable card offers formatting", tos_ui_has_text("读不了") && find_any("格式化 TF 卡"));
+    g_card_state = 0;
+    tap_find("重新读取");
+    storage_wait();
+    check("no card offers no formatting", tos_ui_has_text("没有插卡") && !find_any("格式化 TF 卡"));
+    shot("storage_none");
+    g_card_state = 2;
+    // 统计到一半离开桌面不出事。/ Leaving midway is safe.
+    launcher();
+    tap_text("设置");
+    tap_find("存储");
+    usleep(60000);
+    tos_js_tick();
+    launcher();
+    pump();
+    remove("/sdcard/books/u/big.epub");
+    rmdir("/sdcard/books/u");
+    remove("/sdcard/books/.covers/usage.cov");
+    remove("/sdcard/Music/usage.mp3");
+    if (made_covers) rmdir("/sdcard/books/.covers");
+    if (made_books) rmdir("/sdcard/books");
+    if (made_music) rmdir("/sdcard/Music");
+    tos_js_set_storage(NULL, NULL, 0);
+}
+
 /* ---- 蓝牙设置页 / Bluetooth settings ---- */
 
 // 假的蓝牙提供者：两台扫描到的设备，点了就连上、记进配对列表，学键时等测试替它“按一下”。/ A fake Bluetooth provider: two
@@ -1814,6 +1939,7 @@ static void bt_settings_checks(const tos_js_app_t* catalog, int count) {
 
 // 宣传片页面（TOS_PROMO=1）。/ Promo pages (TOS_PROMO=1).
 #include "../promo/screens.inc"
+#include "gallery.inc"
 
 int main(int argc, char** argv) {
     s_out = argc > 1 ? argv[1] : "build/render";
@@ -1857,9 +1983,12 @@ int main(int argc, char** argv) {
     handler_limit_checks(builtin, 1);
     ime_info_check(builtin, 1);
     bt_info_check(builtin, 1);
+    test_storage_page();
+    if (getenv("TOS_STORAGE_ONLY")) return s_bad != 0;
     if (getenv("TOS_SHOWCASE") && !strcmp(getenv("TOS_SHOWCASE"), "lang")) return showcase_lang();
     if (getenv("TOS_SHOWCASE")) return showcase();
     if (getenv("TOS_PROMO")) return promo_screens(builtin);
+    if (getenv("TOS_GALLERY")) return gallery(builtin);
     if (getenv("TOS_DOUBAN_PREVIEW")) return douban_preview();
 
     // 空卡：桌面提示怎么装。/ Empty card: the launcher explains how to install.

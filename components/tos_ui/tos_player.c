@@ -50,12 +50,6 @@ static void fmt_time(uint32_t ms, char* out, size_t cap) {
     else snprintf(out, cap, "%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
 }
 
-static void circle(int cx, int cy, int r, bool filled) {
-    const EpdRect b = {cx - r, cy - r, 2 * r, 2 * r};
-    if (filled) tui_fill_round(b, r, TUI_BLACK);
-    else tui_stroke_round(b, r, S(3), TUI_BLACK, TUI_WHITE);
-}
-
 // 朝右的实心三角（播放）。/ A solid right-pointing triangle (play).
 static void play_icon(int cx, int cy, int size, uint8_t c) {
     const int h = size, w = size * 7 / 8, x0 = cx - w / 3;
@@ -111,13 +105,14 @@ static void draw_controls(void) {
     const tos_player_view_t* v = &P.v;
     tui_fill(control_rect(), TUI_WHITE);
     const int cy = ctrl_cy(), dx = side_dx();
-    circle(W / 2 - dx, cy, side_r(), false);
-    circle(W / 2 + dx, cy, side_r(), false);
+    // 浅灰底不会变，黑白快刷碰不到它。/ The pale fill never changes, so the fast black-and-white refresh leaves it be.
+    for (int i = -1; i <= 1; i += 2)
+        tui_fill_round((EpdRect){W / 2 + i * dx - side_r(), cy - side_r(), 2 * side_r(), 2 * side_r()}, S(24), TUI_PALE);
     tui_bold(true);
-    tui_text(W / 2 - dx, cy - S(15), S(28), "-15", EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
-    tui_text(W / 2 + dx, cy - S(15), S(28), "+15", EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE, true);
+    tui_text(W / 2 - dx, cy - S(15), S(28), "−15", EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_PALE, false);
+    tui_text(W / 2 + dx, cy - S(15), S(28), "+15", EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_PALE, false);
     tui_bold(false);
-    circle(W / 2, cy, big_r(), true);
+    tui_fill_round((EpdRect){W / 2 - big_r(), cy - big_r(), 2 * big_r(), 2 * big_r()}, big_r(), TUI_BLACK);
     if (v->state == TOS_PLAYER_PLAYING || v->state == TOS_PLAYER_LOADING) pause_icon(W / 2, cy, S(48), TUI_WHITE);
     else play_icon(W / 2 + S(4), cy, S(52), TUI_WHITE);
     // 音量：两边减加，中间数字和一条格子。/ Volume: down and up on either side, the number and a bar between.
@@ -145,15 +140,16 @@ static void draw_all(void) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
     tui_draw_status();
     const EpdRect back = tui_back_rect();
-    tui_chevron(back.x + S(24), S(30) + back.height / 2, S(36), -1, S(4), TUI_BLACK);
+    tui_chevron(back.x + S(26), back.y + back.height / 2, S(28), -1, S(3), TUI_BLACK);
+    tui_fill((EpdRect){32, S(112), W - 64, 1}, TUI_LINE);
     tui_bold(true);
-    tui_text(back.x + back.width + S(4), S(36), S(36), T("正在播放"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_text(back.x + back.width + S(4), back.y + (back.height - S(38)) / 2 - S(2), S(38), T("正在播放"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
-    const int side = S(200), cy = glyph_cy();
-    tui_stroke_round((EpdRect){(W - side) / 2, cy - side / 2, side, side}, S(36), S(3), TUI_BLACK, TUI_WHITE);
-    ticon_glyph(W / 2, cy, side * 55 / 100, "sound", TUI_BLACK);
+    const int side = S(220), cy = glyph_cy();
+    tui_fill_round((EpdRect){(W - side) / 2, cy - side / 2, side, side}, S(40), TUI_PALE);
+    ticon_glyph(W / 2, cy, side * 45 / 100, "sound", TUI_BLACK);
     char buf[200];
-    int y = cy + side / 2 + S(40);
+    int y = cy + side / 2 + S(30);
     tui_bold(true);
     tui_text(W / 2, y, S(36), tui_fit(v->title, S(36), W - 64, buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, TUI_BLACK,
              TUI_WHITE, false);
@@ -163,6 +159,8 @@ static void draw_all(void) {
         tui_text(W / 2, y, S(26), tui_fit(v->subtitle, S(26), W - 64, buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, TUI_GRAY,
                  TUI_WHITE, false);
     }
+    const int ly = progress_rect().y - S(16);
+    if (ly > y + S(44)) tui_fill((EpdRect){32, ly, W - 64, 1}, TUI_LINE);
     draw_progress();
     draw_controls();
 }

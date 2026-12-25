@@ -357,7 +357,14 @@ esp_err_t read_pico_sd_format(void) {
     if (card == NULL) {
         err = mount_card(true);
     } else {
-        err = esp_vfs_fat_sdcard_format(SD_MOUNT_POINT, card);
+        // 大于 32 GB 的卡用 64 KB 的簇，分配表小、格式化快。/ Cards above 32 GB get 64 KB clusters: a smaller table and a
+        // quicker format.
+        const uint64_t bytes = (uint64_t)card->csd.capacity * card->csd.sector_size;
+        esp_vfs_fat_mount_config_t cfg = {
+            .max_files = 8,
+            .allocation_unit_size = bytes > (32ull << 30) ? 64 * 1024 : 32 * 1024,
+        };
+        err = esp_vfs_fat_sdcard_format_cfg(SD_MOUNT_POINT, card, &cfg);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "format %s", esp_err_to_name(err));
         }

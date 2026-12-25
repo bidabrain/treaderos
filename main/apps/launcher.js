@@ -40,6 +40,9 @@ let btHostForget = null;    // 等确认要忘记的被遥控设备 / Controlled
 let btTimer = 0;            // 蓝牙页每秒看一次状态 / The Bluetooth pages check the state every second
 let btSig = "";             // 上次画的蓝牙状态 / The Bluetooth state last drawn
 let btLearning = 0;         // 正在设的翻页键方向 / The page key direction being set
+let space = null;           // 存储页：os.storage.info() 的结果，null 是还没读 / Storage page: os.storage.info(), null until read
+let spaceScan = false;      // 正在统计各类文件 / Summing up the kinds
+let formatAsk = 0;          // 格式化确认：1 第一次、2 再确认 / Format confirmation: 1 first, 2 once more
 let cellAsk = null;         // 等确认的上网方式切换：true 切到 4G，false 切到 Wi-Fi / Pending network switch: true to 4G, false to Wi-Fi
 
 const IDLE_MIN = [1, 2, 5, 10, 0];
@@ -469,6 +472,18 @@ function settingsPage() {
       onTap() { go("set_about"); },
     },
   ];
+  // 存储：照 Treader 2.0 的存储管理，不带文件管理（有应用）。/ Storage, after Treader 2.0's page without its file manager
+  // (an app does that).
+  if (os.storage) {
+    body.splice(body.length - 1, 0, {
+      type: "row",
+      icon: "folder",
+      text: t("存储"),
+      sub: t("TF 卡容量、各类文件占用、格式化"),
+      chevron: true,
+      onTap() { openStorage(); },
+    });
+  }
   // 声音：板子能发声才显示，点进去是应用提示音、触摸音和音量。/ Sound: shown only when the board can make a sound;
   // inside are app sounds, the touch click and the volume.
   if (os.sound && os.sound.supported()) {
@@ -1079,6 +1094,35 @@ function zonePage() {
 let tset = null;
 const TSET_UNITS = [N_("年"), N_("月"), N_("日"), N_("时"), N_("分")];
 
+// 五栏画在一块画布里：上面是单位，下面浅灰一栏里上加、中间数字、下减；点栏的上半是加，下半是减。/ The five columns share
+// one canvas: the unit on top, then a pale column with plus, the number and minus; a tap on the upper half adds, on the
+// lower half subtracts.
+function tsetCanvas(step) {
+  const W = 620, k = os.display.scale() / 100, S = (n) => Math.round(n * k);
+  const gap = 16, w = (W - 4 * gap) / 5, top = S(56), h = S(260), arm = S(24), thick = S(4);
+  const ops = [];
+  TSET_UNITS.forEach((u, i) => {
+    const x = Math.round(i * (w + gap)), cx = Math.round(x + w / 2), up = top + S(50), low = top + h - S(50);
+    ops.push({ text: t(u), px: cx, py: S(8), size: S(26), gray: 4, align: "center" });
+    ops.push({ rect: [x, top, w, h], gray: 14, radius: S(16) });
+    ops.push({ rect: [cx - arm / 2, up - thick / 2, arm, thick], gray: 0 }, { rect: [cx - thick / 2, up - arm / 2, thick, arm], gray: 0 });
+    ops.push({ rect: [cx - arm / 2, low - thick / 2, arm, thick], gray: 0 });
+    const px = Math.min(S(38), 46);
+    const text = i === 0 ? String(tset[i]) : pad2(tset[i]);
+    ops.push({ text, px: cx, py: Math.round(top + (h - px * 1.2) / 2), size: px, gray: 0, back: 14, align: "center" });
+  });
+  return {
+    type: "canvas",
+    width: W,
+    height: top + h + S(24),
+    ops,
+    onTap(x, y) {
+      if (y < top || y > top + h) return;
+      step(Math.min(4, Math.max(0, Math.floor(x / (w + gap)))), y < top + h / 2 ? 1 : -1);
+    },
+  };
+}
+
 function tsetPage() {
   if (!tset) {
     const tm = os.time.get();
@@ -1099,12 +1143,7 @@ function tsetPage() {
   const tm = os.time.get();
   const z = tm.zones[tm.zone] || { name: "", offset: "" };
   const body = [];
-  body.push({ type: "stack", items: TSET_UNITS.map((u, k) => ({ type: "button", text: "+", onTap() { step(k, 1); } })) });
-  body.push({
-    type: "stack",
-    items: TSET_UNITS.map((u, k) => ({ type: "button", text: (k === 0 ? tset[k] : pad2(tset[k])) + " " + t(u) })),
-  });
-  body.push({ type: "stack", items: TSET_UNITS.map((u, k) => ({ type: "button", text: "−", onTap() { step(k, -1); } })) });
+  body.push(tsetCanvas(step));
   body.push({
     type: "button",
     text: t("保存"),
@@ -1118,6 +1157,133 @@ function tsetPage() {
   if (note) body.push({ type: "text", text: note });
   body.push({ type: "text", text: t("按{zone}的本地时间填写，保存后立刻生效。", { zone: z.name + " " + z.offset }) });
   ui.render({ title: t("手动设置时间"), back: true, body });
+}
+
+/* ---- 存储 / Storage ---- */
+
+// 各类文件：图例的名字和占用条上的灰度，从深到浅；“其他”是已用减去各类。/ The kinds: legend names and bar grays, dark to
+// light; "other" is used minus the kinds.
+const SPACE_KINDS = [
+  ["books", N_("书籍"), 0], ["comics", N_("漫画"), 3], ["pictures", N_("图片和壁纸"), 5], ["music", N_("音乐"), 7],
+  ["fonts", N_("字体"), 9], ["apps", N_("应用和缓存"), 11], ["other", N_("其他"), 13],
+];
+
+function sizeText(bytes) {
+  if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GB";
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
+  return Math.ceil(bytes / 1024) + " KB";
+}
+
+// 先画页面再读卡：卡上没记剩余空间时第一次要数几秒。容量没变就用上次的分类结果，不重新统计。/ Draw first, then read the
+// card: without a stored free count the first read takes seconds. The last breakdown is reused while the space is
+// unchanged.
+function openStorage(said) {
+  if (spaceScan) os.storage.stop();
+  spaceScan = false;
+  space = null;
+  formatAsk = 0;
+  go("set_storage");
+  if (said) { note = said; draw(); }
+  setTimeout(loadSpace, 50);
+}
+
+function loadSpace() {
+  if (page !== "set_storage") return;
+  space = os.storage.info();
+  draw();
+  if (space.state !== "ok" || space.sizes || spaceScan) return;
+  spaceScan = true;
+  const done = (sizes) => {
+    spaceScan = false;
+    if (page !== "set_storage") return;
+    space = os.storage.info();
+    if (space.state === "ok" && !space.sizes) space.sizes = sizes;
+    draw();
+  };
+  os.storage.scan().then(done, () => done(null));
+}
+
+// 占用条和图例画在一张画布里：条按比例分段，很小的一类也画出一小段；没统计完时已用的整段画一种灰。
+// The bar and its legend share one canvas: proportional segments, a sliver for tiny kinds, and one plain gray for the
+// used part until the scan is done.
+function spaceCanvas() {
+  const W = 620, k = os.display.scale() / 100, S = (n) => Math.round(n * k);
+  const used = Math.max(0, space.total - space.free);
+  const sizes = space.sizes ? { ...space.sizes } : null;
+  if (sizes) {
+    let known = 0;
+    for (const [key] of SPACE_KINDS) known += sizes[key] || 0;
+    sizes.other = Math.max(0, used - known);
+  }
+  // 横条垫一块浅灰圆角底。/ The bar sits on a pale rounded backing.
+  const barH = S(36), pad = S(12), left = pad, W2 = W - pad;
+  const top = S(10) + pad;
+  const ops = [{ rect: [0, S(10), W, barH + 2 * pad], gray: 14, radius: S(12) }, { rect: [left, top, W2 - left, barH], gray: 15 }];
+  let x = left;
+  const seg = (bytes, gray) => {
+    if (!bytes || x >= W2) return;
+    const w = Math.min(W2 - x, Math.max(6, Math.round((bytes / space.total) * (W2 - left))));
+    ops.push({ rect: [x, top, Math.max(1, w - 2), barH], gray });
+    x += w;
+  };
+  if (sizes) for (const [key, , gray] of SPACE_KINDS) seg(sizes[key], gray);
+  else seg(used, 9);
+  ops.push({ rect: [left, top, W2 - left, barH], stroke: 0, width: 2 });
+  const step = S(52), px = S(28), dot = S(20);
+  let y = top + barH + pad + S(10);
+  const line = (gray, name, size) => {
+    const top = y + Math.round((step - dot) / 2), text = y + Math.round((step - px) / 2) - S(4);
+    ops.push({ rect: [0, top, dot, dot], gray }, { rect: [0, top, dot, dot], stroke: 0, width: 2 });
+    ops.push({ text: name, px: dot + S(18), py: text, size: px, gray: 0 });
+    ops.push({ text: size, px: W - S(170), py: text, size: px, gray: 0 });
+    y += step;
+  };
+  for (const [key, name, gray] of SPACE_KINDS) line(gray, t(name), sizes ? sizeText(sizes[key]) : "…");
+  line(15, t("可用"), sizeText(space.free));
+  return { type: "canvas", width: W, height: y, ops };
+}
+
+function formatDialog() {
+  if (!formatAsk) return undefined;
+  const last = formatAsk === 2;
+  return {
+    title: last ? t("真的要格式化？") : t("格式化 TF 卡？"),
+    text: last
+      ? t("这一步不能撤销。设备会马上重启并开始格式化，期间别断电、别拔卡。")
+      : t("卡上所有文件都会删掉，找不回来：书、漫画、图片、音乐、应用和它们的数据。Wi-Fi 密码、宿主配对和系统设置也在卡上，要重新设置。格式化后会建好需要的文件夹。"),
+    buttons: [
+      { text: t("取消"), onTap() { formatAsk = 0; draw(); } },
+      { text: last ? t("清空并格式化") : t("继续"), primary: last, onTap() {
+        if (!last) { formatAsk = 2; draw(); return; }
+        formatAsk = 0;
+        os.storage.format();
+      } },
+    ],
+  };
+}
+
+function storagePage() {
+  const body = [];
+  if (!space) body.push({ type: "text", text: t("正在读取 TF 卡…") });
+  else if (space.state === "ok") {
+    body.push({ type: "row", text: t("TF 卡"), value: t("已用 {used} / 共 {total}", {
+      used: sizeText(Math.max(0, space.total - space.free)), total: sizeText(space.total) }) });
+    body.push(spaceCanvas());
+    if (space.sizes && space.sizes.partial) body.push({ type: "text", text: t("文件太多或有读不了的文件夹，没数到的算在“其他”里。") });
+    if (!space.sizes && spaceScan) body.push({ type: "text", text: t("正在统计各类文件…") });
+  } else {
+    body.push({ type: "row", text: t("TF 卡"), value: space.state === "unreadable" ? t("读不了") : t("没有插卡") });
+    body.push({ type: "text", text: space.state === "unreadable"
+      ? t("卡的格式认不出来，可能要格式化。卡里有要留的东西，先插到电脑上备份。")
+      : t("插好卡后点“重新读取”。还是读不到就重启一次。") });
+  }
+  if (note) body.push({ type: "text", text: note });
+  if (space) {
+    const items = [{ type: "button", text: t("重新读取"), onTap() { openStorage(); } }];
+    if (space.state !== "none") items.push({ type: "button", text: t("格式化 TF 卡"), onTap() { formatAsk = 1; draw(); } });
+    body.push({ type: "stack", items });
+  }
+  ui.render({ title: t("存储"), back: true, body, dialog: formatDialog() });
 }
 
 // 关于：版本（检查更新）、字体、拼音词库，重启和关机。/ About: version (update check), font, pinyin lexicon, restart
@@ -1565,6 +1731,12 @@ function draw() {
     btWatch(page === "set_bt" || page === "bt_scan" || page === "bt_dev");
     if (page !== "bt_scan" && os.bt.state().scanning) os.bt.scan(false);
   }
+  // 离开存储页就停止统计，放掉内存。/ Leaving the storage page stops the scan and frees its memory.
+  if (page !== "set_storage" && space) {
+    if (spaceScan) os.storage.stop();
+    spaceScan = false;
+    space = null;
+  }
   if (page === "manage") managePage();
   else if (page === "settings") settingsPage();
   else if (page === "set_host") hostPage();
@@ -1577,6 +1749,7 @@ function draw() {
   else if (page === "set_cell") cellPage();
   else if (page === "bt_scan") btScanPage();
   else if (page === "bt_dev") btDevPage();
+  else if (page === "set_storage") storagePage();
   else if (page === "set_about") aboutPage();
   else if (page === "set_time") timePage();
   else if (page === "set_tz") zonePage();
@@ -1593,6 +1766,7 @@ function draw() {
 
 app.onBack(() => {
   if (cellAsk !== null) cellAsk = null;
+  else if (formatAsk) formatAsk = 0;
   else if (wiping) wiping = false;
   else if (confirming) confirming = null;
   else if (netPick) netPick = null;
@@ -1615,4 +1789,7 @@ app.onBack(() => {
   draw();
 });
 
-draw();
+// 刚格式化完开机：直接到存储页说结果。/ Booted right after a format: open the storage page with the outcome.
+const formatted = os.storage ? os.storage.formatted() : 0;
+if (formatted) openStorage(formatted > 0 ? t("格式化完成，文件夹已建好。") : t("格式化失败，请重试或换一张卡。"));
+else draw();

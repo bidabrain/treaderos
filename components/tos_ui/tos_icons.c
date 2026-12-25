@@ -2,14 +2,14 @@
  * SPDX-FileCopyrightText: 2026 Treader contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * 中文：图标，单色 Material 风格：桌面应用是浅灰圆角方块，中间一个黑色扁平图形，没有渐变和阴影（墨量少，切页残影
+ * 中文：图标，单色线条风格：桌面应用直接画一个等线宽的黑色图形，不垫底色（铺了背景时垫白底），没有渐变和阴影（墨量少，切页残影
  * 少）；底栏按钮只画黑色图形。图形是内置的一套（书、漫画、Wi-Fi、齿轮……），由圆、圆弧、粗线段、圆角矩形拼成，
  * 2×2 超采样抗锯齿；微信读书、小红书、X 照各自官方图标用黑底白图形，微博用浅底。应用包可以带自己的 PNG / JPEG
  * （裁成圆角方块），都没有就是通用的应用图形，图块上不写字。画好的图块按“图标 + 边长”缓存在 PSRAM 里，换页、局部
  * 刷新不用重算。
  *
- * English: Icons in a monochrome Material style: launcher apps are light gray rounded squares carrying a flat black
- * pictogram, with no gradient or shadow (less ink and less ghosting on page turns); dock buttons draw the pictogram
+ * English: Icons in a monochrome line style: launcher apps are black pictograms of one stroke width with no backing (a
+ * white one over a background), no gradient or shadow (less ink and less ghosting on page turns); dock buttons draw the pictogram
  * alone in black. The pictograms are a built-in set (book, comic, Wi-Fi, gear…) composed of discs, arcs, thick
  * segments and rounded rectangles with 2×2 supersampling; WeRead, Xiaohongshu and X follow their official icons as
  * white on black, Weibo on a light tile. A package may bring its own PNG / JPEG (cropped to a rounded square); with
@@ -61,80 +61,96 @@ typedef struct {
 #define CLEAR(x0, y0, x1, y1, r) {P_RECT, 0, x0, y0, x1, y1, r, 0, 0, 0}
 #define OVAL(op, x, y, rx, ry) {P_OVAL, op, x, y, rx, ry, 0, 0, 0, 0}
 #define QUAD(op, x0, y0, x1, y1, x2, y2, x3, y3) {P_QUAD, op, x0, y0, x1, y1, x2, y2, x3, y3}
+#define SEGV(x, y0, y1) SEG(x, y0, x, y1, LW)
+#define SEGH(y, x0, x1) SEG(x0, y, x1, y, LW)
+#define SL(x0, y0, x1, y1) SEG(x0, y0, x1, y1, LW)
+#define AL(x, y, r, a0, a1) ARC(x, y, r, LW, a0, a1)
 #define ARC2(x, y, r, w, a0, a1) {P_RING, 2, x, y, r, w, a0, a1, 0, 0}
 
+// B 版的线条图形：线宽都是 LW，形状撑到 ±0.9 左右。BOX 是圆角空心框，坐标是外沿。/ Version B's line pictograms: every
+// stroke is LW wide and shapes reach about ±0.9. BOX is a hollow rounded box given by its outer edges.
+#define LW 0.155f
+#define BOX(x0, y0, x1, y1, r) \
+    RECT(x0, y0, x1, y1, r), CLEAR((x0) + LW, (y0) + LW, (x1) - LW, (y1) - LW, (r) > LW + 0.04f ? (r) - LW : 0.04f)
+
 static const prim_t G_BOOK[] = {
-    RECT(-0.86f, -0.62f, -0.06f, 0.70f, 0.08f), RECT(0.06f, -0.62f, 0.86f, 0.70f, 0.08f),
-    CUT(-0.68f, -0.30f, -0.24f, -0.30f, 0.09f), CUT(-0.68f, 0.00f, -0.24f, 0.00f, 0.09f),
-    CUT(-0.68f, 0.30f, -0.34f, 0.30f, 0.09f),   CUT(0.24f, -0.30f, 0.68f, -0.30f, 0.09f),
-    CUT(0.24f, 0.00f, 0.68f, 0.00f, 0.09f),     CUT(0.24f, 0.30f, 0.58f, 0.30f, 0.09f),
+    AL(-0.44f, 0.52f, 1.22f, 251, 291), AL(0.44f, 0.52f, 1.22f, 249, 289),
+    AL(-0.44f, 1.90f, 1.22f, 251, 291), AL(0.44f, 1.90f, 1.22f, 249, 289),
+    SEGV(-0.84f, -0.63f, 0.75f), SEGV(0.84f, -0.63f, 0.75f), SEGV(0.00f, -0.60f, 0.78f),
 };
 static const prim_t G_COMIC[] = {
-    RECT(-0.82f, -0.80f, 0.82f, 0.80f, 0.12f), CLEAR(-0.66f, -0.64f, -0.06f, -0.06f, 0.04f),
-    CLEAR(0.06f, -0.64f, 0.66f, -0.06f, 0.04f), CLEAR(-0.66f, 0.06f, 0.66f, 0.64f, 0.04f),
-    DISC(-0.36f, -0.35f, 0.14f), SEG(0.20f, 0.36f, 0.48f, 0.36f, 0.10f), SEG(-0.48f, 0.36f, 0.04f, 0.36f, 0.10f),
+    BOX(-0.90f, -0.90f, 0.90f, 0.90f, 0.22f), SEGH(0.10f, -0.82f, 0.82f), SEGV(0.00f, -0.82f, 0.10f),
+    SEGH(0.48f, -0.38f, 0.38f),
 };
 static const prim_t G_SCROLL[] = {
-    RECT(-0.50f, -0.90f, 0.50f, 0.90f, 0.10f), CLEAR(-0.36f, -0.76f, 0.36f, -0.30f, 0.03f),
-    CLEAR(-0.36f, -0.18f, 0.36f, 0.22f, 0.03f), CLEAR(-0.36f, 0.34f, 0.36f, 0.76f, 0.03f),
+    BOX(-0.70f, -0.90f, 0.70f, 0.90f, 0.08f), SEGH(-0.27f, -0.62f, 0.62f), SEGH(0.31f, -0.62f, 0.62f),
 };
 static const prim_t G_PICTURE[] = {
-    RECT(-0.86f, -0.66f, 0.86f, 0.66f, 0.10f), CLEAR(-0.70f, -0.50f, 0.70f, 0.50f, 0.04f),
-    SEG(-0.58f, 0.40f, -0.18f, -0.12f, 0.22f), SEG(-0.18f, -0.12f, 0.12f, 0.30f, 0.22f),
-    SEG(0.04f, 0.40f, 0.30f, 0.06f, 0.22f), SEG(0.30f, 0.06f, 0.58f, 0.40f, 0.22f),
-    SEG(-0.58f, 0.40f, 0.58f, 0.40f, 0.16f), DISC(0.38f, -0.24f, 0.13f),
+    BOX(-0.90f, -0.90f, 0.90f, 0.90f, 0.22f), DISC(-0.38f, -0.38f, 0.17f),
+    SL(-0.80f, 0.40f, -0.36f, -0.02f), SL(-0.36f, -0.02f, 0.02f, 0.38f), SL(0.02f, 0.38f, 0.38f, -0.06f),
+    SL(0.38f, -0.06f, 0.80f, 0.40f),
 };
 static const prim_t G_WIFI[] = {
-    DISC(0.00f, 0.62f, 0.14f),
-    ARC(0.00f, 0.62f, 0.40f, 0.16f, 225, 315),
-    ARC(0.00f, 0.62f, 0.72f, 0.16f, 225, 315),
-    ARC(0.00f, 0.62f, 1.04f, 0.16f, 225, 315),
+    DISC(0.00f, 0.72f, 0.12f), AL(0.00f, 0.72f, 0.48f, 226, 314), AL(0.00f, 0.72f, 0.88f, 226, 314),
+    AL(0.00f, 0.72f, 1.29f, 226, 314),
 };
 static const prim_t G_GEAR[] = {
-    DISC(0.00f, 0.00f, 0.60f),
-    SEG(0.00f, -0.55f, 0.00f, -0.86f, 0.30f), SEG(0.00f, 0.55f, 0.00f, 0.86f, 0.30f),
-    SEG(-0.55f, 0.00f, -0.86f, 0.00f, 0.30f), SEG(0.55f, 0.00f, 0.86f, 0.00f, 0.30f),
-    SEG(0.39f, 0.39f, 0.61f, 0.61f, 0.30f),   SEG(-0.39f, 0.39f, -0.61f, 0.61f, 0.30f),
-    SEG(0.39f, -0.39f, 0.61f, -0.61f, 0.30f), SEG(-0.39f, -0.39f, -0.61f, -0.61f, 0.30f),
-    HOLE(0.00f, 0.00f, 0.26f),
+    DISC(0.00f, 0.00f, 0.74f),
+    QUAD(1, 0.966f, 0.246f, 0.696f, 0.714f, 0.233f, 0.596f, 0.633f, -0.096f),
+    QUAD(1, 0.270f, 0.960f, -0.270f, 0.960f, -0.400f, 0.500f, 0.400f, 0.500f),
+    QUAD(1, -0.696f, 0.714f, -0.966f, 0.246f, -0.633f, -0.096f, -0.233f, 0.596f),
+    QUAD(1, -0.966f, -0.246f, -0.696f, -0.714f, -0.233f, -0.596f, -0.633f, 0.096f),
+    QUAD(1, -0.270f, -0.960f, 0.270f, -0.960f, 0.400f, -0.500f, -0.400f, -0.500f),
+    QUAD(1, 0.696f, -0.714f, 0.966f, -0.246f, 0.633f, 0.096f, 0.233f, -0.596f),
+    HOLE(0.00f, 0.00f, 0.585f),
+    QUAD(0, 0.770f, 0.277f, 0.625f, 0.528f, 0.211f, 0.434f, 0.481f, -0.034f),
+    QUAD(0, 0.145f, 0.805f, -0.145f, 0.805f, -0.270f, 0.400f, 0.270f, 0.400f),
+    QUAD(0, -0.625f, 0.528f, -0.770f, 0.277f, -0.481f, -0.034f, -0.211f, 0.434f),
+    QUAD(0, -0.770f, -0.277f, -0.625f, -0.528f, -0.211f, -0.434f, -0.481f, 0.034f),
+    QUAD(0, -0.145f, -0.805f, 0.145f, -0.805f, 0.270f, -0.400f, -0.270f, -0.400f),
+    QUAD(0, 0.625f, -0.528f, 0.770f, -0.277f, 0.481f, 0.034f, 0.211f, -0.434f),
+    AL(0.00f, 0.00f, 0.30f, 0, 360),
 };
 static const prim_t G_APPS[] = {
-    RECT(-0.80f, -0.80f, -0.10f, -0.10f, 0.16f), RECT(0.10f, -0.80f, 0.80f, -0.10f, 0.16f),
-    RECT(-0.80f, 0.10f, -0.10f, 0.80f, 0.16f),   RECT(0.10f, 0.10f, 0.80f, 0.80f, 0.16f),
+    BOX(-0.90f, -0.90f, -0.14f, -0.14f, 0.08f), BOX(0.14f, -0.90f, 0.90f, -0.14f, 0.08f),
+    BOX(-0.90f, 0.14f, -0.14f, 0.90f, 0.08f),   BOX(0.14f, 0.14f, 0.90f, 0.90f, 0.08f),
 };
 static const prim_t G_CHECK[] = {
-    SEG(-0.58f, 0.04f, -0.16f, 0.46f, 0.24f),
-    SEG(-0.16f, 0.46f, 0.62f, -0.44f, 0.24f),
+    SL(-0.70f, 0.06f, -0.18f, 0.56f), SL(-0.18f, 0.56f, 0.74f, -0.54f),
+};
+// 桌面图块上的“待办”：圆圈里一个勾；底栏的“完成”还是单独的勾。/ The to-do tile: a check in a circle; the dock's
+// "done" stays a plain check.
+static const prim_t G_TODO[] = {
+    AL(0.00f, 0.00f, 0.80f, 0, 312), AL(0.00f, 0.00f, 0.80f, 348, 360), SL(-0.34f, -0.02f, -0.02f, 0.30f), SL(-0.02f, 0.30f, 0.78f, -0.60f),
 };
 static const prim_t G_PLUS[] = {
-    SEG(0.00f, -0.62f, 0.00f, 0.62f, 0.26f),
-    SEG(-0.62f, 0.00f, 0.62f, 0.00f, 0.26f),
+    SEGV(0.00f, -0.74f, 0.74f), SEGH(0.00f, -0.74f, 0.74f),
 };
 static const prim_t G_BUBBLE[] = {
-    RECT(-0.86f, -0.66f, 0.86f, 0.42f, 0.38f), SEG(-0.34f, 0.30f, -0.60f, 0.80f, 0.24f),
-    HOLE(-0.42f, -0.12f, 0.11f), HOLE(0.00f, -0.12f, 0.11f), HOLE(0.42f, -0.12f, 0.11f),
+    BOX(-0.92f, -0.80f, 0.92f, 0.44f, 0.22f), CLEAR(-0.56f, 0.24f, -0.26f, 0.48f, 0.00f),
+    SL(-0.64f, 0.38f, -0.64f, 0.82f), SL(-0.64f, 0.82f, -0.18f, 0.36f),
+    DISC(-0.40f, -0.18f, 0.10f), DISC(0.00f, -0.18f, 0.10f), DISC(0.40f, -0.18f, 0.10f),
 };
 static const prim_t G_HEART[] = {
-    DISC(-0.36f, -0.22f, 0.40f), DISC(0.36f, -0.22f, 0.40f),
-    SEG(-0.52f, 0.02f, 0.00f, 0.56f, 0.44f), SEG(0.52f, 0.02f, 0.00f, 0.56f, 0.44f),
-    SEG(-0.30f, 0.02f, 0.30f, 0.02f, 0.50f),
+    AL(-0.42f, -0.30f, 0.42f, 135, 360), AL(0.42f, -0.30f, 0.42f, 180, 360), AL(0.42f, -0.30f, 0.42f, 0, 45),
+    SL(-0.717f, 0.00f, 0.00f, 0.72f), SL(0.717f, 0.00f, 0.00f, 0.72f),
 };
 static const prim_t G_X[] = {
     SEG(-0.56f, -0.62f, 0.56f, 0.62f, 0.22f),
     SEG(0.56f, -0.62f, -0.56f, 0.62f, 0.12f),
 };
 static const prim_t G_TOMATO[] = {
-    DISC(0.00f, 0.14f, 0.66f), CUT(-0.30f, -0.36f, 0.30f, -0.36f, 0.12f),
-    SEG(0.00f, -0.44f, 0.00f, -0.86f, 0.14f), SEG(0.00f, -0.52f, -0.40f, -0.70f, 0.14f),
-    SEG(0.00f, -0.52f, 0.40f, -0.70f, 0.14f),
+    OVAL(1, 0.00f, 0.20f, 0.90f, 0.72f), OVAL(0, 0.00f, 0.20f, 0.73f, 0.55f),
+    SL(0.00f, -0.44f, -0.22f, -0.86f), SL(0.00f, -0.44f, 0.34f, -0.80f), SEG(-0.36f, -0.16f, 0.00f, -0.42f, 0.12f),
+    SEG(0.36f, -0.16f, 0.00f, -0.42f, 0.12f),
 };
 static const prim_t G_QUOTE[] = {
-    DISC(-0.36f, -0.16f, 0.28f), SEG(-0.16f, -0.02f, -0.50f, 0.56f, 0.18f),
-    DISC(0.40f, -0.16f, 0.28f),  SEG(0.60f, -0.02f, 0.26f, 0.56f, 0.18f),
+    BOX(-0.86f, -0.54f, -0.14f, 0.10f, 0.08f), SL(-0.225f, 0.00f, -0.32f, 0.36f), SL(-0.32f, 0.36f, -0.62f, 0.56f),
+    BOX(0.12f, -0.54f, 0.84f, 0.10f, 0.08f),   SL(0.755f, 0.00f, 0.66f, 0.36f),   SL(0.66f, 0.36f, 0.36f, 0.56f),
 };
 static const prim_t G_DOWNLOAD[] = {
-    SEG(0.00f, -0.78f, 0.00f, 0.30f, 0.22f), SEG(-0.42f, -0.08f, 0.00f, 0.34f, 0.22f),
-    SEG(0.42f, -0.08f, 0.00f, 0.34f, 0.22f), SEG(-0.74f, 0.70f, 0.74f, 0.70f, 0.20f),
+    SEGV(0.00f, -0.84f, 0.32f), SL(-0.44f, -0.10f, 0.00f, 0.34f), SL(0.44f, -0.10f, 0.00f, 0.34f),
+    SEGV(-0.82f, 0.48f, 0.80f), SEGH(0.80f, -0.82f, 0.82f), SEGV(0.82f, 0.48f, 0.80f),
 };
 
 // 微信读书：照官方图标，一本摊开的书，两页从书脊向外翘。/ WeRead, after the official icon: an open book whose two
@@ -154,123 +170,125 @@ static const prim_t G_WEIBO[] = {
 };
 // 文件夹：带标签的文件夹。/ Folder: a folder with a tab.
 static const prim_t G_FOLDER[] = {
-    RECT(-0.86f, -0.66f, -0.10f, -0.30f, 0.10f), RECT(-0.86f, -0.46f, 0.86f, 0.66f, 0.12f),
-    CUT(-0.62f, -0.20f, 0.62f, -0.20f, 0.08f),
+    BOX(-0.92f, -0.76f, -0.14f, 0.20f, 0.18f), RECT(-0.92f, -0.46f, 0.92f, 0.78f, 0.18f),
+    CLEAR(-0.76f, -0.60f, 0.76f, 0.62f, 0.05f),
+    RECT(-0.30f, -0.76f, 0.92f, -0.46f, 0.00f), CLEAR(-0.24f, -0.80f, 0.96f, -0.46f, 0.00f), SL(-0.27f, -0.68f, 0.00f, -0.38f),
+    SEGH(-0.38f, 0.00f, 0.74f), SEGH(-0.02f, -0.84f, 0.84f),
 };
 // 应用底栏里常用的几个动作图形：搜索、刷新、删除、书城、列表、网格。
 // Common action pictograms for app docks: search, refresh, delete, store, list and grid.
 static const prim_t G_SEARCH[] = {
-    ARC(-0.16f, -0.16f, 0.46f, 0.18f, 0, 360), SEG(0.20f, 0.20f, 0.70f, 0.70f, 0.26f),
+    AL(-0.18f, -0.18f, 0.64f, 0, 360), SL(0.29f, 0.29f, 0.82f, 0.82f),
 };
 // 刷新：上下两段顺时针的圆弧，各带一个实心三角箭头（同步样式）。/ Refresh: two clockwise arcs, top and bottom,
 // each ending in a solid triangular arrowhead (the sync style).
 static const prim_t G_REFRESH[] = {
-    ARC(0.00f, 0.00f, 0.60f, 0.17f, 200, 325),
-    QUAD(1, 0.73f, -0.51f, 0.66f, -0.10f, 0.66f, -0.10f, 0.25f, -0.18f),
-    ARC(0.00f, 0.00f, 0.60f, 0.17f, 20, 145),
-    QUAD(1, -0.73f, 0.51f, -0.66f, 0.10f, -0.66f, 0.10f, -0.25f, 0.18f),
+    AL(0.00f, 0.00f, 0.74f, 188, 334), SEGV(0.76f, -0.80f, -0.30f), SEGH(-0.30f, 0.30f, 0.76f),
+    AL(0.00f, 0.00f, 0.74f, 8, 154),   SEGV(-0.76f, 0.30f, 0.80f),  SEGH(0.30f, -0.76f, -0.30f),
 };
 static const prim_t G_TRASH[] = {
-    RECT(-0.50f, -0.40f, 0.50f, 0.82f, 0.10f), CUT(-0.18f, -0.16f, -0.18f, 0.58f, 0.10f),
-    CUT(0.18f, -0.16f, 0.18f, 0.58f, 0.10f),   SEG(-0.74f, -0.58f, 0.74f, -0.58f, 0.16f),
-    SEG(-0.20f, -0.78f, 0.20f, -0.78f, 0.16f),
+    SEGH(-0.56f, -0.82f, 0.82f), SEGV(-0.28f, -0.82f, -0.56f), SEGH(-0.82f, -0.28f, 0.28f), SEGV(0.28f, -0.82f, -0.56f),
+    SL(-0.64f, -0.56f, -0.54f, 0.82f), SEGH(0.82f, -0.54f, 0.54f), SL(0.64f, -0.56f, 0.54f, 0.82f),
+    SEGV(-0.19f, -0.22f, 0.46f), SEGV(0.19f, -0.22f, 0.46f),
 };
 static const prim_t G_STORE[] = {
-    RECT(-0.72f, -0.32f, 0.72f, 0.82f, 0.12f), ARC(0.00f, -0.30f, 0.34f, 0.16f, 180, 360),
-    HOLE(-0.32f, 0.04f, 0.09f), HOLE(0.32f, 0.04f, 0.09f),
+    SEGH(-0.40f, -0.66f, 0.66f), SL(-0.66f, -0.40f, -0.80f, 0.80f), SEGH(0.80f, -0.80f, 0.80f), SL(0.66f, -0.40f, 0.80f, 0.80f),
+    AL(0.00f, -0.46f, 0.36f, 180, 360), SEGV(-0.36f, -0.46f, -0.18f), SEGV(0.36f, -0.46f, -0.18f),
 };
 static const prim_t G_LIST[] = {
-    DISC(-0.70f, -0.54f, 0.12f), SEG(-0.38f, -0.54f, 0.78f, -0.54f, 0.18f),
-    DISC(-0.70f, 0.00f, 0.12f),  SEG(-0.38f, 0.00f, 0.78f, 0.00f, 0.18f),
-    DISC(-0.70f, 0.54f, 0.12f),  SEG(-0.38f, 0.54f, 0.78f, 0.54f, 0.18f),
+    SEGH(-0.62f, -0.84f, -0.78f), SEGH(-0.62f, -0.36f, 0.84f), SEGH(0.00f, -0.84f, -0.78f), SEGH(0.00f, -0.36f, 0.84f),
+    SEGH(0.62f, -0.84f, -0.78f),  SEGH(0.62f, -0.36f, 0.84f),
+};
+// 排版：两道滑杆。/ Typesetting: two sliders.
+static const prim_t G_SLIDERS[] = {
+    SEGH(-0.44f, -0.88f, 0.00f), AL(0.24f, -0.44f, 0.20f, 0, 360), SEGH(-0.44f, 0.48f, 0.88f),
+    SEGH(0.44f, -0.88f, -0.48f), AL(-0.24f, 0.44f, 0.20f, 0, 360), SEGH(0.44f, 0.00f, 0.88f),
 };
 static const prim_t G_GRID[] = {
-    RECT(-0.80f, -0.80f, -0.32f, -0.08f, 0.08f), RECT(-0.24f, -0.80f, 0.24f, -0.08f, 0.08f),
-    RECT(0.32f, -0.80f, 0.80f, -0.08f, 0.08f),   RECT(-0.80f, 0.08f, -0.32f, 0.80f, 0.08f),
-    RECT(-0.24f, 0.08f, 0.24f, 0.80f, 0.08f),    RECT(0.32f, 0.08f, 0.80f, 0.80f, 0.08f),
+    BOX(-0.90f, -0.90f, 0.90f, 0.90f, 0.08f), SEGH(-0.28f, -0.82f, 0.82f), SEGH(0.28f, -0.82f, 0.82f),
+    SEGV(-0.28f, -0.82f, 0.82f), SEGV(0.28f, -0.82f, 0.82f),
 };
 // 设置页的分类图形：服务器（宿主）、显示器（显示）、锁（睡眠与锁屏）、信息（关于）。
 // Settings category pictograms: server (host), monitor (display), lock (sleep and lock) and info (about).
 static const prim_t G_SERVER[] = {
-    RECT(-0.72f, -0.66f, 0.72f, -0.08f, 0.12f), RECT(-0.72f, 0.08f, 0.72f, 0.66f, 0.12f),
-    HOLE(0.42f, -0.37f, 0.10f), HOLE(0.42f, 0.37f, 0.10f),
-    CUT(-0.48f, -0.37f, 0.12f, -0.37f, 0.10f), CUT(-0.48f, 0.37f, 0.12f, 0.37f, 0.10f),
+    BOX(-0.88f, -0.88f, 0.88f, -0.07f, 0.22f), BOX(-0.88f, 0.07f, 0.88f, 0.88f, 0.22f),
+    SEGH(-0.475f, -0.48f, -0.30f), SEGH(0.475f, -0.48f, -0.30f),
 };
 static const prim_t G_DISPLAY[] = {
-    RECT(-0.80f, -0.62f, 0.80f, 0.36f, 0.10f), CLEAR(-0.64f, -0.46f, 0.64f, 0.20f, 0.04f),
-    SEG(0.00f, 0.36f, 0.00f, 0.60f, 0.18f), SEG(-0.36f, 0.64f, 0.36f, 0.64f, 0.16f),
+    BOX(-0.94f, -0.80f, 0.94f, 0.48f, 0.18f), SEGV(0.00f, 0.42f, 0.78f), SEGH(0.80f, -0.38f, 0.38f),
 };
 static const prim_t G_LOCK[] = {
-    ARC(0.00f, -0.16f, 0.34f, 0.15f, 180, 360),
-    SEG(-0.34f, -0.18f, -0.34f, 0.06f, 0.15f), SEG(0.34f, -0.18f, 0.34f, 0.06f, 0.15f),
-    RECT(-0.60f, 0.02f, 0.60f, 0.74f, 0.12f), HOLE(0.00f, 0.30f, 0.11f), CUT(0.00f, 0.30f, 0.00f, 0.52f, 0.09f),
+    BOX(-0.78f, -0.14f, 0.78f, 0.88f, 0.20f), AL(0.00f, -0.44f, 0.42f, 180, 360),
+    SEGV(-0.42f, -0.44f, -0.10f), SEGV(0.42f, -0.44f, -0.10f), SEGV(0.00f, 0.30f, 0.46f),
 };
 static const prim_t G_CLOCK[] = {
-    ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), SEG(0.00f, 0.00f, 0.00f, -0.44f, 0.15f), SEG(0.00f, 0.00f, 0.32f, 0.20f, 0.15f),
-    DISC(0.00f, 0.00f, 0.10f),
+    AL(0.00f, 0.00f, 0.84f, 0, 360), SEGV(0.00f, -0.46f, 0.02f), SL(0.00f, 0.02f, 0.34f, 0.20f),
 };
 static const prim_t G_INFO[] = {
-    ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), DISC(0.00f, -0.36f, 0.11f), SEG(0.00f, -0.08f, 0.00f, 0.42f, 0.17f),
+    AL(0.00f, 0.00f, 0.84f, 0, 360), DISC(0.00f, -0.38f, 0.11f), SEGV(0.00f, -0.08f, 0.42f),
 };
 // 地球（语言）：圆、赤道、中轴和左右两条经线。/ Globe (language): a circle, the equator, the axis and two meridians.
 static const prim_t G_GLOBE[] = {
-    ARC(0.00f, 0.00f, 0.72f, 0.14f, 0, 360), SEG(-0.72f, 0.00f, 0.72f, 0.00f, 0.12f), SEG(0.00f, -0.72f, 0.00f, 0.72f, 0.12f),
-    ARC(0.52f, 0.00f, 0.88f, 0.12f, 125, 235), ARC(-0.52f, 0.00f, 0.88f, 0.12f, 305, 360), ARC(-0.52f, 0.00f, 0.88f, 0.12f, 0, 55),
+    OVAL(1, 0.00f, 0.00f, 0.46f, 0.90f), OVAL(0, 0.00f, 0.00f, 0.29f, 0.76f), AL(0.00f, 0.00f, 0.84f, 0, 360),
+    SEGH(0.00f, -0.84f, 0.84f),
 };
 // 喇叭（声音）：小方块加喇叭口，右边两道声波。/ Speaker (sound): a small box and a cone with two waves on the right.
 static const prim_t G_SOUND[] = {
-    RECT(-0.78f, -0.24f, -0.42f, 0.24f, 0.04f),
-    QUAD(1, -0.48f, -0.24f, 0.00f, -0.64f, 0.00f, 0.64f, -0.48f, 0.24f),
-    ARC(0.00f, 0.00f, 0.36f, 0.14f, 315, 360), ARC(0.00f, 0.00f, 0.36f, 0.14f, 0, 45),
-    ARC(0.00f, 0.00f, 0.66f, 0.14f, 315, 360), ARC(0.00f, 0.00f, 0.66f, 0.14f, 0, 45),
+    SEGV(-0.84f, -0.28f, 0.28f), SEGH(-0.28f, -0.84f, -0.50f), SEGH(0.28f, -0.84f, -0.50f), SL(-0.50f, -0.28f, 0.00f, -0.74f),
+    SL(-0.50f, 0.28f, 0.00f, 0.74f), SEGV(0.00f, -0.74f, 0.74f),
+    AL(-0.04f, 0.00f, 0.46f, 312, 360), AL(-0.04f, 0.00f, 0.46f, 0, 48),
+    AL(-0.04f, 0.00f, 0.86f, 318, 360), AL(-0.04f, 0.00f, 0.86f, 0, 42),
 };
 // 蓝牙：竖线加两个折角。/ Bluetooth: the upright with its two bent arms.
 static const prim_t G_BT[] = {
-    SEG(0.00f, -0.80f, 0.00f, 0.80f, 0.14f),
-    SEG(0.00f, -0.80f, 0.42f, -0.40f, 0.14f), SEG(0.42f, -0.40f, -0.42f, 0.40f, 0.14f),
-    SEG(0.00f, 0.80f, 0.42f, 0.40f, 0.14f),   SEG(0.42f, 0.40f, -0.42f, -0.40f, 0.14f),
+    SEGV(0.00f, -0.86f, 0.86f), SL(0.00f, -0.86f, 0.50f, -0.43f), SL(0.50f, -0.43f, -0.52f, 0.43f),
+    SL(0.00f, 0.86f, 0.50f, 0.43f), SL(0.50f, 0.43f, -0.52f, -0.43f),
 };
 // 前光（灯泡）：关着是空心灯泡，开着是实心灯泡，底下两道灯座。/ Frontlight (a bulb): hollow when off, solid when on,
 // with two base bands below.
-#define BULB_BASE SEG(-0.22f, 0.64f, 0.22f, 0.64f, 0.13f), SEG(-0.13f, 0.82f, 0.13f, 0.82f, 0.13f)
+#define BULB_BASE SEGH(0.82f, -0.22f, 0.22f)
 static const prim_t G_LIGHT[] = {
-    ARC(0.00f, -0.22f, 0.50f, 0.14f, 120, 360), ARC(0.00f, -0.22f, 0.50f, 0.14f, 0, 60),
-    SEG(0.25f, 0.21f, 0.22f, 0.44f, 0.14f),     SEG(-0.25f, 0.21f, -0.22f, 0.44f, 0.14f),
-    SEG(-0.22f, 0.44f, 0.22f, 0.44f, 0.14f),    BULB_BASE,
+    AL(0.00f, -0.26f, 0.60f, 130, 360), AL(0.00f, -0.26f, 0.60f, 0, 50), SL(0.386f, 0.20f, 0.28f, 0.48f),
+    SL(-0.386f, 0.20f, -0.28f, 0.48f), SEGH(0.48f, -0.28f, 0.28f), BULB_BASE,
 };
 static const prim_t G_LIGHT_ON[] = {
-    DISC(0.00f, -0.22f, 0.57f), QUAD(1, -0.31f, 0.16f, 0.31f, 0.16f, 0.27f, 0.48f, -0.27f, 0.48f), BULB_BASE,
+    DISC(0.00f, -0.26f, 0.685f), QUAD(1, -0.46f, 0.20f, 0.46f, 0.20f, 0.35f, 0.56f, -0.35f, 0.56f), BULB_BASE,
 };
-// 移动数据（4G）：一上一下两个箭头（照手机上的移动数据图标）；没在用 4G 时加一道斜杠，斜杠两边先擦出空隙。
+// 移动数据（4G）：一上一下两个箭头（照手机上的移动数据图标）；没在用 4G 时加一道斜杠，箭杆在斜杠前断开。
 // Mobile data (4G): an up and a down arrow (after the phone mobile-data icon); when 4G is not in use a slash crosses
-// them, with a gap cleared on both sides first.
-#define CELL_ARROWS                                                                                              \
-    SEG(0.30f, 0.58f, 0.30f, -0.70f, 0.17f), SEG(0.30f, -0.74f, 0.04f, -0.46f, 0.17f),                         \
-        SEG(0.30f, -0.74f, 0.56f, -0.46f, 0.17f), SEG(-0.30f, -0.58f, -0.30f, 0.70f, 0.17f),                   \
-        SEG(-0.30f, 0.74f, -0.56f, 0.46f, 0.17f), SEG(-0.30f, 0.74f, -0.04f, 0.46f, 0.17f)
+// them and the shafts stop short of it.
+#define CELL_ARROWS                                                                                             \
+    SEGV(-0.46f, -0.74f, 0.74f), SL(-0.46f, -0.74f, -0.82f, -0.38f), SL(-0.46f, -0.74f, -0.10f, -0.38f),       \
+        SEGV(0.46f, -0.74f, 0.74f), SL(0.46f, 0.74f, 0.10f, 0.38f), SL(0.46f, 0.74f, 0.82f, 0.38f)
 static const prim_t G_CELL[] = {
-    CELL_ARROWS, CUT(-0.74f, -0.74f, 0.74f, 0.74f, 0.36f), SEG(-0.74f, -0.74f, 0.74f, 0.74f, 0.17f),
+    SEGV(-0.46f, -0.74f, 0.12f), SL(-0.46f, -0.74f, -0.82f, -0.38f), SL(-0.46f, -0.74f, -0.10f, -0.38f),
+    SEGV(0.46f, -0.12f, 0.74f), SL(0.46f, 0.74f, 0.10f, 0.38f), SL(0.46f, 0.74f, 0.82f, 0.38f), SL(-0.82f, 0.82f, 0.82f, -0.82f),
 };
 static const prim_t G_CELL_ON[] = {CELL_ARROWS};
+// 天气：云后面露出半个太阳。/ Weather: a sun half behind a cloud.
+static const prim_t G_WEATHER[] = {
+    AL(0.40f, -0.34f, 0.36f, 0, 360), SEGV(0.40f, -0.94f, -0.90f), SL(0.80f, -0.76f, 0.83f, -0.79f), SEGH(-0.34f, 0.94f, 0.96f),
+    DISC(-0.50f, 0.36f, 0.42f), DISC(-0.02f, 0.06f, 0.50f), DISC(0.48f, 0.38f, 0.40f), RECT(-0.50f, 0.20f, 0.48f, 0.78f, 0.00f),
+    HOLE(-0.50f, 0.36f, 0.25f), HOLE(-0.02f, 0.06f, 0.33f), HOLE(0.48f, 0.38f, 0.23f), CLEAR(-0.50f, 0.20f, 0.48f, 0.61f, 0.00f),
+};
 // 通用应用：没有图标的应用用它，不写字。/ Generic app: used when an app has no icon; no text.
 static const prim_t G_APP[] = {
-    RECT(-0.62f, -0.62f, 0.62f, 0.62f, 0.20f), CLEAR(-0.42f, -0.42f, 0.42f, 0.42f, 0.08f),
-    DISC(0.00f, 0.00f, 0.20f),
+    BOX(-0.90f, -0.90f, 0.90f, 0.90f, 0.22f), AL(0.00f, 0.00f, 0.28f, 0, 360),
 };
 // 小红书：官方图标就是“小红书”三个字，用粗体字画，不是图形。/ Xiaohongshu: the official icon is its wordmark, drawn
 // in bold type rather than as a pictogram.
 static const prim_t G_NONE[] = {DISC(0, 0, 0)};
 
-// 图块底色：top 是底色（bottom 留着不用，旧的渐变），ink、ink2 是图形的两种颜色；默认浅灰底黑图形，照官方图标的
+// 图块底色：top 是底色（bottom 留着不用，旧的渐变），ink、ink2 是图形的两种颜色；默认白底黑图形，照官方图标的
 // 用黑底白图形。/ Tile tone: top is the fill (bottom is unused, left from the old gradient); ink and ink2 are the two
-// pictogram inks. Light gray with black by default; official icons use white on black.
+// pictogram inks. White with black by default; official icons use white on black.
 typedef struct {
     uint8_t top, bottom, ink, ink2;
     const char* word;   // 用字代替图形（只给官方图标就是字的） / A wordmark instead of a pictogram (only where the
                         // official icon is one)
 } tone_t;
 
-#define LIGHT {0xE4, 0xE4, 0x00, 0x60, NULL}
+#define LIGHT {0xFF, 0xFF, 0x00, 0x60, NULL}
 #define G(name, arr) {name, arr, sizeof(arr) / sizeof(arr[0]), LIGHT}
 #define GT(name, arr, ...) {name, arr, sizeof(arr) / sizeof(arr[0]), {__VA_ARGS__}}
 static const struct {
@@ -283,8 +301,9 @@ static const struct {
     G("wifi", G_WIFI),       G("gear", G_GEAR),     G("apps", G_APPS),     G("check", G_CHECK),
     G("plus", G_PLUS),       G("bubble", G_BUBBLE), G("heart", G_HEART),   G("tomato", G_TOMATO),
     G("quote", G_QUOTE),     G("download", G_DOWNLOAD), G("app", G_APP),     G("folder", G_FOLDER),
+    G("weather", G_WEATHER), G("todo", G_TODO),
     G("search", G_SEARCH),   G("refresh", G_REFRESH), G("trash", G_TRASH), G("store", G_STORE),
-    G("list", G_LIST),       G("grid", G_GRID),
+    G("list", G_LIST),       G("grid", G_GRID),     G("sliders", G_SLIDERS),
     G("server", G_SERVER),   G("display", G_DISPLAY), G("lock", G_LOCK),   G("info", G_INFO),
     G("clock", G_CLOCK),      G("globe", G_GLOBE),
     G("sound", G_SOUND),     G("bluetooth", G_BT),
@@ -455,10 +474,10 @@ static bool disk_key(const tile_t* t, const char* key, int glyph, bool file, cha
         h = fnv(h, GLYPHS[glyph].p, sizeof(prim_t) * (size_t)GLYPHS[glyph].n);
         h = fnv(h, &GLYPHS[glyph].tone, sizeof(GLYPHS[glyph].tone.top) * 4);
     }
-    // 图块的画法或存法换过就重算（2 是圆角方块，3 改成半字节）。/ Recompute when the tile design or format changes (2
-    // is the rounded square, 3 half bytes).
+    // 图块的画法或存法换过就重算（2 是圆角方块，3 改成半字节，4 是线条图形）。/ Recompute when the tile design or format changes (2
+    // is the rounded square, 3 half bytes, 4 the line pictograms).
     {
-        const int design = 3;
+        const int design = 4;
         h = fnv(h, &design, sizeof(design));
     }
     snprintf(out, cap, ICON_PACK "#t%d-%08lx", t->size, (unsigned long)h);
@@ -590,7 +609,7 @@ void ticon_tile(int x0, int y0, int size, const char* icon, const char* name) {
     (void)name;
     if (size <= 0) return;
     const bool file = icon && icon[0] == '/';
-    int glyph = glyph_find(icon);
+    int glyph = glyph_find(icon && !strcmp(icon, "check") ? "todo" : icon);
     if (glyph < 0) glyph = glyph_find("app");
     char key[200];
     snprintf(key, sizeof(key), "%s", file ? icon : GLYPHS[glyph].name);
@@ -927,7 +946,7 @@ void ticon_badge(int x0, int y0, int size, const char* icon) {
     const int g = icon && icon[0] != '/' ? glyph_find(icon) : -1;
     // 照官方做的配色、字标、图片：用它的图块；默认浅灰的图形只画黑色图形，不要底。/ Official colours, wordmarks and
     // pictures use their tile; plain light pictograms draw just the black glyph with no backing.
-    if (g < 0 || GLYPHS[g].tone.word || GLYPHS[g].tone.top != 0xE4 || GLYPHS[g].tone.ink2 != 0x60) {
+    if (g < 0 || GLYPHS[g].tone.word || GLYPHS[g].tone.top != 0xFF || GLYPHS[g].tone.ink2 != 0x60) {
         ticon_tile(x0, y0, size, icon, NULL);
         return;
     }

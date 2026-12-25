@@ -768,7 +768,8 @@ static bool sd_buffer_ok(int slot, const void* buf, size_t size) {
     return esp_ptr_internal(buf) && sdmmc_host_check_buffer_alignment(slot, buf, size);
 }
 
-static esp_err_t mount_card(void) {
+static esp_err_t s_card_err;   // 上次挂载的结果 / Outcome of the last mount
+static esp_err_t mount_card(bool format_if_failed) {
     if (s_card != NULL) return ESP_OK;
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     // 1 线 20 MHz：同型号板子 4 线写入测过失败（CrossMux 记录）。/ 1-bit at 20 MHz: 4-bit writes failed on this
@@ -787,11 +788,12 @@ static esp_err_t mount_card(void) {
     slot.cd = slot.wp = GPIO_NUM_NC;
     slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
     const esp_vfs_fat_sdmmc_mount_config_t mount = {
-        .format_if_mount_failed = false,
+        .format_if_mount_failed = format_if_failed,
         .max_files = 8,
-        .allocation_unit_size = 16 * 1024,
+        .allocation_unit_size = 32 * 1024,   // 只在格式化时用 / Used only when formatting
     };
     const esp_err_t err = esp_vfs_fat_sdmmc_mount("/sdcard", &host, &slot, &mount, &s_card);
+    s_card_err = err;
     if (err != ESP_OK) {
         s_card = NULL;
         ESP_LOGW(TAG, "card mount failed: %s", esp_err_to_name(err));
@@ -867,7 +869,7 @@ esp_err_t tos_board_init(tos_board_hw_t* out) {
     if (pcf8563_init(s_bus, 0x51, I2C_HZ, &s_rtc) != ESP_OK) s_rtc=NULL;
     if (frontlight_pwm_init(&s_light, GPIO_NUM_6, GPIO_NUM_7) != ESP_OK) ESP_LOGW(TAG, "frontlight unavailable");
     init_keys();
-    (void)mount_card();
+    (void)mount_card(false);
     ESP_LOGI(TAG,"peripherals: touch=%d motion=%d gauge=%d charger=%d rtc=%d frontlight=%d sd=%d",
              s_touch!=NULL,s_acc!=NULL,s_gauge!=NULL,s_charger!=NULL,s_rtc!=NULL,s_light.ready,s_card!=NULL);
     // USB can enumerate after the early snapshot was taken. Emit it only now,
@@ -1352,9 +1354,27 @@ bool tos_board_card_ready(void) {
     if (s_card != NULL) return true;
     const int64_t now = esp_timer_get_time() / 1000;
     if (now < s_card_retry_ms) return false;
-    if (mount_card() == ESP_OK) return true;
+    if (mount_card(false) == ESP_OK) return true;
     s_card_retry_ms = now + 2000;
     return false;
+}
+
+// 没有卡检测脚：挂着的卡问一声（CMD13）；没挂上的看上次为什么失败，只有文件系统认不出才算“读不了”。/ No card-detect
+// pin: ask a mounted card (CMD13); for an unmounted one the last failure tells, and only an unknown filesystem counts
+// as unreadable.
+tos_card_state_t tos_board_card_state(void) {
+    if (tos_board_card_ready()) return sdmmc_get_status(s_card) == ESP_OK ? TOS_CARD_OK : TOS_CARD_NONE;
+    return s_card_err == ESP_FAIL ? TOS_CARD_UNREADABLE : TOS_CARD_NONE;
+}
+
+esp_err_t tos_board_card_format(void) {
+    if (s_card == NULL && mount_card(false) != ESP_OK) return mount_card(true);
+    // 大于 32 GB 的卡用 64 KB 的簇，分配表小一半，格式化也快。/ Cards above 32 GB get 64 KB clusters: half the table
+    // and a quicker format.
+    const uint64_t bytes = (uint64_t)s_card->csd.capacity * s_card->csd.sector_size;
+    esp_vfs_fat_mount_config_t cfg = {
+        .max_files = 8, .allocation_unit_size = bytes > (32ull << 30) ? 64 * 1024 : 32 * 1024};
+    return esp_vfs_fat_sdcard_format_cfg("/sdcard", s_card, &cfg);
 }
 
 /* ---- 4G 模块 / 4G module ---- */

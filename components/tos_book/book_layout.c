@@ -55,6 +55,9 @@ static int s_para = 1;          // 0 无 1 小 2 大 / none, small, large
 static bool s_indent;
 static bool s_underline;
 static bool s_skip_blank;
+static size_t s_title_end;      // 开头的章名到这里为止，不缩进 / The chapter name at the start ends here; never indented
+
+void book_layout_set_title_end(size_t end) { s_title_end = end; }
 
 void book_layout_set_style(int line_pct, int para, bool indent, bool underline, bool skip_blank) {
     s_line_pct = line_pct < 110 ? 110 : line_pct > 220 ? 220 : line_pct;
@@ -178,10 +181,34 @@ static bool word_char(uint32_t cp) {
            cp == 0x2018 || cp == 0x2019 || cp == 0x201c || cp == 0x201d || cp == 0x2026;
 }
 
+// 不放在行首的（收尾标点）和不放在行尾的（开头的引号、括号）。/ Characters that never start a line (closing
+// punctuation) and those that never end one (opening quotes and brackets).
+static bool in_list(const uint32_t* list, size_t n, uint32_t cp) {
+    for (size_t i = 0; i < n; i++) if (list[i] == cp) return true;
+    return false;
+}
+static bool no_line_start(uint32_t cp) {
+    static const uint32_t L[] = {
+        0xFF0C, 0x3002, 0x3001, 0xFF1B, 0xFF1A, 0xFF01, 0xFF1F, 0xFF09, 0x300D, 0x300F, 0x201D, 0x2019, 0x2026, 0x300B,
+        0x3009, 0x3011, 0x3015, 0xFF0E, 0xFF5D, 0xFF3D, 0xFF5E, 0xFF05, 0x00B7, 0x30FB, 0x30FC, 0x3005, ',', '.', ';', ':',
+        '!', '?', ')', ']', '}', '%',
+    };
+    return in_list(L, sizeof(L) / sizeof(L[0]), cp);
+}
+static bool no_line_end(uint32_t cp) {
+    static const uint32_t L[] = {0x201C, 0x2018, 0xFF08, 0x300C, 0x300E, 0x300A, 0x3008, 0x3010, 0x3014, 0xFF5B, 0xFF3B,
+                                 '(', '[', '{'};
+    return in_list(L, sizeof(L) / sizeof(L[0]), cp);
+}
+
 // 能不能在 cur 前面折行：空格和连字符、破折号后面能折；两个拼音文字字符之间不能；汉字、假名这类逐字都能（和原来
 // 一样）。/ Whether a line may break before cur: after a space, hyphen or dash it may; between two alphabetic characters
 // it may not; CJK text may break anywhere, as before.
+// 收尾标点跟着前一个字走，开头的引号、括号跟着后一个字走，破折号两个不拆开。/ Closing punctuation stays with the
+// character before it, opening quotes and brackets with the one after, and a double dash is kept whole.
 static bool break_before(uint32_t prev, uint32_t cur) {
+    if (prev != ' ' && prev != 0x3000 && (no_line_start(cur) || no_line_end(prev))) return false;
+    if (prev == 0x2014 && cur == 0x2014) return false;
     if (prev == ' ' || prev == '-' || prev == 0x2013 || prev == 0x2014) return true;
     return !(word_char(prev) && word_char(cur));
 }
@@ -247,8 +274,8 @@ static bool take_line(size_t off, size_t* next, bool* paragraph_end, int* px, bo
     if (s_indent && para_start && !*heading) {
         for (size_t n; end < limit && (n = blank_size(end));) end += n;
         text_from = end;
-        // 空行不缩进。/ Blank lines get no indent.
-        if (end < limit && s_text[end] != '\r' && s_text[end] != '\n') {
+        // 空行和章名不缩进。/ Blank lines and the chapter name get no indent.
+        if (off >= s_title_end && end < limit && s_text[end] != '\r' && s_text[end] != '\n') {
             *indent = 2 * ttf_text_width_px(*px, "中");
             if (*indent * 2 > s_rect.width) *indent = 0;
             width = *indent;
@@ -458,6 +485,28 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
         }
         used += line_height;
         if (paragraph_end) used += para_gap(line_height, heading);
+        off = next;
+    }
+}
+void book_layout_whole_lines(size_t page, int top, int bottom, int* first, int* last) {
+    *first = top;
+    *last = bottom;
+    if (page >= book_layout_page_count()) return;
+    size_t off = s_pages[page], end = page + 1 < s_count ? s_pages[page + 1] : s_len;
+    int64_t used = 0;
+    while (off < end && used < bottom) {
+        size_t next; bool paragraph_end, heading; int px, indent;
+        if (!take_line(off, &next, &paragraph_end, &px, &heading, &indent)) return;
+        if (skip_line(off)) { off = next; continue; }
+        const blk_t* block = block_at(off);
+        const int height = row_height(block, px);
+        if (!(block && (block->image || block->image_src))) {
+            const int ink = px * 5 / 4 < height ? px * 5 / 4 : height;
+            if (used < top && used + ink > top) *first = (int)used + height;
+            else if (used + ink > bottom) { *last = (int)used; return; }
+        }
+        used += height;
+        if (paragraph_end) used += para_gap(height, heading);
         off = next;
     }
 }

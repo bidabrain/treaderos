@@ -66,6 +66,13 @@ void tos_js_set_device(const char* name, bool firmware_updates);
 void tos_js_set_frontlight(bool (*get)(bool* enabled, int* brightness, int* warmth),
                           bool (*set)(bool enabled, int brightness, int warmth));
 
+/// os.storage 用的 TF 卡信息：state 返回 0 没有卡（或不回应）、1 读不了（可能要格式化）、2 正常；space 给总容量和剩余
+/// 字节数。format_result 是开机时做过的格式化：0 没做、1 成功、-1 失败，桌面看过一次就清掉。不设就没有存储页。
+/// / TF card info for os.storage: state returns 0 no card (or no answer), 1 unreadable (may need formatting), 2 fine;
+/// space gives total and free bytes. format_result is a format done at boot: 0 none, 1 done, -1 failed, cleared once the
+/// launcher has seen it. Unset hides the storage page.
+void tos_js_set_storage(int (*state)(void), bool (*space)(uint64_t* total, uint64_t* free_bytes), int format_result);
+
 /// os.sound 用的发声：ready 板子能不能响；play 在后台放 count 个音（hz_ms 是成对的频率和毫秒，调用后可以放掉），
 /// 成功返回 true；stop 停下。不设就是没有声音。/ Sound for os.sound: ready says whether the board can sound; play
 /// starts count notes in the background (hz_ms holds frequency and ms pairs, free once it returns), true on success;
@@ -181,6 +188,7 @@ typedef enum {
     TOS_SYS_NONE = 0,
     TOS_SYS_RESTART,    ///< 重启 / Restart
     TOS_SYS_POWER_OFF,  ///< 关机 / Power off
+    TOS_SYS_FORMAT_CARD,  ///< 重启，开机时先格式化 TF 卡 / Restart and format the TF card first thing at boot
 } tos_sys_t;
 tos_sys_t tos_js_take_system(void);
 

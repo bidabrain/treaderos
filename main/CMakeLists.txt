@@ -30,6 +30,7 @@ idf_component_register(
         esp_app_format
         esp_hw_support
         esp_timer
+        fatfs
         esp_driver_gpio
         heap
         esp_psram

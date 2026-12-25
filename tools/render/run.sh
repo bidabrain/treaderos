@@ -68,10 +68,21 @@ gcc $CFLAGS $INC tools/render/layout_wrap_test.c components/tos_font/ttf_font.c 
 
 fi
 
+# 存储占用统计：在另一个目录里造几万个文件和文件夹，测完删掉；再用调小的上限编一份。/ Storage usage scan: tens of
+# thousands of files and folders made in their own folder and removed afterwards, then a build with small limits.
+USAGE_FLAGS="$CFLAGS -fsanitize=address,undefined -Icomponents/tos_js/include $INC tools/render/usage_test.c components/tos_js/tos_usage.c"
+gcc $USAGE_FLAGS -o "$OBJ/usage"
+gcc -DUSAGE_SMALL_LIMITS -DSTACK_MAX=8192 -DMAX_FOLDERS=500 -DMAX_ENTRIES=30000 $USAGE_FLAGS -o "$OBJ/usage_small"
+gcc -DUSAGE_SMALL_LIMITS -DMAX_ENTRIES=1000 $USAGE_FLAGS -o "$OBJ/usage_entries"
+USAGE_DIR=$(mktemp -d)
+USAGE_BIN="$PWD/$OBJ"
+(cd "$USAGE_DIR" && "$USAGE_BIN/usage" && "$USAGE_BIN/usage_small" && "$USAGE_BIN/usage_entries")
+rm -rf "$USAGE_DIR"
+
 # 应用：设备同一份包管理、QuickJS 和 tos_js。/ Apps with the device's own package manager, QuickJS and tos_js.
 gcc $CFLAGS -DTOS_APPS_RUNNER -DTOS_HOST_LOG $INC -Icomponents/tos_js/include -Icomponents/tos_bt/include -Icomponents/quickjs/include \
     -Icomponents/tos_pkg/include -Icomponents/tos_pkg -Icomponents/tos_json/include -Icomponents/tos_net/include -Icomponents/tos_transfer/include \
-    tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_pkg/tos_pkg.c \
+    tools/render/apps.c tools/render/render.c components/tos_js/tos_js.c components/tos_js/tos_usage.c components/tos_pkg/tos_pkg.c \
     components/tos_pkg/zip_reader.c components/tos_pkg/sha256.c components/tos_ui/tos_ui.c components/tos_ui/tos_icons.c components/tos_ui/tos_xfer.c components/tos_ui/tos_player.c components/tos_ui/tos_wall.c components/tos_ui/tos_pack.c components/tos_ui/tos_canvas.c components/tos_ui/tos_tarot.c components/tos_ui/tos_frame.c components/tos_ui/tos_kbd.c \
     components/pinyin_ime/pinyin_ime.c components/tos_bt/tos_bt.c components/tos_i18n/tos_i18n.c components/tos_i18n/tos_i18n_table.c \
     components/tos_book/book_source.c components/tos_book/book_txt.c components/tos_book/book_epub.c components/tos_book/book_mobi.c components/tos_book/book_cover_epub.c \

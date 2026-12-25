@@ -44,6 +44,8 @@
 #include <sys/time.h>
 
 #include "tos_js.h"
+#include "esp_attr.h"
+#include "esp_vfs_fat.h"
 #include "tos_net.h"
 #include "tos_time.h"
 #include "tos_pkg.h"
@@ -127,7 +129,6 @@ static void present(tos_present_t p) {
 }
 
 static void launch(const tos_js_app_t* app, bool boot);
-static bool s_wake_shown;   // 深睡唤醒时已经先刷出了存下的桌面 / The saved desktop was shown early on a deep wake
 static bool s_home_compare; // 屏上是存下的桌面首页：桌面画好后和屏上比，一样就不刷 / The saved home is on screen:
                             // compare the launcher's first picture with it and skip the refresh when equal
 static bool s_home_capture; // 桌面首页画好后存一份 / Save the home page once the launcher has drawn it
@@ -318,15 +319,10 @@ static void launch(const tos_js_app_t* app, bool boot) {
         if (app != &APPS[0]) launch(&APPS[0], boot);
         return;
     }
-    // 唤醒时桌面已经先刷出来：这一次整页灰阶刷，只有变了的点会动，不再闪。/ With the desktop already shown on
-    // waking, this one is a whole-page gray refresh where only changed pixels move, with no flash.
-    const bool enter = boot && !s_wake_shown;
-    // 深睡醒来屏上已经是存下的桌面：桌面画好后和它比，一样不刷，不一样只刷变了的那块（时间、电量），不再整屏闪。
-    // A deep wake already shows the saved desktop: compare the launcher's picture with it, skip the refresh when equal,
-    // else refresh only the changed block (clock, battery) instead of flashing the whole screen.
-    if (s_wake_shown) s_home_compare = true;
-    s_wake_shown = false;
-    pump(enter ? TOS_COMMIT_ENTER : TOS_COMMIT_NAV);
+    // 开机和唤醒：桌面还没出来时点的不算，免得一出来就误开应用。/ On boot and waking, taps made before the launcher is
+    // up are dropped so none of them opens an app the moment it appears.
+    if (boot) app_touch_flush();
+    pump(boot ? TOS_COMMIT_ENTER : TOS_COMMIT_NAV);
 }
 
 // TF 卡能不能用（板子负责等探测、重新挂载）。/ Whether the TF card is usable (the board waits for the probe and
@@ -434,8 +430,7 @@ static void on_key(int k) {
 static void system_face(const char* line1, const char* line2) {
     app_touch_pause();
     epd_hl_set_all_white(&s_hl);
-    ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 - 60 + ttf_ascender_px(56), 56, line1, EPD_DRAW_ALIGN_CENTER, 0x00, 0xFF);
-    ttf_draw_text_px(s_fb, s_w / 2, s_h / 2 + 30 + ttf_ascender_px(30), 30, line2, EPD_DRAW_ALIGN_CENTER, 0x77, 0xFF);
+    tos_ui_draw_face(line1, line2);
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
@@ -455,12 +450,47 @@ static void power_down_busy(void) {
     app_touch_resume();
 }
 
+// 格式化 TF 卡：记个标记、重启，开机时在任何文件打开之前格式化。标记只认软重启，断电就作废。/ Formatting the TF card:
+// leave a mark and restart, then format at boot before any file is opened. The mark counts only after a software
+// restart and is void once power is lost.
+#define FORMAT_MAGIC 0x464d5431u
+RTC_NOINIT_ATTR static uint32_t s_format_magic, s_format_check;
+
+static int format_if_asked(void) {
+    const bool asked = esp_reset_reason() == ESP_RST_SW && s_format_magic == FORMAT_MAGIC && s_format_check == ~FORMAT_MAGIC;
+    s_format_magic = s_format_check = 0;
+    if (!asked) return 0;
+    const int64_t t0 = esp_timer_get_time();
+    const esp_err_t err = tos_board_card_format();
+    ESP_LOGI(TAG, "card format: %s in %lld ms", esp_err_to_name(err), (long long)((esp_timer_get_time() - t0) / 1000));
+    if (err != ESP_OK) return -1;
+    // 平时用的文件夹先建好（pictures、fonts 由 tos_fonts.c 建）。/ Create the usual folders (tos_fonts.c makes pictures
+    // and fonts).
+    static const char* const DIRS[] = {"/sdcard/books", "/sdcard/comics", "/sdcard/Music", "/sdcard/Apps",
+                                       "/sdcard/Apps/.inbox", "/sdcard/TreaderOS"};
+    for (size_t i = 0; i < sizeof(DIRS) / sizeof(DIRS[0]); i++) mkdir(DIRS[i], 0755);
+    return 1;
+}
+
+static int storage_state(void) { return (int)tos_board_card_state(); }
+static bool storage_space(uint64_t* total, uint64_t* free_bytes) {
+    return esp_vfs_fat_info("/sdcard", total, free_bytes) == ESP_OK;
+}
+
 static void do_system(tos_sys_t what) {
     if (what == TOS_SYS_NONE) return;
     tos_js_stop();
     if (what == TOS_SYS_RESTART) {
         system_face("TreaderOS", T("正在重启…"));
         epd_poweroff();
+        esp_restart();
+    }
+    if (what == TOS_SYS_FORMAT_CARD) {
+        // 这一屏一直留到格式化完、开机清屏。/ This face stays until the format is done and the boot clears the screen.
+        system_face(T("正在格式化 TF 卡…"), T("可能要一两分钟，别断电，别拔卡"));
+        epd_poweroff();
+        s_format_magic = FORMAT_MAGIC;
+        s_format_check = ~FORMAT_MAGIC;
         esp_restart();
     }
     system_face(T("已关机"), T("长按电源键约 1 秒开机"));
@@ -564,35 +594,23 @@ static bool deep_mark_take_face(uint8_t* dst) {
     return ok;
 }
 
-// 唤醒桌面：深睡前锁屏刷好以后，在后台把桌面首页画进内存存到卡上；唤醒时屏幕一就绪就先刷出这张，字体、应用、
-// 桌面脚本在后面接着起来，起来后只补刷变了的地方（状态栏时间之类）。读完就删，只用一次。
-// Wake desktop: after the lock face is up before deep sleep, the launcher home is drawn in memory and saved to the
-// card; on waking it is shown as soon as the panel is ready, while fonts, apps and the launcher script start behind
-// it, and only what changed (the status bar clock and such) is refreshed once they are up. Removed once read; used
-// once.
+// 唤醒画面：和锁屏一样，只是底下那行换成“正在载入…”。深睡前画好存到卡上，唤醒时屏幕一就绪就刷这一小块，桌面能用了
+// 再整屏换上。（以前先显示存下的桌面，看得见却点不动。）读完就删，只用一次。
+// Wake face: the lock face with its bottom line changed to "正在载入…". Drawn and saved to the card before deep sleep; on
+// waking just that patch is refreshed as soon as the panel is ready, and the launcher replaces it all once usable. (It
+// used to show a saved desktop, which looked ready but ignored taps.) Removed once read; used once.
 #define WAKE_FACE "/sdcard/TreaderOS/.wakeface"
 
+static void draw_lock_face(const char* hint);
 static void wake_face_save(void) {
     remove(WAKE_FACE);
     if (!card_ready()) return;
-    // 阅读页、键盘开着时整页不画：先关掉（应用已经停了，醒来本来就回桌面）。/ The reader or keyboard being open
-    // keeps the page from drawing: close them first (the app has stopped, and waking goes to the launcher anyway).
-    if (tos_ui_read_active()) tos_ui_read_close();
-    if (tos_ui_kbd_active()) tos_ui_kbd_cancel();
-    tos_js_set_start_page("home");
-    if (!tos_js_start(&APPS[0])) return;
-    tos_commit_t how;
-    tos_tree_t* t = tos_js_take(&how);
-    if (t) {
-        (void)tos_ui_commit(t, TOS_COMMIT_ENTER);   // 只画进内存，不刷屏 / Drawn in memory only, not presented
-        FILE* f = fopen(WAKE_FACE, "wb");
-        if (f) {
-            const bool ok = fwrite(s_hl.front_fb, 1, fb_bytes(), f) == fb_bytes();
-            fclose(f);
-            if (!ok) remove(WAKE_FACE);
-        }
-    }
-    tos_js_stop();
+    draw_lock_face(T("正在载入…"));   // 只画进内存，不刷屏 / Drawn in memory only, not presented
+    FILE* f = fopen(WAKE_FACE, "wb");
+    if (!f) return;
+    const bool ok = fwrite(s_hl.front_fb, 1, fb_bytes(), f) == fb_bytes();
+    fclose(f);
+    if (!ok) remove(WAKE_FACE);
 }
 
 static bool wake_face_take(uint8_t* dst) {
@@ -781,25 +799,8 @@ static void boot_splash(void) {
 // 锁屏画面：设置里选了壁纸就铺满整屏画它，没选或解不开显示 TreaderOS；深睡时下面加一行“短按电源键开机”。
 // The lock face: the wallpaper picked in Settings fills the screen, else TreaderOS; deep sleep adds a "短按电源键开机"
 // line.
-// 锁屏上的文字照 Treader 的锁屏：底下偏暗就白字黑边，否则黑字白边，先在八个方向画描边再画字，粗体。
-// Lock text as on Treader's lock screen: white with a black outline over a darkish area, else black with a white
-// outline; the outline in eight directions first, then the bold text.
-static void lock_text(int x, int y_top, int px, const char* text) {
-    const int w = ttf_text_width_px(px, text);
-    const int lum = tos_ui_wallpaper_lum(x - w / 2, y_top, x + w / 2, y_top + px);
-    const bool dark = lum >= 0 && lum < 128;
-    const uint8_t ink = dark ? 0xFF : 0x00, halo = dark ? 0x00 : 0xFF;
-    ttf_set_weight(ttf_base_weight() >= 600 ? 800 : 750);
-    const int base = y_top + ttf_ascender_px(px), r = px >= 36 ? 3 : 2;
-    if (lum >= 0)
-        for (int dy = -r; dy <= r; dy += r)
-            for (int dx = -r; dx <= r; dx += r)
-                if (dx || dy) ttf_draw_text_px(s_fb, x + dx, base + dy, px, text, EPD_DRAW_ALIGN_CENTER, halo, halo);
-    ttf_draw_text_px(s_fb, x, base, px, text, EPD_DRAW_ALIGN_CENTER, ink, halo);
-    ttf_set_weight(ttf_base_weight());
-}
-
-static void draw_lock_face(bool deep) {
+// hint 是底下那行提示，浅睡没有（NULL）。/ hint is the line at the bottom; light sleep has none (NULL).
+static void draw_lock_face(const char* hint) {
     epd_hl_set_all_white(&s_hl);
     tos_net_status_t st;
     tos_net_status(&st);
@@ -812,12 +813,11 @@ static void draw_lock_face(bool deep) {
     const bool tarot = st.tarot && tos_ui_tarot_today();
     if (tarot) tos_ui_draw_tarot(s_h - 140);
     if (!pic) {
-        const int px = 56;
-        lock_text(s_w / 2, tarot ? s_h / 4 - 60 : s_h / 2 - 60, px, "TreaderOS");
+        tos_ui_draw_lock_text(tarot ? s_h / 4 - 60 : s_h / 2 - 60, 56, "TreaderOS", false);
     }
-    if (deep) {
-        const int px = 30, y = pic || tarot ? s_h - 96 : s_h / 2 + 40;
-        lock_text(s_w / 2, y, px, T("深睡中 · 短按电源键开机"));
+    if (hint) {
+        // 压在壁纸上时垫白底。/ Over a wallpaper it gets a white backing.
+        tos_ui_draw_lock_text(pic || tarot ? s_h - 96 : s_h / 2 + 40, 30, hint, pic);
     }
 }
 
@@ -830,13 +830,13 @@ static void deep_sleep(void) {
     app_touch_pause();
     tos_js_stop();
     tos_crash_note_stage("deep lock face");
-    draw_lock_face(true);
+    draw_lock_face(T("深睡中 · 短按电源键开机"));
     if (card_ready()) deep_mark_set(true);
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
     rails_keepalive(); // 撤驱动和 VCOM，空闲后断高压 / Release drive and VCOM; rails drop when idle
-    // 锁屏已经在屏上：这时候画好唤醒用的桌面，看不出多花的时间。/ The lock face is up: draw the wake desktop now,
+    // 锁屏已经在屏上：这时候画好唤醒画面，看不出多花的时间。/ The lock face is up: draw the wake face now,
     // where the extra time goes unseen.
     tos_crash_note_stage("save wake face");
     wake_face_save();
@@ -863,7 +863,7 @@ static void lock_and_sleep(void) {
     tos_audio_pause();
     app_touch_pause();
     tos_crash_note_stage("light lock face");
-    draw_lock_face(false);
+    draw_lock_face(NULL);
     epd_poweron();
     epd_clear();
     guard_draw_result(&s_hl, epd_hl_update_screen_from_white(&s_hl, MODE_GC16, 25));
@@ -920,6 +920,7 @@ static void ui_run(void) {
     tos_board_hw_t hw;
     tos_board_set_internal_call(tos_internal_call);
     if (tos_board_init(&hw) != ESP_OK) return;
+    const int formatted = format_if_asked();
     tos_bt_set_internal_call(tos_internal_call);
     tos_bt_init();
     tos_bt_set_storage(&BT_STORE);
@@ -939,17 +940,17 @@ static void ui_run(void) {
     if (!deep_wake) epd_clear();
     epd_hl_set_all_white(&s_hl);
     mark("display up");
-    // 深睡唤醒：屏上的锁屏读回来当现状，存下的桌面马上刷上去。/ Deep wake: read back the lock face as what is on
-    // screen and show the saved desktop right away.
+    // 深睡唤醒：屏上的锁屏读回来当现状，马上把底下那行换成“正在载入…”，只刷那一小块。/ Deep wake: read back the lock face
+    // as what is on screen and at once change its bottom line to "正在载入…", refreshing just that patch.
     bool lock_face_known = false;
     if (deep_wake) {
-        // 屏上现状（锁屏）进 back，要刷上去的桌面进 front。/ What is on screen (the lock face) goes into back, the
-        // desktop to show into front.
+        // 屏上现状（锁屏）进 back，唤醒画面进 front。/ What is on screen (the lock face) goes into back, the wake face into
+        // front.
         lock_face_known = deep_mark_take_face(s_hl.back_fb);
         if (lock_face_known && wake_face_take(s_hl.front_fb)) {
-            guard_draw_result(&s_hl, update_display_full(&s_hl));
-            s_wake_shown = true;
-            mark("wake desktop shown");
+            EpdRect changed;
+            if (fb_changed_rect(&changed)) present((tos_present_t){.mode = TOS_REFRESH_GL16, .area = changed});
+            mark("wake loading shown");
         } else {
             remove(WAKE_FACE);
         }
@@ -975,6 +976,7 @@ static void ui_run(void) {
     tos_bt_prepare();
     tos_js_set_frontlight(frontlight_get,frontlight_set);
     tos_js_set_device(TOS_BOARD_NAME,TOS_BOARD_RELEASED!=0);
+    tos_js_set_storage(storage_state, storage_space, formatted);
     {
         tos_net_status_t ns;
         tos_net_status(&ns);
@@ -1077,18 +1079,13 @@ static void ui_run(void) {
     mark("before apps");
     tos_js_refresh_apps();
     mark("apps listed");
-    if (deep_wake) {
-        // 屏上还是深睡前的锁屏画面：在内存里照样画一遍，当作屏上的现状交给屏幕驱动，桌面直接从它全像素刷过去，
+    if (deep_wake && !lock_face_known) {
+        // 屏上还是深睡前的锁屏画面，但没读回来：在内存里照样画一遍，当作屏上的现状交给屏幕驱动，桌面直接从它全像素刷过去，
         // 不用先清屏（省一秒、少闪一次，和浅睡醒来一样）。/ The screen still shows the lock face from before deep
-        // sleep: draw it again in memory and hand it to the driver as what is on screen, so the launcher refreshes
+        // sleep but it could not be read back: draw it again in memory and hand it to the driver as what is on screen, so the launcher refreshes
         // straight over it pixel by pixel without a clear first (a second saved, one flash fewer, as on a light wake).
-        if (s_wake_shown || lock_face_known) {
-            // 屏上的现状已经在 back 里（存下的桌面或锁屏）。/ What is on screen is already in back (the saved
-            // desktop or the lock face).
-        } else {
-            draw_lock_face(true);
-            memcpy(s_hl.back_fb, s_hl.front_fb, fb_bytes());
-        }
+        draw_lock_face(T("深睡中 · 短按电源键开机"));
+        memcpy(s_hl.back_fb, s_hl.front_fb, fb_bytes());
     }
     {
         // 桌面背景（0.0.37 起）：缓存不在就现在补做，再交给界面；桌面首页画的时候才读进内存。/ Desktop background

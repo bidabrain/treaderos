@@ -21,6 +21,9 @@
 #define TUI_GRAY 0x77
 #define TUI_LINE 0xAA
 #define TUI_WHITE 0xFF
+#define TUI_PALE 0xEE    // 浅灰底 / Pale grouping fill
+#define TUI_FRAME 0x11   // 选中项的深色框 / The dark frame of a selected item
+#define TUI_DIM 0xBB     // 字键和不能点的按钮的细框 / Thin outline of letter keys and disabled buttons
 #define TUI_MARGIN 32
 
 int tui_S(int v);
@@ -89,6 +92,8 @@ void tui_text(int x, int y_top, int px, const char* s, enum EpdFontFlags align, 
 const char* tui_fit(const char* s, int px, int max_w, char* out, size_t cap);
 void tui_bold(bool on);
 void tui_chevron(int cx, int cy, int size, int dir, int t, uint8_t c);
+/// 从 px 往下找能放进 max_w 的字号，最小 min。/ The largest size from px down that fits max_w, no less than min.
+int tui_shrink(const char* s, int px, int min, int max_w);
 void tui_draw_status(void);
 /// 返回箭头的位置（键盘页和普通页一样）。/ Where the back arrow sits (same on the keyboard page as on pages).
 EpdRect tui_back_rect(void);
@@ -155,7 +160,7 @@ const char* tkbd_cand(int i);
 
 /* ---- 传文件页（tos_xfer.c）/ Transfer page (tos_xfer.c) ---- */
 
-typedef enum { TXFER_NONE, TXFER_STATUS, TXFER_ALL } txfer_change_t;
+typedef enum { TXFER_NONE, TXFER_STATUS, TXFER_STATUS_GRAY, TXFER_ALL } txfer_change_t;
 bool txfer_active(void);
 void txfer_draw(void);
 txfer_change_t txfer_show(const tos_xfer_view_t* v);

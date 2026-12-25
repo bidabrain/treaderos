@@ -107,6 +107,8 @@ typedef struct {
     uint16_t tile;     ///< 图块号 / Tile number
     uint16_t size;     ///< 字号（像素）/ Font size (px)
     uint8_t radius;    ///< 矩形圆角半径（像素，0 直角；固件 0.0.35 起）/ Rectangle corner radius (px, 0 square; firmware 0.0.35+)
+    uint8_t center;    ///< 文字：x 是中点（固件 0.1.8 起）/ Text: x is the middle (firmware 0.1.8+)
+    uint8_t back;      ///< 文字底下的灰度，字边往它过渡 / The gray under the text, which its edges blend into
     const char* text;  ///< 文字（树里的字符串）/ Text (a string in the tree)
 } tos_canvas_op_t;
 
@@ -483,6 +485,12 @@ bool tos_ui_wallpaper_rebuild(const char* path);
 /// 画锁屏壁纸，只读缓存、不解码；缓存没有或过时返回 false。/ Draw the lock wallpaper from the cache only, never
 /// decoding; false when the cache is missing or stale.
 bool tos_ui_draw_wallpaper(const char* path);
+/// 关机、重启、格式化这类整屏画面：中间一行标题，下面浅灰底里一句说明。只画，不刷屏。/ A full-screen face (power off,
+/// restart, formatting): a title in the middle and a note on a pale strip below. Draws only.
+void tos_ui_draw_face(const char* title, const char* sub);
+/// 锁屏上居中的一行粗体字；boxed 时垫一块白底圆角，压在壁纸上也看得清。/ A centred bold line on the lock screen; boxed puts
+/// a rounded white backing under it so it reads over a wallpaper.
+void tos_ui_draw_lock_text(int y_top, int px, const char* text, bool boxed);
 /// 刚画的壁纸在这块区域的平均亮度（0 黑到 255 白）；没画壁纸返回 -1。/ Average brightness (0 black to 255 white) of
 /// the wallpaper just drawn over this area; -1 when no wallpaper was drawn.
 int tos_ui_wallpaper_lum(int x0, int y0, int x1, int y1);

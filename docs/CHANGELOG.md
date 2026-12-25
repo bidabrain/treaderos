@@ -6,6 +6,15 @@ Brief user-visible changes and fixes by firmware version. On the device, Setting
 the sections newer than the current one; each section starts with `## <version>` and lists one change per `- ` line.
 Apps (`.tpk`) have their own versions and are not tracked here.
 
+## 0.1.8
+
+- 新增“设置 › 存储”：看 TF 卡总容量、剩余和各类文件占了多少；可以格式化 TF 卡（要确认两次，格式化后自动建好常用文件夹）。
+- 全新界面：更多留白、细线和浅灰分组，按钮和选项圆角变小，图标全部重画成线条样式。桌面、设置、对话框、键盘、播放页、Wi-Fi 传文件、手动设置时间和锁屏都换了，应用不用更新。
+- 阅读页：页码和百分比移到页脚，章名不再重复；菜单、排版面板和目录换新样式，菜单旁边不再露出半行字。
+- 阅读页：逗号、句号不再跑到行首，左引号、左括号不再留在行尾。分页会有小变化，读到的位置不变。
+- 深睡唤醒：锁屏底部那行先变成“正在载入…”，桌面能用了再显示；以前先显示的桌面要等一会儿才能点。
+- 锁屏壁纸上的提示文字垫白底，深色照片上也看得清。
+
 ## 0.1.7
 
 - 阅读页能直接打开 MOBI 和 AZW3（没有 DRM 的），分章、目录、插图、封面都有；书架和文件管理更新后能列出、传这两种书。

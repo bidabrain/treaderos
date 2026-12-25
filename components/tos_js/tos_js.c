@@ -16,6 +16,7 @@
  */
 
 #include "tos_js.h"
+#include "tos_usage.h"
 #include "tos_i18n.h"
 
 #include <ctype.h>
@@ -625,6 +626,12 @@ static bool canvas_op(build_t* b, const tos_canvas_t* cv, JSValueConst o, tos_ca
         op->x = (int16_t)clamp_int(prop_int(o, "px", 0), -4096, 4096);
         op->y = (int16_t)clamp_int(prop_int(o, "py", 0), -4096, 4096);
         op->size = (uint16_t)clamp_int(prop_int(o, "size", 24), 12, 96);
+        op->back = (uint8_t)clamp_int(prop_int(o, "back", cv->bg), 0, 15);
+        JSValue al = JS_GetPropertyStr(s_ctx, o, "align");
+        const char* as = JS_IsString(al) ? JS_ToCString(s_ctx, al) : NULL;
+        op->center = as && !strcmp(as, "center");
+        if (as) JS_FreeCString(s_ctx, as);
+        JS_FreeValue(s_ctx, al);
         op->gray = (uint8_t)clamp_int(prop_int(o, "gray", 0), 0, 15);
     } else {
         ok = false;
@@ -3912,6 +3919,131 @@ static JSValue js_fs_make_cover(JSContext* c, JSValueConst t, int argc, JSValueC
     return JS_NewBool(c, done);
 }
 
+/* ---- TF 卡占用 / TF card usage ---- */
+
+// os.storage（只有桌面）：state() → "none" | "unreadable" | "ok"；info() → {state, total, free, sizes}，sizes 是上次
+// 统计的结果，卡的容量和剩余空间没变才给，否则 null；scan() → Promise<sizes>，在主循环里一小段一小段统计；stop()
+// 停下；format() 重启并在开机时格式化；formatted() → 1 成功、-1 失败、0 没有，看一次就清。/ os.storage (launcher only): state(); info(),
+// whose sizes come from the last scan and are null once the capacity or free space changed; scan() → Promise<sizes>,
+// a slice per loop round; stop() ends it; format() restarts and formats at boot; formatted() reports that once.
+static int (*s_card_state)(void);
+static bool (*s_card_space)(uint64_t*, uint64_t*);
+static int s_card_formatted;
+static struct {
+    bool on;          // 正在统计 / Scanning
+    bool sized;       // sums 有效 / The sums are valid
+    uint64_t total, free;   // 统计完时的容量和剩余 / Capacity and free space when the scan finished
+    JSValue resolve, reject;
+} U;
+
+void tos_js_set_storage(int (*state)(void), bool (*space)(uint64_t*, uint64_t*), int format_result) {
+    s_card_state = state;
+    s_card_space = space;
+    s_card_formatted = format_result;
+}
+
+static JSValue usage_sizes(JSContext* c) {
+    static const char* const NAMES[TOS_USAGE_KINDS] = {"books", "comics", "pictures", "music", "fonts", "apps"};
+    const uint64_t* v = tos_usage_sums();
+    JSValue o = JS_NewObject(c);
+    for (int i = 0; i < TOS_USAGE_KINDS; i++) JS_SetPropertyStr(c, o, NAMES[i], JS_NewFloat64(c, (double)v[i]));
+    JS_SetPropertyStr(c, o, "partial", JS_NewBool(c, tos_usage_partial()));
+    return o;
+}
+
+static const char* card_state_name(void) {
+    const int s = s_card_state ? s_card_state() : 0;
+    return s == 2 ? "ok" : s == 1 ? "unreadable" : "none";
+}
+
+static JSValue js_storage_state(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const io_pause_t io = io_pause();
+    const char* name = card_state_name();
+    io_resume(io);
+    return JS_NewString(c, name);
+}
+
+static JSValue js_storage_info(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    // 卡上没记剩余空间时要数一遍分配表，大卡要几秒，不算应用的时间。/ Without a stored free count the allocation table is
+    // counted, seconds on a large card; that does not count against the app.
+    const io_pause_t io = io_pause();
+    const char* name = card_state_name();
+    uint64_t total = 0, free_bytes = 0;
+    const bool ok = !strcmp(name, "ok") && s_card_space && s_card_space(&total, &free_bytes) && total;
+    io_resume(io);
+    if (!ok && !strcmp(name, "ok")) name = "none";
+    if (!U.on && (!ok || total != U.total || free_bytes != U.free)) U.sized = false;
+    JSValue o = JS_NewObject(c);
+    JS_SetPropertyStr(c, o, "state", JS_NewString(c, name));
+    JS_SetPropertyStr(c, o, "total", JS_NewFloat64(c, (double)total));
+    JS_SetPropertyStr(c, o, "free", JS_NewFloat64(c, (double)free_bytes));
+    JS_SetPropertyStr(c, o, "sizes", U.sized && !U.on ? usage_sizes(c) : JS_NULL);
+    return o;
+}
+
+static JSValue js_storage_scan(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    if (U.on) return JS_ThrowTypeError(c, "a scan is already running");
+    JSValue fns[2];
+    JSValue p = JS_NewPromiseCapability(c, fns);
+    if (JS_IsException(p)) return p;
+    U.sized = false;
+    if (!tos_usage_start()) {
+        JS_FreeValue(c, fns[0]);
+        JS_FreeValue(c, fns[1]);
+        JS_FreeValue(c, p);
+        return JS_ThrowInternalError(c, "out of memory");
+    }
+    U.resolve = fns[0];
+    U.reject = fns[1];
+    U.on = true;
+    return p;
+}
+
+static void usage_drop(void) {
+    if (!U.on) return;
+    tos_usage_stop();
+    JS_FreeValue(s_ctx, U.resolve);
+    JS_FreeValue(s_ctx, U.reject);
+    U.resolve = U.reject = JS_UNDEFINED;
+    U.on = false;
+}
+
+// stop()：离开存储页就停，放掉内存；scan() 给的 Promise 不再有结果。/ stop(): leaving the storage page stops the scan and
+// frees its memory; the promise from scan() never settles.
+static JSValue js_storage_stop(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    usage_drop();
+    return JS_UNDEFINED;
+}
+
+static void usage_tick(void) {
+    if (!U.on || !s_ctx || !tos_usage_step(30)) return;
+    U.on = false;
+    U.sized = s_card_space && s_card_space(&U.total, &U.free);
+    JSValue res = U.resolve, rej = U.reject, arg = usage_sizes(s_ctx);
+    U.resolve = U.reject = JS_UNDEFINED;
+    call0(res, 1, &arg);
+    if (s_ctx) {
+        JS_FreeValue(s_ctx, arg);
+        JS_FreeValue(s_ctx, res);
+        JS_FreeValue(s_ctx, rej);
+    }
+}
+
+static JSValue js_storage_format(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    return request_system(c, TOS_SYS_FORMAT_CARD);
+}
+
+static JSValue js_storage_formatted(JSContext* c, JSValueConst t, int argc, JSValueConst* argv) {
+    if (!is_launcher()) return JS_ThrowTypeError(c, "only the launcher can do this");
+    const int r = s_card_formatted;
+    s_card_formatted = 0;
+    return JS_NewInt32(c, r);
+}
+
 /* ---- 后台文件操作 / Background file jobs ---- */
 
 // fs.copy(src, dstDir, {onProgress}) → Promise<{name, files, bytes}>：把文件或整个文件夹复制进 dstDir（同名自动改成
@@ -4917,6 +5049,16 @@ static void install_api(void) {
     put_fn(tm, "set", js_time_set, 1);
     put_fn(tm, "setLocal", js_time_set_local, 5);
     JS_SetPropertyStr(s_ctx, os, "time", tm);
+    if (s_card_state) {
+        JSValue sto = JS_NewObject(s_ctx);
+        put_fn(sto, "state", js_storage_state, 0);
+        put_fn(sto, "info", js_storage_info, 0);
+        put_fn(sto, "scan", js_storage_scan, 0);
+        put_fn(sto, "stop", js_storage_stop, 0);
+        put_fn(sto, "format", js_storage_format, 0);
+        put_fn(sto, "formatted", js_storage_formatted, 0);
+        JS_SetPropertyStr(s_ctx, os, "storage", sto);
+    }
     JSValue power = JS_NewObject(s_ctx);
     put_fn(power, "get", js_power_get, 0);
     put_fn(power, "set", js_power_set, 1);
@@ -5248,6 +5390,7 @@ void tos_js_stop(void) {
     // 应用要的“别自动锁屏”跟着它走。/ The app's keep-awake request goes with it.
     s_keep_awake = false;
     if (!s_rt) return;
+    usage_drop();
     // 后台文件操作跟着应用停（复制到一半的删掉）。/ A file job stops with its app (a half copy is removed).
     if (F.on) {
         JS_FreeValue(s_ctx, F.resolve);
@@ -5508,6 +5651,7 @@ void tos_js_tick(void) {
     au_poll();
     if (!s_ctx) return;
     fj_tick();
+    usage_tick();
     frame_tick();
     if (!s_ctx) return;
     const int64_t now = now_ms();

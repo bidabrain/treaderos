@@ -93,7 +93,8 @@ EpdRect tcanvas_op_box(const tos_canvas_t* cv, const tos_canvas_op_t* op) {
     }
     case TOS_OP_TEXT: {
         const int px = op->size > 0 ? op->size : 24;
-        return (EpdRect){op->x, op->y, op->text ? ttf_text_width_px(px, op->text) + 2 : 0, px * 13 / 10 + 2};
+        const int w = op->text ? ttf_text_width_px(px, op->text) : 0;
+        return (EpdRect){op->center ? op->x - w / 2 : op->x, op->y, op->text ? w + 2 : 0, px * 13 / 10 + 2};
     }
     default: return (EpdRect){op->x, op->y, op->w, op->h};
     }
@@ -206,8 +207,8 @@ void tcanvas_draw(const tos_canvas_t* cv, const char* sheet, EpdRect r) {
             // 文字整行在画布里才画（字体层不裁剪）。/ Text is drawn only when the whole line fits in the canvas (the
             // font layer does not clip).
             const EpdRect box = tcanvas_op_box(cv, op);
-            if (op->x < 0 || op->y < 0 || box.x + box.width > r.width || box.y + box.height > r.height) break;
-            tui_text(r.x + op->x, r.y + op->y, px, op->text, EPD_DRAW_ALIGN_LEFT, ink(op->gray), ink(cv->bg), false);
+            if (box.x < 0 || op->y < 0 || box.x + box.width > r.width || box.y + box.height > r.height) break;
+            tui_text(r.x + box.x, r.y + op->y, px, op->text, EPD_DRAW_ALIGN_LEFT, ink(op->gray), ink(op->back), false);
             break;
         }
         default: break;
@@ -229,6 +230,7 @@ static uint32_t op_hash(const tos_canvas_op_t* op) {
     h = mix(h, &op->x, 2 * 4);
     h = mix(h, &op->tile, 4);
     h = mix(h, &op->radius, 1);
+    h = mix(h, &op->center, 2);
     if (op->text) h = mix(h, op->text, strlen(op->text));
     return h;
 }

@@ -97,7 +97,6 @@ static int kbd_top(void) { return H - 60 - S(576); }
 #define ROW_GAP S(12)
 #define FN_GAP S(12)
 #define KB_EDGE 24
-#define KEY_GRAY 0xE0
 #define FIELD_PX S(34)
 #define FIELD_LH S(50)
 
@@ -405,7 +404,10 @@ static void draw_field(void) {
     const int h = shown * FIELD_LH + 2 * pad;
     const EpdRect box = {f.x, f.y, f.width, h < S(96) ? S(96) : h};
     s_field_h = box.height;
-    tui_stroke_round(box, S(22), S(2), 0x44, TUI_WHITE);
+    // 框里保持白底：打字走黑白快刷，灰底会被擦出白印。底边一道深线。/ The box stays white: typing uses the fast
+    // black-and-white refresh, which would leave white marks on a gray fill. A dark line along the bottom.
+    tui_stroke_round(box, S(14), 2, TUI_DIM, TUI_WHITE);
+    tui_fill((EpdRect){box.x + S(14), box.y + box.height - S(3), box.width - 2 * S(14), S(3)}, TUI_FRAME);
     if (!len && K.placeholder[0]) {
         char fitbuf[128];
         tui_text(box.x + pad + S(14), box.y + pad + (FIELD_LH - FIELD_PX) / 2, FIELD_PX,
@@ -437,7 +439,7 @@ static EpdRect strip_rect(void) {
 static void draw_strip(void) {
     const int top = kbd_top();
     tui_fill(strip_rect(), TUI_WHITE);
-    tui_fill((EpdRect){0, top, W, 1}, TUI_LINE);
+    tui_fill((EpdRect){0, top, W, 2}, TUI_FRAME);
     if (composing()) {
         text_b(TUI_MARGIN, COMP_Y, S(30), K.comp, EPD_DRAW_ALIGN_LEFT, true);
         int xs[CANDS], ws[CANDS];
@@ -491,11 +493,11 @@ static void draw_keys(void) {
             const int px = label_px(label, S(28), k->r.width);
             text_b(cx, k->r.y + (k->r.height - px) / 2 - S(2), px, label, EPD_DRAW_ALIGN_CENTER, false);
         } else {
-            tui_fill_round(k->r, S(12), KEY_GRAY);
+            tui_stroke_round(k->r, S(12), 2, TUI_DIM, TUI_WHITE);
             const bool t9 = K.mode == M_T9 && k->id != K_SPACE;
             const int px = label_px(label, k->id == K_SPACE || t9 ? S(30) : S(36), k->r.width);
             tui_bold(t9);
-            tui_text(cx, k->r.y + (k->r.height - px) / 2 - S(2), px, label, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, KEY_GRAY,
+            tui_text(cx, k->r.y + (k->r.height - px) / 2 - S(2), px, label, EPD_DRAW_ALIGN_CENTER, TUI_BLACK, TUI_WHITE,
                      false);
             tui_bold(false);
         }
@@ -506,7 +508,8 @@ void tkbd_draw(void) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
     tui_draw_status();
     const EpdRect back = tui_back_rect();
-    tui_chevron(back.x + S(24), back.y + back.height / 2, S(36), -1, S(4), TUI_BLACK);
+    tui_chevron(back.x + S(26), back.y + back.height / 2, S(28), -1, S(3), TUI_BLACK);
+    tui_fill((EpdRect){TUI_MARGIN, S(112), W - 2 * TUI_MARGIN, 1}, TUI_LINE);
     char buf[128];
     const int x = back.x + back.width + S(4);
     tui_bold(true);

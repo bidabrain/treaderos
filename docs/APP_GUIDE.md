@@ -148,7 +148,7 @@ check fails without it); `author` is optional. Icons show as on the device: buil
 
 ### 2.3 内置图标名
 
-`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格）；设置类分组用的 `server`（服务器）、`display`（显示器）、`lock`（锁）、`info`（信息）、`clock`（时钟）（固件 0.0.15 起），地图、路线用的 `globe`（地球，固件 0.0.28 起），也可以用上面任意一个。图标是单色 Material 风格的浅灰圆角方块加黑色扁平图形（`x`、`xhs`、`weread` 是黑底白图形，固件 0.0.17 起；以前是圆形深灰图块）；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
+`book`、`comic`、`scroll`、`picture`、`wifi`、`gear`、`apps`、`check`、`plus`、`bubble`、`heart`、`x`、`tomato`、`quote`、`download`、`app`、`folder`，以及照官方图标做的 `weread`、`weibo`、`xhs`。底栏按钮常用的动作图形：`search`（搜索）、`refresh`（刷新、检查更新）、`trash`（删除）、`store`（书城、发现）、`list`（列表）、`grid`（封面网格）；设置类分组用的 `server`（服务器）、`display`（显示器）、`lock`（锁）、`info`（信息）、`clock`（时钟）（固件 0.0.15 起），地图、路线用的 `globe`（地球，固件 0.0.28 起），`weather`（天气）、`todo`（圆圈里打勾）、`sliders`（滑杆，调整、排版）（固件 0.1.8 起，老固件画成通用图形），也可以用上面任意一个。固件 0.1.8 起图标是黑色线条图形，没有底色块（`x`、`xhs`、`weread` 是黑底白图形）；以前是浅灰圆角方块加扁平图形；想要自己的图标，放一张正方形 PNG / JPEG 到 `assets/` 并在 `icon` 里写路径。
 
 ### 2.4 最小的 app.js（官方样板）
 
@@ -291,10 +291,10 @@ ui.page();   // → {page, pages, at: {block, offset}}：at 是这一页最上�
 | --- | --- | --- |
 | `section` | `text` | 灰色小标题 |
 | `text` | `text`、`style` | 正文段落，自动折行、跨页。`style: "heading"`（固件 0.0.36 起）当章名、小节名：粗体、正文的 1.3 倍、跟着正文字号和页面的 `text.size` 走，不会单独落在页底；老固件当普通正文画。文字里的 `\n` 换行，`\n\n` 空一行。**一个页面最多 32 块 `text`（0.0.36 以前是 16 块），多了的不画**：长正文（文章、帖子、笔记）按几千字合成一块、段落之间用 `\n\n`，不要一段一块 |
-| `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边黑色图形（照官方配色的图标画成它的小图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
+| `row` | `text`、`sub`、`value`、`chevron`、`check`、`icon`、`pill`、`onTap` | 列表行：标题、下面一行小字、右边的值、右箭头、勾选框（`check: true/false`）。写了 `icon`（内置图形名，见 2.3）就画成设置页那种大行：左边线条图形（照官方配色的图标画成它的小图块），名字加粗，下面灰字；`pill` 是右边的小胶囊按钮文字（如“卸载”），点整行触发 `onTap` |
 | `button` | `text`、`primary`、`disabled`、`onTap` | 按钮，`primary` 是实心 |
 | `toggle` | `text`、`value`、`onChange(v)` | 开关行 |
-| `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择：按文字宽度从左排（选中的黑底，其余白底细框，固件 0.0.17 起；以前一行放得下时等分一行）；放不下（比如几十个分类）就排成两行，第二行最后一格是“更多 ›”，点了换下一批（系统自己换、不调 `onChange`，下面的内容不动），最多 64 个；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |
+| `tabs` | `items`、`value`、`onChange(i)` | 胶囊选择：按文字宽度从左排（浅灰底，选中的白底深框，固件 0.1.8 起；以前选中的是黑底）；放不下（比如几十个分类）就排成两行，第二行最后一格是“更多 ›”，点了换下一批（系统自己换、不调 `onChange`，下面的内容不动），最多 64 个；`value: -1` 时没有选中项，当一排可点的标签用（比如书城分类） |
 | `progress` | `text`、`value` | 进度条（0～100） |
 | `input` | `text`、`value`、`placeholder`、`chinese`、`onSubmit(v)` | 点了打开系统键盘（含拼音）；`chinese: false` 只开英文键盘（网址、密码） |
 | `grid` | `cells: [{text, badge, image, onTap}]` | 三列封面网格；`image` 是卡上图片路径（见 3.6，JPEG / PNG 或 `fs.makeCover` 做的 `.cov`），没有就画文字封面；缩略图系统缓存最近 12 张 |
@@ -349,7 +349,7 @@ ui.render({
 | 填充 | `{rect: [x, y, w, h], gray, radius}` | `gray` 0～15；`radius` 圆角半径（像素，可不写；固件 0.0.35 起，老固件画直角） |
 | 边框 | `{rect: [x, y, w, h], stroke, width, radius}` | `stroke` 是边框灰度，`width` 粗细（像素），`radius` 同上 |
 | 图案 | `{rect: [x, y, w, h], pattern, gray}` | `pattern: "dots"` 抖点、`"lines"` 斜线；墨水屏上比浅灰更容易看出“可移动范围”这类高亮 |
-| 文字 | `{text, px, py, size, gray}` | 系统字体，`size` 12～96 像素；整行在画布里才画 |
+| 文字 | `{text, px, py, size, gray, align, back}` | 系统字体，`size` 12～96 像素；整行在画布里才画。固件 0.1.8 起：`align: "center"` 时 `px` 是文字中点；`back` 是文字底下的灰度（默认同 `bg`），写在灰块上时填那块的灰度，字边才干净。老固件不认这两个，照左对齐画 |
 
 要点：
 

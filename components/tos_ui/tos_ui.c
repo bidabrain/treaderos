@@ -47,9 +47,13 @@ static uint8_t s_ink_sub = 0x33;
 #define INK_SUB s_ink_sub
 #define INK_LINE 0xAA
 #define INK_LIGHT 0xDD
-// 分段选择的轨道：比 INK_LIGHT 再浅一点，黑字在上面也清楚。/ The segmented track: a shade lighter than INK_LIGHT so
-// black text on it stays clear.
-#define SEG_TRACK 0xEE
+// 浅灰面（B 版界面）：分段轨道、普通按钮、输入框、文字封面、头像的底；比 INK_LIGHT 再浅一点，黑字在上面也清楚。
+// The pale surface (UI version B) under segmented tracks, plain buttons, inputs, text covers and avatars: a shade
+// lighter than INK_LIGHT so black text on it stays clear.
+#define INK_PALE 0xEE
+#define INK_FRAME 0x11      // 选中项的深框 / The dark frame around a selection
+#define BTN_RAD S(12)       // 按钮、输入框的圆角 / Corners of buttons and inputs
+#define INK_ROW 0xCC        // 列表行之间的线，比分组线浅 / Lines between list rows, lighter than group lines
 #define INK_WHITE 0xFF
 
 // 左右页边距和细线不随显示大小放大（同 Treader 规则）。/ Side margins and hairlines do not scale (Treader rule).
@@ -560,13 +564,44 @@ static box_t* place(cursor_t* c, const tos_node_t* n, box_role_t role, EpdRect r
     return b;
 }
 
+// 说明小字：一行放不下就折成两行（再长才用省略号），行也跟着加高。宽度让出右边的值、箭头、小胶囊和开关。
+// Small notes wrap onto a second line when one is not enough (an ellipsis only past that) and the row grows with them.
+// Their width leaves out the value, chevron, capsule and switch on the right.
+static int note_px(const tos_node_t* n) {
+    // 设置行的说明更大一号；显示大小调大时收一点，常见的一句仍放得下一行。/ Settings rows take a larger note, a little less so
+    // at the larger display sizes, where a usual phrase still fits one line.
+    return S(n->kind == TOS_ROW && n->meta ? (s_scale > 100 ? 28 : 31) : 27);
+}
+static int note_lh(void) { return S(36); }
+static int note_x(const tos_node_t* n) {
+    return n->kind != TOS_ROW ? 0 : n->meta ? S(94) : n->flags & TOS_F_CHECK ? S(56) : 0;
+}
+static int note_right(const tos_node_t* n, int w) {
+    if (n->kind == TOS_TOGGLE) return w;
+    if (n->flags & TOS_F_CHEVRON) w -= n->meta && !n->value && !n->foot ? S(24) : S(36);
+    if (n->meta && n->foot) w -= ttf_text_width_px(S(24), n->foot) + S(60);
+    if (n->value) {
+        const int avail = w - note_x(n), lw = n->text ? ttf_text_width_px(S(n->meta ? 37 : 32), n->text) : 0;
+        int vmax = avail - lw - S(20), vw = ttf_text_width_px(S(26), n->value);
+        if (vmax < avail / 3) vmax = avail / 3;
+        w -= (vw < vmax ? vw : vmax) + S(20);
+    }
+    return w;
+}
+static int note_lines(const tos_node_t* n, int w) {
+    if (!n->sub || !n->sub[0]) return 0;
+    return ttf_text_width_px(note_px(n), n->sub) > note_right(n, w) - note_x(n) ? 2 : 1;
+}
+
 static int block_h(const tos_node_t* n) {
+    const int more = (n->kind == TOS_ROW || n->kind == TOS_TOGGLE) &&
+                     note_lines(n, content_w() - (n->kind == TOS_TOGGLE ? S(120) : 0)) > 1 ? note_lh() : 0;
     switch (n->kind) {
     case TOS_SECTION: return S(60);
     case TOS_TABS: return S(72);
-    case TOS_ROW: return n->meta ? S(136) : n->sub ? S(104) : S(80);
+    case TOS_ROW: return (n->meta ? S(136) : n->sub ? S(104) : S(80)) + more;
     case TOS_BUTTON: return S(80);
-    case TOS_TOGGLE: return n->sub ? S(104) : S(88);
+    case TOS_TOGGLE: return (n->sub ? S(104) : S(88)) + more;
     case TOS_PROGRESS: return S(84);
     case TOS_INPUT: return S(84);
     case TOS_QR: return S(n->num > 0 ? n->num : 320) + S(24);
@@ -1299,11 +1334,35 @@ static const lines_t* text_lines(const frame_t* f, const tos_node_t* n) {
     return NULL;
 }
 
+// 画说明小字，最多两行；格子不够高（并排的几块里）就一行。/ Draw the small note, two lines at most, or one when the
+// box is too short for two (inside a stack).
+static void draw_note(const tos_node_t* n, int x, int y, int w, int bottom, uint8_t ink) {
+    char buf[512];
+    const int px = note_px(n);
+    if (ttf_text_width_px(px, n->sub) <= w || y + 2 * note_lh() > bottom) {
+        text_at(x, y, px, fit(n->sub, px, w, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, ink, INK_WHITE, false);
+        return;
+    }
+    lines_t L = wrap(n, n->sub, px, w);
+    for (int i = 0; i < 2 && i < L.n; i++) {
+        char line[512];
+        const bool rest = i == 1 && L.n > 2;
+        int len = (rest ? (int)strlen(n->sub) : L.ends[i]) - L.starts[i];
+        if (len >= (int)sizeof(line)) len = sizeof(line) - 1;
+        memcpy(line, n->sub + L.starts[i], len);
+        line[len] = 0;
+        text_at(x, y + i * note_lh(), px, rest ? fit(line, px, w, buf, sizeof(buf)) : line, EPD_DRAW_ALIGN_LEFT, ink,
+                INK_WHITE, false);
+    }
+    heap_caps_free(L.starts);
+    heap_caps_free(L.ends);
+}
+
 // 行右边的值：让着名字，最多占名字剩下的地方（至少三分之一），放不下用省略号截短；返回名字能用到的右边界。
 // The value on a row's right: it yields to the name, taking at most what the name leaves (a third at least) and
 // shortened with an ellipsis when it won't fit; returns the right edge left for the name.
 static int draw_row_value(const tos_node_t* n, int x, int right, EpdRect r) {
-    const int avail = right - x, lw = n->text ? ttf_text_width_px(S(32), n->text) : 0;
+    const int avail = right - x, lw = n->text ? ttf_text_width_px(S(n->meta ? 37 : 32), n->text) : 0;
     int vmax = avail - lw - S(20);
     if (vmax < avail / 3) vmax = avail / 3;
     char buf[256];
@@ -1312,30 +1371,29 @@ static int draw_row_value(const tos_node_t* n, int x, int right, EpdRect r) {
     return right - ttf_text_width_px(S(26), v) - S(20);
 }
 
-// 照 Treader 设置页的一行：左边浅灰圆底图标，粗体名字，下面灰字摘要，右边灰色“›”、值或小胶囊。
-// A row as on Treader's settings: a leading icon on a light gray circle, the bold name, a gray summary below, and a
-// gray chevron, value or small capsule on the right.
+// 设置页的一行：左边线条图标，粗体名字，下面摘要，右边灰色“›”、值或小胶囊；分隔线从文字起，避开图标。
+// A settings row: a line icon, the bold name, a summary below, and a gray chevron, value or small capsule on the
+// right; the divider starts at the text, clear of the icon.
 static void draw_icon_row(const box_t* b) {
     const tos_node_t* n = b->node;
     const EpdRect r = b->r;
     const bool dis = n->flags & TOS_F_DISABLED;
     const int d = S(76);
-    ticon_badge(r.x, r.y + (r.height - d) / 2, d, n->meta);
-    const int x = r.x + S(104);
+    ticon_badge(r.x - S(6), r.y + (r.height - d) / 2, d, n->meta);
+    const int x = r.x + S(94);
     int right = r.x + r.width;
     char buf[256];
     if (n->flags & TOS_F_CHEVRON) {
-        chevron(right - S(8), r.y + r.height / 2, S(24), 1, S(3), INK_GRAY);
-        right -= S(40);
+        chevron(right - S(8), r.y + r.height / 2, S(22), 1, S(3), 0x55);
+        right -= n->value || n->foot ? S(36) : S(24);
     }
     if (n->foot) {
-        // 小胶囊：深灰细框、粗体黑字（照 Treader 设置页的“移出”“显示”）。/ Small capsule: thin dark outline and bold
-        // black text (like "移出" and "显示" on Treader's settings).
+        // 小按钮：浅灰底小圆角、粗体黑字。/ Small button: a pale fill with small corners and bold black text.
         const int ph = S(52), pw = ttf_text_width_px(S(24), n->foot) + S(40);
         const EpdRect pill = {right - pw, r.y + (r.height - ph) / 2, pw, ph};
-        fill_round(pill, ph / 2, INK_LIGHT);
+        fill_round(pill, S(12), INK_PALE);
         bold(true);
-        text_at(pill.x + pw / 2, pill.y + (ph - S(26)) / 2, S(24), n->foot, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT,
+        text_at(pill.x + pw / 2, pill.y + (ph - S(26)) / 2, S(24), n->foot, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_PALE,
                 false);
         bold(false);
         right -= pw + S(20);
@@ -1343,13 +1401,11 @@ static void draw_icon_row(const box_t* b) {
     if (n->value) right = draw_row_value(n, x, right, r);
     const int tw = right - x;
     bold(true);
-    text_at(x, r.y + (n->sub ? S(26) : (r.height - S(36)) / 2), S(32), fit(n->text, S(32), tw, buf, sizeof(buf)),
+    text_at(x, r.y + (n->sub ? S(25) : (r.height - S(41)) / 2), S(37), fit(n->text, S(37), tw, buf, sizeof(buf)),
             EPD_DRAW_ALIGN_LEFT, dis ? INK_GRAY : INK_BLACK, INK_WHITE, false);
     bold(false);
-    if (n->sub)
-        text_at(x, r.y + S(80), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB, INK_WHITE,
-                false);
-    hline(r.x, r.y + r.height - HAIRLINE, r.width, INK_LINE);
+    if (n->sub) draw_note(n, x, r.y + S(75), tw, r.y + r.height, INK_SUB);
+    hline(x, r.y + r.height - HAIRLINE, r.x + r.width - x, INK_ROW);
 }
 
 static void draw_row(const box_t* b) {
@@ -1376,7 +1432,7 @@ static void draw_row(const box_t* b) {
     }
     int right = r.x + r.width;
     if (n->flags & TOS_F_CHEVRON) {
-        chevron(right - S(8), r.y + r.height / 2, S(24), 1, S(3), INK_GRAY);
+        chevron(right - S(8), r.y + r.height / 2, S(22), 1, S(3), 0x55);
         right -= S(36);
     }
     char buf[256];
@@ -1386,19 +1442,17 @@ static void draw_row(const box_t* b) {
     if (n->sub) {
         text_at(x, r.y + S(16), S(32), fit(n->text, S(32), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, ink, INK_WHITE,
                 false);
-        text_at(x, r.y + S(60), S(24), fit(n->sub, S(24), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, INK_SUB,
-                INK_WHITE, false);
+        draw_note(n, x, r.y + S(57), tw, r.y + r.height, INK_SUB);
     } else {
         text_at(x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), tw, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
                 ink, INK_WHITE, false);
     }
-    hline(r.x, r.y + r.height - HAIRLINE, r.width, INK_LINE);
+    hline(r.x, r.y + r.height - HAIRLINE, r.width, INK_ROW);
 }
 
-// 头像：浅灰圆里写名字的第一个字（照 Treader）。/ Avatar: the name's first character on a light gray circle (as
-// Treader).
+// 头像：浅灰圆角方块里写名字的第一个字。/ Avatar: the name's first character on a pale rounded square.
 static void draw_avatar(int x, int y, int d, const char* name) {
-    fill_round((EpdRect){x, y, d, d}, d / 2, INK_LIGHT);
+    fill_round((EpdRect){x, y, d, d}, S(14), INK_PALE);
     char first[8] = "·";
     if (name && name[0]) {
         const int l = utf8_len((unsigned char)name[0]);
@@ -1409,7 +1463,7 @@ static void draw_avatar(int x, int y, int d, const char* name) {
     }
     const int px = d * 28 / 60;
     bold(true);
-    text_at(x + d / 2, y + (d - px) / 2 - S(2), px, first, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT, false);
+    text_at(x + d / 2, y + (d - px) / 2 - S(2), px, first, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_PALE, false);
     bold(false);
 }
 
@@ -1522,31 +1576,20 @@ static void draw_box(const frame_t* f, const box_t* b) {
     case BX_TAB: {
         const bool on = b->index >= 0 && n->num == b->index;
         const char* label = b->index == CHIP_MORE ? T("更多 ›") : b->index >= 0 && b->index < n->item_n ? n->items[b->index] : "";
-        // 选中的实心黑，其余白底黑细框、黑字：浅灰底上的小字在屏上看不清（真机试过），只用黑白也能 DU 快刷。
-        // The selection is solid black, the rest white with a thin black outline and black text: small type on light
-        // gray was hard to read on the panel (tried on the device), and black and white alone allows a DU refresh.
-        const int rad = r.height / 2;
+        // 灰底上的字一律用纯黑：以前真机上试过，浅灰底上的灰小字看不清。/ Text on the pale fill is always solid black:
+        // gray small type on light gray was hard to read on the panel.
         if (b->line0 >= 0) {
-            // Material 3 分段按钮：整条灰细框，段间竖线隔开；选中的段浅灰底、前面一个对勾、字加粗。每段只画自己那截
-            // （两头的段带半圆）。/ A Material 3 segmented button: one thin gray outline with vertical dividers; the
-            // selected segment has a light gray fill, a leading check and bold text. Each segment draws only its own
-            // piece (the end ones with a half circle).
-            const int t = S(2);
-            const uint8_t bg = on ? INK_LIGHT : INK_WHITE;
-            EpdRect body = r;
-            if (b->line0 & 1) {
-                stroke_round((EpdRect){r.x, r.y, 2 * rad, r.height}, rad, t, INK_GRAY, bg);
-                body.x += rad;
-                body.width -= rad;
-            }
-            if (b->line0 & 2) {
-                stroke_round((EpdRect){r.x + r.width - 2 * rad, r.y, 2 * rad, r.height}, rad, t, INK_GRAY, bg);
-                body.width -= rad;
-            }
-            fill(body, bg);
-            fill((EpdRect){body.x, r.y, body.width, t}, INK_GRAY);
-            fill((EpdRect){body.x, r.y + r.height - t, body.width, t}, INK_GRAY);
-            if (!(b->line0 & 1)) fill((EpdRect){r.x, r.y, t, r.height}, INK_GRAY);
+            // 分段选择（B 版）：整条浅灰轨道，选中的段是轨道里的白底深框小圆角，前面一个对勾、字加粗。每段只画自己
+            // 那截轨道（两头的段带圆角）。/ A segmented control (version B): one pale track, the selection a white
+            // rounded box with a dark frame inside it, with a leading check and bold text. Each segment draws only its
+            // own piece of the track (the end ones with the corners).
+            const uint8_t bg = on ? INK_WHITE : INK_PALE;
+            fill_round(r, S(14), INK_PALE);
+            if (!(b->line0 & 1)) fill((EpdRect){r.x, r.y, S(14), r.height}, INK_PALE);
+            if (!(b->line0 & 2)) fill((EpdRect){r.x + r.width - S(14), r.y, S(14), r.height}, INK_PALE);
+            if (on)
+                stroke_round((EpdRect){r.x + S(2), r.y + S(2), r.width - S(4), r.height - S(4)}, S(12), S(2), INK_FRAME,
+                             INK_WHITE);
             const int px = S(28), ck = S(26), gap = S(8);
             const char* text = fit(label, px, r.width - S(24) - (on ? ck + gap : 0), buf, sizeof(buf));
             if (on) bold(true);
@@ -1558,15 +1601,14 @@ static void draw_box(const frame_t* f, const box_t* b) {
             if (on) bold(false);
             return;
         }
-        // Material 3 筛选标签：小圆角、灰细框；选中的浅灰底、不要框、字加粗。/ A Material 3 filter chip: small corners
-        // and a thin gray outline; the selected one has a light gray fill, no outline and bold text.
-        const int crad = S(16);
-        if (on) fill_round(r, crad, INK_LIGHT);
-        else stroke_round(r, crad, S(2), INK_GRAY, INK_WHITE);
+        // 分类标签：浅灰底小圆角；选中的白底深框、字加粗。/ A chip: a pale fill with small corners; the selected one is
+        // white with a dark frame and bold text.
+        if (on) stroke_round(r, S(14), S(2), INK_FRAME, INK_WHITE);
+        else fill_round(r, S(14), INK_PALE);
         if (on) bold(true);
         text_at(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28),
                 fit(label, S(28), r.width - S(24), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, INK_BLACK,
-                on ? INK_LIGHT : INK_WHITE, false);
+                on ? INK_WHITE : INK_PALE, false);
         if (on) bold(false);
         return;
     }
@@ -1575,6 +1617,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
         // a bold title and a few lines of message.
         fill_round((EpdRect){r.x - S(4), r.y - S(4), r.width + S(8), r.height + S(8)}, S(26), INK_WHITE);
         stroke_round(r, S(22), S(3), INK_BLACK, INK_WHITE);
+        fill_round((EpdRect){r.x + (r.width - S(56)) / 2, r.y + S(13), S(56), S(4)}, S(2), 0x99);
         int y = r.y + dialog_pad();
         if (n->text) {
             bold(true);
@@ -1624,13 +1667,13 @@ static void draw_box(const frame_t* f, const box_t* b) {
             fill_round(badge, S(16), INK_BLACK);
             text_at(badge.x + bw / 2, badge.y + S(5), S(20), n->sub, EPD_DRAW_ALIGN_CENTER, INK_WHITE, INK_BLACK, true);
         }
-        const char* name = fit(n->text, S(24), r.width - S(8), buf, sizeof(buf));
+        const char* name = fit(n->text, S(26), r.width - S(8), buf, sizeof(buf));
         // 铺了背景：名字垫一块白底胶囊。/ Over the background: the name sits on a white pill.
         if (s_backdrop && name && name[0]) {
-            const int nw = ttf_text_width_px(S(24), name) + S(20);
+            const int nw = ttf_text_width_px(S(26), name) + S(20);
             fill_round((EpdRect){r.x + (r.width - nw) / 2, r.y + d + S(5), nw, S(36)}, S(18), INK_WHITE);
         }
-        text_at(r.x + r.width / 2, r.y + d + S(10), S(24), name, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE, false);
+        text_at(r.x + r.width / 2, r.y + d + S(9), S(26), name, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE, false);
         return;
     }
     case BX_DOCK: {
@@ -1638,7 +1681,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
         // of the bar went to the page keys); a button without a pictogram shows its name instead.
         const uint8_t ink = (n->flags & TOS_F_DISABLED) ? INK_GRAY : INK_BLACK;   // 变灰不能点 / Grayed out
         if (n->value && ticon_known(n->value)) {
-            ticon_glyph(r.x + r.width / 2, r.y + r.height / 2, S(50), n->value, ink);
+            ticon_glyph(r.x + r.width / 2, r.y + r.height / 2, S(42), n->value, ink);
         } else {
             // 小字保留边缘覆盖，底栏本来就按灰阶更新。/ Preserve small-stroke coverage; dock updates use grayscale.
             text_at(r.x + r.width / 2, r.y + (r.height - S(24)) / 2 - S(2), S(24),
@@ -1649,12 +1692,12 @@ static void draw_box(const frame_t* f, const box_t* b) {
     case BX_CELL: {
         const int img_h = r.height - grid_text_h();
         const EpdRect img = {r.x, r.y, r.width, img_h};
-        fill_round(img, S(14), INK_LIGHT);
+        fill_round(img, S(14), INK_PALE);
         if (!n->value || !ticon_thumb(img, n->value)) {
             // 没有封面：画一个文字封面（细框、书名折几行居中，照 Treader）。/ No cover: a text cover (a thin frame and
             // the title wrapped and centred, after Treader).
             stroke_round((EpdRect){img.x + S(10), img.y + S(10), img.width - S(20), img.height - S(20)}, S(6), S(2),
-                         INK_GRAY, INK_LIGHT);
+                         INK_GRAY, INK_PALE);
             if (n->text) {
                 const int px = S(30), maxw = img.width - S(48);
                 char line[96];
@@ -1683,7 +1726,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
                     }
                     memcpy(line, p, best);
                     line[best] = 0;
-                    text_at(img.x + img.width / 2, y, px, line, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_LIGHT, false);
+                    text_at(img.x + img.width / 2, y, px, line, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_PALE, false);
                     y += px * 3 / 2;
                     p += best;
                     while (*p == ' ') p++;
@@ -1718,8 +1761,7 @@ static void draw_box(const frame_t* f, const box_t* b) {
         if (n->sub) {
             text_at(r.x, r.y + S(16), S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
                     locked ? INK_GRAY : INK_BLACK, INK_WHITE, false);
-            text_at(r.x, r.y + S(60), S(24), fit(n->sub, S(24), r.width, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
-                    locked ? INK_GRAY : INK_SUB, INK_WHITE, false);
+            draw_note(n, r.x, r.y + S(57), r.width, r.y + r.height, locked ? INK_GRAY : INK_SUB);
         } else {
             text_at(r.x, r.y + (r.height - S(34)) / 2, S(32), fit(n->text, S(32), r.width, buf, sizeof(buf)),
                     EPD_DRAW_ALIGN_LEFT, locked ? INK_GRAY : INK_BLACK, INK_WHITE, false);
@@ -1727,15 +1769,14 @@ static void draw_box(const frame_t* f, const box_t* b) {
         return;
     }
     case TOS_BUTTON: {
-        // Material 3 按钮：主按钮实心黑（filled），其余浅灰底（tonal），都不要框；变灰的是更浅的底、灰字。
-        // Material 3 buttons: the primary solid black (filled), the rest light gray (tonal), no outlines; disabled
-        // ones get a paler fill and gray text.
+        // 按钮：小圆角；主按钮实心黑，其余浅灰底；不能点的白底灰框灰字。/ Buttons with small corners: the primary solid
+        // black, the rest pale; disabled ones white with a gray outline and gray text.
         const EpdRect in = {r.x, r.y + S(6), r.width, r.height - S(12)};
         const bool primary = n->flags & TOS_F_PRIMARY, dis = n->flags & TOS_F_DISABLED;
-        const int rad = in.height / 2;
-        const uint8_t bg = dis ? SEG_TRACK : primary ? INK_BLACK : INK_LIGHT;
+        const uint8_t bg = dis ? INK_WHITE : primary ? INK_BLACK : INK_PALE;
         const uint8_t fg = dis ? INK_GRAY : primary ? INK_WHITE : INK_BLACK;
-        fill_round(in, rad, bg);
+        if (dis) stroke_round(in, BTN_RAD, S(2), 0xBB, bg);
+        else fill_round(in, BTN_RAD, bg);
         bold(true);
         text_at(in.x + in.width / 2, in.y + (in.height - S(32)) / 2, S(30),
                 fit(n->text, S(30), in.width - S(32), buf, sizeof(buf)), EPD_DRAW_ALIGN_CENTER, fg, bg, false);
@@ -1774,11 +1815,13 @@ static void draw_box(const frame_t* f, const box_t* b) {
     }
     case TOS_INPUT: {
         const EpdRect in = {r.x, r.y + S(6), r.width, r.height - S(12)};
-        stroke_round(in, S(22), S(2), INK_DARK, INK_WHITE);
+        // 浅灰底、底边一道深线。/ A pale fill with a dark line along the bottom.
+        fill_round(in, BTN_RAD, INK_PALE);
+        fill((EpdRect){in.x + BTN_RAD, in.y + in.height - S(2), in.width - 2 * BTN_RAD, S(2)}, INK_DARK);
         const bool has = n->value && n->value[0];
         text_at(in.x + S(24), in.y + (in.height - S(32)) / 2, S(30),
                 fit(has ? n->value : n->sub, S(30), in.width - S(48), buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
-                has ? INK_BLACK : INK_GRAY, INK_WHITE, false);
+                has ? INK_BLACK : 0x55, INK_PALE, false);
         return;
     }
     case TOS_DIVIDER: fill((EpdRect){r.x, r.y + r.height / 2, r.width, 2}, INK_LINE); return;
@@ -1838,7 +1881,7 @@ static void draw_header(const tos_node_t* page) {
     char buf[256];
     int x = MARGIN;
     if (page->flags & TOS_F_BACK) {
-        chevron(s_back_r.x + S(24), s_back_r.y + s_back_r.height / 2, S(36), -1, S(4), INK_BLACK);
+        chevron(s_back_r.x + S(26), s_back_r.y + s_back_r.height / 2, S(28), -1, S(3), INK_BLACK);
         x = s_back_r.x + s_back_r.width + S(4);
     }
     const int title_right = s_act_count ? s_act_r[s_act_count - 1].x - S(16) : s_w - MARGIN;
@@ -1849,6 +1892,9 @@ static void draw_header(const tos_node_t* page) {
         fill_round((EpdRect){x - S(18), S(34), ttf_text_width_px(S(46), title) + S(36), S(70)}, S(35), INK_WHITE);
     text_at(x, S(44), S(46), title, EPD_DRAW_ALIGN_LEFT, INK_BLACK, INK_WHITE, false);
     bold(false);
+    // 标题下一道细线，和正文分开；铺了背景的桌面不画。/ A hairline under the title sets the content apart; not drawn over
+    // the desktop background.
+    if (!s_bare && !s_backdrop) hline(MARGIN, S(112), content_w(), INK_LINE);
     for (int i = 0; i < s_act_count; i++) {
         const EpdRect r = s_act_r[i];
         // 变灰的按钮（disabled）用浅灰画，点了没反应。/ A disabled button is drawn light gray and ignores taps.
@@ -1857,7 +1903,7 @@ static void draw_header(const tos_node_t* page) {
             ticon_glyph(r.x + r.width / 2, r.y + r.height / 2, S(44), s_act_n[i]->value, ink);
             continue;
         }
-        stroke_round(r, r.height / 2, S(2), ink, INK_WHITE);
+        stroke_round(r, BTN_RAD, S(2), ink, INK_WHITE);
         text_at(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), s_act_n[i]->text, EPD_DRAW_ALIGN_CENTER,
                 ink, INK_WHITE, ink == INK_BLACK);
     }
@@ -2076,10 +2122,39 @@ const char* tui_fit(const char* s, int px, int max_w, char* out, size_t cap) {
     if (r != out) snprintf(out, cap, "%s", r);
     return out;
 }
+int tui_shrink(const char* s, int px, int min, int max_w) {
+    while (px > min && ttf_text_width_px(px, s) > max_w) px--;
+    return px;
+}
 void tui_bold(bool on) { bold(on); }
 void tui_chevron(int cx, int cy, int size, int dir, int t, uint8_t c) { chevron(cx, cy, size, dir, t, c); }
 void tui_draw_status(void) { draw_status(); }
 EpdRect tui_back_rect(void) { return (EpdRect){MARGIN - S(8), S(40), S(64), S(64)}; }
+
+/* ---- 整屏画面和锁屏上的字 / Full-screen faces and lock-screen text ---- */
+
+// 坐标用真实像素，不跟显示大小：这些画面从来都是一样大。/ In real pixels, not following the display size: these faces have
+// always been one size.
+void tos_ui_draw_face(const char* title, const char* sub) {
+    fill((EpdRect){0, 0, s_w, s_h}, INK_WHITE);
+    text_at(s_w / 2, s_h / 2 - 72, tui_shrink(title, 56, 30, s_w - 2 * MARGIN), title, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE,
+            false);
+    const int px = tui_shrink(sub, 30, 18, s_w - 2 * MARGIN - 56), w = ttf_text_width_px(px, sub) + 56;
+    const EpdRect r = {(s_w - w) / 2, s_h / 2 + 24, w, 56};
+    fill_round(r, 14, INK_PALE);
+    text_at(s_w / 2, r.y + (r.height - px) / 2 - 2, px, sub, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_PALE, false);
+}
+
+void tos_ui_draw_lock_text(int y_top, int px, const char* text, bool boxed) {
+    ttf_set_weight(ttf_base_weight() >= 600 ? 800 : 750);
+    px = tui_shrink(text, px, 18, s_w - 2 * MARGIN - 64);
+    if (boxed) {
+        const int w = ttf_text_width_px(px, text) + 64, h = px + 40;
+        fill_round((EpdRect){(s_w - w) / 2, y_top - 20, w, h}, 16, INK_WHITE);
+    }
+    text_at(s_w / 2, y_top, px, text, EPD_DRAW_ALIGN_CENTER, INK_BLACK, INK_WHITE, false);
+    ttf_set_weight(ttf_base_weight());
+}
 
 /* ---- 差异 / Diff ---- */
 
@@ -2645,7 +2720,7 @@ static bool frame_mark_on(EpdRect r, int mode) {
 }
 
 // 按下的那块和它的圆角：行整行（让开分隔线）、按钮是胶囊、底栏在胶囊里面，其余圆角方块。/ The pressed shape and
-// its corners: a whole row (clear of the divider), a pill for buttons, inside the capsule on the dock, a rounded
+// its corners: a whole row (clear of the divider), the small corners of buttons, inside the capsule on the dock, a rounded
 // box otherwise.
 static EpdRect dots_shape(EpdRect t, int* rad, bool* dark) {
     *rad = S(16);
@@ -2659,7 +2734,7 @@ static EpdRect dots_shape(EpdRect t, int* rad, bool* dark) {
     if (n->kind == TOS_ROW) return (EpdRect){t.x, t.y + S(3), t.width, t.height - S(6)};
     if (n->kind == TOS_BUTTON) {
         const EpdRect in = {t.x, t.y + S(6), t.width, t.height - S(12)};
-        *rad = in.height / 2;
+        *rad = BTN_RAD;
         *dark = (n->flags & TOS_F_PRIMARY) && !(n->flags & TOS_F_DISABLED);
         return in;
     }
@@ -2835,7 +2910,10 @@ tos_present_t tos_ui_xfer_show(const tos_xfer_view_t* v) {
     s_pressed_kind = 0;
     switch (txfer_show(v)) {
     case TXFER_ALL: return full(TOS_REFRESH_GL16);
+    // 正在收文件时状态区只有黑白，快刷；停着时是浅灰底，用灰度刷。/ While receiving, the status area is black and white
+    // for a fast refresh; at rest it has a pale fill and needs a gray one.
     case TXFER_STATUS: return (tos_present_t){.mode = TOS_REFRESH_DU, .area = txfer_status_rect()};
+    case TXFER_STATUS_GRAY: return (tos_present_t){.mode = TOS_REFRESH_GL16, .area = txfer_status_rect()};
     default: return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     }
 }
@@ -3233,7 +3311,7 @@ tos_present_t tos_ui_note(const char* text) {
     if (!s_fb || !text) return (tos_present_t){.mode = TOS_REFRESH_NONE, .area = {0}};
     const int px = S(28), w = ttf_text_width_px(px, text) + S(64), h = S(68);
     const EpdRect r = {(s_w - w) / 2, s_h - S(260), w, h};
-    fill_round(r, h / 2, INK_BLACK);
+    fill_round(r, S(16), INK_BLACK);
     text_at(s_w / 2, r.y + (h - px) / 2 - S(2), px, text, EPD_DRAW_ALIGN_CENTER, INK_WHITE, INK_BLACK, true);
     return (tos_present_t){.mode = TOS_REFRESH_DU, .area = r};
 }

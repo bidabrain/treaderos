@@ -252,15 +252,16 @@ static struct {
     int action;            // 退出时：-1 上一话 1 下一话 0 普通返回 / On exit: -1 previous, 1 next, 0 plain back
     char save_dir[400];    // 存图目录，空就不显示“存图” / Save folder; empty hides "存图"
     bool saved;            // 这一页已经存过 / This page has been saved
+    bool titled;           // 这一章的正文开头就是章名 / The chapter's text opens with its name
 } R;
 
-// 书名和页码在顶上一条，底下只留一道细进度线；正文的高度和以前一样（只是整体往下挪），分页位置不变。/ The title and
-// page number sit in a strip at the top and only a thin progress line at the bottom; the body keeps its old height
-// (just moved down), so page breaks do not change.
-static int footer_h(void) { return S(56); }
+// 顶上一条写章名，底下一条写页码和百分比，正文在中间；两条加起来和原来一样高，一页能放的行数不变。/ The chapter name
+// sits in a strip at the top, the page number and percent in one at the bottom, the body between; together the strips
+// are as tall as before, so a page holds as many lines.
+static int strip_h(void) { return S(44); }
 static EpdRect body_rect(void) {
     const int m = MARGIN_PX[s_style[2]];
-    return (EpdRect){m, footer_h() + 8, W - 2 * m, H - footer_h() - 8 - 24};
+    return (EpdRect){m, strip_h(), W - 2 * m, H - 2 * strip_h()};
 }
 
 /* ---- 插图 / Inline pictures ---- */
@@ -407,6 +408,37 @@ static void free_text(void) {
     html_text_free(&R.text);
 }
 
+// 正文开头（跳过空白）那一行是不是就是章名，是就返回那一行结束的位置，不是返回 0。空格不比。/ Whether the first
+// line of the text (after blanks) is the chapter name; returns where that line ends, or 0. Spaces are ignored.
+static size_t space_len(const char* p) {
+    if (*p == ' ' || *p == '\t') return 1;
+    if (!strncmp(p, "\xE3\x80\x80", 3)) return 3;
+    return !strncmp(p, "\xC2\xA0", 2) ? 2 : 0;
+}
+static size_t title_line_end(const char* text, size_t len, const char* title) {
+    if (!text || !title[0]) return 0;
+    char head[512];   // 够放一行章名 / Enough for a chapter-name line
+    size_t from = 0;
+    while (from < len) {
+        if (text[from] == '\r' || text[from] == '\n') from++;
+        else if (len - from >= 3 && space_len(text + from)) from += space_len(text + from);
+        else break;
+    }
+    const size_t n = len - from < sizeof(head) - 1 ? len - from : sizeof(head) - 1;
+    memcpy(head, text + from, n);
+    head[n] = 0;
+    const char *a = head, *b = title;
+    for (;;) {
+        for (size_t k; (k = space_len(a));) a += k;
+        for (size_t k; (k = space_len(b));) b += k;
+        if (!*b) break;
+        if (*a != *b) return 0;
+        a++;
+        b++;
+    }
+    return !*a || *a == '\r' || *a == '\n' ? from + (size_t)(a - head) : 0;
+}
+
 // 加载一章并排到 offset 所在页（last 为真时排完整章停在末页）。/ Load a chapter and paginate up to the page holding
 // offset (with last, the whole chapter, stopping on the last page).
 static bool load_chapter(size_t chapter, size_t offset, bool last) {
@@ -419,6 +451,11 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
     book_layout_free();
     s_size_chapter = chapter;
     book_layout_set_image_sizer(measure);
+    char title[sizeof(R.title)];
+    if (book_chapter_title(chapter, title, sizeof(title)) != ESP_OK || !title[0])
+        snprintf(title, sizeof(title), T("第 %u 节"), (unsigned)chapter + 1);
+    const size_t title_end = title_line_end(loaded.utf8, loaded.len, title);
+    book_layout_set_title_end(title_end);
     bool ok = book_layout_begin_blocks(loaded.utf8, loaded.len, loaded.blocks, loaded.count, body_rect(), R.px);
     while (ok && !book_layout_complete() && (last || book_layout_page_start_offset(book_layout_page_count()) <= offset))
         ok = book_layout_extend(2);
@@ -433,8 +470,8 @@ static bool load_chapter(size_t chapter, size_t offset, bool last) {
     R.text = loaded;
     R.chapter = chapter;
     R.page = last ? book_layout_page_count() - 1 : book_layout_page_for_offset(offset);
-    if (book_chapter_title(chapter, R.title, sizeof(R.title)) != ESP_OK || !R.title[0])
-        snprintf(R.title, sizeof(R.title), T("第 %u 节"), (unsigned)chapter + 1);
+    memcpy(R.title, title, sizeof(R.title));
+    R.titled = title_end > 0;
     R.moved = true;
     return true;
 }
@@ -972,29 +1009,27 @@ void tread_close(void) {
 
 /* ---- 绘制 / Drawing ---- */
 
-static void draw_footer(void) {
+// 顶上的章名和底下的页码、百分比。一章的第一页正文开头就是章名时，顶上不再写一遍。/ The chapter name on top, the page
+// number and percent below. When a chapter's first page opens with its name, the top does not repeat it.
+static void draw_strips(void) {
     if (R.comic) return;
-    const int y = 0;
-    tui_fill((EpdRect){0, y, W, footer_h()}, TUI_WHITE);
     size_t ch, off;
     int pct, px;
     tread_position(&ch, &off, &pct, &px);
-    char right[48];
-    if (book_layout_complete()) snprintf(right, sizeof(right), "%u/%u  %d%%", (unsigned)R.page + 1, (unsigned)book_layout_page_count(), pct);
-    else snprintf(right, sizeof(right), "%u  %d%%", (unsigned)R.page + 1, pct);
-    const int fpx = S(24);
-    const int rw = ttf_text_width_px(fpx, right);
-    tui_text(W - 32, y + (footer_h() - fpx) / 2, fpx, right, EPD_DRAW_ALIGN_RIGHT, 0x33, TUI_WHITE, false);
+    const int fpx = S(22), h = strip_h();
     char buf[160];
-    tui_text(32, y + (footer_h() - fpx) / 2, fpx, tui_fit(R.title, fpx, W - 64 - rw - S(24), buf, sizeof(buf)),
-             EPD_DRAW_ALIGN_LEFT, 0x33, TUI_WHITE, false);
-    // 底下的进度线：全书百分比，读过的部分黑色。/ The progress line at the bottom: the whole-book percent, read part
-    // in black.
-    const int ly = H - 14, lw = W - 64;
-    tui_fill((EpdRect){0, H - 24, W, 24}, TUI_WHITE);
-    tui_fill((EpdRect){32, ly, lw, 2}, TUI_LINE);
-    const int done = lw * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
-    if (done > 0) tui_fill((EpdRect){32, ly - 1, done, 4}, TUI_BLACK);
+    tui_fill((EpdRect){0, 0, W, h}, TUI_WHITE);
+    if (!(R.titled && R.page == 0))
+        tui_text(32, (h - fpx) / 2 - S(2), fpx, tui_fit(R.title, fpx, W - 64, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, 0x44,
+                 TUI_WHITE, false);
+    const int y = H - h;
+    tui_fill((EpdRect){0, y, W, h}, TUI_WHITE);
+    tui_fill((EpdRect){32, y + S(2), W - 64, 1}, TUI_LINE);
+    if (book_layout_complete()) snprintf(buf, sizeof(buf), "%u/%u", (unsigned)R.page + 1, (unsigned)book_layout_page_count());
+    else snprintf(buf, sizeof(buf), "%u", (unsigned)R.page + 1);
+    tui_text(32, y + S(10), fpx, buf, EPD_DRAW_ALIGN_LEFT, 0x44, TUI_WHITE, false);
+    snprintf(buf, sizeof(buf), "%d%%", pct);
+    tui_text(W - 32, y + S(10), fpx, buf, EPD_DRAW_ALIGN_RIGHT, 0x44, TUI_WHITE, false);
 }
 
 // 工具条：上面是返回和书名，下面是目录和字号。/ The toolbar: back and the title on top; contents and font size below.
@@ -1017,42 +1052,104 @@ static EpdRect tool_btn(int i) {
     return (EpdRect){32 + i * (w + gap), b.y + S(110), w, S(72)};
 }
 
-static void draw_bar(void) {
-    const EpdRect t = bar_top(), b = bar_bottom();
-    tui_fill(t, TUI_WHITE);
-    tui_fill((EpdRect){0, t.y + t.height - 2, W, 2}, TUI_LINE);
+// 页头：返回箭头、标题、底下一道细线。/ The page head: back arrow, title and a hairline below.
+static void draw_head(const char* title, int right) {
+    tui_fill(bar_top(), TUI_WHITE);
     const EpdRect back = tui_back_rect();
-    tui_chevron(back.x + S(24), S(30) + back.height / 2, S(36), -1, S(4), TUI_BLACK);
+    tui_chevron(back.x + S(26), S(30) + back.height / 2, S(28), -1, S(3), TUI_BLACK);
     char buf[160];
+    const int x = back.x + back.width + S(4), px = S(38);
     tui_bold(true);
-    const int x = back.x + back.width + S(4);
-    tui_text(x, S(36), S(36), tui_fit(R.title, S(36), W - 32 - x, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, TUI_BLACK,
-             TUI_WHITE, false);
+    tui_text(x, S(30) + (back.height - px) / 2 - S(2), px, tui_fit(title, px, right - x, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+             TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
+    tui_fill((EpdRect){32, S(108), W - 64, 1}, TUI_LINE);
+}
+
+// “‹ 上一章”“下一章 ›”里的箭头改成画的：译文里去掉两头的箭头字符。/ The arrows of "‹ 上一章" and "下一章 ›" are drawn
+// instead: strip the arrow characters off the translated label.
+static const char* no_arrow(const char* s, char* out, size_t cap) {
+    if (!strncmp(s, "‹", 3)) s += 3;
+    while (*s == ' ') s++;
+    snprintf(out, cap, "%s", s);
+    char* p = strstr(out, "›");
+    if (p) *p = 0;
+    for (size_t n = strlen(out); n && out[n - 1] == ' ';) out[--n] = 0;
+    return out;
+}
+
+// 上一章（话）、下一章（话）：漫画的垫浅灰底，不能点的变灰。/ Previous and next chapter (episode): comics get a pale
+// backing; an unavailable one is gray.
+static void draw_step(int dir, const char* label, bool ok, bool box) {
+    const EpdRect r = chap_btn(dir);
+    char name[64];
+    no_arrow(label, name, sizeof(name));
+    const uint8_t bg = box && ok ? TUI_PALE : TUI_WHITE, ink = ok ? TUI_BLACK : TUI_GRAY;
+    if (box && ok) tui_fill_round(r, S(12), TUI_PALE);
+    else if (box) tui_stroke_round(r, S(12), 2, TUI_DIM, TUI_WHITE);
+    const int pad = box ? S(12) : 0, arrow = S(20), room = r.width - 2 * pad - arrow;
+    const int px = tui_shrink(name, S(26), S(18), room), w = ttf_text_width_px(px, name);
+    // 没底的贴着两边，有底的在按钮里居中。/ Without a backing it hugs the edge; with one it is centred.
+    const int x = !box ? (dir < 0 ? r.x : r.x + r.width - w - arrow) : r.x + (r.width - w - arrow) / 2;
+    const int cy = r.y + r.height / 2;
+    tui_chevron(dir < 0 ? x + S(5) : x + w + arrow - S(5), cy, S(18), dir, S(3), ink);
+    tui_text(dir < 0 ? x + arrow : x, cy - px / 2 - S(2), px, name, EPD_DRAW_ALIGN_LEFT, ink, bg, false);
+}
+
+// 进度滑块：粗灰轨、走过的一段黑、黑圆点。frac 是千分比。/ The progress slider: a thick gray track, the part covered in
+// black, and a black knob. frac is in thousandths.
+static void draw_track(int frac, bool rtl) {
+    const EpdRect t = track_rect();
+    const EpdRect line = {t.x, t.y + t.height / 2 - S(3), t.width, S(6)};
+    const int done = line.width * (frac < 0 ? 0 : frac > 1000 ? 1000 : frac) / 1000;
+    const int fx = rtl ? line.x + line.width - done : line.x + done;
+    tui_fill_round(line, line.height / 2, TUI_DIM);
+    if (done > line.height)
+        tui_fill_round((EpdRect){rtl ? fx : line.x, line.y, done, line.height}, line.height / 2, TUI_BLACK);
+    tui_fill_round((EpdRect){fx - S(12), line.y + line.height / 2 - S(12), S(24), S(24)}, S(12), TUI_BLACK);
+}
+
+// 菜单和面板盖住半行字的地方涂白，只露整行。/ Whiten text lines the menu or panel would cut through, leaving whole ones.
+static void hide_cut_lines(int bottom) {
+    if (R.comic) return;
+    const EpdRect b = body_rect();
+    const int top = bar_top().height;
+    int first, last;
+    book_layout_whole_lines(R.page, top - b.y, bottom - b.y, &first, &last);
+    if (b.y + first > top) tui_fill((EpdRect){0, top, W, b.y + first - top}, TUI_WHITE);
+    if (b.y + last < bottom) tui_fill((EpdRect){0, b.y + last, W, bottom - b.y - last}, TUI_WHITE);
+}
+
+// 图标加字的工具（目录、排版）；放不下时先缩小字，再不要图标。/ A tool with icon and label (contents, typesetting); when
+// tight the label shrinks first, then the icon goes.
+static void draw_tool(EpdRect r, const char* icon, const char* label, uint8_t ink) {
+    const int isz = S(32), gap = S(12);
+    tui_bold(true);
+    int px = tui_shrink(label, S(28), S(22), r.width - isz - gap), w = ttf_text_width_px(px, label);
+    const bool pic = w <= r.width - isz - gap;
+    if (!pic) {
+        px = tui_shrink(label, S(28), S(18), r.width);
+        w = ttf_text_width_px(px, label);
+    }
+    const int cy = r.y + r.height / 2, x = r.x + (r.width - w - (pic ? isz + gap : 0)) / 2;
+    if (pic) ticon_glyph(x + isz / 2, cy, isz, icon, ink);
+    tui_text(x + (pic ? isz + gap : 0), cy - px / 2 - S(2), px, label, EPD_DRAW_ALIGN_LEFT, ink, TUI_WHITE, false);
+    tui_bold(false);
+}
+
+static void draw_bar(void) {
+    const EpdRect b = bar_bottom();
+    draw_head(R.title, W - 32);
     tui_fill(b, TUI_WHITE);
-    tui_fill((EpdRect){0, b.y, W, 2}, TUI_LINE);
-    // 两行之间一道细线；按钮不描边，只写字（单色 Material 风格）。/ A hairline between the two rows; buttons are
-    // plain labels without outlines (the monochrome Material style).
+    tui_fill((EpdRect){0, b.y, W, 2}, TUI_FRAME);
     tui_fill((EpdRect){32, b.y + S(98), W - 64, 1}, TUI_LINE);
     if (R.comic) {
         // 漫画（照 Treader）：第一行“上一话 / 页码条 / 下一话”（应用说有才亮），第二行左边页码、右边“存图”。
         // Comics (after Treader): "上一话 / page track / 下一话" on the first row (lit only when the app has them), the
         // page number on the left and "存图" on the right of the second.
-        static const char* const EP[2] = {N_("‹ 上一话"), N_("下一话 ›")};
-        for (int i = 0; i < 2; i++) {
-            const EpdRect r = chap_btn(i ? 1 : -1);
-            const bool ok = i ? R.has_next : R.has_prev;
-            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), T(EP[i]), EPD_DRAW_ALIGN_CENTER,
-                     ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
-        }
-        {
-            const EpdRect t = track_rect();
-            const EpdRect line = {t.x, t.y + t.height / 2 - S(4), t.width, S(8)};
-            tui_stroke_round(line, line.height / 2, 1, TUI_BLACK, TUI_WHITE);
-            const int frac = R.npics > 1 ? (int)(R.page * 1000 / (size_t)(R.npics - 1)) : 1000;
-            const int fx = R.rtl ? line.x + line.width - line.width * frac / 1000 : line.x + line.width * frac / 1000;
-            tui_fill_round((EpdRect){fx - S(12), line.y + line.height / 2 - S(12), S(24), S(24)}, S(12), TUI_BLACK);
-        }
+        draw_step(-1, T("‹ 上一话"), R.has_prev, true);
+        draw_step(1, T("下一话 ›"), R.has_next, true);
+        draw_track(R.npics > 1 ? (int)(R.page * 1000 / (size_t)(R.npics - 1)) : 1000, R.rtl);
         char label[96];
         snprintf(label, sizeof(label), "%u / %d%s", (unsigned)R.page + 1, R.npics, R.rtl ? T("  从右往左") : "");
         const int ly = b.y + S(110) + (S(72) - S(32)) / 2;
@@ -1060,43 +1157,39 @@ static void draw_bar(void) {
         if (!R.save_dir[0]) return;
         // 有存图目录：右边“存图”（存过变“已存”）。/ With a save folder: "存图" on the right ("已存" once saved).
         const EpdRect r = tool_btn(3);
-        if (R.saved) tui_fill_round(r, r.height / 2, TUI_BLACK);
-        else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), R.saved ? T("已存") : T("存图"), EPD_DRAW_ALIGN_CENTER,
-                 R.saved ? TUI_WHITE : TUI_BLACK, R.saved ? TUI_BLACK : TUI_WHITE, true);
+        const char* const save = R.saved ? T("已存") : T("存图");
+        const int px = tui_shrink(save, S(28), S(18), r.width - S(20));
+        tui_fill_round(r, S(12), R.saved ? TUI_BLACK : TUI_PALE);
+        tui_text(r.x + r.width / 2, r.y + (r.height - px) / 2 - S(2), px, save, EPD_DRAW_ALIGN_CENTER,
+                 R.saved ? TUI_WHITE : TUI_BLACK, R.saved ? TUI_BLACK : TUI_PALE, false);
         return;
     }
-    static const char* const CHAP[2] = {N_("‹ 上一章"), N_("下一章 ›")};
-    for (int i = 0; i < 2; i++) {
-        const EpdRect r = chap_btn(i ? 1 : -1);
-        const bool ok = i ? R.chapter + 1 < R.chapters : R.chapter > 0;
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), T(CHAP[i]), EPD_DRAW_ALIGN_CENTER,
-                 ok ? TUI_BLACK : TUI_LINE, TUI_WHITE, true);
-    }
+    draw_step(-1, T("‹ 上一章"), R.chapter > 0, false);
+    draw_step(1, T("下一章 ›"), R.chapter + 1 < R.chapters, false);
     // 进度条：全书百分比，点哪里跳到那附近的章。/ The track: whole-book percent; a tap jumps to the chapter near there.
-    {
-        const EpdRect t = track_rect();
-        size_t ch, off;
-        int pct, px;
-        tread_position(&ch, &off, &pct, &px);
-        const EpdRect line = {t.x, t.y + t.height / 2 - S(4), t.width, S(8)};
-        tui_stroke_round(line, line.height / 2, 1, TUI_BLACK, TUI_WHITE);
-        const int fx = line.x + line.width * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
-        tui_fill_round((EpdRect){line.x, line.y, fx - line.x > line.height ? fx - line.x : line.height, line.height}, line.height / 2,
-                       TUI_BLACK);
-        tui_fill_round((EpdRect){fx - S(12), line.y + line.height / 2 - S(12), S(24), S(24)}, S(12), TUI_BLACK);
+    size_t ch, off;
+    int pct, cur;
+    tread_position(&ch, &off, &pct, &cur);
+    draw_track(pct * 10, false);
+    // 目录还在后台扫时“目录”变灰；字号到头的那一边变灰，点了不动也看得出来。/ "目录" is gray while the index scans in the
+    // background; the size button at its limit is gray, so a tap that does nothing is visibly expected.
+    draw_tool(tool_btn(0), "list", T("目录"), book_index_pending() ? TUI_GRAY : TUI_BLACK);
+    const EpdRect less = tool_btn(1), more = tool_btn(2);
+    const EpdRect group = {less.x, less.y, more.x + more.width - less.x, less.height};
+    tui_fill_round(group, S(16), TUI_PALE);
+    tui_fill((EpdRect){group.x + group.width / 2, group.y + S(16), 2, group.height - S(32)}, TUI_LINE);
+    tui_bold(true);
+    for (int i = 0; i < 2; i++) {
+        const EpdRect r = i ? more : less;
+        const bool end = i ? R.px + 4 > PX_MAX : R.px - 4 < PX_MIN;
+        tui_text(r.x + r.width / 2, r.y + (r.height - S(36)) / 2 - S(2), S(36), i ? "A+" : "A−", EPD_DRAW_ALIGN_CENTER,
+                 end ? 0x99 : TUI_BLACK, TUI_PALE, false);
     }
-    static const char* const LABELS[4] = {N_("目录"), "A−", "A+", N_("排版")};
-    for (int i = 0; i < 4; i++) {
-        const EpdRect r = tool_btn(i);
-        // 字号到头的那一边变灰，点了不动也看得出来。/ The size button at its limit turns gray, so a tap that does
-        // nothing is visibly expected.
-        // 目录还在后台扫时“目录”也变灰。/ "目录" is gray too while the index scans in the background.
-        const bool off = (i == 0 && book_index_pending()) || (i == 1 && R.px - 4 < PX_MIN) || (i == 2 && R.px + 4 > PX_MAX);
-        tui_bold(!off);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(32)) / 2, S(30), T(LABELS[i]), EPD_DRAW_ALIGN_CENTER,
-                 off ? TUI_GRAY : TUI_BLACK, TUI_WHITE, !off);
-        tui_bold(false);
+    tui_bold(false);
+    draw_tool(tool_btn(3), "sliders", T("排版"), TUI_BLACK);
+    if (R.view == V_TYPESET) {
+        const EpdRect r = tool_btn(3);
+        tui_fill_round((EpdRect){r.x + S(18), b.y + S(96), r.width - S(36), S(5)}, S(2), TUI_BLACK);
     }
 }
 
@@ -1107,7 +1200,7 @@ static EpdRect ts_panel(void) { return (EpdRect){0, H - S(130) - TYPESET_ROWS * 
 static int ts_choices(int row) { return row < 3 ? 3 : 2; }
 static EpdRect ts_pill(int row, int opt) {
     const EpdRect p = ts_panel();
-    const int n = ts_choices(row), gap = S(12), x0 = S(200), w = (W - 32 - x0 - gap * (n - 1)) / n;
+    const int n = ts_choices(row), gap = S(4), x0 = S(200), w = (W - 32 - x0 - gap * (n - 1)) / n;
     return (EpdRect){x0 + opt * (w + gap), p.y + S(96) + row * ts_row_h(), w, S(60)};
 }
 static EpdRect ts_done(void) {
@@ -1123,22 +1216,26 @@ static void draw_typeset(void) {
     };
     const EpdRect p = ts_panel();
     tui_fill(p, TUI_WHITE);
-    tui_fill((EpdRect){0, p.y, W, 2}, TUI_BLACK);
+    tui_fill((EpdRect){0, p.y, W, 2}, TUI_FRAME);
     tui_bold(true);
-    tui_text(32, p.y + S(30), S(32), T("排版"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+    tui_text(32, p.y + S(28), S(36), T("排版"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
     const EpdRect d = ts_done();
-    tui_fill_round(d, d.height / 2, TUI_BLACK);
-    tui_text(d.x + d.width / 2, d.y + (d.height - S(28)) / 2, S(26), T("完成"), EPD_DRAW_ALIGN_CENTER, TUI_WHITE, TUI_BLACK, true);
+    tui_fill_round(d, S(12), TUI_BLACK);
+    tui_text(d.x + d.width / 2, d.y + (d.height - S(28)) / 2, tui_shrink(T("完成"), S(26), S(18), d.width - S(16)), T("完成"), EPD_DRAW_ALIGN_CENTER, TUI_WHITE, TUI_BLACK, true);
     for (int row = 0; row < TYPESET_ROWS; row++) {
-        tui_text(32, p.y + S(96) + row * ts_row_h() + S(14), S(28), T(NAMES[row]), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
+        const EpdRect a = ts_pill(row, 0), z = ts_pill(row, ts_choices(row) - 1);
+        tui_fill_round((EpdRect){a.x, a.y - S(2), z.x + z.width - a.x, a.height + S(4)}, S(14), TUI_PALE);
+        const int npx = tui_shrink(T(NAMES[row]), S(28), S(18), a.x - 32 - S(12));
+        tui_text(32, a.y + (a.height - npx) / 2 - S(2), npx, T(NAMES[row]), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
         for (int opt = 0; opt < ts_choices(row); opt++) {
             const EpdRect r = ts_pill(row, opt);
             const bool on = s_style[row] == opt;
-            if (on) tui_fill_round(r, r.height / 2, TUI_BLACK);
-            else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-            tui_text(r.x + r.width / 2, r.y + (r.height - S(28)) / 2, S(26), T(CHOICES[row][opt]), EPD_DRAW_ALIGN_CENTER,
-                     on ? TUI_WHITE : TUI_BLACK, on ? TUI_BLACK : TUI_WHITE, true);
+            const char* const text = T(CHOICES[row][opt]);
+            const int px = tui_shrink(text, S(26), S(17), r.width - S(12));
+            if (on) tui_stroke_round(r, S(12), 2, TUI_FRAME, TUI_WHITE);
+            tui_text(r.x + r.width / 2, r.y + (r.height - px) / 2 - S(2), px, text, EPD_DRAW_ALIGN_CENTER, TUI_BLACK,
+                     on ? TUI_WHITE : TUI_PALE, false);
         }
     }
 }
@@ -1155,23 +1252,25 @@ static EpdRect toc_jump_rect(void) {
     // 按两种写法里宽的那个定宽，翻到最后一页按钮不变宽窄。/ Sized by the wider of the two labels so the button keeps
     // its width on the last page.
     const int w1 = ttf_text_width_px(S(26), T("最后一章")), w2 = ttf_text_width_px(S(26), T("第一章"));
-    const int w = (w1 > w2 ? w1 : w2) + S(40), h = S(56);
+    const int w = (w1 > w2 ? w1 : w2) + S(76), h = S(56);
     return (EpdRect){W - 32 - w, S(30), w, h};
 }
 
 static void draw_toc(void) {
     tui_fill((EpdRect){0, 0, W, H}, TUI_WHITE);
-    const EpdRect back = tui_back_rect();
-    tui_chevron(back.x + S(24), S(30) + back.height / 2, S(36), -1, S(4), TUI_BLACK);
-    tui_bold(true);
-    tui_text(back.x + back.width + S(4), S(36), S(36), T("目录"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
-    tui_bold(false);
+    const EpdRect j = toc_jump_rect();
+    draw_head(T("目录"), toc_pages() > 1 ? j.x - S(12) : W - 32);
     if (toc_pages() > 1) {
-        const EpdRect j = toc_jump_rect();
-        tui_stroke_round(j, j.height / 2, S(2), TUI_BLACK, TUI_WHITE);
+        // 一竖加一个箭头：跳到头或跳到尾。/ A bar and an arrow: jump to the start or the end.
+        const int dir = toc_on_last() ? -1 : 1, cy = j.y + j.height / 2;
+        const int side = (j.width - ttf_text_width_px(S(26), toc_jump_label()) - S(34)) / 2;
+        const int ax = dir < 0 ? j.x + side : j.x + j.width - side;
+        tui_fill_round(j, S(12), TUI_PALE);
+        tui_fill((EpdRect){ax - S(1), cy - S(9), S(3), S(18)}, TUI_BLACK);
+        tui_chevron(ax - dir * S(11), cy, S(16), dir, S(3), TUI_BLACK);
         tui_bold(true);
-        tui_text(j.x + j.width / 2, j.y + (j.height - S(28)) / 2, S(26), toc_jump_label(), EPD_DRAW_ALIGN_CENTER, TUI_BLACK,
-                 TUI_WHITE, true);
+        tui_text(dir < 0 ? ax + S(30) : ax - S(30), j.y + (j.height - S(26)) / 2 - S(2), S(26), toc_jump_label(),
+                 dir < 0 ? EPD_DRAW_ALIGN_LEFT : EPD_DRAW_ALIGN_RIGHT, TUI_BLACK, TUI_PALE, false);
         tui_bold(false);
     }
     const int rh = toc_row_h(), top = S(110);
@@ -1181,15 +1280,19 @@ static void draw_toc(void) {
         if (book_chapter_title(ch, title, sizeof(title)) != ESP_OK || !title[0])
             snprintf(title, sizeof(title), T("第 %u 节"), (unsigned)ch + 1);
         const int y = top + i * rh;
+        const int x = 32 + S(28);
+        // 正在读的这一章：左边一道竖条，字加粗。/ The chapter being read: a bar at the left and bold type.
+        if (ch == R.chapter) tui_fill_round((EpdRect){32, y + (rh - S(38)) / 2, S(6), S(38)}, S(3), TUI_BLACK);
         tui_bold(ch == R.chapter);
-        tui_text(32, y + (rh - S(30)) / 2, S(30), tui_fit(title, S(30), W - 64, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
+        tui_text(x, y + (rh - S(32)) / 2 - S(2), S(32), tui_fit(title, S(32), W - 32 - x, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT,
                  TUI_BLACK, TUI_WHITE, false);
         tui_bold(false);
-        tui_fill((EpdRect){32, y + rh - 1, W - 64, 1}, TUI_LINE);
+        tui_fill((EpdRect){x, y + rh - 1, W - 32 - x, 1}, TUI_LINE);
     }
     char pager[32];
     snprintf(pager, sizeof(pager), "%d / %d", R.toc_first / TOC_ROWS + 1, (int)((R.chapters + TOC_ROWS - 1) / TOC_ROWS));
     const int py = H - S(110);
+    tui_fill((EpdRect){32, py, W - 64, 1}, TUI_LINE);
     tui_chevron(32 + S(40), py + S(55), S(28), -1, S(4), R.toc_first > 0 ? TUI_BLACK : TUI_LINE);
     tui_chevron(W - 32 - S(40), py + S(55), S(28), 1, S(4),
                 R.toc_first + TOC_ROWS < (int)R.chapters ? TUI_BLACK : TUI_LINE);
@@ -1208,8 +1311,8 @@ static EpdRect panel_btn(int i) {
 
 static void draw_panel(void) {
     const EpdRect p = panel_rect();
-    tui_fill_round((EpdRect){p.x - S(4), p.y - S(4), p.width + S(8), p.height + S(8)}, S(26), TUI_WHITE);
-    tui_stroke_round(p, S(22), S(3), TUI_BLACK, TUI_WHITE);
+    tui_fill_round((EpdRect){p.x - S(4), p.y - S(4), p.width + S(8), p.height + S(8)}, S(20), TUI_WHITE);
+    tui_stroke_round(p, S(16), S(2), TUI_FRAME, TUI_WHITE);
     const bool menu = R.view == V_MENU;
     char name[160], buf[160];
     if (R.files) snprintf(name, sizeof(name), "%s", R.files[R.page]);
@@ -1226,17 +1329,18 @@ static void draw_panel(void) {
     for (int i = 0; i < n; i++) {
         const EpdRect r = panel_btn(i);
         const bool primary = i == n - 1;
-        if (primary) tui_fill_round(r, r.height / 2, TUI_BLACK);
-        else tui_stroke_round(r, r.height / 2, S(2), TUI_BLACK, TUI_WHITE);
-        tui_text(r.x + r.width / 2, r.y + (r.height - S(30)) / 2, S(28), T(menu ? MENU[i] : CONFIRM[i]),
-                 EPD_DRAW_ALIGN_CENTER, primary ? TUI_WHITE : TUI_BLACK, primary ? TUI_BLACK : TUI_WHITE, true);
+        const char* const text = T(menu ? MENU[i] : CONFIRM[i]);
+        const int px = tui_shrink(text, S(28), S(18), r.width - S(12));
+        tui_fill_round(r, S(12), primary ? TUI_BLACK : TUI_PALE);
+        tui_text(r.x + r.width / 2, r.y + (r.height - px) / 2 - S(2), px, text, EPD_DRAW_ALIGN_CENTER,
+                 primary ? TUI_WHITE : TUI_BLACK, primary ? TUI_BLACK : TUI_PALE, false);
     }
 }
 
 static void draw_note(const char* s) {
     const int px = S(26), w = ttf_text_width_px(px, s) + S(48);
     const EpdRect r = {(W - w) / 2, H - S(120), w, S(60)};
-    tui_fill_round(r, r.height / 2, TUI_BLACK);
+    tui_fill_round(r, S(16), TUI_BLACK);
     tui_text(W / 2, r.y + (r.height - px) / 2 - S(2), px, s, EPD_DRAW_ALIGN_CENTER, TUI_WHITE, TUI_BLACK, true);
 }
 
@@ -1253,9 +1357,13 @@ void tread_draw(void) {
         prepare_pics();
         book_layout_draw_page(tui_fb(), R.page, body_rect(), R.px);
     }
-    draw_footer();
-    if (R.view == V_BAR) draw_bar();
+    draw_strips();
+    if (R.view == V_BAR) {
+        hide_cut_lines(bar_bottom().y);
+        draw_bar();
+    }
     if (R.view == V_TYPESET) {
+        hide_cut_lines(ts_panel().y);
         draw_bar();
         draw_typeset();
     }

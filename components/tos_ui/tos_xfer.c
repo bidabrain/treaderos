@@ -74,21 +74,33 @@ static int para(int x, int y, int w, int px, const char* s, uint8_t ink) {
     return y;
 }
 
+// 状态区：停着时垫浅灰底；正在收文件时进度一直变，改成白底细框，好用黑白快刷。/ The status panel: pale at rest; while
+// receiving, the progress keeps changing, so it is white with a thin frame for the fast black-and-white refresh.
+static bool receiving(const tos_xfer_view_t* v) { return v->pct >= 0; }
+
 static void draw_status(void) {
     const EpdRect r = status_rect();
     tui_fill(r, TUI_WHITE);
     const tos_xfer_view_t* v = &X.v;
-    int y = r.y + S(10);
-    tui_text(32, y, S(30), v->line, EPD_DRAW_ALIGN_LEFT, v->state == 2 ? TUI_BLACK : TUI_BLACK, TUI_WHITE, true);
-    y += S(56);
-    if (v->pct >= 0) {
-        const EpdRect track = {32, y, W - 64, S(16)};
+    const bool busy = receiving(v);
+    const uint8_t bg = busy ? TUI_WHITE : TUI_PALE;
+    const EpdRect box = {32, r.y, W - 64, S(156)};
+    if (busy) tui_stroke_round(box, S(14), 2, TUI_BLACK, TUI_WHITE);
+    else tui_fill_round(box, S(14), TUI_PALE);
+    const int x = box.x + S(22), w = box.width - S(44);
+    char buf[256];
+    int y = box.y + (busy ? S(16) : S(32));
+    tui_text(x, y, S(32), tui_fit(v->line, S(32), w, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, bg, busy);
+    y += S(54);
+    if (busy) {
+        const EpdRect track = {x, y, w, S(16)};
         tui_stroke_round(track, track.height / 2, S(2), TUI_BLACK, TUI_WHITE);
         const int fw = (track.width - S(8)) * (v->pct > 100 ? 100 : v->pct) / 100;
         if (fw > 0) tui_fill_round((EpdRect){track.x + S(4), track.y + S(4), fw, track.height - S(8)}, S(4), TUI_BLACK);
-        y += S(36);
+        y += S(32);
     }
-    if (v->detail[0]) tui_text(32, y, S(24), v->detail, EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, true);
+    if (v->detail[0])
+        tui_text(x, y, S(26), tui_fit(v->detail, S(26), w, buf, sizeof(buf)), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, bg, busy);
 }
 
 static void draw_all(void) {
@@ -98,6 +110,7 @@ static void draw_all(void) {
     tui_bold(true);
     tui_text(32, S(56), S(44), v->title[0] ? v->title : T("Wi-Fi 传文件"), EPD_DRAW_ALIGN_LEFT, TUI_BLACK, TUI_WHITE, false);
     tui_bold(false);
+    tui_fill((EpdRect){32, S(112), W - 64, 1}, TUI_LINE);
     int y = S(130);
     if (v->state == 1) {
         char hint[512], join[160];
@@ -128,7 +141,7 @@ static void draw_all(void) {
     }
     draw_status();
     const EpdRect b = stop_rect();
-    tui_fill_round(b, b.height / 2, TUI_BLACK);
+    tui_fill_round(b, S(12), TUI_BLACK);
     tui_text(W / 2, b.y + (b.height - S(34)) / 2, S(32), v->state == 2 ? T("关闭") : T("停止"), EPD_DRAW_ALIGN_CENTER, TUI_WHITE,
              TUI_BLACK, true);
 }
@@ -144,6 +157,7 @@ txfer_change_t txfer_show(const tos_xfer_view_t* v) {
     const bool layout = !was || v->state != X.v.state || v->hotspot != X.v.hotspot || strcmp(v->url, X.v.url) ||
                         strcmp(v->ssid, X.v.ssid) || strcmp(v->title, X.v.title) || strcmp(v->folders, X.v.folders);
     const bool status = strcmp(v->line, X.v.line) || strcmp(v->detail, X.v.detail) || v->pct != X.v.pct;
+    const bool fast = receiving(v) && receiving(&X.v);
     X.on = true;
     X.v = *v;
     if (layout) {
@@ -152,7 +166,7 @@ txfer_change_t txfer_show(const tos_xfer_view_t* v) {
     }
     if (status) {
         draw_status();
-        return TXFER_STATUS;
+        return fast ? TXFER_STATUS : TXFER_STATUS_GRAY;
     }
     return TXFER_NONE;
 }

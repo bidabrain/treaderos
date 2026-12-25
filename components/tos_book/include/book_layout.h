@@ -23,6 +23,13 @@
 void book_layout_set_style(int line_pct, int para, bool indent, bool underline, bool skip_blank);
 /// 重排借用文本；空文一页，失败清空布局，超过 4096 页返回 false。/ Borrow and paginate; empty text has one page, failure clears layout, over 4096 pages fails.
 bool book_layout_build(const char* utf8, size_t len, EpdRect rect, int px);
+/// 开头的章名到哪个字节为止（0 没有）：这一段不缩进。排版之前设。/ The byte where the chapter name at the start ends (0
+/// for none): that paragraph gets no indent. Set before laying out.
+void book_layout_set_title_end(size_t end);
+/// 正文区域里 top 到 bottom 之间（都从正文顶上量）只露出一半的字行要遮掉：first 是第一整行的顶，last 是最后一整行的
+/// 底；图不算。/ Between top and bottom (measured from the body's top), lines showing only partly should be covered: first is
+/// where whole lines start and last where they end; pictures do not count.
+void book_layout_whole_lines(size_t page, int top, int bottom, int* first, int* last);
 /// 借用块表；标题字号加8，块间单换行；原文与块表须存活至free。/ Borrow blocks; headings add 8 px, with one newline between blocks; text and blocks must outlive layout.
 bool book_layout_build_blocks(const char* utf8, size_t len, const blk_t* blocks, size_t count, EpdRect rect, int px);
 /// 初始化并只排前两页；后续由调用方分批推进，原文继续借用。/ Initialize the first two pages; caller advances later batches while retaining source ownership.

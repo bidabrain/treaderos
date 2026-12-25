@@ -85,10 +85,46 @@ int main(void) {
         char buf[512];
         const size_t cn = codepoint_size(zh + L[i].next, strlen(zh) - L[i].next);
         snprintf(buf, sizeof(buf), "%.*s", (int)(L[i].next + cn - L[i].from), zh + L[i].from);
-        if (ttf_text_width_px(PX, buf) <= WIDTH) full = false;
+        // 标点避头尾时可以少排，但最多让下去一两个字。/ Punctuation rules may leave a line short, by a character or two.
+        const char* p = zh + L[i].next + cn;
+        const bool moved = no_line_start(codepoint_at(p, codepoint_size(p, strlen(p))));
+        if (ttf_text_width_px(PX, buf) <= WIDTH && !moved) full = false;
+        if (ttf_text_width_px(PX, buf) + 2 * PX <= WIDTH) full = false;
         if (L[i].next != L[i].to) full = false;
     }
-    check("Chinese lines fill up character by character as before", n > 2 && full);
+    check("Chinese lines fill up, but for a character moved down with its punctuation", n > 2 && full);
+
+    // 行首没有收尾标点，行尾没有开头的引号括号，破折号不拆。每次在前面加一个字，让折行处走遍各种位置。/ No line starts
+    // with closing punctuation or ends with an opening quote, and dashes stay whole. A character is added in front each
+    // round so the breaks land everywhere.
+    const char* pun = "“你来了？”他说，“（坐）吧——茶在《桌》上……”她点头。「好！」";
+    bool start_ok = true, end_ok = true, dash_ok = true, all = true;
+    for (int lead = 0; lead < 14; lead++) {
+        char text[512] = "";
+        for (int k = 0; k < lead; k++) strcat(text, "字");
+        strcat(text, pun);
+        strcat(text, pun);
+        n = lines_of(text, L, 256);
+        size_t at = 0;
+        for (int i = 0; i < n; i++) {
+            if (L[i].from != at) all = false;
+            at = L[i].next;
+            if (!i) continue;
+            const char *cur = text + L[i].from, *prev = cur - 1;
+            while (((unsigned char)*prev & 0xc0) == 0x80) prev--;
+            const uint32_t c = codepoint_at(cur, codepoint_size(cur, strlen(cur))), p = codepoint_at(prev, codepoint_size(prev, strlen(prev)));
+            if (no_line_start(c)) start_ok = false;
+            if (no_line_end(p)) end_ok = false;
+            if (c == 0x2014 && p == 0x2014) dash_ok = false;
+        }
+        if (at != strlen(text)) all = false;
+    }
+    check("no line starts with closing punctuation", start_ok);
+    check("no line ends with an opening quote or bracket", end_ok);
+    check("a double dash is not split", dash_ok);
+    check("every character is kept", all);
+    n = lines_of("啊。。。。。。。。。。。。。。。。。。。。。。。。。。。。。。", L, 256);
+    check("a run of punctuation longer than a line still wraps", n >= 2 && L[n - 1].next == s_len);
 
     const char* mix = "他打开了 TreaderOS 的设置页面，把语言换成 English 以后，界面上的字立刻都变成了英文，"
                       "连 Bluetooth 和 Wi-Fi 也一样。";

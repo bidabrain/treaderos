@@ -180,3 +180,15 @@ bool tos_board_card_ready(void) {
     if (read_pico_sd_remount() != ESP_OK) return false;
     return read_pico_sd_get_info(&info) == ESP_OK && info.mounted;
 }
+
+tos_card_state_t tos_board_card_state(void) {
+    if (tos_board_card_ready()) return TOS_CARD_OK;
+    read_pico_sd_info_t info = {0};
+    (void)read_pico_sd_get_info(&info);
+    return info.present && info.needs_format ? TOS_CARD_UNREADABLE : TOS_CARD_NONE;
+}
+
+esp_err_t tos_board_card_format(void) {
+    (void)tos_board_card_ready();   // 等开机探测做完 / Wait for the boot probe
+    return read_pico_sd_format();
+}

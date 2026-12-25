@@ -249,6 +249,18 @@ esp_err_t tos_board_frontlight_set(const tos_frontlight_t* state);
 /// that is present but not mounted (pulled and reinserted).
 bool tos_board_card_ready(void);
 
+typedef enum {
+    TOS_CARD_NONE = 0,      ///< 没有卡，或者卡不回应 / No card, or it does not answer
+    TOS_CARD_UNREADABLE,    ///< 有卡但挂不上，可能要格式化 / A card that will not mount and may need formatting
+    TOS_CARD_OK,            ///< 正常 / Fine
+} tos_card_state_t;
+/// 卡现在的状态（会问一次卡还在不在）。/ The card's state now (asks whether it still answers).
+tos_card_state_t tos_board_card_state(void);
+/// 格式化整张卡，成功后已经挂好。只在用户确认过、并且卡上没有任何打开的文件时调用（开机早期）。
+/// / Format the whole card, mounted again on success. Only after the user confirmed and with no file open on it (early
+/// at boot).
+esp_err_t tos_board_card_format(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -385,21 +385,26 @@ static void page_text_opts(void) {
 // 内置图标画成网页用的 PNG（应用商店页用）：每个图形一张 size×size，灰度加透明，图块外面透明。
 // TOS_ICONS=<目录> build/render-obj/render 只做这件事（先跑一遍 run.sh 编好）。
 // Built-in icons as PNGs for the web (the app store page): one size x size picture per pictogram, gray plus alpha,
-// transparent outside the tile. TOS_ICONS=<dir> build/render-obj/render does only this (build with run.sh first).
+// transparent outside the drawing. TOS_ICONS=<dir> build/render-obj/render does only this (build with run.sh first).
 void ticon_tile(int x0, int y0, int size, const char* icon, const char* name);
 
 static void write_icon_png(const char* path, int size) {
     const size_t row = (size_t)size * 2 + 1, raw_len = row * size;
     uint8_t* raw = calloc(1, raw_len);
-    const float r = size / 2.0f;
+    // 线条图标没有底块（上边正中是白的）：灰度换成黑色加透明度，放在什么底色上都干净。/ Line pictograms have no tile
+    // (white at the top middle): gray becomes black plus alpha, clean on any background.
+    const bool line = (px_get(s_fb, size / 2, size / 10) >> 4) == 15;
     for (int y = 0; y < size; y++) {
+        // 这一行里底块的左右边：外面的白透明，里面的白留着。/ The tile's edges on this row: white outside goes
+        // transparent, white inside stays.
+        int left = 0, right = size - 1;
+        while (left < size && (px_get(s_fb, left, y) >> 4) == 15) left++;
+        while (right > left && (px_get(s_fb, right, y) >> 4) == 15) right--;
         for (int x = 0; x < size; x++) {
             const uint8_t g = (uint8_t)((px_get(s_fb, x, y) >> 4) * 17);
-            const float dx = x + 0.5f - r, dy = y + 0.5f - r;
-            // 圆外的白底透明；阴影（圆下方的浅灰）留着。/ White outside the disc goes transparent; the shadow stays.
-            const bool clear = g == 255 && dx * dx + dy * dy > (r - 1) * (r - 1);
-            raw[y * row + 1 + x * 2] = g;
-            raw[y * row + 2 + x * 2] = clear ? 0 : 255;
+            const bool clear = x < left || x > right;
+            raw[y * row + 1 + x * 2] = line ? 0 : g;
+            raw[y * row + 2 + x * 2] = line ? 255 - g : clear ? 0 : 255;
         }
     }
     uLongf zlen = compressBound(raw_len);
@@ -428,7 +433,7 @@ static int draw_icons(const char* dir) {
         "book", "comic", "scroll", "picture", "wifi", "gear", "apps", "check", "plus", "bubble", "heart", "tomato",
         "quote", "download", "app", "folder", "search", "refresh", "trash", "store", "list", "grid", "server",
         "display", "lock", "info", "clock", "globe", "sound", "bluetooth", "light", "light_on", "cellular",
-        "cellular_on", "x", "weread", "weibo", "xhs"};
+        "cellular_on", "weather", "todo", "sliders", "x", "weread", "weibo", "xhs"};
     const int size = 200;
     mkdir(dir, 0755);
     tos_ui_init(s_fb, W, H);
