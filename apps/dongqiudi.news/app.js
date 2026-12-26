@@ -278,7 +278,9 @@ async function openArticle(b) {
   try {
     let r;
     for (let i = 0; i < 90; i++) {
-      r = await remote.call("article", { id: b.id, fresh: have });
+      // 只有第一次问带 fresh：之后再带，宿主刚做好又会重做一遍，永远等不到。/ Only the first call carries fresh: with
+      // it on later ones the host would redo what it had just finished, and the wait would never end.
+      r = await remote.call("article", { id: b.id, fresh: have && i === 0 });
       if (loading !== me) return;   // 返回了：不等了 / Backed out: stop waiting
       if (r.state !== "working") break;
       await sleep(2000);

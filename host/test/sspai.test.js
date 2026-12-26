@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const sp = await import("../../apps/sspai.posts/server.js");
+const { buildPost, htmlBlocks } = await import("../../apps/sspai.posts/epub.js");
 
 const IMG = "https://cdnfile.sspai.com/2026/12/09/a.png?imageView2/2/w/1120/q/90/interlace/1/ignore-error/1";
 const ok = (data, extra = {}) => Response.json({ error: 0, msg: "", data, ...extra });
@@ -131,7 +132,7 @@ test("an article becomes an EPUB with resized pictures, and the blob goes once c
   const html = zipped[0].find(([n]) => n === "OEBPS/c1.xhtml")[1];
   assert.match(html, /<h1>大模型盘点<\/h1>/);
   assert.match(html, /<p>第一段<\/p>\n<div><img src="i\/001.jpg" alt=""\/><\/div>\n<p>第二段<\/p>\n<p>模型 价格<\/p>/);
-  assert.ok(fake.seen.includes("cdnfile.sspai.com/2026/12/09/a.png?imageView2/2/w/640/q/85/ignore-error/1"), "the picture is fetched resized");
+  assert.ok(fake.seen.includes("cdnfile.sspai.com/2026/12/09/a.png?imageView2/2/w/640/format/webp/q/75/ignore-error/1"), "the picture is fetched resized");
   await sp.release(ctx, { id: "120297" });
   assert.equal(blobs.size, 0);
   const before = fake.seen.length;
@@ -151,6 +152,46 @@ test("the morning brief reads its items, member-only articles explain, missing o
   assert.equal(m.state, "failed");
   assert.match(m.error, /会员文章/);
   assert.equal((await articleDone(ctx, bg, "999")).state, "failed");
+});
+
+test("subheadings, lists, quotes and captions survive", () => {
+  assert.deepEqual(
+    htmlBlocks('<h2>一</h2><p>甲</p><ul><li>乙</li><li><p>丙</p><ol><li>丁</li><li>戊</li></ol></li><li>己</li></ul><blockquote><p>庚</p><p>辛</p></blockquote><figure><img src="https://cdnfile.sspai.com/a.png"/><figcaption>壬</figcaption></figure><h3><strong>癸</strong></h3><p>尾</p>'),
+    [{ h: "一" }, { t: "甲" }, { t: "• 乙" }, { t: "• 丙" }, { t: "1. 丁" }, { t: "2. 戊" }, { t: "• 己" }, { t: "｜庚" }, { t: "｜辛" }, { i: "https://cdnfile.sspai.com/a.png" }, { t: "（图注：壬）" }, { h: "癸" }, { t: "尾" }],
+  );
+});
+
+test("pictures are fetched eight at a time, in order, and failed ones are counted", async () => {
+  const { ctx, zipped } = makeCtx(fakeSspai());
+  let now = 0, most = 0;
+  const blocks = Array.from({ length: 12 }, (_, i) => ({ i: "https://cdnfile.sspai.com/" + i + (i === 1 ? ".gif" : ".png") }));
+  const urls = [];
+  const r = await buildPost(ctx, { id: "1", title: "题", blocks }, {
+    get: async (url) => {
+      urls.push(url);
+      most = Math.max(most, ++now);
+      await new Promise((ok) => setTimeout(ok, 5));
+      now--;
+      if (url.includes("/3.png")) throw new Error("timeout");
+      return Buffer.from("x");
+    },
+  });
+  assert.equal(most, 8);
+  assert.equal(r.images, 11);
+  assert.equal(r.missing, 1);
+  assert.match(urls[1], /1\.gif\?imageView2\/2\/w\/640\/format\/jpg\//);
+  assert.match(Object.fromEntries(zipped[0])["OEBPS/c1.xhtml"], /003\.jpg" alt=""\/><\/div>\n<p>\[图没取到\]<\/p>\n<div><img src="i\/004/);
+});
+
+test("long articles split into chapters at subheadings, short sections stay together", async () => {
+  const { ctx, zipped } = makeCtx(fakeSspai());
+  const blocks = [{ t: "开头" }, { h: "短节" }, { t: "字".repeat(1600) }, { h: "第二节 <a>" }, { t: "完" }];
+  await buildPost(ctx, { id: "1", title: "题", blocks }, { get: async () => Buffer.from("x") });
+  const files = Object.fromEntries(zipped[0]);
+  assert.match(files["OEBPS/c1.xhtml"], /<h1>题<\/h1>[^]*<h2>短节<\/h2>/);
+  assert.match(files["OEBPS/c2.xhtml"], /<body>\n<h2>第二节 &lt;a&gt;<\/h2>\n<p>完<\/p>/);
+  assert.ok(!files["OEBPS/c3.xhtml"]);
+  assert.match(files["OEBPS/toc.ncx"], /第二节 &lt;a&gt;<\/text><\/navLabel><content src="c2.xhtml"/);
 });
 
 test("hot comments are text, blocked ones dropped", async () => {
@@ -179,7 +220,7 @@ test("thumbnails accept only sspai's picture host", async () => {
   assert.equal((await sp.thumb(ctx, { id: "120643", url: "https://evil.example/a.png" })).blob, null);
   const r = await sp.thumb(ctx, { id: "120643", url: "https://cdnfile.sspai.com/12/14/2026/article/a.png" });
   assert.ok(r.blob);
-  assert.ok(fake.seen.includes("cdnfile.sspai.com/12/14/2026/article/a.png?imageView2/2/w/600/q/85/ignore-error/1"));
+  assert.ok(fake.seen.includes("cdnfile.sspai.com/12/14/2026/article/a.png?imageView2/2/w/600/format/webp/q/75/ignore-error/1"));
   await sp.thumbDone(ctx, { id: "120643" });
   assert.equal(blobs.size, 0);
   const b = await sp.thumbs(ctx, { items: [{ id: "1", url: "https://cdnfile.sspai.com/a.png" }, { id: "2", url: "https://evil.example/b.png" }] });

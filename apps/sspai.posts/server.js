@@ -33,6 +33,7 @@ const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, 
 const CFG = { listTtl: 5, postTtl: 30, maxImages: 30, keepPosts: 100, keepMB: 200 };
 const READY_TTL = 3600e3;     // 设备没取走的文章 blob 留一小时 / Uncollected article blobs stay an hour
 const PAGE = 20;
+const IMAGE_MS = 8000;        // 一张图最多等这么久，免得一张慢图拖住整篇 / Longest wait for one picture, so a slow one cannot hold up the article
 // 只有文字、不超过这么多字的文章不做 EPUB（照懂球帝）。/ Text-only articles up to this many characters skip the EPUB
 // (as Dongqiudi).
 const TEXT_MAX = 5000;
@@ -60,10 +61,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const str = (v) => (v === undefined || v === null ? "" : String(v));
 const idOk = (id) => /^\d{1,9}$/.test(id);
 
-async function get(ctx, url, as = "text") {
+async function get(ctx, url, as = "text", ms = 0) {
   let r;
   try {
-    r = await ctx.fetch(url, { headers: { "user-agent": UA, referer: "https://sspai.com/" } });
+    r = await ctx.fetch(url, { headers: { "user-agent": UA, referer: "https://sspai.com/" }, ...(ms ? { signal: AbortSignal.timeout(ms) } : {}) });
   } catch (e) {
     throw fail("连不上少数派（" + String(e.message || e).slice(0, 60) + "）");
   }
@@ -249,7 +250,7 @@ async function hand(ctx, id) {
   const blob = await ctx.blob.put(await ctx.files.read("p_" + id + ".epub"), "application/epub+zip");
   const ready = (await ctx.kv.get("ready")) || {};
   if (ready[id]) await ctx.blob.remove(ready[id].blob).catch(() => {});
-  ready[id] = { blob, t: Date.now(), title: p.title, images: p.images };
+  ready[id] = { blob, t: Date.now(), title: p.title, images: p.images, missing: p.missing || 0 };
   await ctx.kv.set("ready", ready);
   p.used = Date.now();
   await ctx.kv.set("posts", posts);
@@ -278,10 +279,10 @@ async function build(ctx, id) {
     await sweep(ctx);
     return;
   }
-  const { epub, images } = await buildPost(ctx, d, { maxImages: CFG.maxImages, get: (url) => get(ctx, url, "bytes") });
+  const { epub, images, missing } = await buildPost(ctx, d, { maxImages: CFG.maxImages, get: (url) => get(ctx, url, "bytes", IMAGE_MS) });
   await ctx.files.write("p_" + id + ".epub", epub);
   const posts = (await ctx.kv.get("posts")) || {};
-  posts[id] = { t: Date.now(), used: Date.now(), size: epub.length, title: d.title, images };
+  posts[id] = { t: Date.now(), used: Date.now(), size: epub.length, title: d.title, images, missing };
   await ctx.kv.set("posts", posts);
   await hand(ctx, id);
   await sweep(ctx);
@@ -365,7 +366,7 @@ export async function comments(ctx, { id } = {}) {
         u: str(c.user && c.user.nickname) || "少数派用户",
         n: Number(c.likes_count) || 0,
         t: when(c.created_at).slice(5),
-        c: htmlBlocks(str(c.comment), false).map((b) => b.t).join("\n").slice(0, 1000),
+        c: htmlBlocks(str(c.comment), false).map((b) => b.t || b.h).join("\n").slice(0, 1000),
       }))
       .filter((c) => c.c);
     return { total: list.length, hot: true, list };

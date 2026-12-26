@@ -2,7 +2,7 @@
   "id": "sspai.posts",
   "name": { "zh": "少数派", "en": "sspai" },
   "description": { "zh": "少数派文章：首页推荐、Matrix 社区和派早报、应用推荐、效率工具等栏目，带图的正文做成电子书看、纯文字直接看，热门评论；按需取，不用登录（会员文章看不了）", "en": "sspai articles: home picks, Matrix and columns such as the morning brief; picture articles as e-books, text ones shown directly, hot comments; on demand, no sign-in (no member-only articles)" },
-  "version": "0.1.1",
+  "version": "0.1.2",
   "icon": "assets/icon.png",
   "runtime": 1,
   "permissions": ["storage", "remote"],

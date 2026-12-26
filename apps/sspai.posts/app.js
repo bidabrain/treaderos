@@ -248,8 +248,10 @@ function trimCache() {
   });
 }
 
-function keptText(id) {
-  if (Date.now() - (textAt[id] || 0) > POST_FRESH) return null;
+// 卡上存的纯文字正文；any 为真时过了两小时的也给（取不到新的时用）。/ A text-only body kept on the card; with any,
+// also one past two hours (for when a new one cannot be fetched).
+function keptText(id, any) {
+  if (!any && Date.now() - (textAt[id] || 0) > POST_FRESH) return null;
   try {
     return JSON.parse(fs.readText(textPath(id)) || "null");
   } catch {
@@ -279,7 +281,9 @@ async function openArticle(b) {
   try {
     let r;
     for (let i = 0; i < 90; i++) {
-      r = await remote.call("article", { id: b.id, fresh: have });
+      // 只有第一次问带 fresh：之后再带，宿主刚做好又会重做一遍，永远等不到。/ Only the first call carries fresh: with
+      // it on later ones the host would redo what it had just finished, and the wait would never end.
+      r = await remote.call("article", { id: b.id, fresh: have && i === 0 });
       if (loading !== me) return;   // 返回了：不等了 / Backed out: stop waiting
       if (r.state !== "working") break;
       await sleep(2000);
@@ -305,7 +309,9 @@ async function openArticle(b) {
     await remote.save(r.blob, file);
     await remote.call("release", { id: b.id }).catch(() => {});
     cached = [b.id, ...cached.filter((x) => x !== b.id)];
-    cachedAt[b.id] = Date.now();
+    // 有图没取到：下次打开重取一次补上；重取后还缺就不再每次都等。/ Some pictures are missing: the next opening fetches
+    // once more to fill them in; if some are still missing after that, it stops waiting on every opening.
+    cachedAt[b.id] = r.missing && !have ? 0 : Date.now();
     trimCache();
     save();
   } catch (e) {
@@ -315,6 +321,14 @@ async function openArticle(b) {
   loading = null;
   busy = "";
   // 取不到时有旧的就读旧的。/ When it fails, read the old copy if there is one.
+  const old = err && !have ? keptText(b.id, true) : null;
+  if (old) {
+    note = "没取到最新的（" + err + "），显示的是之前存的";
+    page.body = old.body;
+    art = page;
+    draw();
+    return loadComments(page);
+  }
   if (err && !have) {
     note = "文章没取到：" + err;
     return draw();

@@ -8,6 +8,10 @@
 
 const W = 640;          // 图宽：阅读页正文宽度以内 / Picture width, within the reader's text width
 const PIECE_H = 960;    // 长图切开后每段的高 / Height of each piece of a cut tall picture
+// 一章至少这么多字，遇到小标题才另起一章（一张图算 200 字）：阅读页的目录按章列，每章从新的一页开始，切太碎会留很多
+// 空白。/ A subheading starts a new chapter only after this many characters (a picture counts as 200): the reader's
+// contents list goes by chapter and each starts on a new page, so finer cuts would leave many gaps.
+const CHAPTER_MIN = 1500;
 
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -42,15 +46,26 @@ function attr(tag, name) {
 
 const BREAKS = new Set(["p", "br", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "figcaption", "pre"]);
 
-// 一段 HTML 拆成 [{t: 文字} | {i: 图片地址}]；withImages 为假时图片写成“[图]”（回复里）。/ Split HTML into
-// [{t: text} | {i: picture URL}]; with withImages false a picture becomes "[图]" (in replies).
+// 一段 HTML 拆成 [{h: 小标题} | {t: 文字} | {i: 图片地址}]；withImages 为假时图片写成“[图]”（回复里）。设备的阅读页只认
+// 标题和普通段落，列表、引用、图注就用文字记号表示：“• ”“1. ”“｜”“（图注：…）”。/ Split HTML into [{h: subheading} |
+// {t: text} | {i: picture URL}]; with withImages false a picture becomes "[图]" (in replies). The device's reader
+// knows only headings and plain paragraphs, so lists, quotes and captions carry text marks: "• ", "1. ", "｜" and
+// "（图注：…）".
 export function htmlBlocks(html, withImages = true) {
   const out = [];
   let cur = "";
+  let heading = false, caption = false, quote = 0, mark = "";
+  const lists = [];       // 套着的列表：null 是圆点，数字是编到几号 / Nested lists: null for bullets, else the last number
   const flush = () => {
     const t = cur.replace(/\s+/g, " ").trim();
-    if (t) out.push({ t });
     cur = "";
+    if (!t) return;
+    if (heading) out.push({ h: t.slice(0, 120) });
+    else if (caption) out.push({ t: "（图注：" + t + "）" });
+    else {
+      out.push({ t: (quote ? "｜" : "") + mark + t });
+      mark = "";
+    }
   };
   const picture = (url) => {
     if (!url || url.startsWith("data:")) return;
@@ -83,6 +98,19 @@ export function htmlBlocks(html, withImages = true) {
     }
     if (BREAKS.has(name)) {
       flush();
+      if (/^h[1-6]$/.test(name)) heading = !closing;
+      else if (name === "figcaption") caption = !closing;
+      else if (name === "blockquote") quote = Math.max(0, quote + (closing ? -1 : 1));
+      else if (name === "li") {
+        const n = lists.length - 1;
+        mark = closing ? "" : n >= 0 && lists[n] !== null ? ++lists[n] + ". " : "• ";
+      }
+      continue;
+    }
+    if (name === "ul" || name === "ol") {
+      flush();
+      if (closing) lists.pop();
+      else lists.push(name === "ol" ? 0 : null);
       continue;
     }
     if (closing) continue;
@@ -103,15 +131,19 @@ export function htmlBlocks(html, withImages = true) {
   return out;
 }
 
-// 少数派的图在七牛（cdnfile.sspai.com），加 imageView2 让它先缩到 width 宽再给，省流量；动图只取第一帧。别处的图原样
-// 用（宿主只允许访问 manifest 里列的网站）。/ sspai pictures sit on Qiniu (cdnfile.sspai.com); imageView2 has it
-// shrink them to width first, saving traffic, and animated ones give their first frame. Pictures elsewhere are used
-// as is (the host only reaches the sites the manifest lists).
+// 少数派的图在七牛（cdnfile.sspai.com），加 imageView2 让它先缩到 width 宽、转成 WebP 再给，下得快；动图要 JPEG，只给
+// 第一帧（动图转 WebP 会带上所有帧，可能更大）。别处的图原样用（宿主只允许访问 manifest 里列的网站）。/ sspai pictures
+// sit on Qiniu (cdnfile.sspai.com); imageView2 has it shrink them to width and turn them into WebP first, for a quicker
+// download. Animated ones are asked for as JPEG, which gives the first frame only (WebP would carry every frame and can
+// be larger). Pictures elsewhere are used as is (the host only reaches the sites the manifest lists).
 export function imageUrl(url, width = W) {
   let u = String(url || "").trim();
   if (u.startsWith("//")) u = "https:" + u;
   u = u.replace(/^http:/, "https:");
-  if (/^https:\/\/cdnfile\.sspai\.com\//.test(u)) u = u.split("?")[0] + "?imageView2/2/w/" + width + "/q/85/ignore-error/1";
+  if (/^https:\/\/cdnfile\.sspai\.com\//.test(u)) {
+    u = u.split("?")[0];
+    u += "?imageView2/2/w/" + width + "/format/" + (/\.gif$/i.test(u) ? "jpg/q/85" : "webp/q/75") + "/ignore-error/1";
+  }
   return u;
 }
 
@@ -133,7 +165,9 @@ async function pieces(ctx, data) {
   }
 }
 
-// 同时最多取 3 张图，按原来的顺序放回。/ Fetch at most three pictures at once, returned in their original order.
+// 同时最多取 8 张图，按原来的顺序放回；时间几乎都花在等少数派的图片服务器上。/ Fetch at most eight pictures at once,
+// returned in their original order; nearly all the time goes on waiting for sspai's picture server.
+const PARALLEL = 8;
 async function fetchAll(ctx, urls, get) {
   const out = new Array(urls.length).fill(null);
   let next = 0;
@@ -147,7 +181,7 @@ async function fetchAll(ctx, urls, get) {
       }
     }
   }
-  await Promise.all([worker(), worker(), worker()]);
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
   return out;
 }
 
@@ -170,15 +204,25 @@ export async function buildPost(ctx, d, { maxImages = 30, get }) {
   const got = await fetchAll(ctx, urls, get);
   const files = [];
   let k = 0, n = 0, left = 0;
+  const done = [];      // 已经写完的章 [标题, 正文] / Finished chapters [title, body]
+  let chapter = d.title || "正文", size = 0;
   let body = "<h1>" + esc(d.title) + "</h1>\n";
   const meta = [d.zone, d.author, d.time, d.replies ? "评论 " + d.replies : ""].filter(Boolean).join(" · ");
   if (meta) body += "<p>" + esc(meta) + "</p>\n";
   for (const b of d.blocks) {
     if (b.h) {
+      if (size >= CHAPTER_MIN) {
+        done.push([chapter, body]);
+        chapter = b.h;
+        body = "";
+        size = 0;
+      }
+      size += b.h.length;
       body += "<h2>" + esc(b.h) + "</h2>\n";
       continue;
     }
     if (b.t) {
+      size += b.t.length;
       body += "<p>" + esc(b.t) + "</p>\n";
       continue;
     }
@@ -186,6 +230,7 @@ export async function buildPost(ctx, d, { maxImages = 30, get }) {
       left++;
       continue;
     }
+    size += 200;
     const parts = got[k++] || [];
     if (!parts.length) body += "<p>[图没取到]</p>\n";
     for (const jpg of parts) {
@@ -196,7 +241,8 @@ export async function buildPost(ctx, d, { maxImages = 30, get }) {
   }
   if (left) body += "<p>[还有 " + left + " 张图没放进来，请在少数派网页或 App 查看]</p>\n";
   if (!d.blocks.length) body += "<p>（这篇文章没有正文）</p>\n";
-  const chapters = [["c1", d.title || "正文", page(d.title, body)]];
+  done.push([chapter, body]);
+  const chapters = done.map(([t, b], i) => ["c" + (i + 1), t, page(t, b)]);
 
   const id = "sspai-" + d.id;
   const opf =
@@ -223,5 +269,5 @@ export async function buildPost(ctx, d, { maxImages = 30, get }) {
     ...chapters.map(([c, , html]) => ["OEBPS/" + c + ".xhtml", html]),
     ...files,
   ]);
-  return { epub, images: n };
+  return { epub, images: n, missing: got.filter((x) => !x || !x.length).length };
 }
